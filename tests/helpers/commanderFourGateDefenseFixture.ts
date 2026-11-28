@@ -1,3 +1,4 @@
+import { TOWN_GATE_MAX_HP } from '../../src/town/TownLayout'
 import { careerRankFixture } from './careerRankFixture'
 
 import { acceptCommanderMission } from '../../src/career/CommanderMissionCatalog'
@@ -46,7 +47,7 @@ export function createFourGateDefenseProfile(phase: 'DEPLOYING' | 'PREPARING' | 
       return { assignment, stagingZ: position.z, position, hp: DAMAGEABLE_OBSTACLE_HP.siege_ramp, state: 'PUSHING',
         distance: 0, travelDistance: 40, dockingProgress: 0 }
     }),
-    gates: new TownGateBreachPolicy(() => []).snapshot().map(gate => ({ ...gate, hp: 2080 })),
+    gates: new TownGateBreachPolicy(() => []).snapshot().map(gate => ({ ...gate, hp: TOWN_GATE_MAX_HP })),
   }
   mission.phase = phase; mission.commanderMission!.deploymentComplete = true
   Object.assign(state, { phase, preparationRemainingSeconds: 0,

@@ -1,3 +1,4 @@
+import { TOWN_GATE_MAX_HP } from '../../src/town/TownLayout'
 import { Vector3 } from 'three'
 import { allocateTownSiegeCrews, createTownSiegeCrewSlots, townSiegeFrame } from '../../src/career/TownFourGateSiegePolicy'
 import { parseTownFourGateSiegeCheckpoint, type TownFourGateSiegeCheckpoint } from '../../src/career/TownFourGateSiegeCheckpoint'
@@ -315,7 +316,7 @@ function fourGateCheckpoint(): TownFourGateSiegeCheckpoint {
     const position = new Vector3(f.gate.x, 10, f.gate.z).addScaledVector(f.outward, 41.9).addScaledVector(f.tangent, assignment.side * 25)
     return { assignment, stagingZ: position.z, position: { x: position.x, y: position.y, z: position.z },
       hp: 3000, state: 'PUSHING', distance: 0, travelDistance: 40, dockingProgress: 0 }
-  }), gates: policy.snapshot().map(gate => ({ ...gate, hp: 2080 })), playerCommandedActorIds: [],
+  }), gates: policy.snapshot().map(gate => ({ ...gate, hp: TOWN_GATE_MAX_HP })), playerCommandedActorIds: [],
   actors: Object.fromEntries(assignments.flatMap(a => [...a.pusherIds, ...a.assaultIds]).map(id => [id,
     { status: 'deployed', hp: 100, order: 'attack', position: { x: 0, y: 0, z: 0, yaw: 0 }, entranceId: null, breachCompleted: false }])) }
 }
