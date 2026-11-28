@@ -5,7 +5,7 @@ import type { MobileSiegeRamp, MobileSiegeRampSnapshot } from '../../src/campaig
 import type { TownFourGateSiegeOptions, TownSiegeGate, TownSiegeWorld } from '../../src/career/TownFourGateSiege'
 import type { TownSiegeRampAssignment, TownSiegeRampPlacement } from '../../src/career/TownFourGateSiegePolicy'
 import type { TownDockSite } from '../../src/town/TownDockPassages'
-import { TOWN_GATES, type TownGateId } from '../../src/town/TownLayout'
+import { TOWN_GATE_MAX_HP, TOWN_GATES, type TownGateId } from '../../src/town/TownLayout'
 import type { TownRampartLayout } from '../../src/town/TownRamparts'
 import type { CampaignGateState } from '../../src/campaign/CampaignGate'
 import type { ObstacleData, WalkRampSurface } from '../../src/world/Terrain'
@@ -28,7 +28,7 @@ export class GateDouble implements TownSiegeGate {
     const destroyed = () => this.current === 'destroyed'
     return { get destroyed() { return destroyed() }, isDamageableBy: () => true } as unknown as DamageableObstacle
   }
-  readonly damageable = { currentHp: 2080, takeDamage: (amount: number) => {
+  readonly damageable = { currentHp: TOWN_GATE_MAX_HP, takeDamage: (amount: number) => {
     this.damageable.currentHp = Math.max(0, this.damageable.currentHp - amount)
     if (this.damageable.currentHp === 0) this.destroy()
     return amount

@@ -2,7 +2,7 @@ import type { MobileSiegeRampSnapshot } from '../campaign/MobileSiegeRamp'
 import { SIEGE_RAMP, type TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import { DAMAGEABLE_OBSTACLE_HP } from '../world/DamageableObstacle'
 import { parseFallingRiderSnapshot } from '../movement/FallingRider'
-import { TOWN_GATES } from '../town/TownLayout'
+import { TOWN_GATE_MAX_HP, TOWN_GATES } from '../town/TownLayout'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../town/TownBounds'
 import type { PersonalActorCheckpoint } from './CareerPersonalSquadMission'
 import type { TownGateBreachState } from './TownGateBreachPolicy'
@@ -55,7 +55,7 @@ export function parseTownFourGateSiegeCheckpoint(value: unknown, actorLimit = 10
   }
   for (const gate of raw.gates) {
     if (!gate || !TOWN_GATES.some(g => g.id === gate.gateId) || gateIds.has(gate.gateId) || !['open', 'closed', 'destroyed'].includes(gate.gateState)
-      || !finite(gate.hp, 2080) || (gate.hp === 0) !== (gate.gateState === 'destroyed') || !uniqueIds(gate.dockedRampIds, 2)
+      || !finite(gate.hp, TOWN_GATE_MAX_HP) || (gate.hp === 0) !== (gate.gateState === 'destroyed') || !uniqueIds(gate.dockedRampIds, 2)
       || !uniqueIds(gate.releasedWallActorIds, 512) || !uniqueIds(gate.releasedCavalryActorIds, 512)
       || typeof gate.wallEventHandled !== 'boolean' || typeof gate.cavalryEventHandled !== 'boolean'
       || gate.gateState === 'destroyed' && !gate.cavalryEventHandled

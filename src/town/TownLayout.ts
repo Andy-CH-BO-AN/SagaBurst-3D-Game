@@ -14,6 +14,9 @@ export const TOWN_GATE_ASSAULT_APPROACH = 12
 export type TownGateId = 'north' | 'south' | 'east' | 'west'
 export interface TownGateSpec { id: TownGateId; x: number; z: number; yaw: number }
 /** Local +Z points outwards; leaves swing inward, away from the main passage. */
+/** Four-gate defense gate durability (3x the original 2080). Checkpoint validation and fixtures share it. */
+export const TOWN_GATE_MAX_HP = 520 * 4 * 3
+
 export const TOWN_GATES: readonly TownGateSpec[] = [
   { id: 'north', x: 0, z: TOWN_CITY.minZ, yaw: Math.PI },
   { id: 'south', x: 0, z: TOWN_CITY.maxZ, yaw: 0 },
