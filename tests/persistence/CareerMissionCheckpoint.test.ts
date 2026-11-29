@@ -323,7 +323,8 @@ describe('CareerMissionCheckpoint', () => {
   })
 
   it('reads only the current four-gate civilian roster: merchant-less, missing or unknown civilians are rejected', () => {
-    const current = createFourGateDefenseProfile('ATTACKING')
+    // The roster check is phase-independent; the smaller PREPARING save keeps the four parses within budget.
+    const current = createFourGateDefenseProfile('PREPARING')
     expect(parseCareerProfile(JSON.parse(JSON.stringify(current)))?.activeMission?.civilianActorIds).toContain('merchant')
     // A roster without the merchant is an older, unsupported format: rejected, never converted.
     const legacy = structuredClone(current), active = legacy.activeMission!
