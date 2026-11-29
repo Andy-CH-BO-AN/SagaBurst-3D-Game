@@ -22,6 +22,7 @@ const BUILDERS = {
   'tools/build-paladin.py': builder(['humanoid', 'roman-hero-t4'],
     ['provenance-weapon', 'models/weapons/paladin/sword.glb', 'models/weapons/paladin/shield.glb']),
   'tools/build-t4-battle-axe.py': builder(['provenance-weapon', 'models/weapons/paladin/axe.glb']),
+  'tools/build-high-tier-weapons.mjs': builder(['weapon', 'models/weapons/high-tier/bow.glb']),
   'tools/build-meshy-weapons.py': builder(['provenance-weapon', 'models/weapons/maki-ranger-bow/bow.glb'], ['weapon', 'models/weapons/t5/lance.glb']),
   'tools/build-byzantine-equipment.py': builder(['weapon', 'models/weapons/byzantine/standard-lance.glb'],
     ['shield', 'models/weapons/faction-shields/byzantine-eagle.glb']),
