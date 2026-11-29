@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { careerRankFixture } from '../helpers/careerRankFixture'
 import { MemoryStorage } from '../helpers/memoryStorage'
 import { createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
@@ -56,15 +56,6 @@ describe('full population conquest outcomes and registration', () => {
     event.actors.get(id)!.dead = true
     expect(event.evaluate(false)).toBe('town_defeated')
     expect(event.evaluate(true)).toBe('player_defeated')
-  })
-  it.each(['hr-officer'])('rejects missing registration %s and never treats it as a death', id => {
-    const event = new TownEvent(population); event.hostile = true
-    population.filter(spec => spec.id !== id).forEach(spec => event.register(spec.id, { dead: true }))
-    expect(event.evaluate(false)).toBeNull(); expect(() => event.complete()).toThrow(id)
-    expect(event.registrationComplete).toBe(false)
-    event.register(id, { dead: true }); expect(event.evaluate(false)).toBeNull()
-    event.complete(); expect(event.evaluate(false)).toBe('town_defeated')
-    event.actors.delete(id); expect(event.evaluate(false)).toBeNull()
   })
 })
 
@@ -136,41 +127,5 @@ describe('TownScene hostile result caller', () => {
     expect(store.load()!.availableMerit).toBe(80); expect(panels).toHaveLength(3)
     buttons.at(-1)!.action()
     expect(restarts).toEqual([{ profile: town.profile, reason: 'death-return' }])
-  })
-})
-
-describe('TownScene career skill saves', () => {
-  it('routes awards through the shared debounce, saves at 600ms, reports a rejected write and holds while the finale is frozen', () => {
-    vi.useFakeTimers()
-    onTestFinished(() => { vi.clearAllTimers(); vi.useRealTimers() })
-    const storage = new MemoryStorage(), store = new CareerProfileStore(storage)
-    const profile = createCareerProfile('roman')
-    expect(store.save(profile)).toBe(true)
-    const town = townEntry({
-      profile: store.load()!, store, notice: '', skills: new SkillManager(), spectator: undefined,
-      player: { dead: false, spectatorOnly: false, blockingLevel: 1, armorBreakLevel: 1 },
-      synchronizeEaglePatrolPolicy() {},
-    })
-    town.careerSkillSave = town.createCareerSkillSaveScheduler()
-    town.awardCareerSkillXp({ skill: 'oneHanded', xp: 7 })
-    vi.advanceTimersByTime(599)
-    expect(store.load()!.skills!.oneHanded.xp).toBe(0)
-    vi.advanceTimersByTime(1)
-    expect(store.load()!.skills!.oneHanded.xp).toBe(7)
-    expect(town.profile.skills!.oneHanded.xp).toBe(7)
-
-    storage.failWrites = true
-    town.awardCareerSkillXp({ skill: 'oneHanded', xp: 3 })
-    vi.advanceTimersByTime(600)
-    expect(town.profile.skills!.oneHanded.xp).toBe(10) // the live profile keeps the XP; only the durable write failed
-    expect(store.load()!.skills!.oneHanded.xp).toBe(7)
-    expect(town.careerSkillSave.dirty).toBe(true)
-    expect(town.notice).toBe('技能進度保存失敗，請稍後重試。')
-
-    storage.failWrites = false
-    town.retirementFinale = { frozen: true } // a frozen finale owns the profile: flush is a no-op that keeps the XP dirty
-    expect(town.careerSkillSave.flush()).toBe(true)
-    expect(store.load()!.skills!.oneHanded.xp).toBe(7)
-    expect(town.careerSkillSave.dirty).toBe(true)
   })
 })

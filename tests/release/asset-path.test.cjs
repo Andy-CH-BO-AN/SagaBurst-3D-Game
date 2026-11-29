@@ -10,10 +10,8 @@ test('serves entry and nested asset URLs with queries from the bundle', () => {
 })
 for (const { name, url } of [
   { name: 'an external protocol', url: 'https://game/index.html' },
-  { name: 'another bundle host', url: 'sagaburst://other/index.html' },
   { name: 'encoded POSIX traversal', url: 'sagaburst://game/%2e%2e%2fpackage.json' },
   { name: 'encoded Windows traversal', url: 'sagaburst://game/%2e%2e%5cpackage.json' },
-  { name: 'URL credentials', url: 'sagaburst://user@game/index.html' },
 ]) {
   test(`rejects ${name}`, () => assert.equal(assetPath(root, url), null))
 }

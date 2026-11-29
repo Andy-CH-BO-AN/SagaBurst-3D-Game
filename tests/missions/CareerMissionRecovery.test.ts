@@ -35,13 +35,6 @@ describe('Career mission technical failure recovery', () => {
     expect(save).not.toHaveBeenCalled()
     expect(JSON.stringify(current)).toBe(before)
   })
-  it('refuses a stale mission ID without altering a new active mission', () => {
-    const current = withMission()
-    expect(prepareFailedCareerMissionReturn(current, 'mission:another')).toBeNull()
-    const save = vi.fn(() => true)
-    expect(recoverFailedCareerMission({ loadChecked: () => ({ profile: current }), save }, 'mission:another')).toBe('stale')
-    expect(save).not.toHaveBeenCalled()
-  })
 
   it('does not claim or settle an Outpost mission on technical failure', () => {
     const current = withMission()

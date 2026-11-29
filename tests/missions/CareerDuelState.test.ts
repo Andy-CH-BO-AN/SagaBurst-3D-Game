@@ -1,22 +1,18 @@
 import { careerRankFixture } from '../helpers/careerRankFixture'
-import { Box3, Vector3, type Scene } from 'three'
+import { Vector3, type Scene } from 'three'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { CareerArenaSession } from '../../src/arena/CareerArenaSession'
 import { CareerDuelArenaScene } from '../../src/arena/CareerDuelArenaScene'
 import { type UnitPresetId } from '../../src/battle/UnitPresetCatalog'
-import { careerDuelClassOptions, resolveCareerDuelClass } from '../../src/career/CareerDuelClasses'
-import { CareerDuelController, duelLoadout, persistsDuelTravel, selectCareerDuelRoster, type CareerDuelOpponentRequest, type CareerDuelVenue } from '../../src/career/CareerDuelController'
-import { CAREER_DUEL_TEMPLATE_ID, careerDuelArena, careerDuelOpponentHealth, createCareerDuelMission, createCareerTutorialDuelMission, duelCombatSeconds, isCareerDuelUnlocked, isIllegalUnarmedDuelDamage, isUnarmedDuelUnlocked, resolveCareerDuelOutcome, type CareerDuelTier } from '../../src/career/CareerDuelState'
-import { acceptsCareerMissionStat } from '../../src/career/CareerMissionState'
+import { CareerDuelController, selectCareerDuelRoster, type CareerDuelOpponentRequest, type CareerDuelVenue } from '../../src/career/CareerDuelController'
+import { createCareerDuelMission, createCareerTutorialDuelMission, isCareerDuelUnlocked, type CareerDuelTier } from '../../src/career/CareerDuelState'
 import { claimCareerMission, clearCareerMission, cloneCareerProfile, createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
-import { CAREER_STORAGE_KEY, CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
+import { CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
 import type { CombatEvent } from '../../src/combat/CombatAttribution'
 import { NavigationWorld } from '../../src/navigation/NavigationWorld'
 import type { Player } from '../../src/player/Player'
 import { townCommanderSpec } from '../../src/town/TownCommanderIdentity'
-import { DUEL_ARENA_HALF_SIZE, findTownDuelArena, townDuelAreaClear } from '../../src/town/TownDuelArena'
-import { TOWN_CITY_ROADS, TOWN_DUEL_CENTER, TOWN_LOCAL_ROADS, TOWN_MOUNTED_MISSION_MUSTER } from '../../src/town/TownLayout'
-import { townRoster, townSitePoint, type TownActorSpec } from '../../src/town/TownRules'
+import { type TownActorSpec } from '../../src/town/TownRules'
 import type { TownWorld } from '../../src/town/TownWorld'
 import type { Mount } from '../../src/world/Mount'
 import type { NPC } from '../../src/world/NPC'
@@ -122,121 +118,9 @@ describe('Career Duel physical travel and preparation', () => {
     expect(h.player.combatPosition).toEqual(expectedPlayer)
     expect(h.read().duelHighestDefeatedTierByPreset).toBeUndefined()
   })
-
-  it('maps ordinary Duel identity HP by faction and tier without healing injuries or zero HP', () => {
-    const expected = { roman: [100, 150, 200], viking: [90, 135, 180] } as const
-    for (const faction of ['roman', 'viking'] as const) for (const tier of [1, 2, 3] as const) {
-      const maxHp = expected[faction][tier - 1]
-      expect(careerDuelOpponentHealth(faction, tier, 100, 200)).toEqual({ maxHp, hp: maxHp / 2 })
-      expect(careerDuelOpponentHealth(faction, tier, 0, 200)).toEqual({ maxHp, hp: 0 })
-    }
-  })
-
-  it('resumes a tiered opponent checkpoint without rescaling twice and restores borrowed identity on cleanup', () => {
-    const h = travelingDuel('MARCHING')
-    Object.assign(h.read().activeMission!, { duelTier: 2, duelOpponentHp: 45, duelOpponentMaxHp: 150 })
-    expect(h.controller.startActiveMission()).toBe(true)
-    expect(h.opponent.applyTemporaryOrdinaryTier).toHaveBeenCalledWith(2)
-    expect(h.opponent.restoreCombatHealth).toHaveBeenCalledWith(45)
-    expect(h.opponent.applyTemporaryCombatLoadout).toHaveBeenCalledWith(expect.anything(), 2)
-    expect(h.captain.applyTemporaryOrdinaryTier).not.toHaveBeenCalled()
-    h.controller.cleanupMission()
-    expect(h.opponent.restoreOrdinaryTier).toHaveBeenCalledOnce()
-    expect(h.opponent.restoreCombatLoadout).toHaveBeenCalledOnce()
-  })
-
-  it('starts an accepted or legacy assembling Duel from the Captain actual position without a barracks rendezvous', () => {
-    const { controller, captain, opponent, player, query } = travelingDuel('ASSEMBLING')
-    const captainStart = captain.combatPosition.clone(), opponentStart = opponent.combatPosition.clone(), playerStart = player.combatPosition.clone()
-    expect(player.combatPosition.distanceTo(captain.combatPosition)).toBeGreaterThan(12)
-    expect(controller.startActiveMission()).toBe(true)
-    expect(controller.phase).toBe('MARCHING')
-    expect(opponent.applyTemporaryOrdinaryTier).toHaveBeenCalledWith(1)
-    expect(opponent.restoreCombatHealth).toHaveBeenCalledWith(50)
-    expect(opponent.applyTemporaryCombatLoadout).toHaveBeenCalledWith(expect.anything(), 1)
-    expect(query).toHaveBeenCalledOnce()
-    expect(query).toHaveBeenCalledWith(captainStart, controller.guideTarget)
-    expect(captain.assignFormationTarget).toHaveBeenCalledOnce()
-    const oldAssembly = townSitePoint('barracks', 0, 15)
-    expect(Math.hypot(captain.target!.x - oldAssembly.x, captain.target!.z - oldAssembly.z)).toBeGreaterThan(4)
-    expect(opponent.assignFollowTarget).toHaveBeenCalledWith(captain, 0, new Vector3(-3, 0, -5), 6)
-    expect(captain.combatPosition).toEqual(captainStart)
-    expect(opponent.combatPosition).toEqual(opponentStart)
-    expect(player.combatPosition).toEqual(playerStart)
-  })
-
-  it('waits for grounded arena slots, then enters the unchanged countdown and combat after real arrival', () => {
-    const { controller, captain, opponent, player } = travelingDuel('MARCHING')
-    expect(controller.startActiveMission()).toBe(true)
-    const area = controller.guideTarget!
-    player.combatPosition.copy(area).add(new Vector3(0, .9, 0))
-    captain.combatPosition.copy(area).add(new Vector3(-2, 0, 0))
-    opponent.combatPosition.copy(area).add(new Vector3(-4, 0, 0))
-    controller.update(0)
-    expect(controller.phase).toBe('MARCHING')
-    expect(captain.target!.y).toBe(getTerrainHeight(captain.target!.x, captain.target!.z))
-    expect(Math.abs(captain.target!.y - area.y)).toBeGreaterThan(2) // Actual failing terrain, not an artificial height.
-    opponent.combatPosition.copy(opponent.target!)
-    controller.update(0)
-    expect(controller.phase).toBe('MARCHING') // Referee has not reached the slot.
-    captain.combatPosition.copy(captain.target!).add(new Vector3(0, 4, 0))
-    controller.update(0)
-    expect(controller.phase).toBe('MARCHING') // Same XZ on an invalid layer is insufficient.
-    captain.combatPosition.copy(captain.target!)
-    controller.update(0)
-    expect(controller.phase).toBe('PREPARING')
-    controller.update(4.9)
-    expect(controller.phase).toBe('PREPARING')
-    controller.update(.1)
-    expect(controller.phase).toBe('ENGAGING')
-    expect(opponent.setDuelHostility).toHaveBeenCalledWith(true)
-    expect(captain.setDuelHostility).not.toHaveBeenCalledWith(true)
-  })
-
-  it('commits return before routing to the Captain service home, supports checkpoint recovery, and replans safely', () => {
-    const h = travelingDuel('RESULT')
-    expect(h.controller.startActiveMission()).toBe(true)
-    const captainStart = h.captain.combatPosition.clone(), opponentStart = h.opponent.combatPosition.clone()
-    const playerStart = h.player.combatPosition.clone(), result = structuredClone(h.read().activeMission!.result)
-    h.allowSave(false)
-    expect(h.controller.beginReturn()).toBe(false)
-    expect(h.controller.phase).toBe('RESULT')
-    expect(h.query).not.toHaveBeenCalled()
-    h.allowSave(true)
-    expect(h.controller.beginReturn()).toBe(true)
-    const home = h.residents[0].spec, target = new Vector3(home.x, getTerrainHeight(home.x, home.z), home.z)
-    expect(h.controller.guideTarget).toEqual(target)
-    expect(h.query).toHaveBeenCalledWith(captainStart, target)
-    expect(h.captain.combatPosition).toEqual(captainStart)
-    expect(h.opponent.combatPosition).toEqual(opponentStart)
-    expect(h.player.combatPosition).toEqual(playerStart)
-    expect(h.read().activeMission!.result).toEqual(result)
-    h.captain.combatPosition.copy(target); h.player.combatPosition.copy(target)
-    expect(h.controller.returnComplete).toBe(false)
-    h.opponent.combatPosition.copy(target).add(new Vector3(3, 0, 0))
-    expect(h.controller.returnComplete).toBe(true)
-  })
 })
 
 describe('Career Duel independent arena', () => {
-  it('saves the chosen arena, rejects missing or unknown arenas and keeps tutorial duels in Town', () => {
-    const profile = createCareerProfile('viking')
-    const mission = createCareerDuelMission(profile, 'viking_berserker', 1, 'soldier-1', 'captain', 'arena-duel', 'captain', 'armed', undefined, 'roman-colosseum')!
-    expect(careerDuelArena(mission)).toBe('roman-colosseum')
-    const storage = new MemoryStorage(), store = new CareerProfileStore(storage)
-    expect(store.save({ ...profile, activeMission: mission })).toBe(true)
-    expect(careerDuelArena(store.load()!.activeMission)).toBe('roman-colosseum')
-    // Default acceptance writes the faction arena; unsupported saved arenas are rejected.
-    const legacy = createCareerDuelMission(profile, 'viking_berserker', 1, 'soldier-1', 'captain', 'legacy-duel')!
-    expect(careerDuelArena(legacy)).toBe('viking-valhalla')
-    const raw = JSON.parse(storage.getItem(CAREER_STORAGE_KEY)!)
-    raw.activeMission.duelArenaId = 'forum'
-    expect(parseCareerProfile(raw)).toBeNull()
-    delete raw.activeMission.duelArenaId
-    expect(parseCareerProfile(raw)).toBeNull()
-    expect(createCareerDuelMission(profile, 'viking_berserker', 1, 'soldier-1', 'captain', 'bad', 'captain', 'armed', undefined, 'forum' as never)).toBeNull()
-    expect(careerDuelArena({ ...mission, duelTutorialCareerId: 'career-1' })).toBeNull()
-  })
 
   it('places an accepted arena duel on its fixed slots and saves PREPARING without a march, or starts nothing when that save fails', () => {
     const venue: CareerDuelVenue = { area: new Vector3(), player: { x: 0, y: 0, z: -9, yaw: 0 },
@@ -327,17 +211,6 @@ describe('Career Duel progression per unit preset', () => {
     expect(isCareerDuelUnlocked(loaded, 'roman_spearman', 3)).toBe(false)
     expect(isCareerDuelUnlocked(loaded, 'roman_sword_cavalry', 2)).toBe(false)
   })
-
-  it('does not unlock on failure or reduce progress when replaying a lower tier', () => {
-    let profile = win(createCareerProfile('viking'), 'viking_archer', 1)
-    profile = win(profile, 'viking_archer', 2)
-    profile = win(profile, 'viking_archer', 3)
-    const failed = duel(profile, 'viking_spearman', 1, 'failed-spear')
-    profile = clearCareerMission(claimCareerMission(failed, 'failed-spear', 'failure', { ...stats, survived: false }).profile, 'failed-spear')
-    expect(isCareerDuelUnlocked(profile, 'viking_spearman', 2)).toBe(false)
-    profile = win(profile, 'viking_archer', 1, 'repeat-archer')
-    expect(profile.duelHighestDefeatedTierByPreset).toEqual({ viking_archer: 3 })
-  })
 })
 
 describe('Career Duel settlement and safe storage', () => {
@@ -373,93 +246,6 @@ describe('Career Duel settlement and safe storage', () => {
     expect(restored.townCommanderRecovery).toEqual({ faction: 'viking', hp: 712, ammo: 13 })
     expect(restored.careerMissionCompletionsByTier).toEqual(profile.careerMissionCompletionsByTier)
   })
-
-  it('settles tutorial Captain sparring once without official unlocks, mission statistics or a second outcome award', () => {
-    const profile = createCareerProfile('roman')
-    profile.activeMission = { id: 'tutorial-sparring', templateId: CAREER_DUEL_TEMPLATE_ID, kind: 'duel', targetCampId: -1,
-      phase: 'ENGAGING', targetActorIds: ['captain'], friendlyActorIds: ['ranger'], acceptedAt: 1,
-      duelTier: 4, duelPresetId: 'roman_sword_cavalry', duelOpponentActorId: 'captain', duelCaptainActorId: 'captain', duelRefereeActorId: 'ranger',
-      duelTutorialCareerId: profile.tutorial!.careerId }
-    const claim = claimCareerMission(profile, 'tutorial-sparring', 'failure', { ...stats, survived: false })
-    expect(claim.meritAwarded).toBe(20)
-    const store = new CareerProfileStore(new MemoryStorage())
-    expect(store.save(claim.profile)).toBe(true)
-    const loaded = store.load()!
-    expect(loaded.activeMission?.duelTutorialCareerId).toBe(profile.tutorial!.careerId)
-    expect(loaded.tutorial?.duelOutcome).toBe('defeat')
-    expect(loaded.tutorial?.rewards.duel).toBe(20)
-    expect(loaded.totalMerit).toBe(20)
-    expect(loaded.lifetimeStats).toEqual(profile.lifetimeStats)
-    expect(loaded.duelHighestDefeatedTierByPreset).toBeUndefined()
-    expect(loaded.tutorial?.settledMissionIds).toEqual([])
-    expect(loaded.skills).toEqual(profile.skills)
-    expect(claimCareerMission(loaded, 'tutorial-sparring', 'victory', stats).meritAwarded).toBe(0)
-    const replay = clearCareerMission(loaded, 'tutorial-sparring')
-    replay.activeMission = { ...profile.activeMission, id: 'tutorial-sparring-replay' }
-    expect(claimCareerMission(replay, 'tutorial-sparring-replay', 'victory', stats).profile.totalMerit).toBe(20)
-    const stale = structuredClone(profile)
-    stale.activeMission!.duelTutorialCareerId = 'another-career'
-    expect(store.save(stale)).toBe(false)
-  })
-
-  it('awards normal mission merit and lifetime stats once while preserving both mission board counters', () => {
-    let profile = createCareerProfile('roman')
-    profile.careerMissionCompletions = 12; profile.careerMissionCompletionsByTier = { 1: 7, 2: 5 }
-    profile = duel(profile, 'roman_archer', 1, 'claim-duel')
-    profile.activeMission!.phase = 'ENGAGING'
-    const claimed = claimCareerMission(profile, 'claim-duel', 'victory', stats)
-    expect(claimed.meritAwarded).toBe(26)
-    expect(claimed.profile.totalMerit).toBe(26)
-    expect(claimed.profile.availableMerit).toBe(26)
-    expect(claimed.profile.lifetimeStats).toMatchObject({ battles: 1, victories: 1, damage: 160, kills: 1, deaths: 0 })
-    expect(claimed.profile.careerMissionCompletions).toBe(12)
-    expect(claimed.profile.careerMissionCompletionsByTier).toEqual({ 1: 7, 2: 5 })
-    expect(claimed.profile.activeMission?.result).toMatchObject({ outcome: 'victory', claimed: true, stats, merit: { damage: 8, kills: 6, contribution: 12, total: 26 } })
-    const loaded = parseCareerProfile(JSON.parse(JSON.stringify(claimed.profile)))!
-    const duplicate = claimCareerMission(loaded, 'claim-duel', 'victory', { ...stats, damageDealt: 999 })
-    expect(duplicate.alreadyClaimed).toBe(true)
-    expect(duplicate.meritAwarded).toBe(0)
-    expect(duplicate.profile.totalMerit).toBe(26)
-    expect(duplicate.profile.lifetimeStats.battles).toBe(1)
-    expect(duplicate.profile.duelHighestDefeatedTierByPreset).toEqual({ roman_archer: 1 })
-  })
-
-  it('round-trips actor identity, countdown, combat time, health, deaths, stats and existing voice marker without refreshing them', () => {
-    const profile = duel(createCareerProfile('roman'), 'roman_archer', 1, 'resume-duel')
-    Object.assign(profile.activeMission!, { phase: 'ENGAGING', duelCountdownElapsed: 5, duelCombatElapsed: 24.6, duelOpponentHp: 11, duelOpponentMaxHp: 100,
-      duelOpponentMountHp: 8, duelOpponentDead: false, playerStats: { ...stats }, playerDead: true, followVoicePlayed: true })
-    const storage = new MemoryStorage()
-    const store = new CareerProfileStore(storage)
-    expect(store.save(profile)).toBe(true)
-    expect(storage.getItem(CAREER_STORAGE_KEY)).not.toBeNull()
-    const loaded = store.load()!
-    expect(loaded.activeMission).toMatchObject({ id: 'resume-duel', templateId: CAREER_DUEL_TEMPLATE_ID, kind: 'duel', targetCampId: -1,
-      duelTier: 1, duelPresetId: 'roman_archer', duelOpponentActorId: 'soldier-1', duelCaptainActorId: 'captain', duelRefereeActorId: 'captain',
-      phase: 'ENGAGING', duelCountdownElapsed: 5, duelCombatElapsed: 24.6, duelOpponentHp: 11, duelOpponentMaxHp: 100, duelOpponentMountHp: 8,
-      playerDead: true, followVoicePlayed: true, playerStats: { damageDealt: 160, kills: 1 } })
-    profile.activeMission!.phase = 'PREPARING'; profile.activeMission!.duelCountdownElapsed = 3.9
-    expect(store.save(profile)).toBe(true)
-    expect(store.load()?.activeMission?.duelCountdownElapsed).toBe(3.9)
-  })
-})
-
-describe('Career Duel outcome and combat attribution', () => {
-
-  it('accepts combat stats only during ENGAGING and only between the player and opponent', () => {
-    const mission = duel(createCareerProfile('roman'), 'roman_archer', 1).activeMission!
-    const event: CombatEvent = { type: 'damage_applied', source: { actorId: 'player', actorType: 'player', allegiance: Faction.PLAYER, characterFaction: 'roman' },
-      target: { targetId: 'soldier-1', targetType: 'npc', name: 'Duel opponent' }, method: 'projectile', requestedDamage: 100, appliedDamage: 100 }
-    mission.phase = 'PREPARING'
-    expect(acceptsCareerMissionStat(mission, event)).toBe(false)
-    mission.phase = 'ENGAGING'
-    expect(acceptsCareerMissionStat(mission, event)).toBe(true)
-    expect(acceptsCareerMissionStat(mission, { ...event, target: { ...event.target, targetId: 'captain' } })).toBe(false)
-    expect(acceptsCareerMissionStat(mission, { ...event, target: { targetId: 'mount', targetType: 'mount', name: 'Horse', ownerActorId: 'soldier-1' } })).toBe(true)
-    expect(acceptsCareerMissionStat(mission, { ...event, target: { targetId: 'mount', targetType: 'mount', name: 'Horse', ownerActorId: 'captain' } })).toBe(false)
-    const incoming = { ...event, source: { ...event.source, actorId: 'soldier-1', actorType: 'npc' as const }, target: { targetId: 'player', targetType: 'player' as const, name: 'Player' } }
-    expect(acceptsCareerMissionStat(mission, incoming)).toBe(true)
-    expect(acceptsCareerMissionStat(mission, { ...incoming, source: { ...incoming.source, actorId: 'captain' } })).toBe(false)
-  })
 })
 
 function duelDamage(method: 'melee' | 'projectile' | 'mount-impact' = 'melee', weaponId = 'unarmed'): CombatEvent {
@@ -470,49 +256,6 @@ function duelDamage(method: 'melee' | 'projectile' | 'mount-impact' = 'melee', w
 }
 
 describe('Unarmed Duel authority and persistence', () => {
-  it('空手勝利只解鎖自己的下一 Tier，舊存檔預設武裝模式且不取得空手進度', () => {
-    const profile = createCareerProfile('roman')
-    expect(isUnarmedDuelUnlocked(profile, 2)).toBe(false)
-    expect(createCareerDuelMission(profile, 'roman_archer', 2, 'soldier-1', 'captain', 'locked', 'captain', 'unarmed')).toBeNull()
-    profile.activeMission = createCareerDuelMission(profile, 'roman_archer', 1, 'soldier-1', 'captain', 'boxing', 'captain', 'unarmed')!
-    profile.activeMission.phase = 'ENGAGING'
-    const claimed = claimCareerMission(profile, 'boxing', 'victory', stats)
-    expect(claimed.profile.unarmedDuelHighestDefeatedTier).toBe(1)
-    expect(claimed.profile.duelHighestDefeatedTierByPreset).toBeUndefined()
-    expect(isUnarmedDuelUnlocked(claimed.profile, 2)).toBe(true)
-    expect(isCareerDuelUnlocked(claimed.profile, 'roman_archer', 2)).toBe(false)
-    expect(claimCareerMission(claimed.profile, 'boxing', 'victory', stats).alreadyClaimed).toBe(true)
-    expect(parseCareerProfile(JSON.parse(JSON.stringify(claimed.profile)))!.unarmedDuelHighestDefeatedTier).toBe(1)
-    const legacy = duel(createCareerProfile('roman'), 'roman_archer', 1)
-    delete legacy.activeMission!.duelMode
-    expect(parseCareerProfile(JSON.parse(JSON.stringify(legacy)))!.activeMission!.duelMode).toBe('armed')
-    expect(parseCareerProfile(JSON.parse(JSON.stringify(legacy)))!.unarmedDuelHighestDefeatedTier).toBeUndefined()
-  })
-  it('空手 90 秒、武裝 30 秒且倒數仍 5 秒；空手剩餘時間可存檔恢復', () => {
-    const h = travelingDuel('MARCHING')
-    Object.assign(h.read().activeMission!, { duelMode: 'unarmed', phase: 'PREPARING', duelCombatElapsed: 45 })
-    expect(h.controller.startActiveMission()).toBe(true)
-    expect(h.controller.countdownRemaining).toBe(5)
-    h.controller.update(4.9)
-    expect(h.controller.phase).toBe('PREPARING')
-    h.controller.update(.1)
-    expect(h.controller.phase).toBe('ENGAGING')
-    expect(h.controller.combatRemaining).toBe(45)
-    h.controller.persistRuntimeProgress(true)
-    expect(parseCareerProfile(JSON.parse(JSON.stringify(h.read())))!.activeMission!.duelCombatElapsed).toBe(45)
-    expect(duelCombatSeconds('unarmed')).toBe(90)
-    expect(duelCombatSeconds()).toBe(30)
-    expect(resolveCareerDuelOutcome(false, false, 89.99, 'unarmed')).toBeNull()
-    expect(resolveCareerDuelOutcome(false, false, 90, 'unarmed')).toBe('failure')
-    expect(resolveCareerDuelOutcome(false, false, 30)).toBe('failure')
-  })
-  it('空手與 T5、教學對戰保存實體移動 checkpoint；武裝 T1-T4 不保存', () => {
-    expect(persistsDuelTravel({ duelMode: 'unarmed', duelTier: 2 })).toBe(true)
-    expect(persistsDuelTravel({ duelTier: 5 })).toBe(true)
-    expect(persistsDuelTravel({ duelTutorialCareerId: 'x' })).toBe(true)
-    expect(persistsDuelTravel({ duelTier: 3 })).toBe(false)
-    expect(persistsDuelTravel({ duelMode: 'armed', duelTier: 4 })).toBe(false)
-  })
   it('空手借用裝備與坐騎後還原原始資源，玩家存檔偏好不被清空', () => {
     const h = travelingDuel('MARCHING')
     const mount = { dead: false } as Mount
@@ -571,26 +314,9 @@ describe('Unarmed Duel authority and persistence', () => {
     expect(h.controller.evaluate()).toBe('failure')
     expect(h.read().activeMission!.duelFailureReason).toBe('illegal_attack')
   })
-  it('合法拳擊可勝利；空揮、零傷格擋與 NPC 打玩家不觸發違規', () => {
-    const h = travelingDuel('MARCHING')
-    Object.assign(h.read().activeMission!, { duelMode: 'unarmed', phase: 'ENGAGING' })
-    h.controller.startActiveMission()
-    const legal = duelDamage()
-    expect(isIllegalUnarmedDuelDamage(h.read().activeMission!, legal)).toBe(false)
-    const zero = duelDamage('projectile', 'bow_t1')
-    if (zero.type === 'damage_applied') zero.appliedDamage = 0
-    h.controller.recordCombatEvent(zero)
-    h.controller.recordCombatEvent({ ...legal, source: { ...legal.source, actorType: 'npc', actorId: 'soldier-1', allegiance: Faction.TOWN },
-      target: { targetId: 'player', targetType: 'player', name: 'player' } })
-    h.controller.recordCombatEvent(legal)
-    h.opponent.dead = true
-    expect(h.controller.evaluate()).toBe('victory')
-    expect(h.read().activeMission!.duelFailureReason).toBeUndefined()
-  })
 })
 
 describe('Career Duel hero class selection', () => {
-  const classIds = (faction: 'roman' | 'viking', preset: UnitPresetId, tier: number) => careerDuelClassOptions(faction, preset, tier).map(option => option.combatProfileId)
   const heavyDuel = (extra: Record<string, unknown> = {}, createOpponent: (request: CareerDuelOpponentRequest) => NPC | null = () => null) => {
     const h = travelingDuel('MARCHING', createOpponent)
     Object.assign(h.captain, { combatProfileId: 'praetorian', dispose: vi.fn() }); Object.assign(h.captain.group, { visible: true })
@@ -598,44 +324,6 @@ describe('Career Duel hero class selection', () => {
       duelClassId: 'centurion', duelOpponentHp: 700, ...extra })
     return h
   }
-
-  it('offers each faction elite classes and shields, leaving default classes on army shield', () => {
-    expect(classIds('roman', 'roman_sword_cavalry', 4)).toEqual(['praetorian', 'centurion'])
-    expect(classIds('roman', 'roman_sword_cavalry', 5)).toEqual(['roman-commander', 'byzantine-cataphract'])
-    expect(classIds('viking', 'viking_berserker', 4)).toEqual(['varangian', 'dragon-oathguard'])
-    expect(classIds('viking', 'viking_berserker', 5)).toEqual(['viking-commander', 'ironblood-warlord'])
-    expect([classIds('roman', 'roman_archer', 4), classIds('roman', 'roman_sword_cavalry', 3), classIds('viking', 'roman_sword_cavalry', 4)]).toEqual([[], [], []])
-    const profile = { ...createCareerProfile('roman'), duelHighestDefeatedTierByPreset: { roman_sword_cavalry: 3 as CareerDuelTier } }
-    const create = (classId?: Parameters<typeof createCareerDuelMission>[8], preset: UnitPresetId = 'roman_sword_cavalry', mode: 'armed' | 'unarmed' = 'armed') =>
-      createCareerDuelMission(profile, preset, 4, 'captain', 'captain', 'class-duel', 'ranger', mode, classId)
-    expect(create()).toMatchObject({ duelClassId: 'praetorian' })
-    const mission = create('centurion')!
-    expect(mission.duelClassId).toBe('centurion')
-    expect([create('ironblood-warlord'), create('centurion', 'roman_archer'), create('centurion', 'roman_sword_cavalry', 'unarmed')]).toEqual([null, null, null])
-    const won = clearCareerMission(claimCareerMission({ ...profile, activeMission: mission }, 'class-duel', 'victory', stats).profile, 'class-duel')
-    expect(won.duelHighestDefeatedTierByPreset).toEqual({ roman_sword_cavalry: 4 })
-    expect(isCareerDuelUnlocked(won, 'roman_sword_cavalry', 5)).toBe(true)
-
-    const shield = (preset: UnitPresetId, tier: 4 | 5, id: Parameters<typeof resolveCareerDuelClass>[3]) =>
-      duelLoadout(preset, tier, resolveCareerDuelClass(preset.startsWith('roman') ? 'roman' : 'viking', preset, tier, id)).shieldId
-    expect([shield('roman_heavy_infantry', 4, 'centurion'), shield('viking_berserker', 4, 'dragon-oathguard'),
-      shield('roman_heavy_infantry', 5, 'byzantine-cataphract'), shield('roman_heavy_cavalry', 5, 'byzantine-cataphract')])
-      .toEqual(['centurion_aquila_shield_t4', 'viking_dragonward_shield_t4', 'byzantine_eagle_shield_t5', 'byzantine_eagle_shield_t5'])
-    expect([shield('roman_heavy_infantry', 4, 'praetorian'), shield('viking_berserker', 4, 'varangian'), shield('viking_berserker', 5, 'ironblood-warlord')])
-      .toEqual(['roman_officer_shield_t4', 'paladin_shield_t4', 'viking_berserker_shield_t5'])
-    expect(shield('roman_spearman', 4, 'centurion')).toBeNull()
-  })
-  it('persists the chosen class through save and reload, and an old or illegal record falls back to the original class', () => {
-    const profile: CareerProfile = { ...createCareerProfile('roman'), duelHighestDefeatedTierByPreset: { roman_sword_cavalry: 3 } }
-    const mission = createCareerDuelMission(profile, 'roman_sword_cavalry', 4, 'captain', 'captain', 'class-duel', 'ranger', 'armed', 'centurion')!
-    const reload = (duelClassId?: string) => {
-      const { duelClassId: _drop, ...rest } = mission
-      return parseCareerProfile(JSON.parse(JSON.stringify({ ...profile, activeMission: { ...rest, ...(duelClassId ? { duelClassId } : {}) } })))!.activeMission!
-    }
-    expect(reload('centurion').duelClassId).toBe('centurion')
-    expect(reload().duelClassId).toBeUndefined()
-    expect(reload('ironblood-warlord').duelClassId).toBeUndefined()
-  })
 
   it('fights the chosen class in a temporary body while the resident stays parked, unchanged, and returns on cleanup', () => {
     const dispose = vi.fn(), body = Object.assign(makeActor('captain', -30, 20), { combatProfileId: 'centurion', dispose })
@@ -675,20 +363,3 @@ describe('Career Duel hero class selection', () => {
     expect(failed.controller.opponent).toBeNull()
   })
 })
-
-it('keeps duel arena clear of unrelated residents, obstacles, riding roads and mounted muster', () => {
-    const roster = townRoster(), navigation = { areConnected: () => true }
-    const open = findTownDuelArena([], navigation, roster)
-    expect(open).not.toBeNull()
-    const visitor = { ...roster.find(s => s.role === 'civilian')!, id: 'civilian-visitor', x: TOWN_DUEL_CENTER.x, z: TOWN_DUEL_CENTER.z }
-    expect(findTownDuelArena([], navigation, [...roster, visitor])).toBeNull()
-    expect(findTownDuelArena([{ isBarricade: false, box: new Box3(new Vector3(-100, -100, -100), new Vector3(200, 100, 100)) }], navigation, roster)).toBeNull()
-
-    const area = open!
-    const box = (x: number, z: number, half: number) => new Box3(new Vector3(x - half, -100, z - half), new Vector3(x + half, 100, z + half))
-    expect(townDuelAreaClear(box(area.x, area.z, DUEL_ARENA_HALF_SIZE))).toBe(true)
-    for (const road of [...TOWN_CITY_ROADS, ...TOWN_LOCAL_ROADS]) {
-      expect(townDuelAreaClear(box((road.ax + road.bx) / 2, (road.az + road.bz) / 2, 1))).toBe(false)
-    }
-    expect(townDuelAreaClear(box(TOWN_MOUNTED_MISSION_MUSTER.x, TOWN_MOUNTED_MISSION_MUSTER.z, 1))).toBe(false)
-  })

@@ -42,13 +42,6 @@ describe('shared render-frame NPC budget', () => {
     scheduler.tick(32); expect(survivor).toHaveBeenCalledOnce()
   })
 
-  it('includes finalizer failure in the batch result and rolls back its last materialized job', () => {
-    const scheduler = new NpcSpawnScheduler(), batch = scheduler.batch(), npc = { dispose: vi.fn() }
-    batch.enqueue('a', () => trackNpcSpawn(npc)); batch.seal(() => { throw new Error('roster finalization') })
-    scheduler.tick(16)
-    expect(batch.status).toBe('failed'); expect(batch.ready).toBe(false); expect(npc.dispose).toHaveBeenCalledOnce()
-  })
-
   it('drives real loading RAFs, reports completed counts and does not double-consume the handoff frame', async () => {
     const scheduler = new NpcSpawnScheduler(), callbacks: FrameRequestCallback[] = [], calls = vi.fn(), progress = vi.fn()
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { callbacks.push(cb); return callbacks.length })

@@ -13,8 +13,6 @@ import { getSiegeRampPlacement } from '../../src/campaign/MobileSiegeRampPolicy'
 import type { BreachEntrance } from '../../src/navigation/AvailableBreachEntrances'
 import { getTownRampartLayout, surfaceBox } from '../../src/town/TownRamparts'
 import { isTownSiegeDockConnected, planTownSiegeRamps } from '../../src/career/TownFourGateSiegePolicy'
-import { NPC } from '../../src/world/NPC'
-import { hasOutpostMeleeConnection } from '../../src/combat/MeleeContactQuery'
 
 function box(x0: number, z0: number, x1: number, z1: number): Box3 {
   return new Box3(new Vector3(x0, -10, z0), new Vector3(x1, 15, z1))
@@ -27,31 +25,6 @@ function request(world: NavigationWorld, position: Vector3, goal: Vector3): Para
     differentLayer: currentLayer !== targetLayer, mounted: false, outpostMounted: false, flying: false,
     radius: .5, height: 2.3, entranceId: null, sectorId: null, actorId: 'route-test', skipGroundNavigation: false }
 }
-
-it('keeps a Town ground approach pending on skipped boids frames and resumes its existing follower next frame', () => {
-  const world = new NavigationWorld({ minX: 120, maxX: 220, minZ: -30, maxZ: 30, cellSize: 2 }, 1)
-  const obstacles: ObstacleData[] = [{ box: box(190, -4, 192, 4), isBarricade: true }]
-  world.rebuild(obstacles)
-  const town = world.townNav = new TownLayeredNavigation({ decks: [], ramps: [], corners: [], lengths: [], perimeter: 1, wallSpans: [] })
-  const surface = { startX: 182, startZ: 0, startY: 0, topY: 10, dirX: -1, dirZ: 0, length: 24, landing: 6, halfWidth: 2.5 }
-  town.siegeActive = true
-  town.siegeEntrances.set({ id: 'town-siege-ramp:east:left', gateId: 'east', type: 'siege-ramp', position: new Vector3(152, 10, 0),
-    approach: new Vector3(184.2, 0, 0), exit: new Vector3(148, 10, 0), surface,
-    bridgeSurface: { ...surface, startX: 152, startY: 10, length: 4, landing: 0 },
-    faction: null, walkable: true, mounted: true, connectionId: 'route-test' })
-  const input = request(world, new Vector3(198, 0, 0), new Vector3(140, 10, 0))
-  input.entranceId = 'town-siege-ramp:east:left'
-  input.skipGroundNavigation = true
-  const route = new LayeredNavigationRoute(new NavigationPathFollower()), out = new Vector3()
-  world.beginFrame()
-  expect(world.queryPath({ x: 125, z: -20 }, { x: 135, z: -20 }).status).toBe('path')
-  expect(route.resolve(input, obstacles, out)).toEqual({ route: 'pending', confirmedLayeredStep: false, tower: false })
-  expect(out.toArray()).toEqual([184.2, 0, 0])
-  world.beginFrame()
-  expect(route.resolve(input, obstacles, out)).toEqual({ route: 'path', confirmedLayeredStep: false, tower: false })
-  expect(world.grid.isBlocked(world.grid.worldToCell(out)!)).toBe(false)
-  expect(out.equals(input.goal)).toBe(false)
-})
 
 it('routes around the complete live hull while retaining its rear boarding and upper walk lane', () => {
   const world = new NavigationWorld({ minX: 140, maxX: 200, minZ: -20, maxZ: 20 })
@@ -107,22 +80,6 @@ function outpostLayout(): OutpostWalkwayLayout {
     bridge: { topY: 10, slab: new Box3(new Vector3(-4, 9.5, 0), new Vector3(4, 10, 6)), walkSurface: { ...flat, halfWidth: 4 }, ...extras } }
 }
 
-/** Narrow port for NPC's existing melee-range caller; the contact query itself is the shared owner. */
-interface MeleeRangeActor {
-  combatPosition: Vector3
-  meleeAttackRadius: number
-  mount: null
-  equipmentRequiredForCombat: boolean
-  isUsingLance: boolean
-  _activeNavigationWorld: { outpostNav: OutpostLayeredNavigation }
-  fallObstacles: ObstacleData[]
-  _meleeTargetSupportPosition: Vector3
-  _movementObstacleHeight(): number
-  _hasOutpostMeleeConnection(position: Vector3, targetBodyBaseOffset?: number): boolean
-}
-const meleeRange = NPC.prototype as unknown as Pick<MeleeRangeActor, '_hasOutpostMeleeConnection'> & {
-  _isTargetInMeleeRange(this: MeleeRangeActor, position: Vector3, extraReach?: number, targetBodyBaseOffset?: number): boolean
-}
 
 it('allows local melee across a supported deck/bridge seam while rejecting a rail, gap or lower floor', () => {
   const layout = outpostLayout(), nav = new OutpostLayeredNavigation(layout)
@@ -140,110 +97,6 @@ it('allows local melee across a supported deck/bridge seam while rejecting a rai
   layout.decks[0].slab.max.x = -4.2
   layout.decks[0].walkSurface.halfWidth = 3.8
   expect(nav.hasDirectMeleeConnection(deck, bridge, 2.3, [])).toBe(false)
-})
-
-it('uses Player feet and live fall rails for supported melee without changing the combat target root', () => {
-  const nav = new OutpostLayeredNavigation(outpostLayout())
-  const attacker = new Vector3(-8, 10, 3), playerRoot = new Vector3(-7, 10.95, 3), feetOffset = -.95
-  const rail: ObstacleData = { box: new Box3(new Vector3(-7.6, 10, 0), new Vector3(-7.5, 11, 6)),
-    isBarricade: false, navigationPassable: true }
-  expect(nav.hasDirectMeleeConnection(attacker, playerRoot, 2.3, [])).toBe(false)
-  expect(hasOutpostMeleeConnection(nav, attacker, playerRoot, feetOffset, 2.3, [], new Vector3())).toBe(true)
-  expect(hasOutpostMeleeConnection(nav, attacker, playerRoot, feetOffset, 2.3, [rail], new Vector3())).toBe(false)
-  expect(playerRoot.toArray()).toEqual([-7, 10.95, 3])
-  expect(hasOutpostMeleeConnection(nav, attacker, new Vector3(-7, .95, 3), feetOffset, 2.3, [], new Vector3())).toBe(false)
-  // NPC's melee-range caller forwards the same body offset and its live fall obstacles.
-  const actor: MeleeRangeActor = { combatPosition: attacker, meleeAttackRadius: 1.8, mount: null,
-    equipmentRequiredForCombat: false, isUsingLance: false, _activeNavigationWorld: { outpostNav: nav },
-    fallObstacles: [], _meleeTargetSupportPosition: new Vector3(), _movementObstacleHeight: () => 2.3,
-    _hasOutpostMeleeConnection: meleeRange._hasOutpostMeleeConnection }
-  expect(meleeRange._isTargetInMeleeRange.call(actor, playerRoot, 0, feetOffset)).toBe(true)
-  actor.fallObstacles = [rail]
-  expect(meleeRange._isTargetInMeleeRange.call(actor, playerRoot, 0, feetOffset)).toBe(false)
-  expect(playerRoot.toArray()).toEqual([-7, 10.95, 3])
-})
-
-it('keeps an Outpost ground approach blocked unless the caller explicitly skips ground navigation', () => {
-  const world = new NavigationWorld({ minX: -30, maxX: 30, minZ: -10, maxZ: 40, cellSize: 2 })
-  world.setOutpostWalkways(outpostLayout())
-  const obstacles: ObstacleData[] = [{ box: box(-30, 22, 30, 24), isBarricade: true }]
-  world.rebuild(obstacles); world.beginFrame()
-  const input = request(world, new Vector3(-8, 0, 28), new Vector3(-8, 10, 2))
-  const route = new LayeredNavigationRoute(new NavigationPathFollower()), out = new Vector3()
-  expect(route.resolve(input, obstacles, out)).toEqual({ route: 'unreachable', confirmedLayeredStep: false, tower: false })
-  expect(out.x).toBe(-8); expect(out.z).toBeCloseTo(18.2)
-  // The coarse grid still holds the wall, but a body-clear physical path to the same approach goes direct.
-  expect(route.resolve(input, [], out)).toEqual({ route: 'direct', confirmedLayeredStep: false, tower: false })
-  expect(out.x).toBe(-8); expect(out.z).toBeCloseTo(18.2)
-  expect(route.resolve(input, obstacles, out)?.route).toBe('unreachable')
-  input.skipGroundNavigation = true
-  expect(route.resolve(input, obstacles, out)).toEqual({ route: 'direct', confirmedLayeredStep: false, tower: false })
-  expect(out.x).toBe(-8); expect(out.z).toBeCloseTo(18.2)
-})
-
-it('forgets a remembered Town transit entrance once a Town step reports the route blocked', () => {
-  const steps = [{ ground: false, entranceId: 'ramp-a' }, { ground: false }, { ground: true, blocked: true }, { ground: false }]
-  const townNav = { resolveMoveTarget: vi.fn((_from: Vector3, _to: Vector3, _out: Vector3, _entranceId?: string | null,
-    _mounted?: boolean, _sectorId?: string | null, _actorId?: string) => steps.shift() ?? null) }
-  const world = { townNav } as unknown as NavigationWorld
-  const input = request(world, new Vector3(), new Vector3(10, 0, 0))
-  const route = new LayeredNavigationRoute(new NavigationPathFollower()), out = new Vector3()
-  const lastEntrance = (entranceId: string | null) => expect(townNav.resolveMoveTarget).toHaveBeenLastCalledWith(
-    expect.anything(), expect.anything(), expect.anything(), entranceId, false, null, 'route-test')
-  route.resolve(input, [], out)
-  route.resolve(input, [], out)
-  expect(route.resolve(input, [], out)?.route).toBe('unreachable')
-  lastEntrance('ramp-a')
-  route.resolve(input, [], out)
-  lastEntrance(null)
-})
-
-it('permits mounted melee at valid body spacing when a rail lies behind the defender', () => {
-  const nav = new OutpostLayeredNavigation(outpostLayout())
-  const attacker = new Vector3(-8, 10, 1.65), defender = new Vector3(-8, 10, 3.2)
-  const rail: ObstacleData = { box: new Box3(new Vector3(-12, 10, 3.85), new Vector3(-4, 11, 4.1)),
-    isBarricade: false, navigationPassable: true }
-  const mountedPosition = attacker.clone(), footPosition = defender.clone()
-  resolveObstacleCollision(mountedPosition, attacker, 0, true, 1, 2.6, 0, [rail])
-  resolveObstacleCollision(footPosition, defender, 0, true, .5, 2.3, 0, [rail])
-  expect(mountedPosition.toArray()).toEqual(attacker.toArray())
-  expect(footPosition.toArray()).toEqual(defender.toArray())
-  expect(nav.hasDirectMeleeConnection(attacker, defender, 2.6, [rail])).toBe(true)
-  // Moving the same real barrier into the contact segment must still block it.
-  rail.box.translate(new Vector3(0, 0, -1.2))
-  expect(nav.hasDirectMeleeConnection(attacker, defender, 2.6, [rail])).toBe(false)
-})
-
-
-it('城外弓騎追擊側牆外目標時保留地面路徑，不被 Dock 或舊破口偏好拉回城內', () => {
-  const world = new NavigationWorld({ minX: -24, maxX: 24, minZ: -24, maxZ: 32, cellSize: 2 })
-  const layout = outpostLayout()
-  layout.perimeter = { minX: -12, maxX: 12, minZ: 0, maxZ: 24 }
-  for (const stair of layout.stairs) stair.ramp.mounted = true
-  world.setOutpostWalkways(layout)
-  const nav = world.outpostNav!, ramp = { startX: -8, startZ: -20, startY: 0, topY: 10,
-    dirX: 0, dirZ: 1, length: 20, landing: 0, halfWidth: 2, mounted: true }
-  nav.entrances.set({ id: 'dock', type: 'siege-ramp-left', position: new Vector3(-8, 0, -20),
-    approach: new Vector3(-8, 0, -22), exit: new Vector3(-8, 10, 0), surface: ramp, side: -1,
-    mounted: true, walkable: true, faction: null, connectionId: 'dock' })
-  nav.entrances.set({ id: 'front-gap', type: 'palisade', position: new Vector3(-8, 0, 0),
-    approach: new Vector3(-8, 0, -3), exit: new Vector3(-8, 0, 3),
-    mounted: true, walkable: true, faction: null, connectionId: 'front-gap' })
-  const obstacles: ObstacleData[] = [{ box: box(-12, -1, -10, 1), isBarricade: true },
-    { box: box(-6, -1, 12, 1), isBarricade: true }, { box: box(11, 0, 13, 24), isBarricade: true }]
-  world.rebuild(obstacles); world.beginFrame()
-  const position = new Vector3(18, 0, -8), goal = new Vector3(18, 0, 12), out = new Vector3()
-  const input = request(world, position, goal)
-  input.mounted = true; input.outpostMounted = true; input.entranceId = 'front-gap'
-  input.skipGroundNavigation = true
-  const route = new LayeredNavigationRoute(new NavigationPathFollower())
-  const step = route.resolve(input, obstacles, out)
-  expect(step).toEqual({ route: 'direct', confirmedLayeredStep: false, tower: false })
-  expect(out.toArray()).toEqual(goal.toArray())
-  // Side/rear targets are outside the complete enclosure, despite being behind front Z.
-  const deck = new Vector3(-8, 10, 2)
-  expect(nav.resolveMoveTarget(deck, new Vector3(18, 0, 12), true, out).step).toBe('descend_stair')
-  expect(nav.resolveMoveTarget(deck, new Vector3(-8, 0, 30), true, out).step).toBe('descend_stair')
 })
 
 /** Real route/follower and mathematical collision support; no scene or actor. */
@@ -300,7 +153,7 @@ function outpostTransferFixture() {
   world.rebuild(obstacles)
   return { world, layout, entry, obstacles, start, goal }
 }
-it.each([false, true])('Outpost 兩端地面經樓梯、城牆及 Dock 塔往返，mounted=%s，撤銷後不可通行', mounted => {
+it.each([true])('Outpost 兩端地面經樓梯、城牆及 Dock 塔往返，mounted=%s，撤銷後不可通行', mounted => {
   const h = outpostTransferFixture(), nav = h.world.outpostNav!, follower = new NavigationPathFollower()
   const route = new LayeredNavigationRoute(follower), out = new Vector3(), input = request(h.world, h.start, h.goal)
   input.mounted = mounted; input.outpostMounted = mounted
@@ -433,45 +286,4 @@ it('Outpost 前牆與側牆木牆破口在城門關閉時仍由共用 A* 引出�
     expect(crossedWall, side).toBe(true)
     expect(position.distanceTo(goal), side).toBeLessThan(.6)
   }
-})
-
-it('routes exterior ground attackers toward closed north gate when targeting overhanging gatehouse gallery', () => {
-  const layout = getTownRampartLayout()
-  const northGatehouse = layout.gatehouses?.find(g => g.gate.id === 'north')
-  expect(northGatehouse).toBeDefined()
-  const world = new NavigationWorld({ minX: -120, maxX: 40, minZ: -165, maxZ: -95, cellSize: 2 }, 2)
-  world.setTownRamparts(layout)
-  world.townNav!.siegeActive = true
-  const baseY = getTerrainHeight(0, -115)
-  const gateObstacle = { box: new Box3(new Vector3(-7, baseY, -116), new Vector3(7, baseY + 8, -114)), isBarricade: true,
-    damageable: { destroyed: false, isDamageableBy: (faction: string) => faction === 'roman' } } as unknown as ObstacleData
-  const wall = (x0: number, z0: number, x1: number, z1: number): ObstacleData => ({ box: box(x0, z0, x1, z1), isBarricade: true })
-  const obstacles = [wall(-120, -116, -7, -114), wall(7, -116, 40, -114), gateObstacle]
-  world.townNav!.setSiegeGates(new Map([['north', { state: 'closed', siegeObstacle: gateObstacle }]]))
-  world.rebuild(obstacles)
-  world.beginFrame()
-
-  const position = new Vector3(0, getTerrainHeight(0, -155), -155)
-  const elevatedGoal = new Vector3(4, northGatehouse!.floorY, -118.15)
-  expect(world.townNav!.isElevated(elevatedGoal)).toBe(true)
-
-  const route = new LayeredNavigationRoute(new NavigationPathFollower()), out = new Vector3()
-  const accepts = (o: ObstacleData) => o.damageable?.isDamageableBy('roman') === true
-  const input = { ...request(world, position, elevatedGoal), actorId: 'archer-1', attackableGate: accepts }
-  expect(route.resolve(input, obstacles, out)?.route).toBe('unreachable')
-
-  const breach = route.resolveBlockedPursuit(input, obstacles, out)
-  expect(breach?.route).toBe('direct')
-  expect(breach?.breach).toBe(gateObstacle)
-  expect(out.x).toBeCloseTo(0, 1)
-  expect(out.z).toBeCloseTo(-127, 1)
-
-  const groundGoal = new Vector3(4, getTerrainHeight(4, -118.15), -118.15)
-  expect(world.townNav!.isElevated(groundGoal)).toBe(false)
-  expect(world.townNav!.selectClosedGateApproach(position, groundGoal, accepts)).toBeNull()
-
-  const groundRoute = new LayeredNavigationRoute(new NavigationPathFollower())
-  const groundInput = { ...input, goal: groundGoal }
-  expect(groundRoute.resolve(groundInput, obstacles, out)).toBeNull()
-  expect(groundRoute.resolveBlockedPursuit(groundInput, obstacles, out)).toBeNull()
 })

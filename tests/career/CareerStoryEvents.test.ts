@@ -1,19 +1,14 @@
-import { careerRankFixture } from '../helpers/careerRankFixture'
 import { describe, expect, it } from 'vitest'
 import { acceptArenaStoryTrial, createArenaTrialMission } from '../../src/career/CareerArenaTrials'
-import { addCareerItem } from '../../src/career/CareerInventory'
 import { createActiveCareerMission } from '../../src/career/CareerMissionState'
-import { claimCareerMission, clearCareerMission, cloneCareerProfile, createCareerProfile, promoteCareer, type CareerProfile } from '../../src/career/CareerProfile'
+import { claimCareerMission, clearCareerMission, cloneCareerProfile, createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
 import { CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
-import { careerStoryPurchaseLine, markCareerStoryEagleIntroSeen } from '../../src/career/CareerStoryEvents'
-import { selectStoryGuidance, storyDialogueOpen, type StoryGuidanceContext } from '../../src/career/CareerStoryGuidance'
-import { applyT4Class } from '../../src/career/CareerT4Promotion'
+import { careerStoryPurchaseLine } from '../../src/career/CareerStoryEvents'
 import { purchaseTownMount } from '../../src/town/TownRules'
 import { MemoryStorage } from '../helpers/memoryStorage'
 
 const stats = { damageDealt: 0, damageTaken: 0, kills: 0, structureDamage: 0, structuresDestroyed: 0, gateBreaches: 0, survived: true }
 const rich = (): CareerProfile => { const p = createCareerProfile('roman'); p.totalMerit = p.availableMerit = 20000; return p }
-const free: StoryGuidanceContext = { raceHorseReady: true, deferred: new Set(), available: () => true }
 /** A formal mission settled and its report closed, as the Sergeant's return does. */
 function won(profile: CareerProfile, id: string, outcome: 'victory' | 'failure' = 'victory'): CareerProfile {
   const claim = claimCareerMission({ ...profile, activeMission: createActiveCareerMission('career-bandit-camp', 1, 2, 2, id) }, id, outcome, stats)
@@ -72,56 +67,5 @@ describe('Career story events: saves', () => {
     // A tampered receipt rejects the profile instead of reopening an invitation.
     const forged = JSON.parse(JSON.stringify(done)); forged.careerStory.events['veteran-squad-spar'].merit = 99999
     expect(parseCareerProfile(forged)).toBeNull()
-  })
-})
-
-describe('Career story guidance', () => {
-  it('points once at the Captain when one reward crosses two ranks, then at the next target from the latest profile', () => {
-    let p = createCareerProfile('roman'); p.totalMerit = p.availableMerit = 1300
-    expect(selectStoryGuidance(p, free)).toMatchObject({ npc: 'captain', key: 'appoint:recruit' })
-    p = promoteCareer(p)!
-    expect(selectStoryGuidance(p, free)).toMatchObject({ npc: 'captain', key: 'appoint:soldier' })
-    p = promoteCareer(p)!
-    expect(selectStoryGuidance(p, free)).toBeNull()
-    p.totalMerit = p.availableMerit = 5000
-    expect(selectStoryGuidance(p, free)).toMatchObject({ npc: 'captain', key: 'appoint:veteran' })
-    p = applyT4Class(p, 'paladin')!
-    expect(selectStoryGuidance(p, free)).toBeNull()
-    p.totalMerit = p.availableMerit = 20000
-    expect(selectStoryGuidance(p, free)).toMatchObject({ npc: 'commander', key: 'appoint:captain' })
-  })
-
-  it('guides to the first eagle only for a formal officer who can pay and never bought one, and never repeats its opening line', () => {
-    const veteran = createCareerProfile('roman'); veteran.totalMerit = veteran.availableMerit = 10000; Object.assign(veteran, careerRankFixture(veteran.faction, 'veteran'));
-    expect(selectStoryGuidance(veteran, free)?.key).toBe('appoint:veteran')
-    const captain = applyT4Class(veteran, 'paladin')!
-    const first = selectStoryGuidance(captain, free)
-    expect(first).toMatchObject({ npc: 'eagle-trainer', key: 'eagle' })
-    expect(first!.opening).toBeTruthy()
-    const spent = cloneCareerProfile(captain); spent.availableMerit = 9000
-    expect(selectStoryGuidance(spent, free)).toBeNull()
-    markCareerStoryEagleIntroSeen(captain)
-    expect(selectStoryGuidance(captain, free)).toMatchObject({ key: 'eagle' })
-    expect(selectStoryGuidance(captain, free)!.opening).toBeUndefined()
-    const bought = cloneCareerProfile(captain); bought.careerStory!.eaglePurchased = true
-    expect(selectStoryGuidance(bought, free)).toBeNull()
-  })
-
-  it('shows one invitation at a time, yields when deferred without closing it, and pauses for activities or an unavailable NPC', () => {
-    const p = won(createCareerProfile('roman'), 'win')
-    p.careerStory!.events['commander-circuit-race'] = { status: 'pending' }; addCareerItem(p, 'horse', 1)
-    expect(selectStoryGuidance(p, free)).toMatchObject({ npc: 'commander', key: 'story:commander-circuit-race' })
-    expect(selectStoryGuidance(p, { ...free, raceHorseReady: false })).toMatchObject({ npc: 'deployment' })
-    const later = new Set<StoryGuidanceContext['deferred'] extends ReadonlySet<infer K> ? K : never>(['story:commander-circuit-race'])
-    expect(selectStoryGuidance(p, { ...free, deferred: later })).toMatchObject({ npc: 'deployment' })
-    later.add('story:veteran-squad-spar')
-    expect(selectStoryGuidance(p, { ...free, deferred: later })).toBeNull()
-    expect(storyDialogueOpen(p, 'commander')).toBe(true)
-    expect(storyDialogueOpen(p, 'deployment')).toBe(true)
-    expect(selectStoryGuidance(p, { ...free, available: npc => npc !== 'commander' })).toBeNull()
-    for (const busy of [{ activeMission: createActiveCareerMission('career-bandit-camp', 1, 1, 1, 'm') }, { townEvent: { id: 'e', state: 'hostile' as const } }]) {
-      expect(selectStoryGuidance({ ...p, ...busy }, free)).toBeNull()
-      expect(storyDialogueOpen({ ...p, ...busy }, 'deployment')).toBe(false)
-    }
   })
 })

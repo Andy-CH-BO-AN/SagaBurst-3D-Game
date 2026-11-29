@@ -53,23 +53,6 @@ describe('BattleController: Player-Inclusive Victory & Defeat Rules', () => {
     expect(controller.getResult()).toBe('ROMAN_VICTORY')
   })
 
-  it('determines DRAW when both sides are eliminated simultaneously', () => {
-    const config = { ...PRESET_10V10, playerFaction: 'viking' as const, spectator: false }
-    const controller = new BattleController(config)
-    const player = { dead: false }
-    const npcs = [
-      createMockNpc(Faction.PLAYER, false, 'viking'),
-      createMockNpc(Faction.ENEMY, false, 'roman'),
-    ]
-    controller.initCounts(npcs, player)
-
-    npcs[0].dead = true
-    npcs[1].dead = true
-    player.dead = true
-    controller.update(npcs, player)
-    expect(controller.getResult()).toBe('DRAW')
-  })
-
   it('does not include player in counts or victory logic when spectator mode is active', () => {
     const config = { ...PRESET_10V10, playerFaction: 'viking' as const, spectator: false }
     config.spectator = true

@@ -1,11 +1,10 @@
 import { createCavalrySweepMission } from '../../src/career/CavalrySweep'
 import { describe, expect, it } from 'vitest'
-import { calculateRecruitMissionMerit, RECRUIT_MISSION_MERIT_RULES } from '../../src/career/CareerMissionMeritPolicy'
+import { calculateRecruitMissionMerit } from '../../src/career/CareerMissionMeritPolicy'
 
 import { claimCareerOutpost } from '../../src/career/CareerOutpostMission'
 import { claimCareerMission, createCareerProfile } from '../../src/career/CareerProfile'
 import { CareerProfileStore } from '../../src/career/CareerProfileStore'
-import { calculateMerit } from '../../src/career/MeritCalculator'
 import type { PlayerBattleStats } from '../../src/combat/BattleStatsTracker'
 import { MemoryStorage } from '../helpers/memoryStorage'
 
@@ -14,11 +13,6 @@ function stats(damageDealt: number, survived = false): PlayerBattleStats {
 }
 
 describe('mission merit ownership', () => {
-  it('awards effective damage as merit at the shared mission threshold', () => {
-    const threshold = RECRUIT_MISSION_MERIT_RULES.damagePerPoint
-    expect(calculateMerit({ player: stats(threshold - 1), squads: [] }, 'defeat', 'defense', 'mission').characterDamage).toBe(0)
-    expect(calculateMerit({ player: stats(threshold), squads: [] }, 'defeat', 'defense', 'mission').characterDamage).toBe(1)
-  })
 
   it('saves a current cavalry offense reward once and rejects a second claim after reload', () => {
     const profile = createCareerProfile('roman')

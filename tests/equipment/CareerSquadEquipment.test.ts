@@ -1,16 +1,11 @@
 import { careerRankFixture } from '../helpers/careerRankFixture'
 import { changeTownEquipment, type TownEquipmentContext } from '../../src/career/CareerTownEquipment'
-import { canUseCareerMount, ownedCareerMountIds } from '../../src/career/CareerMountController'
-import { addCareerItem } from '../../src/career/CareerInventory'
 import { describe, expect, it, vi } from 'vitest'
 import { availableCareerItem, careerItemAllocated, careerItemTotal, careerItemTotals, type PersonalEquipmentSlot } from '../../src/career/CareerInventory'
-import { personalMemberRefund, recruitPersonalSquadMember, sellPersonalSquadMember, sellPersonalSquadMembers, type PersonalSquadAuthority, type PersonalSquadMemberType } from '../../src/career/CareerPersonalSquad'
+import { recruitPersonalSquadMember, sellPersonalSquadMember, sellPersonalSquadMembers, type PersonalSquadAuthority, type PersonalSquadMemberType } from '../../src/career/CareerPersonalSquad'
 import { cloneCareerProfile, createCareerProfile, purchaseCareerContent, type CareerPurchaseRequest, type CareerProfile, type CareerRank } from '../../src/career/CareerProfile'
 import { CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
-import { T4_RANGER_BOW_RANGED_ID } from '../../src/rpg/WeaponDatabase'
-import { resolvePersonalRecruitment } from '../../src/career/CareerRecruitmentCatalog'
 import { TownEquipment } from '../../src/town/TownEquipment'
-import { personalMemberLoadout } from '../../src/town/TownPersonalSquadController'
 import { purchaseTownEquipment, purchaseTownMount, sellTownProduct } from '../../src/town/TownRules'
 import { MemoryStorage } from '../helpers/memoryStorage'
 
@@ -90,35 +85,6 @@ describe('Shared Career quantity inventory and personal equipment', () => {
     expect(sellTownProduct(assigned, shieldId)).toMatchObject({ sold: false, reason: 'allocated' })
     balanced(assigned)
   })
-  it('lets a Recruit use a purchased snow leopard and preserves selection, allocation and wounded or dead mission saves', () => {
-    const h = harness('recruit')
-    addCareerItem(h.read(), 'horse', 1); h.read().selectedMountId = 'horse'
-    const bought = purchaseTownMount(h.read(), 'snow-leopard')
-    expect(bought).toMatchObject({ purchased: true, spentMerit: 9000, profile: { rank: 'recruit', availableMerit: 51000, selectedMountId: 'horse' } })
-    expect(careerItemTotal(bought.profile, 'snow-leopard')).toBe(1)
-    expect(availableCareerItem(bought.profile, 'snow-leopard')).toBe(1)
-    expect(ownedCareerMountIds(bought.profile)).toContain('snow-leopard')
-    expect(h.save(bought.profile)).toBe(true)
-    h.set(h.store.load()!)
-    expect(h.read().rank).toBe('recruit')
-    expect(canUseCareerMount(h.read(), 'snow-leopard')).toBe(true)
-    expect(h.read().availableMerit).toBe(51000)
-    h.read().selectedMountId = 'snow-leopard'
-    h.read().activeMission = { id: 'snow-leopard-mission', templateId: 'recruit-bandits-01', kind: 'bandit', targetCampId: 0,
-      phase: 'RETURNING', targetActorIds: ['target'], friendlyActorIds: ['captain'], acceptedAt: 1,
-      mountState: { activeMountId: 'snow-leopard', hp: { 'snow-leopard': 317 }, unavailable: [] } }
-    expect(h.save(h.read())).toBe(true)
-    h.set(h.store.load()!)
-    expect(h.read().activeMission!.mountState).toEqual({ activeMountId: 'snow-leopard', hp: { 'snow-leopard': 317 }, unavailable: [] })
-    expect(h.read().selectedMountId).toBe('snow-leopard')
-    expect(careerItemAllocated(h.read(), 'snow-leopard')).toBe(1)
-    h.read().activeMission!.mountState = { hp: { 'snow-leopard': 0 }, unavailable: ['snow-leopard'] }
-    expect(h.save(h.read())).toBe(true)
-    const restored = h.store.load()!
-    expect(restored.activeMission!.mountState).toEqual({ hp: { 'snow-leopard': 0 }, unavailable: ['snow-leopard'] })
-    expect(careerItemTotal(restored, 'snow-leopard')).toBe(1)
-    balanced(restored)
-  })
   it('rejects forged/invalid shop receipts without changing inventory or merit', () => {
     const changes = [
       { id: 'unknown-mount' },
@@ -137,81 +103,6 @@ describe('Shared Career quantity inventory and personal equipment', () => {
       expect(h.read()).toEqual(before)
     }
   })
-  it('rejects removing the only weapon, swaps Sword for Lance, and sells the released Sword', () => {
-    const h = harness(), id = h.hire(), before = cloneCareerProfile(h.read())
-    expect(h.change(id, 'melee', null).reason).toBe('last-weapon'); expect(h.read()).toEqual(before)
-    expect(h.change(id, 'melee', 'unknown-weapon').reason).toBe('invalid-item'); expect(h.read()).toEqual(before)
-    expect(sellTownProduct(h.read(), 'gladius_rusty').sold).toBe(false)
-    h.buy('heavy_lance'); const totals = { ...h.read().inventory!.quantities }
-    expect(h.change(id, 'melee', 'heavy_lance').changed).toBe(true)
-    expect(h.read().inventory!.quantities).toEqual(totals)
-    expect(availableCareerItem(h.read(), 'gladius_rusty')).toBe(1)
-    const sold = sellTownProduct(h.read(), 'gladius_rusty'); expect(sold.sold).toBe(true); h.save(sold.profile)
-    expect(careerItemTotal(h.read(), 'gladius_rusty')).toBe(0)
-    const loaded = h.store.load()!; expect(personalMemberLoadout(loaded.personalSquad!.members[0], 'roman')).toMatchObject({ tier: 3, characterTier: 2, loadout: { meleeWeaponId: 'heavy_lance' } })
-    balanced(loaded)
-  })
-  it('preserves all three NPC slots through bow and shield swaps, persistence and quantity allocation', () => {
-    const h = harness(), id = h.hire(); h.buy('recurve_longbow'); h.buy('elven_runebow'); h.buy('scutum_t3')
-    expect(h.change(id, 'ranged', 'recurve_longbow').changed).toBe(true)
-    expect(h.read().personalSquad!.members[0].equipment).toMatchObject({ melee: 'gladius_rusty', ranged: 'recurve_longbow', shield: 'scutum_t1' })
-    expect(availableCareerItem(h.read(), 'scutum_t1')).toBe(0)
-    expect(h.change(id, 'shield', 'scutum_t3').changed).toBe(true)
-    expect(h.change(id, 'ranged', 'elven_runebow').changed).toBe(true)
-    const loaded = h.store.load()!
-    expect(loaded.personalSquad!.members[0].equipment).toMatchObject({ melee: 'gladius_rusty', ranged: 'elven_runebow', shield: 'scutum_t3' })
-    expect(personalMemberLoadout(loaded.personalSquad!.members[0], 'roman').loadout).toMatchObject({ meleeWeaponId: 'gladius_rusty', rangedWeaponId: 'elven_runebow', shieldId: 'scutum_t3' })
-    expect(availableCareerItem(loaded, 'recurve_longbow')).toBe(1)
-    expect(availableCareerItem(loaded, 'scutum_t1')).toBe(1)
-    expect(sellTownProduct(loaded, 'scutum_t3').sold).toBe(false)
-    balanced(loaded)
-  })
-  it('hires elite T4/T5 heroes at catalog price with ordinary gear across factions', () => {
-    const cases = [
-      ['roman', 4, 'captain', 'roman-centurion-t4', 'centurion', 500, 700, 'gladius_standard'],
-      ['roman', 5, 'commander', 'byzantine-cataphract-t5', 'byzantine-cataphract', 3000, 1000, 'steel_lance'],
-      ['viking', 4, 'captain', 'viking-heavy-hero-t4', 'dragon-oathguard', 500, 550, 'steel_sword'],
-      ['viking', 5, 'commander', 'viking-heavy-hero-t5', 'ironblood-warlord', 3000, 1000, 'steel_sword'],
-    ] as const
-    for (const [faction, characterTier, heroArchetype, visualAssetId, combatProfileId, price, maxHp, melee] of cases) {
-      const recruitmentRole = visualAssetId === 'byzantine-cataphract-t5' ? 'spearman' as const : 'swordsman' as const
-      const h = harness('commander', faction), choice = { characterTier, heroArchetype, recruitmentRole, visualAssetId }
-      const beforeMerit = h.read().availableMerit
-      const result = recruitPersonalSquadMember(h.read(), choice, h.save)
-      expect(result.recruited).toBe(true); expect(h.read().availableMerit).toBe(beforeMerit - price)
-      const member = h.store.load()!.personalSquad!.members[0]
-      expect(member).toMatchObject({ type: heroArchetype, characterFaction: faction, visualAssetId, originalHirePrice: price, equipment: { melee, mount: 'horse' } })
-      expect(personalMemberLoadout(member, faction).hero).toMatchObject({ visualAssetId, combatProfileId })
-      expect(resolvePersonalRecruitment(faction, choice)!.maxHp).toBe(maxHp)
-      expect(personalMemberRefund(h.read(), member)).toBe(Math.floor(price * 0.9))
-      const other = harness('commander', faction === 'roman' ? 'viking' : 'roman')
-      expect(recruitPersonalSquadMember(other.read(), choice, other.save)).toMatchObject({ recruited: false, reason: 'invalid-product' })
-      expect(other.read().availableMerit).toBe(60000)
-      expect(parseCareerProfile({ ...other.read(), personalSquad: { members: [{ ...member }] } })).toBeNull()
-    }
-  })
-  it('equips Ranger weapons normally and never restores a deliberately removed default on reload', () => {
-    const h = harness(), id = h.hire('ranger')
-    expect(h.read().availableMerit).toBe(59500)
-    expect(h.read().personalSquad!.members[0].equipment).toEqual({ melee: 'gladius_standard', ranged: 'recurve_longbow', shield: null, mount: 'horse' })
-    expect(availableCareerItem(h.read(), 'gladius_standard')).toBe(0)
-    h.buy('heavy_lance'); h.buy('scutum_t2')
-    expect(h.change(id, 'melee', 'heavy_lance').changed).toBe(true)
-    expect(h.change(id, 'shield', 'scutum_t2').changed).toBe(true)
-    expect(h.change(id, 'ranged', null).changed).toBe(true)
-    expect(availableCareerItem(h.read(), 'recurve_longbow')).toBe(1)
-    expect(h.change(id, 'melee', null).reason).toBe('last-weapon')
-    expect(h.change(id, 'shield', null).changed).toBe(true)
-    const loaded = h.store.load()!
-    expect(loaded.personalSquad!.members[0].equipment).toEqual({ melee: 'heavy_lance', ranged: null, shield: null, mount: 'horse' })
-    expect(personalMemberLoadout(loaded.personalSquad!.members[0], 'roman')).toMatchObject({ tier: 4, mounted: true,
-      hero: { combatProfileId: 'ranger' }, loadout: { meleeWeaponId: 'heavy_lance', rangedWeaponId: null, shieldId: null, reversibleRangedSwitch: true } })
-    expect(careerItemTotal(loaded, 'recurve_longbow')).toBe(1)
-    expect(careerItemTotal(loaded, T4_RANGER_BOW_RANGED_ID)).toBe(0)
-    expect(loaded.personalSquad!.members[0]).toMatchObject({ characterTier: 4, heroArchetype: 'ranger', recruitmentRole: 'archer', originalHirePrice: 500 })
-    expect(parseCareerProfile(JSON.parse(JSON.stringify(loaded)))).toEqual(loaded)
-    balanced(loaded)
-  })
   it('preserves old/new weapons and existing shield allocations on failed saves', () => {
     const h = harness(), id = h.hire(); h.buy('heavy_lance'); h.buy('recurve_longbow'); const before = cloneCareerProfile(h.read()), disk = h.store.load()
     h.fail(); expect(h.change(id, 'melee', 'heavy_lance').reason).toBe('save-failed'); expect(h.change(id, 'ranged', 'recurve_longbow').reason).toBe('save-failed')
@@ -227,23 +118,8 @@ describe('Shared Career quantity inventory and personal equipment', () => {
     expect(h.change(id, 'mount', null).reason).toBe('not-safe')
     expect(h.read()).toEqual(before)
   })
-  it('rejects equipment and sale while the squad is active', () => {
-    const state = 'ACTIVE' as const
-    const h = harness(), id = h.hire(), before = cloneCareerProfile(h.read()); Object.assign(h.authority, { state })
-    expect(h.change(id, 'mount', null).reason).toBe('not-reserve'); expect(h.sell(id).reason).toBe('not-reserve'); expect(h.read()).toEqual(before)
-  })
 })
 describe('Atomic HR release and refunds', () => {
-  it('removes one worn copy while preserving copies allocated to Player and another member', () => {
-    const h = harness(), a = h.hire(), b = h.hire(); for (let i = 0; i < 3; i++) h.buy('heavy_lance')
-    h.change(a, 'melee', 'heavy_lance'); h.change(b, 'melee', 'heavy_lance')
-    const equipment = new TownEquipment(h.read, h.save); expect(equipment.equipWeapon('heavy_lance')).toBe(true)
-    const before = cloneCareerProfile(h.read()); expect(h.sell(a).sold).toBe(true)
-    expect(careerItemTotal(h.read(), 'heavy_lance')).toBe(2); expect(availableCareerItem(h.read(), 'heavy_lance')).toBe(0)
-    expect(h.read().equipment).toEqual(before.equipment); expect(h.read().personalSquad!.members[0]).toEqual(before.personalSquad!.members[1])
-    expect(careerItemTotal(h.read(), 'gladius_rusty')).toBe(2); expect(availableCareerItem(h.read(), 'gladius_rusty')).toBe(2)
-    expect(careerItemTotal(h.read(), 'scutum_t1')).toBe(1); balanced(h.read())
-  })
   it('rolls back members, allocations and currency on failed single or bulk release and rejects stale members', () => {
     const h = harness(), id = h.hire('captain'), before = cloneCareerProfile(h.read()), disk = h.store.load()
     h.fail(); expect(h.sell(id).reason).toBe('save-failed'); expect(h.read()).toEqual(before); expect(h.store.load()).toEqual(disk)

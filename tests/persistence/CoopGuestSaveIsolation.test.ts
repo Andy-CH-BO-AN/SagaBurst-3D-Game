@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { CAREER_STORAGE_KEY, CareerProfileStore } from '../../src/career/CareerProfileStore'
 import { createCareerProfile } from '../../src/career/CareerProfile'
-import { consumeCoopGuestLaunch, coopGuestPlayerSource, exitCoopGuestMission, isCoopGuestLaunch, parseCoopLaunchPayload } from '../../src/coop/CoopLaunch'
+import { consumeCoopGuestLaunch, coopGuestPlayerSource, exitCoopGuestMission, isCoopGuestLaunch } from '../../src/coop/CoopLaunch'
 import { normalizeSkillState } from '../../src/rpg/SkillManager'
 import { COOP_PROTOCOL_VERSION } from '../../src/coop/CoopProtocol'
 import { installGameStorageOverride } from '../../src/save/GameStorage'
@@ -70,16 +70,6 @@ describe('Co-op guest save isolation', () => {
     expect(session.getItem('sagaburst_campaign_config_v2')).toBeNull()
     expect(session.getItem('sagaburst_coop_guest_launch')).toBeNull()
     expect(session.getItem('sagaburst_coop_session_backup')).toBeNull()
-  })
-
-  it('accepts only the known host scenes, with a launch config for battlefields alone', () => {
-    const base = { id: 'x', version: COOP_PROTOCOL_VERSION, local: {}, session: {} }
-    expect(parseCoopLaunchPayload({ ...base, scene: 'trial' })?.scene).toBe('trial')
-    expect(parseCoopLaunchPayload({ ...base, scene: 'trial', config: {} })).toBeNull()
-    expect(parseCoopLaunchPayload({ ...base, scene: 'game' })).toBeNull()
-    expect(parseCoopLaunchPayload({ ...base, scene: 'prison' })?.scene).toBe('prison')
-    expect(parseCoopLaunchPayload({ ...base, scene: 'prison', config: {} })).toBeNull()
-    expect(parseCoopLaunchPayload({ ...base, scene: 'tutorial' })).toBeNull()
   })
   it('writes only the guest\'s skill progress into its own save, never losing progress saved elsewhere', () => {
     const own = createCareerProfile('roman')

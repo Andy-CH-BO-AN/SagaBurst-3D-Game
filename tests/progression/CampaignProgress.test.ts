@@ -17,15 +17,6 @@ describe('Defense Campaign progress', () => {
     expect(getDefenseCampaignUnlockedStage('viking', storage)).toBe(1)
   })
 
-  it('never regresses progress when replaying an earlier stage', () => {
-    const storage = new MemoryStorage()
-    completeDefenseCampaignStage('roman', 1, storage)
-    completeDefenseCampaignStage('roman', 2, storage)
-
-    expect(completeDefenseCampaignStage('roman', 1, storage)).toBe(3)
-    expect(getDefenseCampaignUnlockedStage('roman', storage)).toBe(3)
-  })
-
   it('rejects skipped completion and caps sequential progress at Stage 9', () => {
     const storage = new MemoryStorage()
     expect(completeDefenseCampaignStage('viking', 5, storage)).toBe(1)

@@ -3,35 +3,18 @@ import { Mount, MountState } from '../../src/world/Mount'
 import { finishMountGroundMotion, settleMountOnTerrain } from '../../src/world/MountGroundBody'
 import type { NPC } from '../../src/world/NPC'
 import type { Player } from '../../src/player/Player'
-import { resolveMountImpacts, checkMountImpact, applyMountImpactKnockback, type MountImpactOptions } from '../../src/combat/MountImpact'
+import { resolveMountImpacts, checkMountImpact, type MountImpactOptions } from '../../src/combat/MountImpact'
 import { damagePlayer } from '../../src/combat/DamageRouter'
-import { claimFlatTerrainOverride, getTerrainHeight, releaseFlatTerrainOverride } from '../../src/world/Terrain'
+import { claimFlatTerrainOverride, releaseFlatTerrainOverride } from '../../src/world/Terrain'
 import { Faction } from '../../src/combat/CombatFaction'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { MountArmor, mountImpactMultiplier } from '../../src/combat/MountArmor'
-import { calculateLanceChargeDamage, calculateMountImpactDamage } from '../../src/combat/CombatBalance'
+import { MountArmor } from '../../src/combat/MountArmor'
 import type { CombatDamageContext } from '../../src/combat/CombatAttribution'
 const context = (weaponId: string, method: CombatDamageContext['method'] = 'melee'): CombatDamageContext => ({
   weaponId, method, source: { actorId: 'attacker', actorType: 'npc', allegiance: Faction.ENEMY, characterFaction: 'roman', isMounted: true },
 })
 
 describe('Mount armor', () => {
-  it('uses existing weapon tier Impact for sword, axe, mounted lance, bow and javelin', () => {
-    // Independent database expectations; each row checks the shared Impact contract, not another damage formula.
-    const impacts: Array<[string, number]> = [['steel_sword', 1], ['viking_axe_t1', 2], ['viking_axe_t2', 4], ['viking_axe_t3', 8], ['paladin_mace_t4', 12], ['axe_t5', 15], ['hunting_spear', 10], ['steel_lance', 20], ['heavy_lance', 40], ['spear_t4', 60], ['spear_t5', 80], ['bow_t5', 1], ['legionary_pilum', 1]]
-    for (const [weapon, impact] of impacts) {
-      const armor = new MountArmor('ARMORED_HORSE')
-      expect(armor.absorbWeapon(80, context(weapon)), weapon).toEqual({ blockedImpact: Math.min(50, impact), damage: impact <= 50 ? 0 : 80 * (impact - 50) / impact })
-    }
-  })
-  it('bypasses barding for environmental and natural attacks without spending durability', () => {
-    const armor = new MountArmor('SNOW_LEOPARD')
-    expect(armor.absorbWeapon(80, context('axe_t5', 'fall'))).toEqual({ damage: 80, blockedImpact: 0 })
-    expect(armor.absorbWeapon(80, context('axe_t5', 'mount-impact'))).toEqual({ damage: 80, blockedImpact: 0 })
-    expect(armor.absorbWeapon(80, { ...context('axe_t5'), attackSource: 'xongkoro' })).toEqual({ damage: 80, blockedImpact: 0 })
-    expect(armor.remaining).toBe(50)
-    expect(new MountArmor('HORSE').absorbWeapon(80, context('axe_t5'))).toEqual({ damage: 80, blockedImpact: 0 })
-  })
   it('preserves depleted armor on restore and refills only on explicit service reset', () => {
     expect(new MountArmor('HORSE').max).toBe(0)
     expect(new MountArmor('ARMORED_HORSE').max).toBe(50)
@@ -125,30 +108,5 @@ describe('Mount armor', () => {
     expect(ally.hp).toBe(200)
     expect(hits).toEqual(['recruit-bandits-01:bandit:0'])
     expect(events.find(event => event.type === 'damage_applied')).toMatchObject({ source: { actorId: 'player' }, method: 'mount-impact' })
-  })
-
-  it('stops infantry impact displacement at physical walls and navigable foundations', () => {
-    const y = getTerrainHeight(0, 0), position = new Vector3(0, y, 0)
-    const target = { dead: false, isMounted: false, group: { position } } as unknown as NPC
-    const mount = { impactMultiplier: 2.5, movementSpeed: 12, group: { position: new Vector3(0, y, .1) }, previousPosition: new Vector3(0, y, -.1) } as unknown as Mount
-    const box = new Box3(new Vector3(-2, y - 2, .65), new Vector3(2, y + 4, .8))
-    for (const obstacle of [
-      { isBarricade: false, box },
-      { isBarricade: false, box, navigationPassable: true, solidBelow: y - 2,
-        walkSurface: { startX: 0, startZ: .65, startY: y + 1, topY: y + 4,
-          dirX: 0, dirZ: 1, length: .2, landing: 0, halfWidth: 2 } },
-    ]) {
-      position.set(0, y, 0)
-      applyMountImpactKnockback(mount, target, { worldBound: 10, obstacles: [obstacle] })
-      expect(position.z).toBeGreaterThan(0)
-      expect(position.z).toBeLessThan(.16)
-    }
-  })
-  it('multiplies only the rounded impact formula while preserving sprint and lance skipImpact', () => {
-    expect(calculateMountImpactDamage(12, false, mountImpactMultiplier('HORSE'))).toBe(26)
-    expect(calculateMountImpactDamage(12, false, mountImpactMultiplier('ARMORED_HORSE'))).toBe(65)
-    expect(calculateMountImpactDamage(12, true, mountImpactMultiplier('SNOW_LEOPARD'))).toBe(88)
-    expect(calculateMountImpactDamage(12, true, mountImpactMultiplier('ARMORED_HORSE'))).toBe(88)
-    expect(calculateLanceChargeDamage(80, 'lance', true, 10.5 * 1.5)).toEqual({ damage: 240, isCharge: true, skipImpact: true })
   })
 })

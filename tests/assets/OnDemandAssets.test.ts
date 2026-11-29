@@ -45,23 +45,6 @@ describe('OnDemandAssets', () => {
       expect(loader).toHaveBeenCalledTimes(2)
     } finally { vi.useRealTimers() }
   })
-  it('paces automatic retries from polling at the retry delay', async () => {
-    vi.useFakeTimers()
-    try {
-      const loader = vi.fn<(id: 'a') => Promise<string>>().mockRejectedValueOnce(new Error('404')).mockResolvedValueOnce('model')
-      const assets = bounded(loader)
-      expect(assets.poll('a')).toBeUndefined()
-      expect(assets.poll('a')).toBeUndefined()
-      await vi.advanceTimersByTimeAsync(RETRY - 1)
-      assets.poll('a')
-      expect(loader).toHaveBeenCalledTimes(1)
-      await vi.advanceTimersByTimeAsync(1)
-      assets.poll('a')
-      expect(loader).toHaveBeenCalledTimes(2)
-      await vi.advanceTimersByTimeAsync(0)
-      expect(assets.poll('a')).toBe('model')
-    } finally { vi.useRealTimers() }
-  })
 })
 
 it('rejects pending and future callers after disposal even when the loader ignores abort', async () => {

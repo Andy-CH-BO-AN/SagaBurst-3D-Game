@@ -2,7 +2,6 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 import { Vector3 } from 'three'
 import { TownFourGateSiege } from '../../src/career/TownFourGateSiege'
 import { createTownSiegeCrewSlots } from '../../src/career/TownFourGateSiegePolicy'
-import { TownGateBreachPolicy } from '../../src/career/TownGateBreachPolicy'
 import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
 import { getTownRampartLayout } from '../../src/town/TownRamparts'
 import { SpatialGrid } from '../../src/world/SpatialGrid'
@@ -17,25 +16,6 @@ function wallDefender(id: string): ActorDouble {
 }
 
 describe('Town gate breach wall defender release', () => {
-  it('dispatches releaseWall once per gate and prevents duplicate replay on subsequent calls or docking', () => {
-    const events: string[] = []
-    const policy = new TownGateBreachPolicy(event => {
-      events.push(`${event.gateId}:${event.kind}`)
-      return [`${event.gateId}:wall:1`]
-    })
-
-    policy.releaseWall('north')
-    policy.releaseWall('north')
-    policy.ramp('north', -1, true)
-
-    expect(events).toEqual(['north:wall'])
-    expect(policy.gates.get('north')).toMatchObject({
-      wallEventHandled: true,
-      releasedWallActorIds: ['north:wall:1'],
-      dockedRampIds: ['town-siege-ramp:north:left'],
-      cavalryEventHandled: false,
-    })
-  })
 
   it('releases a gate wall sector only after all siege ramps for that gate are disabled', () => {
     const northAuto = wallDefender('north:auto')

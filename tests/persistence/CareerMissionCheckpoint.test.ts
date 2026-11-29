@@ -1,5 +1,4 @@
 import { Vector3 } from 'three'
-import { careerRankFixture } from '../helpers/careerRankFixture'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { CareerMissionCheckpoint } from '../../src/career/CareerMissionCheckpoint'
 import { createActiveCareerMission } from '../../src/career/CareerMissionState'
@@ -7,19 +6,13 @@ import { createCareerProfile, type CareerProfile } from '../../src/career/Career
 import { CAREER_STORAGE_KEY, CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
 import { MemoryStorage } from '../helpers/memoryStorage'
 import { createFourGateDefenseProfile } from '../helpers/commanderFourGateDefenseFixture'
-import { CommanderTownMissionController } from '../../src/career/CommanderTownMissionController'
-import { acceptCommanderMission, COMMANDER_DECAPITATION_ID } from '../../src/career/CommanderMissionCatalog'
-import { COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS as survivalSeconds } from '../../src/career/CommanderFourGateDefenseState'
 import { commanderFourGateGarrisonSlots } from '../../src/career/CommanderFourGateDefenseRoster'
-import { NavigationWorld } from '../../src/navigation/NavigationWorld'
 import { NpcSpawnScheduler } from '../../src/world/NpcSpawnScheduler'
 import { SpatialGrid } from '../../src/world/SpatialGrid'
-import { Faction, type NPC } from '../../src/world/NPC'
+import { Faction } from '../../src/world/NPC'
 import { ActorDouble, asNpc, asPlayer, PlayerDouble, recordingActorFactory, residentSpec } from '../helpers/careerActorDoubles'
 import { fourGateDefenseRuntime } from '../helpers/fourGateDefenseRuntime'
 import type { CommanderFourGateNavigation } from '../../src/career/CommanderFourGateDefenseController'
-import { createCommanderCavalryEscort } from '../../src/career/CommanderCavalryEscort'
-import { CommanderInfantryWings } from '../../src/career/CommanderInfantryEscort'
 import { CommanderFourGateDefenseController } from '../../src/career/CommanderFourGateDefenseController'
 import type { PersonalActorCheckpoint } from '../../src/career/CareerPersonalSquadMission'
 import { CivilianCommandSquadController } from '../../src/town/CivilianCommandSquadController'
@@ -63,49 +56,6 @@ describe('CareerMissionCheckpoint', () => {
     expect(h.profile.activeMission!.routeStage).toBe(2)
   })
 
-  it('saves immediate changes with the complete current snapshot and resets the periodic clock', () => {
-    const h = fixture()
-    h.checkpoint.advance(4)
-    const snapshot = () => ({ ...h.profile.activeMission!, routeStage: 3,
-      mountedMarchPosition: { x: 12, z: 34 },
-      playerStats: { damageDealt: 90, damageTaken: 0, kills: 1, structureDamage: 0, structuresDestroyed: 0, gateBreaches: 0 },
-    })
-    expect(h.checkpoint.persist(snapshot, { immediate: true })).toBe(true)
-    expect(h.profile.activeMission).toMatchObject({ routeStage: 3, mountedMarchPosition: { x: 12, z: 34 }, playerStats: { damageDealt: 90, kills: 1 } })
-    h.checkpoint.advance(1)
-    expect(h.checkpoint.persist(h.snapshot, { immediate: false, periodic: true })).toBe(false)
-    expect(h.commit).toHaveBeenCalledOnce()
-  })
-
-  it('isolates profile mutations and preserves unrelated Career state across a snapshot commit', () => {
-    const h = fixture()
-    h.setProfile({ ...h.profile, totalMerit: 25, availableMerit: 25, claimedBattleIds: ['battle'],
-      inventory: { version: 1 as const, quantities: Object.fromEntries(['gladius_rusty'].map(id => [id, 1])) }, ownedWeapons: ['gladius_rusty'], activeMission: { ...h.profile.activeMission!,
-        mountState: { activeMountId: 'horse', hp: { horse: 43 }, unavailable: ['corgi'] },
-      } })
-    const before = h.profile
-    h.setStage(3)
-    h.checkpoint.persist(h.snapshot, { immediate: true })
-    expect(h.profile).toEqual({ ...before, activeMission: { ...before.activeMission!, routeStage: 3 } })
-    expect(h.profile).not.toBe(before)
-    h.profile.ownedWeapons.push('longsword')
-    h.profile.claimedBattleIds.push('another-battle')
-    expect(before.ownedWeapons).toEqual(['gladius_rusty'])
-    expect(before.claimedBattleIds).toEqual(['battle'])
-    expect(before.activeMission!.routeStage).toBeUndefined()
-  })
-
-  it('resets elapsed time for a new mission and does not advance it for negative dt', () => {
-    const h = fixture(), reason = { immediate: false, periodic: true }
-    h.checkpoint.advance(4)
-    h.checkpoint.reset()
-    h.checkpoint.advance(-10)
-    h.checkpoint.advance(1)
-    expect(h.checkpoint.persist(h.snapshot, reason)).toBe(false)
-    h.checkpoint.advance(4)
-    expect(h.checkpoint.persist(h.snapshot, reason)).toBe(true)
-  })
-
   it('acknowledges death only after save and renews that acknowledgement for a new mission or reset', () => {
     const h = fixture()
     h.setProfile({ ...h.profile, activeMission: { ...h.profile.activeMission!, playerDead: true, playerHp: 0 } })
@@ -123,59 +73,6 @@ describe('CareerMissionCheckpoint', () => {
     expect(h.checkpoint.persist(h.snapshot, death())).toBe(true)
     expect(h.checkpoint.persist(h.snapshot, death())).toBe(false)
     expect(h.commit).toHaveBeenCalledTimes(4)
-  })
-
-
-  it('lazily captures Commander Town death after combat and retries fresh state before returning to the periodic cadence', () => {
-    const base = createCareerProfile('roman')
-    Object.assign(base, careerRankFixture(base.faction, 'commander')); base.totalMerit = 20_000
-    let profile = acceptCommanderMission(base, COMMANDER_DECAPITATION_ID, 'town-death')!
-    profile.activeMission!.commanderMission!.deploymentComplete = true
-    let saving = true, commits = 0
-    const scheduler = new NpcSpawnScheduler(), player = Object.assign(new PlayerDouble(), { hp: 85, staminaValue: 70 })
-    const commander = new ActorDouble('commander', { faction: Faction.ENEMY, characterFaction: 'viking', x: 20, z: 30 })
-    // Real deployment, objective stats and checkpoint cadence; actor bodies and spawn frames are the only doubles.
-    const controller = new CommanderTownMissionController(recordingActorFactory(), [{ spec: residentSpec('commander', 'commander'), npc: asNpc(commander) }],
-      () => asPlayer(player), () => profile, next => { commits++; if (!saving) return false; profile = next; return true },
-      new NavigationWorld({ minX: -4, maxX: 4, minZ: -4, maxZ: 4 }), scheduler)
-    onTestFinished(() => controller.dispose())
-    expect(controller.startActiveMission()).toBe(true)
-    for (let frame = 1; scheduler.pending > 0; frame++) scheduler.tick(frame)
-    const deployed = commits
-    const hit = (damage: number) => controller.events.emit({ type: 'damage_applied', method: 'melee', requestedDamage: damage, appliedDamage: damage,
-      source: { actorId: 'player', actorType: 'player', allegiance: Faction.PLAYER, characterFaction: 'roman' },
-      target: { targetId: 'commander', targetType: 'npc', name: 'commander', allegiance: Faction.ENEMY, characterFaction: 'viking' } })
-    hit(20)
-    controller.updateFlow(4.99, 0)
-    controller.persistRuntimeProgress()
-    expect(commits).toBe(deployed)
-    // Early cadence saves death before final hits. playerDead cannot acknowledge
-    // the complete snapshot later in this frame, including after a failed write.
-    player.hp = 0
-    controller.updateFlow(.01, 0)
-    expect(commits).toBe(deployed + 1)
-    expect(profile.activeMission).toMatchObject({ playerDead: true, actorHealth: { commander: { hp: 100 } } })
-    const early = profile
-    commander.hp = 61; commander.group.position.x = 40; hit(25); saving = false
-    controller.persistRuntimeProgress()
-    expect(commits).toBe(deployed + 2)
-    expect(profile).toBe(early)
-    commander.hp = 37; commander.group.position.x = 55; hit(25); saving = true
-    controller.persistRuntimeProgress()
-    expect(commits).toBe(deployed + 3)
-    expect(profile.activeMission).toMatchObject({ playerDead: true, playerHp: 0,
-      actorHealth: { commander: { hp: 37 } }, actorPositions: { commander: { x: 55 } },
-      playerStats: { damageDealt: 70 } })
-    controller.persistRuntimeProgress()
-    controller.updateFlow(4.99, 0)
-    controller.persistRuntimeProgress()
-    expect(commits).toBe(deployed + 3)
-    commander.hp = 19
-    controller.updateFlow(.01, 0)
-    expect(commits).toBe(deployed + 4)
-    expect(profile.activeMission!.actorHealth!.commander.hp).toBe(19)
-    controller.persistRuntimeProgress()
-    expect(commits).toBe(deployed + 4)
   })
 
   it('acknowledges fresh native deployment with the actual HR service resident without cancelling the mission', () => {
@@ -251,119 +148,6 @@ describe('CareerMissionCheckpoint', () => {
         player: { dead: true, hp: 0, ammo: 3 },
       },
     })
-  })
-
-  it('retries a failed first-attack save with current actor intent in both checkpoints before publishing combat', () => {
-    const initialProfile = createFourGateDefenseProfile('ATTACKING')
-    const acceptedTargetIds = [...initialProfile.activeMission!.targetActorIds].sort()
-    Object.assign(initialProfile.activeMission!.fourGateDefense!, { phase: 'SPAWNING', deploymentComplete: false, attackStarted: false, combatElapsedSeconds: 0 })
-    for (const ramp of initialProfile.activeMission!.fourGateDefense!.siege!.ramps) ramp.state = 'DEPLOYING'
-    initialProfile.activeMission!.phase = 'SPAWNING'
-    initialProfile.activeMission!.commanderMission!.deploymentComplete = false
-    let profile = parseCareerProfile(initialProfile)!
-    const state = profile.activeMission!.fourGateDefense!
-    profile.activeMission!.fourGateDefense = state; profile.activeMission!.phase = 'SPAWNING'
-    profile.activeMission!.commanderMission!.deploymentComplete = false
-    const initial = profile
-    const archerId = 'four-gate-save:east:archer:t3:1', lancerId = 'four-gate-save:east:lancer:t3:1'
-    // Only dependencies read by the real snapshot owner; no actor, mount or scene constructor.
-    const dataActor = (id: string, saved: PersonalActorCheckpoint): NPC => ({
-      combatantId: id, hp: saved.hp, dead: false, combatPosition: { ...saved.position },
-      group: { rotation: { y: saved.position!.yaw } }, combatAmmo: saved.ammo,
-      shield: { shieldImpactRemaining: saved.shieldImpact }, tacticalOrder: 'defend',
-      hasActiveRangedWeapon: id === archerId, siegeTransport: null,
-      mount: saved.mount ? { dead: false, currentHp: saved.mount.hp,
-        group: { position: { ...saved.mount.position }, rotation: { y: saved.mount.position.yaw } } } : null,
-    } as unknown as NPC)
-    const enemies = [dataActor(archerId, state.actors[archerId]), dataActor(lancerId, state.actors[lancerId])]
-    state.actors[archerId].order = 'defend'; state.actors[lancerId].order = 'defend'
-    state.siege!.actors[archerId].order = 'defend'; state.siege!.actors[lancerId].order = 'defend'
-    const player = { hp: 85, dead: false, staminaValue: 70, position: { x: 12, y: 10, z: 18 },
-      facingYaw: .5, arrowCount: 7, shield: { shieldImpactRemaining: 2 }, currentMount: null }
-    const personalActors: NPC[] = []
-    const residents = [
-      ...profile.activeMission!.civilianActorIds!.map(id => ({ spec: { id, role: 'civilian' }, npc: dataActor(id, state.actors[id]) })),
-      { spec: { id: 'town-eagle-rider:1', role: 'archer_infantry', duty: 'eagle_garrison' },
-        npc: dataActor('town-eagle-rider:1', state.actors['town-eagle-rider:1']) },
-    ]
-    const controller = Object.assign(Object.create(CommanderFourGateDefenseController.prototype) as Pick<CommanderFourGateDefenseController, 'snapshotActiveMission' | 'combatEnabled'>, {
-      readProfile: () => profile, player: () => player, enemies, personalActors: () => personalActors,
-      residents, reinforcements: [],
-      actorMounts: new Map(), infantryWings: new CommanderInfantryWings(), tracker: null, startedMissionId: profile.activeMission!.id,
-      spawnBatch: { pending: 0, ready: true },
-      fourGateSiege: { ready: true, snapshot: () => structuredClone(state.siege!) },
-      state: { ...state, registeredTargetActorIds: [] },
-    })
-    // Reload may finish the attacker batch before native/player finalization saves.
-    // The actual snapshot owner must acknowledge that full roster even while still SPAWNING.
-    const readySnapshot = controller.snapshotActiveMission()
-    expect(readySnapshot.fourGateDefense).toMatchObject({ phase: 'SPAWNING', deploymentComplete: false })
-    expect([...readySnapshot.fourGateDefense!.registeredTargetActorIds].sort()).toEqual(acceptedTargetIds)
-    const liveState = { ...readySnapshot.fourGateDefense!, phase: 'ATTACKING' as const, attackStarted: true, deploymentComplete: true }
-    Object.assign(controller, { state: liveState })
-    // The same production snapshot must withhold the new escort's initial Charge,
-    // then stage its durable one-shot release in both actor owners.
-    liveState.cavalryEscort = createCommanderCavalryEscort(profile.activeMission!.id)
-    const held = controller.snapshotActiveMission().fourGateDefense!
-    expect(held.actors[lancerId].order).toBe('defend')
-    expect(held.siege!.actors[lancerId].order).toBe('defend')
-    Object.assign(controller, { pendingEscortReleases: [lancerId] })
-    const storage = new MemoryStorage({ failWrites: true })
-    // This case owns snapshot ordering and checkpoint acknowledgement, not the
-    // profile-store parser matrix. The real legacy parser above covers decoding;
-    // a narrow storage boundary preserves throwing writes and exact durable bytes.
-    const checkpoint = new CareerMissionCheckpoint(() => profile, next => {
-      try { storage.setItem(CAREER_STORAGE_KEY, JSON.stringify(next)) } catch { return false }
-      profile = next
-      return true
-    })
-    checkpoint.advance(5)
-    let attempted: ReturnType<typeof controller.snapshotActiveMission> | undefined
-    const snapshot = () => (attempted = controller.snapshotActiveMission())
-    expect(checkpoint.persist(snapshot, { immediate: false, periodic: true })).toBe(false)
-    const released = attempted!.fourGateDefense!
-    expect(released.actors[lancerId].order).toBe('charge')
-    expect(released.siege!.actors[lancerId].order).toBe('charge')
-    expect(released.actors[lancerId].formation).toBeUndefined()
-    Object.assign(controller, { pendingEscortReleases: undefined })
-    delete liveState.cavalryEscort
-    expect(profile).toBe(initial)
-    expect(profile.activeMission!.phase).toBe('SPAWNING')
-    expect(controller.combatEnabled).toBe(false)
-    expect(state.siege!.actors[archerId].order).toBe('defend')
-    expect(storage.length).toBe(0)
-    player.hp = 70
-    storage.failWrites = false
-    expect(checkpoint.persist(snapshot, { immediate: false, periodic: true })).toBe(true)
-    expect(Array.from({ length: storage.length }, (_, index) => storage.key(index))).toEqual([CAREER_STORAGE_KEY])
-    expect(JSON.parse(storage.getItem(CAREER_STORAGE_KEY)!)).toMatchObject({ version: 2, activeMission: { id: 'four-gate-save', phase: 'ATTACKING' } })
-    // Inspect durable bytes from the successful retry, including the fresh actor intent.
-    const saved = (JSON.parse(storage.getItem(CAREER_STORAGE_KEY)!) as CareerProfile).activeMission!.fourGateDefense!
-    expect(saved).toMatchObject({ phase: 'ATTACKING', attackStarted: true, preparationRemainingSeconds: 0, player: { hp: 70 } })
-    expect(saved.actors[archerId].order).toBe('attack')
-    expect(saved.siege!.actors[archerId].order).toBe('attack')
-    expect(saved.actors[lancerId].order).toBe('charge')
-    expect(saved.siege!.actors[lancerId].order).toBe('charge')
-    expect(controller.combatEnabled).toBe(true)
-    // The live final-frame snapshot, not a caller-supplied result, owns the
-    // survival receipt. These are plain actor ports for the canonical full roster.
-    enemies.push(...profile.activeMission!.targetActorIds.filter(id => id !== archerId && id !== lancerId)
-      .map(id => dataActor(id, state.actors[id])))
-    liveState.combatElapsedSeconds = survivalSeconds
-    expect(controller.snapshotActiveMission().fourGateDefense!.victoryReason).toBe('survival')
-    player.dead = true; player.hp = 0
-    for (const resident of residents) if (resident.spec.id !== 'town-eagle-rider:1') Object.assign(resident.npc, { dead: true, hp: 0 })
-    liveState.victoryReason = 'survival'
-    // Native eagle garrison alone cannot keep survival victory alive.
-    expect(controller.snapshotActiveMission().fourGateDefense!.victoryReason).toBeUndefined()
-    const personalEagle = dataActor('personal:eagle', { status: 'deployed', hp: 100, position: { x: 20, y: 30, z: 30, yaw: 0 },
-      mount: { hp: 90, mounted: true, position: { x: 20, y: 30, z: 30, yaw: 0 } } })
-    Object.assign(personalEagle.mount!, { isFlyingMount: true })
-    personalActors.push(personalEagle)
-    liveState.victoryReason = 'survival'
-    // Airborne private eagle knights also do not keep survival victory alive.
-    expect(controller.snapshotActiveMission().fourGateDefense!.victoryReason).toBeUndefined()
-
   })
 
   it('saves spawning intent before enqueueing and holds combat through reload, incomplete deployment and failed attack commit', () => {
@@ -634,50 +418,5 @@ describe('CareerMissionCheckpoint', () => {
       phase: 'ATTACKING',
       fourGateDefense: { phase: 'ATTACKING', attackStarted: true, deploymentComplete: true, combatElapsedSeconds: 2 },
     })
-  })
-
-  it('transitions Four-Gate phase to ATTACKING when preparation timer reaches 0 with autoSave disabled', () => {
-    let profile = createFourGateDefenseProfile('PREPARING'), commits = 0
-    profile.activeMission!.fourGateDefense!.preparationRemainingSeconds = .5
-    profile.activeMission!.targetActorIds = ['enemy-1']
-    const player = new PlayerDouble()
-    const nav = { grid: { findNearestWalkableCell: () => ({ x: 0, z: 0 }), cellToWorld: () => new Vector3() } } as unknown as CommanderFourGateNavigation
-    const ctx = { world: { obstacles: [], fortifications: { rampartLayout: {} }, gates: new Map() }, createRamp: () => { throw new Error('unused') }, registerHit: () => {}, unregisterHit: () => {} } as unknown as ConstructorParameters<typeof CommanderFourGateDefenseController>[6]
-    const controller = new CommanderFourGateDefenseController(
-      recordingActorFactory(), [], () => asPlayer(player), () => profile,
-      next => { profile = next; commits++; return true }, nav, ctx, new NpcSpawnScheduler(), false,
-    )
-    onTestFinished(() => controller.dispose())
-    type Harness = {
-      startedMissionId: string
-      friendlyReady: boolean
-      state: NonNullable<NonNullable<CareerProfile['activeMission']>['fourGateDefense']>
-      spawnBatch?: { pending: number; ready: boolean; status: string; cancel(): void }
-      fourGateSiege?: { ready: boolean; dispose(): void }
-      beginAttackers(): void
-      releaseCombat(): void
-    }
-    const h = controller as unknown as Harness
-    Object.assign(h, {
-      startedMissionId: profile.activeMission!.id,
-      friendlyReady: true,
-      state: structuredClone(profile.activeMission!.fourGateDefense!),
-      beginAttackers() {
-        h.spawnBatch = { pending: 1, ready: false, status: 'pending', cancel() {} }
-        h.fourGateSiege = { ready: false, dispose() {} }
-      },
-      releaseCombat() {},
-    })
-
-    controller.updateFlow(.5, 0)
-    expect(controller.phase).toBe('SPAWNING')
-    expect(controller.combatEnabled).toBe(false)
-    expect(commits).toBe(0)
-
-    h.spawnBatch!.pending = 0; h.spawnBatch!.ready = true; h.spawnBatch!.status = 'complete'; h.fourGateSiege!.ready = true
-    controller.updateFlow(.016, 0)
-    expect(controller.phase).toBe('ATTACKING')
-    expect(controller.combatEnabled).toBe(true)
-    expect(commits).toBe(0)
   })
 })

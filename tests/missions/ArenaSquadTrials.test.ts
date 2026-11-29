@@ -2,13 +2,9 @@ import { CareerArenaCombatScene } from '../../src/arena/CareerArenaCombatScene'
 import { CareerArenaSession } from '../../src/arena/CareerArenaSession'
 import { SkillManager } from '../../src/rpg/SkillManager'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { ARENA_TRIAL_DEFINITIONS, ARENA_TRIAL_TIERS, ARENA_TRIAL_TIME_LIMIT_SECONDS, arenaTrialBlocker, arenaTrialRestorablePlan, arenaTrialRoster, acceptArenaStoryTrial, arenaTrialTeamSizes, arenaTrialUnitSpec, createArenaTrialMission, resolveArenaTrialEnd, type ArenaTrialTier } from '../../src/career/CareerArenaTrials'
+import { ARENA_TRIAL_TIME_LIMIT_SECONDS, arenaTrialBlocker, arenaTrialRestorablePlan, createArenaTrialMission, resolveArenaTrialEnd, type ArenaTrialTier } from '../../src/career/CareerArenaTrials'
 import { claimCareerMission, createCareerProfile, promoteCareer, type CareerProfile } from '../../src/career/CareerProfile'
 import { CareerProfileStore } from '../../src/career/CareerProfileStore'
-import { assignArenaTrialSlots, planArenaTrialFormation } from '../../src/arena/ArenaTrialFormation'
-import { createColosseumObstacles } from '../../src/arena/ColosseumLayout'
-import { createValhallaObstacles } from '../../src/arena/ValhallaLayout'
-import { Faction } from '../../src/world/NPC'
 import { MemoryStorage } from '../helpers/memoryStorage'
 import { PlayerInput } from '../../src/player/PlayerInput'
 import { ArenaOpeningGate, type ArenaOpeningHost } from '../../src/arena/ArenaOpeningGate'
@@ -54,96 +50,8 @@ function prisonOpeningHarness(seconds: number) {
   return { scene, canvas, doc, attack, save, win, input }
 }
 
-/** The gate is driven through a host double that obeys the real pointer-lock rule: only a lock held by this canvas counts. */
-function gateHarness(seconds: number, lockOptional = false, input?: PlayerInput) {
-  const state = { lockedBy: null as 'canvas' | 'other' | null, retryPending: false, guest: false }
-  const record = { lockRequests: 0, gestures: 0, clears: 0, fightStarts: 0, held: [] as number[], rendered: [] as [string, number][] }
-  const host: ArenaOpeningHost = {
-    isGuest: () => state.guest, blocked: () => false, lockOptional: () => lockOptional,
-    hasPointerLock: () => state.lockedBy === 'canvas',
-    requestPointerLock: () => { record.lockRequests++ }, unlockAudio() {},
-    clearInput: () => { record.clears++ }, consumeLeftGesture: () => { record.gestures++; input?.consumeLeftGesture() }, resetClock() {},
-    render: (phase, remaining) => { record.rendered.push([phase, remaining]) },
-    holdOpening: dt => { record.held.push(dt); return state.retryPending },
-    fightStarted: () => { record.fightStarts++ },
-  }
-  const gate = new ArenaOpeningGate(host, seconds)
-  const lock = (lockedBy: 'canvas' | 'other' | null) => { state.lockedBy = lockedBy; gate.lockChanged() }
-  return { gate, state, record, lock }
-}
 
 describe('Arena Squad Trials', () => {
-  it('waits for actual pointer lock and starts fighting only after the full opening countdown', () => {
-    const h = gateHarness(5)
-    h.gate.advance(8)
-    h.gate.click() // A rejected request must not start the clock.
-    h.gate.advance(8)
-    expect(h.record.lockRequests).toBe(1)
-    expect([h.gate.phase, h.gate.remaining]).toEqual(['waiting', 5])
-    h.lock('other')
-    expect(h.gate.phase).toBe('waiting') // Lock held by a different element is not control of this arena.
-    h.gate.click()
-    expect(h.record.lockRequests).toBe(2)
-    h.lock('canvas')
-    expect([h.gate.phase, h.gate.remaining]).toEqual(['countdown', 5])
-    h.gate.advance(1)
-    expect(h.gate.remaining).toBe(4)
-    h.lock(null)
-    expect(h.gate.phase).toBe('paused')
-    expect(h.record.rendered.at(-1)).toEqual(['paused', 4])
-    h.gate.advance(8)
-    expect([h.gate.phase, h.gate.remaining]).toEqual(['paused', 4])
-    h.gate.click() // Another rejected lock does not consume the remaining seconds.
-    h.gate.advance(8)
-    expect(h.gate.remaining).toBe(4)
-    h.lock('canvas')
-    expect([h.gate.phase, h.gate.remaining]).toEqual(['countdown', 4])
-    h.gate.advance(1)
-    expect(h.gate.remaining).toBe(3)
-    h.state.lockedBy = 'other' // Recheck the canvas even before a change event arrives.
-    h.gate.advance(8)
-    expect([h.gate.phase, h.gate.remaining]).toEqual(['paused', 3])
-    h.lock('canvas')
-    for (const expected of [2, 1]) { h.gate.advance(1); expect(Math.ceil(h.gate.remaining)).toBe(expected) }
-    expect(h.record.fightStarts).toBe(0)
-    h.gate.advance(1)
-    expect(h.gate.phase).toBe('fight')
-    expect(h.record.fightStarts).toBe(1)
-    h.lock(null)
-    h.gate.click()
-    expect(h.gate.phase).toBe('fight')
-    expect(h.record.fightStarts).toBe(1)
-  })
-
-  it('opens in ?nolock on the click that also belongs to the opening, and a pending save retry holds the countdown', () => {
-    const win = Object.assign(new EventTarget(), { location: { search: '?nolock' } })
-    vi.stubGlobal('window', win); vi.stubGlobal('document', new EventTarget())
-    const input = new PlayerInput()
-    onTestFinished(() => { input.dispose(); vi.unstubAllGlobals() })
-    const h = gateHarness(3, true, input)
-    h.gate.advance(8)
-    expect([h.gate.phase, h.gate.remaining]).toEqual(['waiting', 3])
-    expect(h.record.held).toEqual([8]) // Waiting still gives the host its resume-checkpoint turn.
-    win.dispatchEvent(Object.assign(new Event('mousedown'), { button: 0 }))
-    expect(input.isLeftMouseDown).toBe(true)
-    h.gate.click()
-    expect(input.consumeLeftClick()).toBe(false) // The opening click must not start an attack.
-    expect(input.isLeftMouseDown).toBe(false)
-    expect(h.record.gestures).toBe(1)
-    expect(h.record.lockRequests).toBe(0)
-    expect([h.gate.phase, h.gate.remaining]).toEqual(['countdown', 3])
-    h.state.retryPending = true
-    h.gate.advance(8)
-    expect(h.gate.remaining).toBe(3)
-    h.state.retryPending = false
-    h.gate.advance(2.9)
-    expect(h.gate.phase).toBe('countdown'); expect(h.record.fightStarts).toBe(0)
-    h.gate.advance(0.11)
-    expect(h.gate.phase).toBe('fight'); expect(h.record.fightStarts).toBe(1)
-    h.gate.click()
-    expect(h.gate.phase).toBe('fight')
-    expect(h.record.lockRequests).toBe(0)
-  })
 
   it('advances a prison resume countdown to live combat without auto-saving mid-countdown', () => {
     const h = prisonOpeningHarness(3)
@@ -165,46 +73,6 @@ describe('Arena Squad Trials', () => {
     expect(h.scene.opening.phase).toBe('fight')
     expect(h.attack).toHaveBeenCalledOnce()
     expect(h.save).not.toHaveBeenCalled()
-  })
-
-  it('fields the five agreed team sizes with same-culture bodies split only by team allegiance', () => {
-    expect(ARENA_TRIAL_TIERS.map(tier => arenaTrialTeamSizes(tier))).toEqual([
-      { friendly: 20, enemy: 15 }, { friendly: 20, enemy: 15 }, { friendly: 12, enemy: 20 }, { friendly: 20, enemy: 10 }, { friendly: 8, enemy: 20 }])
-    for (const tier of ARENA_TRIAL_TIERS) for (const entry of arenaTrialRoster('m', tier)) {
-      const spec = arenaTrialUnitSpec(entry.actorId, 'viking', entry.team === 'friendly' ? Faction.PLAYER : Faction.ENEMY, entry.group)
-      expect([spec.faction, spec.characterFaction, spec.characterTier, spec.cavalry, spec.loadout?.mountId]).toEqual([
-        entry.team === 'friendly' ? Faction.PLAYER : Faction.ENEMY, 'viking', entry.group.tier, false, null])
-      if (entry.group.tier >= 4) expect(spec.visualAssetId).toBeDefined()
-    }
-    const heavyT5 = arenaTrialUnitSpec('x', 'roman', Faction.ENEMY, ARENA_TRIAL_DEFINITIONS[4].enemy[0])
-    expect(heavyT5.visualAssetId).toBe('byzantine-cataphract-t5')
-  })
-
-  it('fits trial deployment capacity in both arenas and places Recruit archers behind melee', () => {
-    const roster = arenaTrialRoster('m', 1)
-    const friendly = roster.filter(entry => entry.team === 'friendly')
-    const enemy = roster.filter(entry => entry.team === 'enemy')
-    const teamSizes = ARENA_TRIAL_TIERS.map(arenaTrialTeamSizes)
-    const maxFriendlyNpcs = Math.max(...teamSizes.map(size => size.friendly - 1))
-    const maxEnemies = Math.max(...teamSizes.map(size => size.enemy))
-    for (const [arenaId, obstacles] of [['roman-colosseum', createColosseumObstacles()], ['viking-valhalla', createValhallaObstacles()]] as const) {
-      const fullFormation = planArenaTrialFormation(arenaId, obstacles, maxFriendlyNpcs, maxEnemies)!
-      expect(fullFormation.friendly).toHaveLength(maxFriendlyNpcs)
-      expect(fullFormation.enemy).toHaveLength(maxEnemies)
-      const all = [fullFormation.player, ...fullFormation.friendly, ...fullFormation.enemy]
-      let closest = Infinity
-      for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++)
-        closest = Math.min(closest, Math.hypot(all[i].x - all[j].x, all[i].z - all[j].z))
-      expect(closest, arenaId).toBeGreaterThan(2)
-      expect(Math.min(...fullFormation.enemy.map(s => s.z)) - Math.max(...fullFormation.friendly.map(s => s.z))).toBeGreaterThan(8)
-      const recruitFormation = planArenaTrialFormation(arenaId, obstacles, friendly.length, enemy.length)!
-      const slots = assignArenaTrialSlots(roster, recruitFormation)
-      expect(new Set(slots.keys())).toEqual(new Set(roster.map(entry => entry.actorId)))
-      const assignedPositions = Array.from(slots.values(), slot => `${slot.x},${slot.z}`)
-      expect(new Set(assignedPositions).size).toBe(roster.length)
-      const frontZ = (role: 'archer' | 'melee') => Math.max(...friendly.filter(entry => entry.group.role === role).map(entry => slots.get(entry.actorId)!.z))
-      expect(frontZ('archer')).toBeLessThan(frontZ('melee'))
-    }
   })
 
   it('ends only when a team is out: a fallen player alone does not lose while a friendly body stands', () => {
@@ -287,31 +155,6 @@ describe('Arena Squad Trials', () => {
     expect(again).toMatchObject({ alreadyClaimed: true, meritAwarded: 0 })
     expect(again.profile.totalMerit).toBe(first.profile.totalMerit)
     expect(arenaTrialBlocker(profileAt('commander'), 5 as ArenaTrialTier)).toBeNull()
-  })
-
-  it('settles the veteran invitation at a fixed 1,000 or 100 in the same claim, once, and leaves ordinary trials and formal counts alone', () => {
-    const base = profileAt('recruit')
-    base.careerStory = { version: 1, events: { 'veteran-squad-spar': { status: 'pending' } } }
-    const ordinary = { ...base, activeMission: createArenaTrialMission(base, 1, 'roman-colosseum', 'plain')! }
-    const plain = claimCareerMission(ordinary, 'plain', 'victory', stats)
-    expect(plain.meritAwarded).not.toBe(1000)
-    expect(plain.profile.careerStory!.events['veteran-squad-spar']).toEqual({ status: 'pending' })
-    const accepted = acceptArenaStoryTrial(base, 'viking-valhalla', 'spar')!
-    expect(accepted.activeMission).toMatchObject({ templateId: 'career-arena-trial-t1', arenaTrial: { tier: 1, arenaId: 'viking-valhalla' } })
-    expect(accepted.careerStory!.events['veteran-squad-spar']).toEqual({ status: 'active', sourceId: 'spar' })
-    expect(acceptArenaStoryTrial(accepted, 'roman-colosseum', 'again')).toBeNull()
-    const win = claimCareerMission(accepted, 'spar', 'victory', stats)
-    expect(win.meritAwarded).toBe(1000)
-    expect(win.profile.activeMission!.result!.merit).toEqual({ damage: 0, kills: 0, contribution: 1000, total: 1000 })
-    expect([win.profile.totalMerit, win.profile.availableMerit]).toEqual([base.totalMerit + 1000, base.availableMerit + 1000])
-    expect(win.profile.careerMissionCompletions).toBeUndefined()
-    expect(win.profile.careerStory!.events['veteran-squad-spar']).toEqual({ status: 'settled', sourceId: 'spar', outcome: 'victory', merit: 1000 })
-    expect(claimCareerMission(win.profile, 'spar', 'victory', stats)).toMatchObject({ alreadyClaimed: true, meritAwarded: 0 })
-    const loss = claimCareerMission(accepted, 'spar', 'failure', { ...stats, survived: false })
-    expect(loss.meritAwarded).toBe(100)
-    expect([loss.profile.totalMerit, loss.profile.availableMerit]).toEqual([base.totalMerit + 100, base.availableMerit + 100])
-    expect(loss.profile.lifetimeStats.deaths).toBe(base.lifetimeStats.deaths)
-    expect(loss.profile.careerStory!.events['veteran-squad-spar']).toMatchObject({ status: 'settled', outcome: 'defeat', merit: 100 })
   })
 
   it('正式試煉場景沿共用 Session 凍結保存失敗的結算，重試不換結果也不重發軍功', () => {

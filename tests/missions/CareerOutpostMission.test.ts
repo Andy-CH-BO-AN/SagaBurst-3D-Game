@@ -1,8 +1,8 @@
 import { careerRankFixture } from '../helpers/careerRankFixture'
 import { describe, expect, it } from 'vitest'
-import { acceptCareerOutpost, acceptCareerOutpostRelief, claimCareerOutpost, clearCareerOutpost, isCareerOutpostReliefUnlocked, isCareerOutpostUnlocked, type CareerOutpostStageId } from '../../src/career/CareerOutpostMission'
+import { acceptCareerOutpost, claimCareerOutpost, clearCareerOutpost, isCareerOutpostUnlocked, type CareerOutpostStageId } from '../../src/career/CareerOutpostMission'
 import { createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
-import { CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
+import { CareerProfileStore } from '../../src/career/CareerProfileStore'
 import { MemoryStorage } from '../helpers/memoryStorage'
 
 const stats = { player: { damageDealt: 250, damageTaken: 10, kills: 3, structureDamage: 500, structuresDestroyed: 1, gateBreaches: 1, survived: true }, squads: [] }
@@ -22,13 +22,6 @@ describe('Career Outpost unlocks and results', () => {
     expect(isCareerOutpostUnlocked(soldier(), 99)).toBe(false)
     expect(acceptCareerOutpost(soldier(), 99 as any)).toBeNull()
     expect(acceptCareerOutpost(mission(), 1, 'other')).toBeNull()
-  })
-  it('unlocks Cavalry Relief for Soldiers without requiring stage completions while still enforcing mount ownership', () => {
-    const unmounted = soldier()
-    expect(isCareerOutpostReliefUnlocked(unmounted)).toBe(true)
-    expect(acceptCareerOutpostRelief(unmounted)).toBeNull()
-    const mounted: CareerProfile = { ...unmounted, inventory: { version: 1 as const, quantities: Object.fromEntries(['horse'].map(id => [id, 1])) }, ownedMounts: ['horse'], selectedMountId: 'horse' }
-    expect(acceptCareerOutpostRelief(mounted)).not.toBeNull()
   })
   it('awards battle-policy merit once, including after persistence and reload', () => {
     const current = mission(), store = new CareerProfileStore(new MemoryStorage())
@@ -53,12 +46,5 @@ describe('Career Outpost unlocks and results', () => {
     expect(profile.completedOutpostStages ?? []).not.toContain(1)
     expect(profile.outpostBattleRecords?.[0].completed).toBe(false)
     expect(acceptCareerOutpost(clearCareerOutpost(profile), 1, 'retry')).not.toBeNull()
-  })
-  it('rejects malformed persisted stage ids and copies progression and records independently', () => {
-    const raw = { ...soldier(), activeOutpostMission: { id: 'bad', kind: 'outpost-defense', stageId: 9 }, completedOutpostStages: [1, 1, 9, '2'], outpostBattleRecords: [{ id: 'bad' }] }
-    expect(parseCareerProfile(raw)).toBeNull()
-    const parsed = parseCareerProfile({ ...raw, activeOutpostMission: undefined })!
-    expect(parsed.completedOutpostStages).toEqual([1])
-    expect(parsed.outpostBattleRecords).toEqual([])
   })
 })

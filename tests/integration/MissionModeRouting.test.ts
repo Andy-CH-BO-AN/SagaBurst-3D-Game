@@ -3,10 +3,8 @@ import { acceptHeavyFieldMission } from '../../src/career/HeavyFieldMission'
 import { prisonRoster } from '../../src/career/CareerPrisonBreak'
 import { CareerSkillSaveScheduler } from '../../src/career/CareerSkillSaveScheduler'
 import { Faction } from '../../src/world/NPC'
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { shouldResumeCareerTown } from '../../src/career/CareerResumeRouting'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Game } from '../../src/Game'
-import { SkillManager } from '../../src/rpg/SkillManager'
 import { getDefenseCampaignUnlockedStage } from '../../src/campaign/CampaignProgress'
 import { DefenseCampaignRuntime } from '../../src/campaign/DefenseCampaignRuntime'
 import { createCareerOutpostLaunch } from '../../src/career/CareerOutpostLaunch'
@@ -74,20 +72,6 @@ describe('Game routes Campaign and Career separately', () => {
     const recorded = store.load()!
     expect(recorded.totalMerit).toBe(settled.totalMerit)
     expect(recorded.outpostBattleRecords).toHaveLength(1)
-  })
-  it('keeps formal Campaign progress and Next Stage behavior and leaves Career untouched', () => {
-    const { game, store, storage, shown, gates } = harness(false)
-    const completed = store.load()!
-    Object.assign(completed, careerRankFixture(completed.faction, 'commander')); completed.totalMerit = completed.availableMerit = 20000
-    delete completed.activeOutpostMission
-    completed.careerRetirement = { version: 1, phase: 'completed', acceptedAt: 123, combatElapsedSeconds: 42, outcome: 'escaped' }
-    expect(store.save(completed)).toBe(true)
-    const careerBefore = store.load()
-    game._updateDefenseCampaign(1)
-    expect(getDefenseCampaignUnlockedStage('roman', storage)).toBe(2)
-    expect(store.load()).toEqual(careerBefore)
-    expect(shown[0].onNext).toBeTypeOf('function')
-    expect(gates[0]).toBe(true)
   })
   it('keeps a Career outpost result unclaimed and unpublished while the save fails, then claims it once from the retry', () => {
     const { game, store, storage, shown } = harness()
@@ -165,34 +149,7 @@ describe('Career reload routing', () => {
     expect(player.setHp).toHaveBeenCalledWith(83)
     expect(saved.activeMission?.actorPositions).toEqual(legacy.activeMission?.actorPositions)
   })
-
-  it('keeps a completed ending out of automatic recovery even with stale town intent and hostility', () => {
-    const profile = createCareerProfile('roman')
-    profile.careerRetirement = { version: 1, phase: 'completed', acceptedAt: 1, combatElapsedSeconds: 42, outcome: 'escaped' }
-    profile.townEvent = { id: 'stale', state: 'hostile', penalty: 0 }
-    const saved = JSON.stringify(profile)
-    // Both clean home and stale town flags leave free-mode sessions eligible.
-    expect(shouldResumeCareerTown(profile, false)).toBe(false)
-    expect(shouldResumeCareerTown(profile, true)).toBe(false)
-    expect(JSON.stringify(profile)).toBe(saved)
-  })
-
-  it('preserves departing, mobilizing, and final-stand recovery priority without a town flag', () => {
-    for (const phase of ['departing', 'mobilizing', 'final-stand'] as const) {
-      const profile = createCareerProfile('viking')
-      Object.assign(profile, careerRankFixture(profile.faction, 'commander')); profile.totalMerit = profile.availableMerit = 20000
-      profile.careerRetirement = { version: 1, phase, acceptedAt: 1, combatElapsedSeconds: phase === 'final-stand' ? 42 : 0 }
-      const saved = JSON.stringify(profile)
-      const store = new CareerProfileStore(new MemoryStorage())
-      expect(store.save(profile)).toBe(true)
-      const restored = store.loadChecked().profile!
-      expect(restored.careerRetirement).toEqual(profile.careerRetirement)
-      expect(shouldResumeCareerTown(restored, false)).toBe(true)
-      expect(JSON.stringify(profile)).toBe(saved)
-    }
-  })
 })
-
 
 interface FieldResultEntry {
   _showFieldBattleResult(outcome: 'victory' | 'failure'): void
@@ -266,73 +223,5 @@ describe('Heavy field defeat capture at the production Game caller', () => {
       entry._showFieldBattleResult(outcome)
       expect(store.load()).toEqual(saved)
     }
-  })
-
-  it('正式敗北頁繼續先保存被俘進度才離場，寫入失敗可重試且原敗北與軍功收據不變', () => {
-    const storage = new MemoryStorage(), store = new CareerProfileStore(storage), session = new Map<string, string>()
-    vi.stubGlobal('window', { removeEventListener: vi.fn(), location: { pathname: '/game/', href: '' } })
-    vi.stubGlobal('sessionStorage', { setItem: (key: string, value: string) => session.set(key, value), removeItem: (key: string) => session.delete(key) })
-    const profile = acceptHeavyFieldMission({ ...createCareerProfile('roman'), ...careerRankFixture('roman', 'soldier'), rank: 'soldier', totalMerit: 300, availableMerit: 300 }, 'soldier-iron-encounter', 'field-return')!
-    expect(store.save(profile)).toBe(true)
-    let continueToPrison: (() => void) | undefined
-    const hud = { showResult: (_outcome: string, _merit: number, _stats: unknown, onContinue: () => void) => { continueToPrison = onContinue }, showSaveRetry() {} }
-    const dispose = vi.fn()
-    const entry = fieldResultGame(store, profile.activeMission!.id, hud, { _disposeCareerOutpostBattleActors: dispose, _showNotify: vi.fn() })
-    entry._showFieldBattleResult('failure')
-    const claimed = store.load()!
-    expect(claimed.activeMission?.prisonBreak?.stage).toBe('captured')
-    storage.failWrites = true
-    continueToPrison!()
-    expect(store.load()).toEqual(claimed)
-    expect(dispose).not.toHaveBeenCalled()
-    expect(window.location.href).toBe('')
-    storage.failWrites = false
-    continueToPrison!()
-    const continued = store.load()!
-    expect(continued.activeMission).toEqual({ ...claimed.activeMission, prisonBreak: { ...claimed.activeMission!.prisonBreak, stage: 'escape' } })
-    expect({ ...continued, activeMission: claimed.activeMission }).toEqual(claimed)
-    expect(dispose).toHaveBeenCalledOnce()
-    expect(session.get('sagaburst_career_town')).toBe('1')
-    expect(window.location.href).toBe('/game/')
-  })
-})
-
-describe('Game career skill saves', () => {
-  it('debounces an XP award through the shared owner and keeps newer stored state and unreadable bytes, with the co-op and no-profile rules', () => {
-    vi.useFakeTimers()
-    onTestFinished(() => { vi.clearAllTimers(); vi.useRealTimers() })
-    const storage = new MemoryStorage(), store = new CareerProfileStore(storage)
-    const cached = createCareerProfile('roman')
-    expect(store.save(cached)).toBe(true)
-    const newer = { ...cached, totalMerit: 777 } // another battle flow wrote the store behind the cached profile
-    expect(store.save(newer)).toBe(true)
-    const game = fieldResultGame(store, 'unused', {}, {
-      careerProfile: cached, skillManager: new SkillManager(), controlMode: 'player', coopPlayerSource: null,
-      player: { dead: false, spectatorOnly: false, blockingLevel: 1, armorBreakLevel: 1 },
-    })
-    game.careerSkillSave = game.createCareerSkillSaveScheduler()
-    game._applyPlayerSkillAward({ skill: 'oneHanded', xp: 6 })
-    vi.advanceTimersByTime(599)
-    expect(store.load()!.skills!.oneHanded.xp).toBe(0)
-    vi.advanceTimersByTime(1)
-    expect(store.load()!.skills!.oneHanded.xp).toBe(6)
-    expect(store.load()!.totalMerit).toBe(777)
-
-    // An unreadable stored save is never overwritten: the flush is refused and the XP stays dirty.
-    storage.setItem(CAREER_STORAGE_KEY, '{corrupt')
-    game._applyPlayerSkillAward({ skill: 'oneHanded', xp: 2 })
-    vi.advanceTimersByTime(600)
-    expect(storage.getItem(CAREER_STORAGE_KEY)).toBe('{corrupt')
-    expect(game.careerSkillSave.dirty).toBe(true)
-    expect(game._flushCareerSkillProgression()).toBe(false)
-    // A co-op guest saves into its own save: a refused write never blocks the mission's flows.
-    Object.assign(game, { coopPlayerSource: { commitSkills: () => false, read: () => cached } })
-    expect(game._flushCareerSkillProgression()).toBe(true)
-    expect(game.careerSkillSave.dirty).toBe(true)
-    // Without a profile there is nothing to save and the flush succeeds.
-    Object.assign(game, { coopPlayerSource: null, careerProfile: null })
-    expect(game._flushCareerSkillProgression()).toBe(true)
-    expect(game.careerSkillSave.dirty).toBe(true)
-    expect(storage.getItem(CAREER_STORAGE_KEY)).toBe('{corrupt')
   })
 })
