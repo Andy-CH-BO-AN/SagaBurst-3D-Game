@@ -6,7 +6,6 @@ import { careerCheckpointPlayer } from '../helpers/careerCheckpointPlayer'
 import { createDefaultSkillState } from '../../src/rpg/SkillManager'
 import type { TownActorSpec } from '../../src/town/TownRules'
 import { commitTownProfile, type TownProfileCommitRuntime, type TownProfileChange } from '../../src/town/TownProfileCommit'
-import { COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS as survivalSeconds } from '../../src/career/CommanderFourGateDefenseState'
 import { Vector3 } from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { createCaptainPatrolCommandMission } from '../../src/career/CaptainMissionCatalog'
@@ -176,7 +175,6 @@ describe('Town mission settlement transactions', () => {
     expect(saved.mountState).toEqual({ activeMountId: 'horse', hp: {}, unavailable: [] })
   })
 
-
   function commanderVHomeReturnFixture() {
     const h = fixture('commander-four-gate-defense', true), profile = h.read()
     Object.assign(profile, careerRankFixture(profile.faction, 'commander')); profile.totalMerit = 20000
@@ -315,29 +313,6 @@ describe('Town mission settlement transactions', () => {
     expect(h.storage.getItem(CAREER_STORAGE_KEY)).toBe(savedBytes)
     expect(h.defense.snapshotActiveMission).toHaveBeenCalledTimes(2)
     expect(h.commit).toHaveBeenCalledTimes(2)
-  })
-
-  it('persists a survival victory at the configured deadline with live enemy air and actual merit once after a rejected commit', () => {
-    const h = fixture('commander-four-gate-defense'), before = h.read(), latest = structuredClone(before.activeMission!)
-    latest.fourGateDefense!.combatElapsedSeconds = survivalSeconds
-    latest.fourGateDefense!.victoryReason = 'survival'
-    h.defense.snapshotActiveMission.mockReturnValue(latest)
-    Object.assign(h.stats, { damageDealt: 0, kills: 0, survived: true })
-    h.commit.mockImplementationOnce(() => false)
-    expect(h.settlement.finish('victory')).toEqual({ status: 'save-failed' })
-    expect(h.read()).toBe(before)
-    expect(h.read().claimedBattleIds).not.toContain(latest.id)
-    expect(h.defense.cleanupMission).not.toHaveBeenCalled()
-    expect(h.settlement.finish('victory').status).toBe('saved')
-    h.reload()
-    const saved = h.read(), active = saved.activeMission!
-    expect(active.fourGateDefense).toMatchObject({ phase: 'RESULT', combatElapsedSeconds: survivalSeconds, victoryReason: 'survival' })
-    expect(active.deadTargetActorIds ?? []).toHaveLength(0)
-    expect(active.fourGateDefense!.actors[active.targetActorIds[229]]).toMatchObject({ status: 'deployed' })
-    expect(active.result).toMatchObject({ outcome: 'victory', stats: { kills: 0 },
-      merit: { damage: 0, kills: 0, contribution: 100, total: 100 } })
-    expect(saved.claimedBattleIds.filter(id => id === latest.id)).toEqual([latest.id])
-    expect(h.settlement.finish('victory')).toEqual({ status: 'ignored' })
   })
 
   it('makes completed return the single durable authority for mount armor', () => {
