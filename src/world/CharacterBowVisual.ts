@@ -111,7 +111,6 @@ export class CharacterBowVisual {
   private drawContact?: THREE.Object3D
   private arrowRest?: THREE.Object3D
   private profile: BowGripProfile = DEFAULT_BOW_GRIP_PROFILE
-  private animatedAsset?: ReturnType<typeof createT5Bow>
 
   constructor(
     private readonly actionPivot: THREE.Group,
@@ -120,11 +119,9 @@ export class CharacterBowVisual {
   ) {}
 
   rebuild(weaponId: string, consolidateMaterialGroups = false): void {
-    this.dispose()
     if (weaponId === 'bow_t5') {
       const bow = createT5Bow()
       this.rebuildFromAsset(bow.model, bow.profile, bow.topTip, bow.bottomTip)
-      this.animatedAsset = bow
       return
     }
     if (weaponId === T4_RANGER_BOW_RANGED_ID) {
@@ -240,11 +237,6 @@ export class CharacterBowVisual {
     // The bow body curves toward local -Z (the target), while the string nock
     // stays on the archer side at +Z and moves farther back as it is drawn.
     const ratio = THREE.MathUtils.clamp(drawRatio, 0, 1)
-    if (this.animatedAsset) {
-      this.animatedAsset.sampleDraw(arrowVisible ? ratio : 0)
-      this.topTip.copy(this.animatedAsset.topTip)
-      this.bottomTip.copy(this.animatedAsset.bottomTip)
-    }
     this.nockPosition.set(this.profile.gripRadius + 0.007, this.profile.gripLength / 2 + 0.015, 0.12 + ratio * 0.45)
     if (handGrip) {
       if (drawContact) {
@@ -293,10 +285,8 @@ export class CharacterBowVisual {
     return Number.isFinite(target.x + target.y + target.z)
   }
 
-  dispose(): void {
-    this.animatedAsset?.dispose()
-    this.animatedAsset = undefined
-  }
+  /** Bow bodies, strings and materials are shared asset resources; nothing per instance to release. */
+  dispose(): void {}
 
   getGripPosition(target: THREE.Vector3): THREE.Vector3 {
     return this.gripPivot.getWorldPosition(target)

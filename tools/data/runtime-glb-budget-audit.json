@@ -2997,26 +2997,46 @@
     },
     {
       "file": "models/weapons/high-tier/bow.glb",
-      "beforeSha256": "e911c3cb1de196ee197927f9eea48856d4dc2cc79639a59f552c8abb4179f9bf",
-      "beforeBytes": 1221212,
+      "beforeSha256": "00d7f0c639a24e96fdf25ebc954ba195bd61e0d37dea4e20cb182071c804260e",
+      "beforeBytes": 3771624,
       "trianglesBefore": {
-        "bow_low_fixed_bow_mat_0": 1874
+        "Mesh_0": 927,
+        "bow-string-top": 46,
+        "bow-string-bottom": 56
       },
       "lod": [],
       "textures": [
         {
           "image": 0,
-          "role": "color",
-          "from": "1024x1024 image/png",
+          "role": "normal",
+          "from": "2048x2048 image/png",
           "to": "1024x1024 image/ktx2",
-          "bytesBefore": 1089820,
-          "bytesAfter": 238731
+          "bytesBefore": 1426461,
+          "bytesAfter": 410365
+        },
+        {
+          "image": 1,
+          "role": "color",
+          "from": "2048x2048 image/jpeg",
+          "to": "1024x1024 image/ktx2",
+          "bytesBefore": 1305076,
+          "bytesAfter": 146293
+        },
+        {
+          "image": 2,
+          "role": "linear",
+          "from": "2048x2048 image/png",
+          "to": "1024x1024 image/ktx2",
+          "bytesBefore": 970879,
+          "bytesAfter": 375793
         }
       ],
-      "afterSha256": "a5f6b0fa4287ca23cf6052875f6ac06d1d92cf48fa943ba8d429120f1f8c6241",
-      "afterBytes": 370232,
+      "afterSha256": "d26c8d73ff05207f973464370eb06862cace6cc385776d6633de2ffa08baafe4",
+      "afterBytes": 995632,
       "trianglesAfter": {
-        "bow_low_fixed_bow_mat_0": 1874
+        "Mesh_0": 927,
+        "bow-string-top": 46,
+        "bow-string-bottom": 56
       },
       "textureMaxSize": 1024
     },

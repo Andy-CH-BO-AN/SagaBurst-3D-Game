@@ -1,7 +1,6 @@
 import * as THREE from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { createRuntimeGltfLoader } from './RuntimeGltfLoader'
-import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { publicAssetUrl } from '../assets/publicAssetUrl'
 import { AssetLoadTimeout, OnDemandAssets, type OnDemandAssetStatus } from '../assets/OnDemandAssets'
 import { ARMORS } from '../rpg/ArmorDatabase'
@@ -188,14 +187,6 @@ export class HighTierEquipmentService {
           gltf.scene.traverse(object => {
             if (!(object instanceof THREE.Mesh)) return
             const geometry = object.geometry.clone()
-            const point = new THREE.Vector3()
-            if (object instanceof THREE.SkinnedMesh) {
-              const positions = geometry.attributes.position
-              for (let i = 0; i < positions.count; i++) {
-                object.getVertexPosition(i, point)
-                positions.setXYZ(i, point.x, point.y, point.z)
-              }
-            }
             geometry.applyMatrix4(object.matrixWorld)
             body.add(new THREE.Mesh(geometry, object.material))
           })
@@ -251,53 +242,16 @@ export class HighTierEquipmentService {
     return this.bowBody.clone(true)
   }
 
+  /** Static asset bow (no skin or clip): CharacterBowVisual drives its two authored string halves. */
   createT5Bow() {
     const asset = this.template('bow_t5')
-    const model = clone(asset.scene)
-    const clip = asset.animations[0]
-    const mixer = clip ? new THREE.AnimationMixer(model) : undefined
-    const action = clip && mixer?.clipAction(clip)
-    action?.setLoop(THREE.LoopOnce, 1).play()
-    const topTip = new THREE.Vector3(0, .85, .21), bottomTip = new THREE.Vector3(0, -.85, .21)
-    const meshes: THREE.SkinnedMesh[] = []
-    model.traverse(object => { if (object instanceof THREE.SkinnedMesh) meshes.push(object) })
-    model.updateMatrixWorld(true)
-    const endpoints: { mesh: THREE.SkinnedMesh; index: number; high: boolean }[] = []
-    const point = new THREE.Vector3()
-    for (const mesh of meshes) {
-      let high = -Infinity, low = Infinity, highIndex = 0, lowIndex = 0
-      for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
-        mesh.getVertexPosition(i, point).applyMatrix4(mesh.matrixWorld)
-        if (point.y > high) { high = point.y; highIndex = i }
-        if (point.y < low) { low = point.y; lowIndex = i }
-      }
-      endpoints.push({ mesh, index: highIndex, high: true }, { mesh, index: lowIndex, high: false })
-    }
-    let previousRatio = -1
-    const parentInverse = new THREE.Matrix4()
+    const space = asset.asset.extras?.attachmentSpace as { topTip?: number[]; bottomTip?: number[] } | undefined
+    if (space?.topTip?.length !== 3 || space.bottomTip?.length !== 3) throw new Error('T5 bow attachment metadata missing')
     return {
-      model, topTip, bottomTip, profile: { ...DEFAULT_BOW_GRIP_PROFILE, id: 'bow_t5' },
-      sampleDraw(ratio: number) {
-        if (ratio === previousRatio) return
-        previousRatio = ratio
-        if (mixer && clip) mixer.setTime(THREE.MathUtils.clamp(ratio, 0, 1) * clip.duration / 2)
-        // Tips are read back in the parent's frame, so the parent's world matrix cancels:
-        // only the bow's own subtree must be current, not the archer's ancestor chain.
-        model.updateMatrixWorld(true)
-        const parent = model.parent
-        if (parent) parentInverse.copy(parent.matrixWorld).invert()
-        for (const endpoint of endpoints) {
-          endpoint.mesh.getVertexPosition(endpoint.index, point).applyMatrix4(endpoint.mesh.matrixWorld)
-          if (parent) point.applyMatrix4(parentInverse)
-          ;(endpoint.high ? topTip : bottomTip).copy(point)
-        }
-      },
-      dispose() {
-        model.removeFromParent()
-        mixer?.stopAllAction()
-        mixer?.uncacheRoot(model)
-        for (const skeleton of new Set(meshes.map(mesh => mesh.skeleton))) skeleton.dispose()
-      },
+      model: asset.scene.clone(true),
+      topTip: new THREE.Vector3().fromArray(space.topTip),
+      bottomTip: new THREE.Vector3().fromArray(space.bottomTip),
+      profile: { ...DEFAULT_BOW_GRIP_PROFILE, id: 'bow_t5' },
     }
   }
 
