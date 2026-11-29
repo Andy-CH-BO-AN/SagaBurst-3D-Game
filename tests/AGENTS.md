@@ -5,7 +5,7 @@
 ## 硬門檻
 
 - 測試只放 `tests/`，不得新增 `src/**/*.test.*`／`*.spec.*`。
-- 全庫最多 **1,000 unique leaf cases**（Vitest＋Node 合併，each／動態生成／多實作 contract 每列均計入），優先目標 **500–600**。
+- 全庫最多 **600 unique leaf cases**（Vitest＋Node 合併，each／動態生成／多實作 contract 每列均計入），由 `tests/tooling/budget.cjs` 的 `MAX_LOGIC_CASES` 強制；新增前若接近上限，先在同 owner 淨減。
 - 每個 leaf 最多 **100ms**，含 beforeEach／afterEach／onTestFinished 與案例專屬 cleanup，以不受 fake timers 影響的單調時鐘量測；通常應低於 70ms。timeout 或 slowTestThreshold 不能取代預算驗證。
 - Import／collection、setupFiles、beforeAll／afterAll 與整套 wall time 另外記錄；不得把案例成本藏進共用初始化或 cache。
 
@@ -15,6 +15,13 @@
 - 一般 feature 新增 0–2 個既有測試未保護的重要案例，0 是合理結果；超過 2 個須說明各自保護的不同契約，不展開排列組合，不以案例數增加當成果。
 - 核心 owner 保護演算法與 failure mode；caller 只驗資料傳遞、授權、失敗處理、副作用順序與 cleanup，不重跑核心矩陣。
 - 優先保護：無法遊玩、取消與 rollback、資料損壞、存檔交易、ownership、重複結算、有效命中與死亡、指揮資格、導航可達性、必要容量邊界。
+- **不新增**以下案例（全庫盤點時被刪的大宗）：
+  - **常數表與目錄**：數值、倍率、射程、價格、獎勵、倒數秒數、名單人數、任務數或兵種清單直接等於字面值；改平衡會紅、壞邏輯不會紅。要測就測依賴它的行為或臨界邊界。
+  - **Policy 清單**：「只有 X 任務開放」「某軍階不能買 Y」「已淘汰項目不在目錄」這類讀表結果，除非它是授權或存檔的拒絕路徑。
+  - **歷史格式轉換**：遷移、adapt、補發舊存檔；只驗拒讀並保留原 bytes。
+  - **畫面品質**：陰影、LOD 合批、材質合併、蒙皮座位、render bounds、clip 軌道、動畫收招、鏡頭視角、姿勢、建築外觀尺寸、站位排版。
+  - **同流程變體**：每個 faction、tier、mounted、方向或勝負對稱各跑一次；只有走不同 production 分支時才多留一列。
+  - **同交易在多個 suite 重跑**：例如「保存失敗→重試只結算一次」由該交易 owner 保護一次，其他 caller 只驗自己的資料傳遞。
 
 能力邊界範例（辨識責任用，非固定路徑）：
 
@@ -78,6 +85,9 @@
 - 重要邏輯刪改需指出保留的 owner 與測試，沒有等效保護就明列風險；低風險重複以 suite／能力說明取捨即可。
 - 加速優先刪重複昂貴 setup、縮小輸入、共用無狀態 pure fixture；不把成本移到 beforeAll／setupFiles，不為求快 mock 受測邏輯。不為每個 faction、tier、方向、武器或任務重跑同流程；大量資料只在容量本身是風險時保留，且不生成實體 actors。
 - 有 case 達 70ms 時，新增前先盤點該 owner 覆蓋，優先淨減與縮小 fixture；不可替代的新案例在 PR 說明成本與風險。
+- **刪除會轉移冷啟動成本**：同檔或同 worker 的第一個呼叫者會付 lazy layout／JIT 成本（例如首次 `townRoster()` 約 60ms），刪掉前面的案例後，下一個案例可能超過 100ms。刪除後重看受影響檔案的最慢 leaf；修法是縮小 fixture（只取需要的 spec、`townAuthoredRoster()` 配明確 station、phase 無關的檢核用較小的 `PREPARING` 存檔），不是重排順序或移進 beforeAll。
+- CI runner 通常比本地慢 1.5–2 倍且浮動大；本地超過 50ms 的新案例視同接近預算，先縮小輸入。
+- 刪除整個測試檔前搜尋 `ai_share/` 與其他文件對該路徑的引用並一併修正，否則 `lint-doc-links` 會讓 CI 的 `web` 失敗。
 - **禁止**：skip／todo／only、縮小 discovery、改副檔名、搬到 hidden／legacy／slow／manual 或其他 runner／smoke、拆多次執行、把多個 scenario 塞進一個 `it` 或迴圈；不得用 retry、平均、百分位、慢案例 allowlist 或最快一次宣稱達標。
 - 清掉失去 consumer 的 helpers／fixtures、無用 imports 與矛盾註解；不得刪 production 資產或改 gameplay 平衡、IDs、規則與導航／spawn 預算。
 
@@ -85,7 +95,9 @@
 
 - `npm run lint:test` 範圍與 runner 收檔一致（Vitest `.test`／`.spec` 與遞迴發現的 Node `.test.cjs`），CI 在 logic gate 的 `npm ci` 後執行。
 - **Error（阻擋）**：Vitest focused／disabled／重複標題／條件式註冊、Unit Test 重型 3D constructor、Node `test`／`describe` 的 `.only`／`.skip`／`.todo` 與停用 options、`no-prototype-harness`。
-- **Warning（不阻擋）**：body 超過 120 行、`expect-expect`、真實 timer wait、`any`、`@ts-ignore`，以及三種壞測試的可辨識樣式 `no-constant-literal-assert`、`no-production-source-read`。
+- **Error（低價值樣式，阻擋）**：`no-presentation-only-test`（value import 純畫面 owner，名單見 `eslint.config.mjs` 的 `PRESENTATION_ONLY_MODULES`；type-only import 允許）、`no-historical-migration-test`（標題描述遷移／adapt／convert 舊格式；「拒讀 legacy」不觸發）。
+- **Warning（不阻擋）**：body 超過 120 行、`expect-expect`、真實 timer wait、`any`、`@ts-ignore`，以及三種壞測試與低價值案例的可辨識樣式 `no-constant-literal-assert`、`no-production-source-read`、`no-constant-table-test`（leaf 的每個斷言都是「production 查表呼叫 == 抄來的數字」）、`no-faction-variant-matrix`（`it.each` 每列只差 faction）。
+- 新增純畫面 owner 時同步加入 `PRESENTATION_ONLY_MODULES`；不為消除 Error 改用 type cast 或 dynamic import 繞過。
 - `no-prototype-harness` 按 `eslint.config.mjs` 的 `PROTOTYPE_HARNESS_BASELINE` 檢查逐檔既有用量。超額會擋 CI，移除引用時須同步降低或刪除該檔案的 baseline。
 - **Cross-owner Warning**（`warn-cross-owner-test-calls`）：同一 leaf 直接呼叫 `eslint.config.mjs` 列出的不同 owner 入口組合時提示 reviewer 確認是否為同一正式路徑；type-only／未呼叫 import、同 Owner 多入口、hooks 與 helper／callback 不觸發，每 leaf 最多一個。不自動判定放錯檔、不要求拆 case。
 - 不為消除 Warning 刪重要 assertions 或大改既有案例。Owner 歸屬、failure mode 是否重複、caller 覆蓋與 regression 有效性仍由人工 review 判斷。

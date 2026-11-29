@@ -53,6 +53,22 @@ const CROSS_OWNER_WARNING_PATTERNS = [
     { owner: 'CareerFieldBattle', entrypoint: 'resolveFieldDamagedTargetId' },
   ],
 ]
+// Presentation-only owners: their output is judged on screen (shadow, LOD batching, seat skinning,
+// render bounds, clip tracks). Logic tests may import their types, never their values.
+const PRESENTATION_ONLY_MODULES = [
+  '/src/rendering/',
+  '/src/world/EquipmentVisualLODController',
+  '/src/world/HumanoidLod2Consolidation',
+  '/src/world/Lod2EquipmentBatcher',
+  '/src/world/MaterialRenderContract',
+  '/src/world/SkinnedSeatContact',
+  '/src/world/XongkoroRenderBounds',
+  '/src/world/QuadrupedMountAnimation',
+]
+// A save-format conversion case: the current schema never reads, converts or rewrites history.
+const HISTORICAL_MIGRATION_TITLE = /\bmigrat(?:es?|ion|ing)\b|遷移|\b(?:adapts?|converts?|upgrades?)\b[^,.;]{0,40}\b(?:legacy|old|historical)\b/i
+const FACTION_LITERALS = new Set(['roman', 'viking'])
+const CONSTANT_TABLE_MATCHERS = new Set(['toBe', 'toEqual', 'toStrictEqual', 'toBeCloseTo'])
 const CAREER_PROFILE_STORE_MODULE = '/src/career/CareerProfileStore'
 const CAREER_PROFILE_STORE_METHODS = new Set(['load', 'loadChecked', 'save'])
 // Ratchet for existing prototype harnesses: Object.create(Class.prototype) and, counted from the
@@ -583,6 +599,52 @@ function hasRealTimerWait(sourceCode, promise) {
   return tokens.some((token, index) => token.value === 'setTimeout' && tokens[index + 1]?.value === '(')
 }
 
+function isPresentationOnlySource(source) {
+  if (typeof source !== 'string') return false
+  const normalized = source.replaceAll('\\', '/').replace(/\.[cm]?[jt]sx?$/, '')
+  return PRESENTATION_ONLY_MODULES.some(module => module.endsWith('/')
+    ? normalized.includes(module) : normalized.endsWith(module))
+}
+
+function isNumericLiteralValue(node) {
+  node = unwrapExpression(node)
+  if (node?.type === 'Literal') return typeof node.value === 'number'
+  if (node?.type === 'UnaryExpression') return ['-', '+'].includes(node.operator) && isNumericLiteralValue(node.argument)
+  if (node?.type === 'ArrayExpression') return node.elements.length > 0 && node.elements.every(element => element && isNumericLiteralValue(element))
+  if (node?.type === 'ObjectExpression') {
+    return node.properties.length > 0 && node.properties.every(property => property.type === 'Property' &&
+      !property.computed && property.kind === 'init' && !property.method && isNumericLiteralValue(property.value))
+  }
+  return false
+}
+
+/** `expect(productionCall(literal...)).toBe(<number>)`: a production lookup restated as a copied number. */
+function isConstantTableAssertion(sourceCode, node) {
+  const callee = unwrapExpression(node.callee)
+  if (callee.type !== 'MemberExpression' || !CONSTANT_TABLE_MATCHERS.has(staticMemberName(callee))) return false
+  const subject = unwrapExpression(callee.object)
+  if (subject.type !== 'CallExpression' || unwrapExpression(subject.callee).type !== 'Identifier' ||
+      unwrapExpression(subject.callee).name !== 'expect' || subject.arguments.length !== 1) return false
+  if (!node.arguments.length || !isNumericLiteralValue(node.arguments[0])) return false
+  let measured = unwrapExpression(subject.arguments[0])
+  // `lookup(...).field` reads one column of the same table.
+  while (measured.type === 'MemberExpression') measured = unwrapExpression(measured.object)
+  if (measured.type !== 'CallExpression' || !measured.arguments.every(isLiteralValue)) return false
+  return Boolean(productionBindingRoot(sourceCode, measured.callee))
+}
+
+/** The value that tells `it.each` rows apart: the row itself, its first column or its `faction` field. */
+function variantDiscriminant(row) {
+  row = unwrapExpression(row)
+  if (row?.type === 'ArrayExpression') return variantDiscriminant(row.elements[0])
+  if (row?.type === 'ObjectExpression') {
+    const faction = row.properties.find(property => property.type === 'Property' && staticMemberName(property) === 'faction')
+    return faction ? variantDiscriminant(faction.value) : undefined
+  }
+  if (row?.type === 'Literal' && typeof row.value === 'string') return row.value
+  return undefined
+}
+
 const testAuthoring = {
   meta: { name: 'test-authoring' },
   rules: {
@@ -855,6 +917,105 @@ const testAuthoring = {
         }
       },
     },
+    'no-presentation-only-test': {
+      meta: {
+        type: 'problem',
+        docs: { description: 'Disallow logic tests of presentation-only owners (shadow, LOD batching, seat skinning, render bounds, clip tracks)' },
+        schema: [],
+        messages: {
+          presentation: '{{source}} is a presentation-only owner; its result is verified on screen, not by a logic test. Type-only imports are allowed.',
+        },
+      },
+      create(context) {
+        return {
+          ImportDeclaration(node) {
+            if (node.importKind === 'type' || !isPresentationOnlySource(node.source.value)) return
+            if (node.specifiers.length && node.specifiers.every(specifier => specifier.importKind === 'type')) return
+            context.report({ node, messageId: 'presentation', data: { source: node.source.value } })
+          },
+        }
+      },
+    },
+    'no-historical-migration-test': {
+      meta: {
+        type: 'problem',
+        docs: { description: 'Disallow test cases that exercise conversion of historical save formats' },
+        schema: [],
+        messages: {
+          migration: 'Saves support only the current schema: test that a historical format is rejected and its bytes are kept, not that it is migrated or adapted.',
+        },
+      },
+      create(context) {
+        const sourceCode = context.sourceCode
+        return {
+          CallExpression(node) {
+            if (!isTestCaseCall(sourceCode, node)) return
+            const title = literalTestTitle(node.arguments[0])
+            if (title !== null && HISTORICAL_MIGRATION_TITLE.test(title)) context.report({ node: node.arguments[0], messageId: 'migration' })
+          },
+        }
+      },
+    },
+    'no-faction-variant-matrix': {
+      meta: {
+        type: 'suggestion',
+        docs: { description: 'Warn when it.each/test.each repeats the same flow once per faction' },
+        schema: [],
+        messages: {
+          variants: 'These rows only repeat the same flow per faction ({{factions}}); keep one row unless each faction takes a different production branch.',
+        },
+      },
+      create(context) {
+        const sourceCode = context.sourceCode
+        return {
+          CallExpression(node) {
+            const callee = unwrapExpression(node.callee)
+            if (callee.type !== 'MemberExpression' || staticMemberName(callee) !== 'each') return
+            if (!TEST_APIS.has(registrationApi(sourceCode, callee.object)?.api)) return
+            const rows = unwrapExpression(node.arguments[0])
+            if (rows?.type !== 'ArrayExpression' || rows.elements.length < 2) return
+            const factions = rows.elements.map(variantDiscriminant)
+            if (!factions.every(faction => FACTION_LITERALS.has(faction))) return
+            context.report({ node, messageId: 'variants', data: { factions: [...new Set(factions)].join(', ') } })
+          },
+        }
+      },
+    },
+    'no-constant-table-test': {
+      meta: {
+        type: 'suggestion',
+        docs: { description: 'Warn when every assertion of a leaf restates a production lookup as a copied number' },
+        schema: [],
+        messages: {
+          table: 'Every assertion here compares a production lookup with a copied number; that only restates the table. Assert a behavior or a boundary that depends on it.',
+        },
+      },
+      create(context) {
+        const sourceCode = context.sourceCode
+        const stack = []
+        return {
+          CallExpression(node) {
+            if (isTestCaseCall(sourceCode, node)) { stack.push({ node, total: 0, table: 0 }); return }
+            const leaf = stack.at(-1)
+            if (!leaf) return
+            const callee = unwrapExpression(node.callee)
+            if (callee.type !== 'MemberExpression') return
+            let root = unwrapExpression(callee.object)
+            while (root.type === 'MemberExpression') root = unwrapExpression(root.object)
+            if (root.type !== 'CallExpression' || unwrapExpression(root.callee).type !== 'Identifier' ||
+                unwrapExpression(root.callee).name !== 'expect') return
+            leaf.total++
+            if (isConstantTableAssertion(sourceCode, node)) leaf.table++
+          },
+          'CallExpression:exit'(node) {
+            const leaf = stack.at(-1)
+            if (leaf?.node !== node) return
+            stack.pop()
+            if (leaf.total >= 2 && leaf.table === leaf.total) context.report({ node: node.arguments[0], messageId: 'table' })
+          },
+        }
+      },
+    },
     'no-prototype-harness': {
       meta: {
         type: 'suggestion',
@@ -953,6 +1114,10 @@ const sharedTestRules = {
   'test-authoring/no-real-timer-sleep': 'warn',
   'test-authoring/warn-cross-owner-test-calls': 'warn',
   'test-authoring/no-constant-literal-assert': 'warn',
+  'test-authoring/no-constant-table-test': 'warn',
+  'test-authoring/no-faction-variant-matrix': 'warn',
+  'test-authoring/no-presentation-only-test': 'error',
+  'test-authoring/no-historical-migration-test': 'error',
   'test-authoring/no-prototype-harness': ['error', { baseline: Object.fromEntries(PROTOTYPE_HARNESS_BASELINE) }],
 }
 

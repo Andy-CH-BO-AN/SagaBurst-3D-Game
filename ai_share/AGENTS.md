@@ -40,6 +40,6 @@
 | 深層模組介面設計與接縫決策 | [codebase-design](skills/codebase-design/SKILL.md) |
 | 領域術語、GLOSSARY.md 與 ADR 建立與精煉 | [domain-modeling](skills/domain-modeling/SKILL.md) |
 
-程式變更可先在本地執行受影響測試與 `rtk npm run build` 快速回饋；跨系統變更可視需要先跑本地 `rtk npm test`。PR 最終驗收以對應最新變更的 GitHub Actions CI（含測試、型別、Build、適用的 Smoke）為準，**不要求本地完整測試或同組測試重跑三次**；所有 PR 與 push 一律執行 Full Test CI（全庫最多 1,000 cases，優先精簡至 500–600 cases，單一 leaf 最多 100ms）。細節依 [tests/AGENTS.md](../tests/AGENTS.md)。純文件修改先檢查連結、內容與差異即可。
+程式變更可先在本地執行受影響測試與 `rtk npm run build` 快速回饋；跨系統變更可視需要先跑本地 `rtk npm test`。PR 最終驗收以對應最新變更的 GitHub Actions CI（含測試、型別、Build、適用的 Smoke）為準，**不要求本地完整測試或同組測試重跑三次**；所有 PR 與 push 一律執行 Full Test CI（全庫最多 600 cases，單一 leaf 最多 100ms）。細節依 [tests/AGENTS.md](../tests/AGENTS.md)。純文件修改先檢查連結、內容與差異即可。
 
 GitHub 認證操作使用本機 `gh`／`git` 登入環境，不要求在隔離環境重新登入。GPU 效能驗證使用本機有畫面的 Chrome 與實際 GPU；具體量測規則由 benchmark skill 維護。
