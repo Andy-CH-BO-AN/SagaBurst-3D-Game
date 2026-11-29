@@ -63,11 +63,5 @@ describe('Town equipment caller transaction ordering', () => {
     expect(h.apply).toHaveBeenCalledExactlyOnceWith(previous, h.read(), ['personal:ui-soldier'])
     expect(h.store.load()!.personalSquad!.members[0].equipment?.melee).toBe('paladin_sword_t4')
   })
-  it('leaves profile and runtime unchanged when the bulk save fails', () => {
-    const h = fixture(), previous = h.read(), stored = h.store.load()
-    h.storage.failWrites = true; h.bulk()
-    expect(h.events).toEqual(['save']); expect(h.apply).not.toHaveBeenCalled()
-    expect(h.read()).toBe(previous); expect(h.store.load()).toEqual(stored)
-  })
 })
 

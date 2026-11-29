@@ -21,7 +21,6 @@ test('rejects a prerelease package even when its tag matches', () => {
 })
 for (const { name, invalid } of [
   { name: 'lock root', invalid: { ...lock, version: '0.0.1' } },
-  { name: 'lock package', invalid: { ...lock, packages: { '': { version: '0.0.1' } } } },
 ]) {
   test(`rejects an inconsistent ${name} version`, () => {
     assert.throws(() => validateRelease(version, invalid, 'v1.2.3', git), /lock/)

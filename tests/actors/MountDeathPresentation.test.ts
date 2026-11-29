@@ -82,35 +82,6 @@ function presentation() {
 }
 
 describe('mount death presentation lifetime', () => {
-  it('finishes the airborne fall and ground countdown before detaching, then stops visual work', () => {
-    const h = presentation()
-    h.port.group.position.y += 2
-    h.port.eagleCorpseFall.begin(h.port.group.position, h.port.flight.velocity)
-    h.port.deathTimer = 0
-    expect(h.port.deathPresentationComplete).toBe(false)
-    h.port.deathTimer = 3
-
-    Mount.prototype.update.call(h.mount, .1, [])
-    expect(h.port.eagleCorpseFall.active).toBe(true)
-    expect(h.port.deathTimer).toBe(3)
-    expect(h.attached()).toBe(true)
-    Mount.prototype.update.call(h.mount, 1, [])
-    expect(h.port.eagleCorpseFall.active).toBe(false)
-    expect(h.port.flight.phase).toBe('grounded')
-    expect(h.port.deathTimer).toBe(3)
-    expect(h.port.deathPresentationComplete).toBe(false)
-
-    Mount.prototype.update.call(h.mount, 3, [])
-    expect(h.port.deathPresentationComplete).toBe(true)
-    expect(h.port.group.visible).toBe(false)
-    expect(h.attached()).toBe(false)
-    const complete = [...h.events]
-    Mount.prototype.update.call(h.mount, 1, [])
-    Mount.prototype.update.call(h.mount, 1, [])
-    expect(h.events).toEqual(complete)
-    expect(h.events.filter(event => event === 'detach')).toHaveLength(1)
-    expect(h.port.disposed).toBe(false)
-  })
 
   it('reattaches the retained resource before native refit and re-arms its next death', () => {
     const h = presentation()

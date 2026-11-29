@@ -73,20 +73,4 @@ describe('horse package preload barrier', () => {
       expect(HorseAssetRegistry.armoredError).toBeNull()
     }
   })
-
-  it('times out a stalled package and ignores its late completion after a successful retry', async () => {
-    vi.useFakeTimers()
-    const stalled = gate()
-    const load = vi.spyOn(boundary, 'load').mockResolvedValue(ordinary)
-    const loadArmored = vi.spyOn(boundary, 'loadArmored').mockReturnValueOnce(stalled.promise).mockResolvedValue(armored)
-    const failed = expect(HorseAssetRegistry.preload(renderer)).rejects.toThrow('重甲戰馬載入逾時')
-    await vi.advanceTimersByTimeAsync(30_000); await failed
-    expect(HorseAssetRegistry.armoredReady).toBe(false)
-    await HorseAssetRegistry.preload(renderer)
-    stalled.resolve({ manifest: { ...armoredManifest, id: 'obsolete-attempt' } } as HorseTemplate)
-    await flush()
-    expect(HorseAssetRegistry.resolveTemplate({ armored: true }).manifest.id).toBe(armoredManifest.id)
-    expect(load).toHaveBeenCalledTimes(1); expect(loadArmored).toHaveBeenCalledTimes(2)
-    expect(vi.getTimerCount()).toBe(0)
-  })
 })

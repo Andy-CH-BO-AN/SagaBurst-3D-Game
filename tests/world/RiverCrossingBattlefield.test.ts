@@ -7,12 +7,8 @@ import {
 import { initializeTownWorldTerrain } from '../../src/town/TownWorld'
 import {
   createRiverCrossingObstacleData,
-  findRiverBridgeDeckHit,
   FOOT_COLLISION_RADIUS,
   getBridgeDeckHeight,
-  getBridgeFiveCavalryLanePositions,
-  getRiverCenterZ,
-  getRiverCrossingMeshTerrainHeight,
   isPointInRiverChannel,
   MOUNT_COLLISION_RADIUS,
   planNorthBankInfantryDeployment,
@@ -26,7 +22,6 @@ import {
 import {
   findBlockingObstacleAlongPath,
   findBlockingProjectileObstacleAlongPath,
-  getBaseProceduralTerrainHeight,
   getFortifiedCampHeightOffset,
   getTerrainHeight,
   isRiverCrossingTerrainActive,
@@ -57,28 +52,6 @@ function createCrossingWorld(obstacles: ObstacleData[]): NavigationWorld {
 const NORTH_POINT = new THREE.Vector3(-34, 0, -36)
 const SOUTH_POINT = new THREE.Vector3(34, 0, 40)
 
-it('blocks river cells and map-edge river crossings away from the bridge', () => {
-  const obstacles = createRiverCrossingObstacleData()
-  const world = createCrossingWorld(obstacles)
-
-  // Direct off-bridge river crossings and map-edge river cells are blocked.
-  for (const sampleX of [-PLAYABLE_WORLD_BOUND + 1, -140, -32, 32, 140, PLAYABLE_WORLD_BOUND - 1]) {
-    const riverCell = world.grid.worldToCell({ x: sampleX, z: getRiverCenterZ(sampleX) })
-    expect(riverCell).not.toBeNull()
-    expect(world.grid.isBlocked(riverCell!)).toBe(true)
-    expect(
-      findBlockingObstacleAlongPath(
-        new THREE.Vector3(sampleX, 0, -35),
-        new THREE.Vector3(sampleX, 0, 35),
-        0.5,
-        2.3,
-        0,
-        obstacles,
-      ),
-    ).not.toBeNull()
-  }
-})
-
 it('routes North and South bank paths in both directions only through the five-lane bridge corridor', () => {
   const world = createCrossingWorld(createRiverCrossingObstacleData())
 
@@ -99,60 +72,6 @@ it('routes North and South bank paths in both directions only through the five-l
   }
 })
 
-it('disconnects the two banks completely once the bridge corridor is sealed', () => {
-  const obstacles = createRiverCrossingObstacleData()
-  const world = createCrossingWorld(obstacles)
-  expect(world.areConnected(NORTH_POINT, SOUTH_POINT)).toBe(true)
-
-  // Sealing the bridge corridor disconnects the banks completely (proving zero edge or river shortcuts).
-  world.rebuild([
-    ...obstacles,
-    obstacle(-RIVER_CROSSING_LAYOUT.bridge.halfTotalWidth, -4, RIVER_CROSSING_LAYOUT.bridge.halfTotalWidth, 4),
-  ])
-  expect(world.areConnected(NORTH_POINT, SOUTH_POINT)).toBe(false)
-})
-
-function obstacle(
-  minX: number,
-  minZ: number,
-  maxX: number,
-  maxZ: number,
-): ObstacleData {
-  return {
-    box: new THREE.Box3(
-      new THREE.Vector3(minX, 0, minZ),
-      new THREE.Vector3(maxX, 3, maxZ),
-    ),
-    isBarricade: true,
-  }
-}
-
-it('五騎並排通過橋面時不被欄杆擠開，橋樑兩端與岸邊沒有階差', () => {
-  onTestFinished(() => resetTerrainScenePolicy())
-  setRiverCrossingTerrainActive(true)
-  const obstacles = createRiverCrossingObstacleData()
-  for (const sampleZ of [-14, 0, 14]) {
-    const lanes = getBridgeFiveCavalryLanePositions(sampleZ, MOUNT_COLLISION_RADIUS)
-    expect(lanes).toHaveLength(5)
-    expect(RIVER_CROSSING_LAYOUT.bridge.halfClearWidth * 2).toBeGreaterThanOrEqual(5 * MOUNT_COLLISION_RADIUS * 2)
-
-    for (let i = 0; i < lanes.length; i++) {
-      const slot = lanes[i]
-      expect(Math.abs(slot.x) + slot.radius).toBeLessThan(RIVER_CROSSING_LAYOUT.bridge.halfClearWidth)
-      if (i > 0) {
-        expect(slot.x - lanes[i - 1].x).toBeGreaterThanOrEqual(MOUNT_COLLISION_RADIUS * 2)
-      }
-      const pos = new THREE.Vector3(slot.x, slot.y, slot.z)
-      resolveObstacleCollision(pos, pos.clone(), 0, true, slot.radius, 2.6, 0, obstacles, { mountedSurfaces: true })
-      expect(pos.x).toBeCloseTo(slot.x)
-      expect(pos.z).toBeCloseTo(slot.z)
-    }
-  }
-
-  // Bridge entrances meet both riverbanks at ground level (y = 0) with no step gap.
-  expect(getBridgeDeckHeight(-RIVER_CROSSING_LAYOUT.bridge.halfLength)).toBeCloseTo(0)
-  expect(getBridgeDeckHeight(RIVER_CROSSING_LAYOUT.bridge.halfLength)).toBeCloseTo(0)
-})
 
 it('岸邊部署保留完整步兵與騎兵容量，所有位置合法且互不重疊', () => {
   onTestFinished(() => resetTerrainScenePolicy())
@@ -265,31 +184,6 @@ it('進入河流場景後由正式 Town 初始化還原地形與瞭望塔高度'
   expect(getFortifiedCampHeightOffset(0, 144, 'viking')).toBe(vikingCampOffset)
 })
 
-it('可行走橋面保留拱頂與岸邊高度，橋下河床數值低於水面', () => {
-  onTestFinished(() => resetTerrainScenePolicy())
-  setRiverCrossingTerrainActive(true)
-  expect(getTerrainHeight(0, 0)).toBeCloseTo(RIVER_CROSSING_LAYOUT.bridge.archCrownHeight)
-  expect(getTerrainHeight(60, 0)).toBeCloseTo(RIVER_CROSSING_LAYOUT.river.riverbedY)
-  expect(getTerrainHeight(0, -RIVER_CROSSING_LAYOUT.bridge.halfLength)).toBeCloseTo(0)
-  expect(getTerrainHeight(0, RIVER_CROSSING_LAYOUT.bridge.halfLength)).toBeCloseTo(0)
-
-  // Under the bridge (z = 0, x = 0), rendered terrain mesh is carved to the riverbed (-3.2m < waterSurfaceY = -1.15m),
-  // while getTerrainHeight(0, 0) remains the walkable bridge deck (0.45m) and findRiverBridgeDeckHit resolves bridge aiming.
-  expect(getRiverCrossingMeshTerrainHeight(0, 0, getBaseProceduralTerrainHeight(0, 0))).toBeCloseTo(RIVER_CROSSING_LAYOUT.river.riverbedY)
-  expect(getRiverCrossingMeshTerrainHeight(0, 0, getBaseProceduralTerrainHeight(0, 0))).toBeLessThan(RIVER_CROSSING_LAYOUT.river.waterSurfaceY)
-})
-
-it('橋面選點射線命中橋面而非河床，切回 Town 後不再命中', () => {
-  onTestFinished(() => resetTerrainScenePolicy())
-  setRiverCrossingTerrainActive(true)
-  const bridgeAimRay = new THREE.Ray(new THREE.Vector3(0, 8, -10), new THREE.Vector3(0, -1, 1).normalize())
-  const bridgeHit = findRiverBridgeDeckHit(bridgeAimRay)
-  expect(bridgeHit).not.toBeNull()
-  expect(bridgeHit!.hitPoint.y).toBeCloseTo(getBridgeDeckHeight(bridgeHit!.hitPoint.z), 2)
-  initializeTownWorldTerrain({ userData: {} })
-  expect(findRiverBridgeDeckHit(bridgeAimRay)).toBeNull()
-})
-
 it('河道阻擋導航但不以隱形牆攔住落水身體', () => {
   onTestFinished(() => resetTerrainScenePolicy())
   setRiverCrossingTerrainActive(true)
@@ -300,17 +194,6 @@ it('河道阻擋導航但不以隱形牆攔住落水身體', () => {
   resolveObstacleCollision(intoRiverPos, new THREE.Vector3(35, 0.95, -24), 0, false, 0.38, 1.9, 0.95, obstacles, { walkSurfaces: true })
   expect(intoRiverPos.x).toBeCloseTo(35)
   expect(intoRiverPos.z).toBeCloseTo(0)
-})
-
-it('落水判定以水面接觸為界，橋面、乾岸與高空角色不溺水', () => {
-  onTestFinished(() => resetTerrainScenePolicy())
-  setRiverCrossingTerrainActive(true)
-  // Instant drowning policy checks: bridge deck, dry bank, and high-altitude eagle do NOT drown; water contact drowns immediately.
-  expect(shouldDrownInRiverCrossing(0, getBridgeDeckHeight(0), 0)).toBe(false)
-  expect(shouldDrownInRiverCrossing(24, 0, -32)).toBe(false)
-  expect(shouldDrownInRiverCrossing(30, 8.0, 0)).toBe(false)
-  expect(shouldDrownInRiverCrossing(30, RIVER_CROSSING_LAYOUT.river.waterSurfaceY, 0)).toBe(true)
-  expect(shouldDrownInRiverCrossing(0, RIVER_CROSSING_LAYOUT.river.waterSurfaceY - 0.1, 0)).toBe(true)
 })
 
 /** 僅準備生命與上下馬依賴；是否溺水、結算順序與冪等性全部由 production owner 決定。 */

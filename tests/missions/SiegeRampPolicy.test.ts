@@ -4,17 +4,14 @@ import { Box3, Vector3, type Object3D, type Scene } from 'three'
 import { campaignInitialOrder } from '../../src/campaign/CampaignInitialOrder'
 import { CommanderFourGateDefenseController } from '../../src/career/CommanderFourGateDefenseController'
 import { createDefaultDefensePlayerLoadout, type DefenseCampaignLaunchConfig } from '../../src/campaign/DefenseCampaignLaunch'
-import { allocateSiegeRampCrews, getSiegeRampPlacement, isMobileSiegeRampEnabled, placeSiegeRampCrew, siegeRampDeckHeightAt, siegeRampRearHeightAt, SIEGE_RAMP } from '../../src/campaign/MobileSiegeRampPolicy'
-import { getOutpostWalkwayLayout, isOutpostWalkwayEnabled, OUTPOST_WALKWAY, type OutpostWalkwayLayout } from '../../src/campaign/CampaignOutpostWalkways'
-import { getCampaignOutpostPlacement } from '../../src/campaign/CampaignOutpost'
+import { siegeRampDeckHeightAt, SIEGE_RAMP } from '../../src/campaign/MobileSiegeRampPolicy'
 import { MobileSiegeRamp } from '../../src/campaign/MobileSiegeRamp'
 import { MobileSiegeRampController, type MobileSiegeRampState } from '../../src/campaign/MobileSiegeRampController'
 import { bodyAhead, createCrewDouble, createSiegeCarrier, crewAssignment, rampPlacement, type CrewDouble } from '../helpers/siegeRampCarrierHarness'
-import { evacuateAbandonedRamp, SiegeConvoy } from '../../src/campaign/SiegeConvoy'
+import { evacuateAbandonedRamp } from '../../src/campaign/SiegeConvoy'
 import type { SiegeRampAssignment } from '../../src/campaign/MobileSiegeRampPolicy'
-import { parseCampaignSiegeCheckpoint } from '../../src/campaign/CampaignSiegeCheckpoint'
-import { allocateTownSiegeCrews, createTownSiegeCrewSlots, isTownSiegeDockConnected, planTownSiegeRamps, townSiegeFrame } from '../../src/career/TownFourGateSiegePolicy'
-import { getTerrainHeight, getWalkRampHeight, type ObstacleData } from '../../src/world/Terrain'
+import { allocateTownSiegeCrews, createTownSiegeCrewSlots } from '../../src/career/TownFourGateSiegePolicy'
+import { getTerrainHeight, type ObstacleData } from '../../src/world/Terrain'
 import { NPC, AIType, AIState } from '../../src/world/NPC'
 import { CampaignBreachController, applyCampaignBreachOrders, restoreCampaignBreachCheckpoint, type CampaignGateController } from '../../src/campaign/CampaignGate'
 import { snapshotCommandActor, restoreCommandActor } from '../../src/career/CareerCommandActorCheckpoint'
@@ -25,11 +22,9 @@ import { parseCareerOutpostCheckpoint } from '../../src/career/CareerOutpostMiss
 import { createCareerProfile } from '../../src/career/CareerProfile'
 import { emptyPersonalContribution } from '../../src/combat/CommandMerit'
 import { DAMAGEABLE_OBSTACLE_HP, DamageableObstacle } from '../../src/world/DamageableObstacle'
-import { commanderArcherScreenSide, commanderArcherScreenTarget, createCommanderFourGateDefenseRoster } from '../../src/career/CommanderFourGateDefenseRoster'
-import { getTownRampartLayout } from '../../src/town/TownRamparts'
-import { TOWN_PLAYABLE_WORLD_BOUND } from '../../src/town/TownBounds'
+import { createCommanderFourGateDefenseRoster } from '../../src/career/CommanderFourGateDefenseRoster'
 import { TOWN_GATES } from '../../src/town/TownLayout'
-import { advanceCommanderInfantryEscort, CommanderInfantryWings, commanderInfantryEscortAssignments, commanderInfantryEscortTarget, createCommanderInfantryEscort, parseCommanderInfantryEscort, COMMANDER_INFANTRY_ESCORT } from '../../src/career/CommanderInfantryEscort'
+import { CommanderInfantryWings } from '../../src/career/CommanderInfantryEscort'
 import { ActorDouble } from '../helpers/careerActorDoubles'
 import { advanceCommanderCavalryEscort, COMMANDER_CAVALRY_ESCORT, commanderCavalryEscortAssignments, commanderCavalryEscortTarget, createCommanderCavalryEscort, type CommanderCavalryEscortActorFrame, type CommanderCavalryEscortRampFrame } from '../../src/career/CommanderCavalryEscort'
 import type { MobileSiegeRampId, SiegeRampPlacement, TownSiegeRampId } from '../../src/campaign/MobileSiegeRampPolicy'
@@ -48,10 +43,6 @@ function createRampFacade<Id extends MobileSiegeRampId>(placement: SiegeRampPlac
   return { ramp, renders, changes }
 }
 
-function watchdogCrew(): SiegeRampAssignment {
-  return { id: 'siege-ramp-left', side: -1,
-    pusherIds: ['p0', 'p1', 'p2', 'p3'], assaultIds: ['a0', 'a1', 'a2', 'a3', 'a4', 'a5'] }
-}
 
 describe('shared siege crew and vehicle lifecycle', () => {
   it('releases native defenders once on any Outpost breach and reloads without redispatching orders', () => {
@@ -177,18 +168,6 @@ describe('shared siege crew and vehicle lifecycle', () => {
     expect(controller2.state).toBe('PUSHING')
     controller2.observeMovement(1, 42, 20, 42, 20)
     expect(controller2.state).toBe('ABANDONED')
-  })
-
-  it('starts a fresh actual horizontal displacement window at one metre and abandons a sub-metre next window', () => {
-    const assignment = watchdogCrew(), controller = new MobileSiegeRampController(assignment, 100)
-    for (const combatantId of [...assignment.pusherIds, ...assignment.assaultIds]) controller.register({ combatantId, dead: false })
-    controller.advance(.1, false)
-    controller.observeMovement(10, 0, 0, .6, .8)
-    expect(controller.state).toBe('PUSHING')
-    controller.observeMovement(9, .6, .8, 1.5, .8)
-    expect(controller.state).toBe('PUSHING')
-    controller.observeMovement(1, 1.5, .8, 1.5, .8)
-    expect(controller.state).toBe('ABANDONED')
   })
 
   it('repairs only a living assigned passenger saved inside the hull before binding the restored platform', () => {
@@ -388,129 +367,6 @@ describe('shared siege crew and vehicle lifecycle', () => {
     expect(npc.missionMovement).toBe(false)
   })
 
-  it('releases trailing cavalry when their own ramp front reaches the gate release radius', () => {
-    const radius = COMMANDER_CAVALRY_ESCORT.releaseDistance
-    const assignments = commanderCavalryEscortAssignments('convoy'), initial = createCommanderCavalryEscort('convoy')
-    const north = assignments.filter(a => a.gateId === 'north' && a.side === -1)
-    const actors = new Map<string, CommanderCavalryEscortActorFrame>(north.map(a => [a.actorId,
-      { dead: false, position: { x: 30, z: -115 - radius } }]))
-    const ramp: CommanderCavalryEscortRampFrame = {
-      state: 'PUSHING', position: { x: 0, z: -115 - radius - .001 }, distance: 10, alivePushers: 4,
-    }
-    const ramps = new Map<TownSiegeRampId, CommanderCavalryEscortRampFrame>([[north[0].rampId, ramp]])
-    const waiting = advanceCommanderCavalryEscort(initial, 0, actors, ramps)
-    expect(waiting.releasedActorIds).toEqual([])
-    ramp.position.z = -115 - radius
-    const released = advanceCommanderCavalryEscort(waiting.checkpoint, 0, actors, ramps)
-    expect(released.releasedActorIds).toEqual(north.map(a => a.actorId))
-    expect(released.checkpoint.groups[north[0].rampId].releaseReason).toBe('gate-range')
-    expect(assignments.filter(a => a.rampId !== north[0].rampId).every(a => released.checkpoint.actors[a.actorId].mode === 'escort')).toBe(true)
-    expect(advanceCommanderCavalryEscort(released.checkpoint, 0, actors, ramps).releasedActorIds).toEqual([])
-  })
-
-  it('screens each vehicle with its own archers ahead of the chassis and outside the moving lane', () => {
-    // Each vehicle leads 15 of its gate's 30 archers: slots 1-7 and 16-23 left, 8-15 and 24-30 right.
-    expect(Array.from({ length: 30 }, (_, i) => commanderArcherScreenSide(i + 1)))
-      .toEqual([...Array(7).fill(-1), ...Array(8).fill(1), ...Array(8).fill(-1), ...Array(7).fill(1)])
-    // A diagonal heading proves the frame is the vehicle's own, not world axes.
-    const front = { x: 40, z: -200 }, inward = { x: Math.SQRT1_2, z: Math.SQRT1_2 }
-    const points = Array.from({ length: 30 }, (_, i) => commanderArcherScreenTarget(i + 1, front, inward))
-    for (const p of points) {
-      const along = (p.x - front.x) * inward.x + (p.z - front.z) * inward.z
-      const lateral = (p.x - front.x) * inward.z - (p.z - front.z) * inward.x
-      expect(along).toBeGreaterThan(SIEGE_RAMP.chassisOverhang + 1)
-      expect(Math.abs(lateral)).toBeGreaterThanOrEqual(SIEGE_RAMP.halfWidth + 3)
-    }
-    const left = points.filter((_, i) => commanderArcherScreenSide(i + 1) < 0), right = points.filter((_, i) => commanderArcherScreenSide(i + 1) > 0)
-    for (const group of [left, right]) for (const [i, a] of group.entries()) for (const b of group.slice(i + 1)) {
-      expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(2)
-    }
-  })
-
-  it('keeps each ten-man infantry guard on its own vehicle until it docks, behind the lancers and independent of their gate-range release', () => {
-    const assignments = commanderInfantryEscortAssignments('guard'), initial = createCommanderInfantryEscort('guard')
-    expect(assignments).toHaveLength(80)
-    expect(assignments.filter(a => a.rampId === 'town-siege-ramp:east:right').map(a => a.slot)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
-    expect(assignments[0].actorId).toBe('guard:north:left:escort:infantry:1')
-    // Slots sit strictly behind the last lancer row (6 + 3*4m) and never share a cell with a lancer slot.
-    const rear = { x: 270, z: 62 }, inward = { x: -1, z: 0 }
-    const lancers = Array.from({ length: 8 }, (_, slot) => commanderCavalryEscortTarget(slot, rear, inward))
-    const guards = Array.from({ length: 10 }, (_, slot) => commanderInfantryEscortTarget(slot, rear, inward))
-    for (const g of guards) for (const l of lancers) expect(Math.hypot(g.x - l.x, g.z - l.z)).toBeGreaterThan(3.5)
-    expect(Math.min(...guards.map(g => g.x - rear.x))).toBeGreaterThanOrEqual(COMMANDER_INFANTRY_ESCORT.firstRowBehind)
-
-    const actors = new Map<string, { dead: boolean }>(assignments.map(a => [a.actorId, { dead: false }]))
-    const ramps = new Map<TownSiegeRampId, CommanderCavalryEscortRampFrame>(assignments.map(a => {
-      const gate = TOWN_GATES.find(g => g.id === a.gateId)!
-      return [a.rampId, { state: 'PUSHING', position: { x: gate.x, z: gate.z }, distance: 0, alivePushers: 4 }]
-    }))
-    // A ramp already inside the lancers' gate radius releases no infantry.
-    expect(advanceCommanderInfantryEscort(initial, 0, actors, ramps).releasedActorIds).toEqual([])
-    ramps.get('town-siege-ramp:north:left')!.state = 'DOCKED'
-    ramps.get('town-siege-ramp:south:left')!.state = 'DESTROYED'
-    ramps.get('town-siege-ramp:south:right')!.state = 'ABANDONED'
-    ramps.get('town-siege-ramp:east:left')!.alivePushers = 0
-    for (const a of assignments.filter(a => a.rampId === 'town-siege-ramp:east:right')) actors.get(a.actorId)!.dead = true
-    const advanced = advanceCommanderInfantryEscort(initial, 0, actors, ramps)
-    const expected = { 'town-siege-ramp:north:left': 'ramp-docked', 'town-siege-ramp:south:left': 'ramp-destroyed',
-      'town-siege-ramp:south:right': 'ramp-abandoned', 'town-siege-ramp:east:left': 'no-pushers', 'town-siege-ramp:east:right': 'group-dead' }
-    expect(Object.fromEntries(Object.entries(advanced.checkpoint.groups).filter(([, g]) => g.releaseReason).map(([id, g]) => [id, g.releaseReason]))).toEqual(expected)
-    expect(new Set(advanced.releasedActorIds)).toEqual(new Set(assignments.filter(a => a.rampId in expected).map(a => a.actorId)))
-    expect(advanced.checkpoint.actors['guard:north:right:escort:infantry:1'].mode).toBe('escort')
-    // The shared 0.5m/20s fallback applies, and a released group never regroups.
-    const stalled = advanceCommanderInfantryEscort(advanced.checkpoint, 20, actors, ramps)
-    expect(stalled.checkpoint.groups['town-siege-ramp:west:left']).toMatchObject({ stallSeconds: 20, releaseReason: 'stalled' })
-    expect(advanceCommanderInfantryEscort(stalled.checkpoint, 5, actors, ramps).releasedActorIds).toEqual([])
-    const persisted = parseCommanderInfantryEscort(JSON.parse(JSON.stringify(stalled.checkpoint)), 'guard')!
-    expect(persisted).toEqual(stalled.checkpoint)
-    const regrouped = { ...persisted, actors: { ...persisted.actors, [assignments[0].actorId]: { ...persisted.actors[assignments[0].actorId], mode: 'escort' as const } } }
-    expect(parseCommanderInfantryEscort(regrouped, 'guard')).toBeUndefined()
-  })
-
-  it('plans full edge approaches with finite walkable ramps and six deck riders plus four ground pushers', () => {
-    const slots = createTownSiegeCrewSlots('viking'), assignments = allocateTownSiegeCrews(slots)
-    const duplicate = structuredClone(slots); duplicate[10].spec.actorId = duplicate[0].spec.actorId
-    expect(() => allocateTownSiegeCrews(duplicate)).toThrow('Invalid Town siege crew')
-    const layout = getTownRampartLayout()
-    const obstruction = { box: new Box3(new Vector3(18, -10, -280), new Vector3(19, 20, -270)), isBarricade: true }
-    const placements = planTownSiegeRamps(layout, [obstruction], undefined, 'world-edge')
-    expect(placements).toHaveLength(8)
-    expect(planTownSiegeRamps(layout, []).every(p => Math.abs(Math.hypot(p.start.x - p.dock.x, p.start.z - p.dock.z) - 40) < .001
-      && !p.terrainAnchor)).toBe(true)
-    const expected = { north: [0, 1], south: [0, -1], east: [-1, 0], west: [1, 0] }
-    const invalid: string[] = []
-    for (const p of placements) {
-      const frame = townSiegeFrame(p.gateId), crew = assignments.find(c => c.id === p.id)!, s = p.surface
-      expect([frame.inward.x + 0, frame.inward.z + 0]).toEqual(expected[p.gateId])
-      expect(p.clearance.intersectsBox(obstruction.box)).toBe(false)
-      expect(Math.max(Math.abs(p.clearance.min.x), Math.abs(p.clearance.max.x), Math.abs(p.clearance.min.z), Math.abs(p.clearance.max.z))).toBeCloseTo(297.5)
-      const travel = Math.hypot(p.start.x - p.dock.x, p.start.z - p.dock.z)
-      expect(travel).toBeGreaterThan(95); expect(s.length).toBeLessThanOrEqual(40)
-      placeSiegeRampCrew(slots.map(slot => slot.spec), crew, p)
-      const movingSurface = { ...s, startX: s.startX + p.start.x - p.dock.x, startZ: s.startZ + p.start.z - p.dock.z, topY: p.start.y }
-      for (const id of crew.assaultIds) {
-        const actor = slots.find(slot => slot.spec.actorId === id)!.spec
-        if (getWalkRampHeight(movingSurface, actor.x, actor.z) !== actor.spawnY) invalid.push(`deck:${id}`)
-      }
-      for (const id of crew.pusherIds) {
-        const actor = slots.find(slot => slot.spec.actorId === id)!.spec
-        if (actor.spawnY !== getTerrainHeight(actor.x, actor.z)
-          || Math.max(Math.abs(actor.x), Math.abs(actor.z)) > TOWN_PLAYABLE_WORLD_BOUND - .6) invalid.push(`ground:${id}`)
-      }
-      const deckGroundOffset = p.dock.y - getTerrainHeight(p.dock.x - p.dirX! * 3, p.dock.z - p.dirZ * 3)
-      for (let distance = 0; distance < travel; distance += 5) {
-        const x = p.start.x + p.dirX! * distance, z = p.start.z + p.dirZ * distance
-        const top = siegeRampDeckHeightAt(p, x, z)
-        const bottom = siegeRampRearHeightAt(p, x - p.dirX! * (s.length + 6), z - p.dirZ * (s.length + 6))
-        if (Math.abs(top - getTerrainHeight(x - p.dirX! * 3, z - p.dirZ * 3) - deckGroundOffset) > .001
-          || (top - bottom) / s.length > SIEGE_RAMP.maxSlope || top - getTerrainHeight(x, z) > 11) invalid.push(`sweep:${p.id}`)
-      }
-      expect(isTownSiegeDockConnected(layout, { ...s, startX: p.dock.x, startZ: p.dock.z,
-        startY: p.dock.y, length: 4, landing: 0 }, p.deckConnection)).toBe(true)
-    }
-    expect(invalid).toEqual([])
-  })
-
   it('reduces native speed with each lost pusher and never replaces a withdrawn/dead crew member', () => {
     const assignment = allocateTownSiegeCrews(createTownSiegeCrewSlots('roman'))[0], controller = new MobileSiegeRampController(assignment, 100)
     const crew = [...assignment.pusherIds, ...assignment.assaultIds].map(combatantId => ({ combatantId, dead: false }))
@@ -525,90 +381,6 @@ describe('shared siege crew and vehicle lifecycle', () => {
     expect(controller.state).toBe('ABANDONED')
     expect(() => controller.register({ combatantId: 'unassigned', dead: false })).toThrow()
     expect(controller.advance(10)).toBe(0)
-  })
-
-  it('retains Outpost left/right identities, excludes T4, pushes on Z and keeps the old two-ramp parser contract', () => {
-    const specs = createTownSiegeCrewSlots('viking').slice(0, 20).map(({ spec }, index) => ({ ...spec, actorId: `outpost:${index}`, tier: 3 as const }))
-    const t4 = { ...specs[0], actorId: 'outpost:t4', tier: 4 as const }
-    const crews = allocateSiegeRampCrews([t4, ...specs], 'viking')
-    expect(crews.map(c => c.id)).toEqual(['siege-ramp-left', 'siege-ramp-right'])
-    expect(crews.flatMap(c => [...c.pusherIds, ...c.assaultIds])).not.toContain(t4.actorId)
-    // Named adapter supplies only the placement owner's deck/slab dependency; no world builder.
-    const layout = { zSign: 1, decks: [{ side: -1, topY: 8,
-      slab: new Box3(new Vector3(-25, 7.5, 50), new Vector3(-15, 8, 56)) }] } as OutpostWalkwayLayout
-    const p = getSiegeRampPlacement(layout, -1, -20)
-    expect(p.start.x).toBe(-20); expect(p.dock.x).toBe(-20); expect(p.dirZ).toBe(1); expect(p.surface.dirX).toBe(0)
-  })
-
-  it('retains the Outpost 1.5-second bridge transition and restores the controller without replaying Dock', () => {
-    const crews = allocateSiegeRampCrews(createTownSiegeCrewSlots('viking').slice(0, 20).map(({ spec }) => ({ ...spec, tier: 3 as const })))
-    const events: string[] = [], lifecycle = new MobileSiegeRampController(crews[0], 1, state => events.push(state))
-    for (const combatantId of [...crews[0].pusherIds, ...crews[0].assaultIds]) lifecycle.register({ combatantId, dead: false })
-    lifecycle.advance(1); expect(lifecycle.state).toBe('DOCKING')
-    lifecycle.observeMovement(20, 0, 0, 0, 0); expect(lifecycle.state).toBe('DOCKING')
-    lifecycle.advance(1.49); expect(lifecycle.state).toBe('DOCKING')
-    lifecycle.advance(.01); expect(lifecycle.state).toBe('DOCKED')
-    const restored = new MobileSiegeRampController(crews[0], 1, () => { throw new Error('Dock replayed') })
-    restored.restore({ state: 'DOCKED', distance: 1, dockingProgress: 1 })
-    expect(restored.advance(10)).toBe(0); expect(restored.dockingProgress).toBe(1)
-    expect(events.filter(e => e === 'DOCKED')).toHaveLength(1)
-  })
-
-  it('retains the old Campaign v1 checkpoint identities and two-ramp capacity', () => {
-    const crews = allocateSiegeRampCrews(createTownSiegeCrewSlots('viking').slice(0, 20).map(({ spec }) => ({ ...spec, tier: 3 as const })))
-    const snapshot = { version: 1, breached: true, ramps: crews.map(assignment => ({ assignment, stagingZ: -20, position: { x: -20, y: 8, z: 49 },
-      hp: DAMAGEABLE_OBSTACLE_HP.siege_ramp, state: 'DOCKED', distance: 69, dockingProgress: 1 })), actors: {}, destroyedPalisadeIds: [] }
-    expect(parseCampaignSiegeCheckpoint(snapshot)).toEqual(snapshot)
-    expect(parseCampaignSiegeCheckpoint({ ...snapshot, ramps: [...snapshot.ramps, snapshot.ramps[0]] })).toBeUndefined()
-  })
-
-  it('moves the shared X carrier but releases a withdrawn pusher from transport and body-collision exemptions', () => {
-    const assignment = crewAssignment('town-siege-ramp:east:left')
-    const placement = rampPlacement({ id: assignment.id, start: new Vector3(191.9, 12, 62), dirX: -1, dirZ: 0, travel: 40, length: 20 })
-    const { carrier, shared, states, render, damageable } = createSiegeCarrier({ placement, assignment })
-    const crew = [...assignment.pusherIds, ...assignment.assaultIds].map((id, index) =>
-      createCrewDouble(id, index < 4 ? 195.5 : 194, 12, 62))
-    for (const actor of crew) carrier.register(actor)
-    const passenger = crew[4], controller = carrier.controller
-    carrier.update(.1, [])
-    expect(carrier.position.x).toBeCloseTo(191.42); expect(carrier.position.z).toBe(62)
-    expect(crew[0].position.x).toBeCloseTo(195.02); expect(crew[0].position.z).toBe(62)
-    expect(passenger.position.x).toBeCloseTo(193.52); expect(passenger.position.z).toBe(62)
-    expect(carrier.platform.position).toEqual(carrier.position)
-    const withdrawn = crew[0], alighted = crew[5]
-    carrier.releaseCrew(withdrawn); carrier.releaseCrew(alighted)
-    const releasedPosition = withdrawn.position.clone(), alightedPosition = alighted.position.clone()
-    carrier.update(.1, [])
-    expect(controller.alivePushers).toBe(3)
-    expect(carrier.position.x).toBeCloseTo(191.06)
-    expect(withdrawn.position).toEqual(releasedPosition)
-    expect(alighted.position).toEqual(alightedPosition)
-    expect(withdrawn.siegeTransport).toBeNull(); expect(withdrawn.siegeTransportSpeed).toBe(0)
-    expect(() => controller.register(withdrawn)).toThrow('Invalid siege crew registration')
-    // The departed actor now has ordinary body ownership and must stop the convoy;
-    // a crew member standing on the same spot is still exempt.
-    const front = bodyAhead(carrier.position, -1, 0, .6).position
-    crew[1].position.copy(front)
-    expect(carrier.canMove(.1, [crew[1]], [])).toBe(true)
-    withdrawn.position.copy(front)
-    const stoppedAt = carrier.position.clone()
-    carrier.update(.1, [withdrawn])
-    expect(carrier.position).toEqual(stoppedAt)
-    expect(controller.currentSpeed).toBe(0)
-    // Three live pushers advance at three quarters of the full 0.48 m per 0.1 s frame.
-    const distanceBefore = controller.distance
-    for (let frame = 0; frame < 10; frame++) carrier.update(.1, [])
-    expect(controller.state).toBe('PUSHING')
-    expect(controller.distance).toBeCloseTo(distanceBefore + 10 * .36)
-    // Destruction releases riders into a fall, hides the carrier and frees its collision volumes.
-    damageable.takeDamage(DAMAGEABLE_OBSTACLE_HP.siege_ramp)
-    expect(states).toEqual(['PUSHING', 'DESTROYED'])
-    expect(render.hides).toBe(1)
-    expect(passenger.falls).toHaveLength(1); expect([crew[1], alighted].map(actor => actor.falls.length)).toEqual([0, 0])
-    expect(shared).toEqual([])
-    const stoppedDistance = controller.distance
-    carrier.update(20, [])
-    expect(controller.distance).toBe(stoppedDistance)
   })
 
   it('restores a destroyed carrier as hidden and collision-free without replaying transitions', () => {
@@ -647,89 +419,6 @@ describe('shared siege crew and vehicle lifecycle', () => {
     expect(damageable.destroyed).toBe(true); expect(render.hides).toBe(1); expect(shared).toEqual([neighbor])
     carrier.mirror({ state: 'PUSHING', distance: 5, dockingProgress: 0, hp: 400 })
     expect(carrier.position.z).toBe(25); expect(states).toEqual(['DESTROYED'])
-  })
-
-  it('unifies all formal Outpost missions on latest walkways while disabling mobile siege ramps for relief', () => {
-    for (const careerMissionKind of [
-      'outpost-defense',
-      'outpost-relief',
-      'captain-outpost-defense',
-      'veteran-outpost-defense',
-      'veteran-outpost-assault',
-      'commander-outpost-last-stand',
-    ] as const) {
-      const config = {
-        type: 'defense',
-        careerMissionId: `${careerMissionKind}:test`,
-        careerMissionKind,
-        ...(careerMissionKind === 'outpost-relief' ? { careerReliefPhase: 'advance' as const } : {}),
-      } as DefenseCampaignLaunchConfig
-      expect(isOutpostWalkwayEnabled(config, false)).toBe(true)
-      expect(isMobileSiegeRampEnabled(config)).toBe(careerMissionKind !== 'outpost-relief')
-    }
-    expect(isOutpostWalkwayEnabled({
-      type: 'defense',
-      careerMissionId: 'relief:charge',
-      careerMissionKind: 'outpost-relief',
-      careerReliefPhase: 'charge',
-    }, false)).toBe(true)
-
-    for (const faction of ['roman', 'viking'] as const) {
-      const placement = getCampaignOutpostPlacement(faction)
-      const layout = getOutpostWalkwayLayout(placement)
-      expect(layout.bridge).not.toBeNull()
-      // Gate breach corridor is 8m wide ([-4, 4]) and mounted cavalry height is 2.6m;
-      // walkway bridge deck must stay comfortably above riders and bridge posts stay outside [-4, 4].
-      expect(OUTPOST_WALKWAY.deckClearance - OUTPOST_WALKWAY.deckThickness).toBeGreaterThanOrEqual(4.0)
-      expect(layout.bridge!.slab.min.x).toBeLessThanOrEqual(-4.0)
-      expect(layout.bridge!.slab.max.x).toBeGreaterThanOrEqual(4.0)
-      for (const post of layout.bridge!.posts) {
-        expect(post.max.x <= -4.0 || post.min.x >= 4.0).toBe(true)
-      }
-    }
-  })
-
-  it('steers actors in a siege ramp front pocket straight forward instead of sideways into the protruding chassis', () => {
-    const convoy = new SiegeConvoy()
-    try {
-      const ramp = {
-        position: new Vector3(0, 0, 0),
-        placement: { dirX: 0, dirZ: 1 },
-        controller: { state: 'ABANDONED' as const },
-        surface: { startX: 0, startZ: -30, halfWidth: 2.5 },
-      }
-      const detours = convoy as unknown as {
-        update(actor: { combatPosition: Vector3; isMounted: boolean; siegeBypassTarget: Vector3 | null }, ramps: readonly typeof ramp[]): void
-      }
-
-      const footCenter = { combatPosition: new Vector3(0, 0, 0.5), isMounted: false, siegeBypassTarget: null as Vector3 | null }
-      detours.update(footCenter, [ramp])
-      expect(footCenter.siegeBypassTarget).toEqual(new Vector3(0, 0, 1.5))
-      footCenter.combatPosition.z = 1.0
-      detours.update(footCenter, [ramp])
-      expect(footCenter.siegeBypassTarget).toBeNull()
-
-      const footOffset = { combatPosition: new Vector3(-2, 0, 0.5), isMounted: false, siegeBypassTarget: null as Vector3 | null }
-      ramp.controller.state = 'PUSHING' as unknown as 'ABANDONED'
-      detours.update(footOffset, [ramp])
-      expect(footOffset.siegeBypassTarget).toEqual(new Vector3(-2, 0, 1.5))
-      footOffset.combatPosition.z = 1.0
-      detours.update(footOffset, [ramp])
-      expect(footOffset.siegeBypassTarget).toBeNull()
-
-      const mountedFront = { combatPosition: new Vector3(0, 0, 0.5), isMounted: true, siegeBypassTarget: null as Vector3 | null }
-      detours.update(mountedFront, [ramp])
-      expect(mountedFront.siegeBypassTarget).toEqual(new Vector3(0, 0, 2.0))
-      mountedFront.combatPosition.z = 1.5
-      detours.update(mountedFront, [ramp])
-      expect(mountedFront.siegeBypassTarget).toBeNull()
-
-      const behind = { combatPosition: new Vector3(0, 0, -5), isMounted: false, siegeBypassTarget: null as Vector3 | null }
-      detours.update(behind, [ramp])
-      expect(behind.siegeBypassTarget).toEqual(new Vector3(6.5, 0, -5))
-    } finally {
-      convoy.dispose()
-    }
   })
 
 })

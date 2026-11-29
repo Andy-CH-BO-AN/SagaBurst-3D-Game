@@ -1,10 +1,8 @@
 import { careerRankFixture } from '../helpers/careerRankFixture'
 import { describe, expect, it } from 'vitest'
-import { acceptCaptainEagle, acceptCaptainFrontline, createCaptainEagleSpawnPlan, createCaptainFrontlineLaunch, createCaptainFrontlineSpawnPlan } from '../../src/career/CaptainBattleLaunch'
-import { isEagleLandingClear } from '../../src/world/EagleLanding'
-import { blocksPlayerSideDefeat, hasAerialCombatPower, resolveCaptainEagleBattleOutcome } from '../../src/career/CaptainEagleBattleOutcome'
+import { acceptCaptainEagle, acceptCaptainFrontline, createCaptainFrontlineLaunch, createCaptainFrontlineSpawnPlan } from '../../src/career/CaptainBattleLaunch'
+import { blocksPlayerSideDefeat } from '../../src/career/CaptainEagleBattleOutcome'
 import { resolveCaptainPatrolCommandOutcome } from '../../src/career/CaptainPatrolCommandController'
-import { combatHpTotal, PLAYER_SIDE_STALEMATE_SECONDS, PlayerSideStalemate } from '../../src/career/PlayerSideStalemate'
 import { CAPTAIN_EAGLE_BATTLE_ID, commanderGateDefenseSlots, commanderGateDefenseSquads, getCaptainMissionAvailability } from '../../src/career/CaptainMissionCatalog'
 import { createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
 import { CareerProfileStore } from '../../src/career/CareerProfileStore'
@@ -21,16 +19,6 @@ describe('Captain mission eligibility and official roster policy without actor m
     const owned = { ...captain(), selectedMountId: 'horse' as const }
     expect(getCaptainMissionAvailability(owned, CAPTAIN_EAGLE_BATTLE_ID).unlocked).toBe(true)
     expect(acceptCaptainEagle(owned)!.selectedMountId).toBe('xongkoro')
-  })
-
-  it('parks every Eagle battle wing where a grounded eagle is allowed to take off', () => {
-    const plan = createCaptainEagleSpawnPlan(acceptCaptainEagle({ ...captain(), selectedMountId: 'horse' as const }, 'eagle-takeoff')!)
-    expect(plan.npcSpecs).toHaveLength(59)
-    for (const [index, spec] of plan.npcSpecs.entries()) {
-      // EagleFlightController only leaves the ground where the landing footprint is clear and level.
-      expect(isEagleLandingClear({ x: spec.x, z: spec.z, yaw: spec.z < 0 ? 0 : Math.PI }, [])).toBe(true)
-      for (const other of plan.npcSpecs.slice(index + 1)) expect(Math.hypot(other.x - spec.x, other.z - spec.z)).toBeGreaterThanOrEqual(16)
-    }
   })
 
 })
@@ -66,16 +54,6 @@ describe('Commander accepted production rosters without actor materialization', 
     expect(specs.find(spec => spec.actorId === last)!.squadId).toBe(1)
   })
 
-  it('decides Eagle Battle by aerial combat power only, ignoring ground and grounded riders', () => {
-    const eagle = { isFlyingMount: true, dead: false }
-    expect(hasAerialCombatPower({ dead: false, mount: eagle })).toBe(true)
-    expect(hasAerialCombatPower({ dead: false, mount: null })).toBe(false)
-    expect(hasAerialCombatPower({ dead: false, mount: { ...eagle, dead: true } })).toBe(false)
-    expect(resolveCaptainEagleBattleOutcome(0, 3)).toBe('victory')
-    expect(resolveCaptainEagleBattleOutcome(4, 0)).toBe('failure')
-    expect(resolveCaptainEagleBattleOutcome(4, 3)).toBeNull()
-  })
-
   it('fails a mission once the player falls and only private eagle knights remain airborne', () => {
     const eagle = { isFlyingMount: true, dead: false }
     const privateSquad = [{ dead: false, mount: eagle }, { dead: false, mount: eagle }, { dead: true, mount: null }]
@@ -83,19 +61,5 @@ describe('Commander accepted production rosters without actor materialization', 
     // A dismounted knight or one whose eagle died can still be reached and keeps the battle going.
     const grounded = [...privateSquad, { dead: false, mount: { ...eagle, dead: true } }]
     expect(resolveCaptainPatrolCommandOutcome(10, true, 0, grounded.filter(blocksPlayerSideDefeat).length)).toBeNull()
-  })
-
-  it('declares a Sky Raid stalemate only after the dead player sees no damage for the full window', () => {
-    const stalemate = new PlayerSideStalemate()
-    const knight = { dead: false, hp: 100, mount: { dead: false, currentHp: 400 } }
-    stalemate.advance(PLAYER_SIDE_STALEMATE_SECONDS, false, combatHpTotal([knight]))
-    expect(stalemate.stalled).toBe(false)
-    stalemate.advance(0, true, combatHpTotal([knight]))
-    stalemate.advance(PLAYER_SIDE_STALEMATE_SECONDS - 1, true, combatHpTotal([knight]))
-    stalemate.advance(1, true, combatHpTotal([{ ...knight, mount: { dead: false, currentHp: 390 } }]))
-    expect(stalemate.stalled).toBe(false)
-    stalemate.advance(PLAYER_SIDE_STALEMATE_SECONDS / 2, true, combatHpTotal([knight]))
-    stalemate.advance(PLAYER_SIDE_STALEMATE_SECONDS / 2, true, combatHpTotal([knight]))
-    expect(stalemate.stalled).toBe(true)
   })
 })

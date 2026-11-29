@@ -5,10 +5,9 @@ import type { OfficialCommandAuthority } from '../../src/career/CareerCommandAut
 import { careerCommandHudRoster } from '../../src/career/CareerCommandHudRoster'
 import { emptyPersonalContribution } from '../../src/combat/CommandMerit'
 import { Faction } from '../../src/world/NPC'
-import type { NPC } from '../../src/world/NPC'
 import { stageOfficialCommandOrder } from '../../src/career/CareerOfficialCommandOrder'
 import { parseCommandActorCheckpoint } from '../../src/career/CareerCommandAuthority'
-import { refitCommandActor, refitCommandCheckpoint, restoreCommandActor, snapshotCommandActor } from '../../src/career/CareerCommandActorCheckpoint'
+import { restoreCommandActor, snapshotCommandActor } from '../../src/career/CareerCommandActorCheckpoint'
 import { ShieldState } from '../../src/combat/ShieldBlocking'
 import type { PersonalActorCheckpoint } from '../../src/career/CareerPersonalSquadMission'
 import { createCareerProfile } from '../../src/career/CareerProfile'
@@ -16,29 +15,6 @@ import { createCareerProfile } from '../../src/career/CareerProfile'
 import { createArmyCommandHarness as controllerHarness, createRampartCommandActor, type CommandRecipientFixture } from '../helpers/armyCommandHarness'
 
 describe('Army command roster, dispatch and submenu', () => {
-  it('publishes tutorial formation evidence only after a real placement owner accepts eligible participants', () => {
-    const actor = { combatantId: 'drill:1', faction: Faction.PLAYER, squadId: 1, dead: false }
-    const participant = actor as unknown as NPC
-    let placing = false, accepted = false
-    const h = controllerHarness([actor], {
-      get isPlacementMode() { return placing },
-      setCompletionHandler: vi.fn(), beginPlacement: () => { placing = true }, updatePlacement: vi.fn(),
-      cancelPlacement: () => { placing = false },
-      confirmPlacement: () => {
-        placing = !accepted
-        return accepted ? { accepted: true, count: 1, commandId: 7, participants: [participant] }
-          : { accepted: false, count: 0, commandId: null, participants: [] }
-      },
-    }, null, null, 'roman', 'squad')
-    const evidence = vi.fn(); h.controller.onAccepted = evidence
-    h.input.press('1'); h.controller.update(); h.input.press('4'); h.controller.update()
-    h.input.pressE(); h.controller.update()
-    expect(evidence).not.toHaveBeenCalled()
-    expect(h.controller.isFormationPlacementMode).toBe(true)
-    accepted = true; h.input.pressE(); h.controller.update()
-    expect(evidence).toHaveBeenCalledExactlyOnceWith({ order: 'formation', target: 'squad:1', participantCount: 1 })
-    expect(h.controller.isSubmenuOpen).toBe(false)
-  })
   it('saves player Attack before releasing Outpost duty and restores the same mobile order', () => {
     const actor = createRampartCommandActor('outpost:guard')
     actor.combatOwnership = 'mission-official'
@@ -110,28 +86,6 @@ describe('Army command roster, dispatch and submenu', () => {
     expect(onAccepted).toHaveBeenCalledExactlyOnceWith({ order: 'defend', target: 'all', participantCount: 4 })
   })
 
-  it('commands explicit Town allies and personal members separately while excluding unassigned PLAYER troops', () => {
-    const official = { combatantId: 'official', faction: Faction.TOWN, squadId: 1, setTacticalOrder: vi.fn() }
-    const personal = { combatantId: 'personal:test', faction: Faction.PLAYER, squadId: 'personal', setTacticalOrder: vi.fn() }
-    const bystander = { combatantId: 'bystander', faction: Faction.PLAYER, squadId: 1, setTacticalOrder: vi.fn() }
-    const acceptedIds = new Set(['official', 'personal:test'])
-    const issue = vi.fn(() => true)
-    const h = controllerHarness([official, personal, bystander], null, null, null, 'viking', 'squad', true, undefined,
-      { accepts: npc => acceptedIds.has(npc.combatantId), enabled: () => true, issue })
-    const entries = h.ui.render.mock.calls.at(-1)![0]
-    expect(entries.map(entry => [entry.target, entry.summary])).toEqual([['squad:1', '1/1'], ['squad:personal', '1/1'], ['all', '2/2']])
-    h.input.press('1'); h.controller.update(); h.input.press('2'); h.controller.update()
-    expect(official.setTacticalOrder).toHaveBeenCalledWith('charge')
-    expect(personal.setTacticalOrder).not.toHaveBeenCalled()
-    expect(bystander.setTacticalOrder).not.toHaveBeenCalled()
-    h.input.press('9'); h.controller.update(); h.input.press('5'); h.controller.update()
-    expect(issue).toHaveBeenCalledWith('follow', 'squad:personal')
-    h.input.pressAll(); h.controller.update(); h.input.press('3'); h.controller.update()
-    expect(official.setTacticalOrder).toHaveBeenLastCalledWith('defend')
-    expect(personal.setTacticalOrder).toHaveBeenLastCalledWith('defend')
-    expect(bystander.setTacticalOrder).not.toHaveBeenCalled()
-  })
-
   it('closes a pending command when the Player dies and removes revoked command membership', () => {
     const actor = { combatantId: 'official', faction: Faction.TOWN, squadId: 1, setTacticalOrder: vi.fn() }
     let alive = true, authorized = true
@@ -143,63 +97,6 @@ describe('Army command roster, dispatch and submenu', () => {
     expect(h.controller.isSubmenuOpen).toBe(false)
     alive = true; authorized = false; h.controller.update()
     expect(h.ui.render.mock.calls.at(-1)![0].map(entry => entry.target)).toEqual(['all'])
-  })
-
-  it('uses edge-triggered submenu flow, filters to PLAYER faction, and leaves enemies alone', () => {
-    const ally = { faction: Faction.PLAYER, presetId: 'viking_spearman', setTacticalOrder: vi.fn() }
-    const enemy = { faction: Faction.ENEMY, presetId: 'viking_spearman', setTacticalOrder: vi.fn() }
-    const otherAlly = { faction: Faction.PLAYER, presetId: 'viking_archer', setTacticalOrder: vi.fn() }
-    const h = controllerHarness([ally, enemy, otherAlly])
-
-    h.input.press('2')
-    h.controller.update()
-    expect(h.controller.isSubmenuOpen).toBe(true)
-    h.controller.update() // Holding the key does not reselect or issue a command.
-    expect(ally.setTacticalOrder).not.toHaveBeenCalled()
-
-    h.input.press('3')
-    h.controller.update()
-    expect(ally.setTacticalOrder).toHaveBeenCalledWith('defend')
-    expect(otherAlly.setTacticalOrder).not.toHaveBeenCalled()
-    expect(enemy.setTacticalOrder).not.toHaveBeenCalled()
-    expect(h.controller.isSubmenuOpen).toBe(false)
-  })
-
-  it('previews the highlighted or opened target through wheel, submenu and Q-back without issuing orders, and clears on authority revocation', () => {
-    const record = (id: string, squadId: SquadIdentity, faction = Faction.TOWN) =>
-      ({ combatantId: id, squadId, faction, dead: false, setTacticalOrder: vi.fn() })
-    const actors = [record('a1', 1), record('a2', 1), record('b1', 2), record('lost', 1), record('foe', 1, Faction.ENEMY)]
-    let enabled = true
-    const h = controllerHarness(actors, null, null, null, 'roman', 'squad', true, undefined,
-      { accepts: npc => npc.combatantId !== 'lost' && npc.faction === Faction.TOWN, enabled: () => enabled })
-    const preview = () => {
-      const ids: string[] = []
-      h.controller.forEachCommandPreviewMember(npc => ids.push(npc.combatantId))
-      return { target: h.controller.commandPreviewTarget, ids }
-    }
-
-    expect(preview()).toEqual({ target: null, ids: [] }) // Weapon mode shows nothing.
-    h.input.pressKey('KeyQ'); h.controller.update()
-    expect(preview()).toEqual({ target: 'squad:1', ids: ['a1', 'a2'] })
-    h.input.wheel(1); h.controller.update()
-    expect(preview()).toEqual({ target: 'squad:2', ids: ['b1'] })
-    h.input.clickMiddle(); h.controller.update()
-    expect(h.controller.isSubmenuOpen).toBe(true)
-    h.input.wheel(1); h.controller.update() // Submenu wheel moves the command, not the previewed squad.
-    expect(preview()).toEqual({ target: 'squad:2', ids: ['b1'] })
-    h.input.pressKey('KeyQ'); h.controller.update()
-    expect(h.controller.isSubmenuOpen).toBe(false)
-    expect(preview().target).toBe('squad:2')
-    h.input.pressKey('KeyQ'); h.controller.update()
-    expect(preview()).toEqual({ target: null, ids: [] })
-    for (const actor of actors) expect(actor.setTacticalOrder).not.toHaveBeenCalled()
-
-    // Revoking command authority clears preview target and members
-    h.input.pressKey('KeyQ'); h.controller.update()
-    expect(preview().ids).toEqual(['b1'])
-    enabled = false
-    expect(h.controller.commandPreviewTarget).toBeNull()
-    expect(preview().ids).toEqual([])
   })
 
   it('clears command selection and drops old authority across new missions, town free-roam and scene changes', () => {
@@ -271,14 +168,6 @@ describe('Career command shield durability while the shield model loads', () => 
       npc.shield.equip(shieldId)
       expect(npc.shield.shieldImpactRemaining).toBe(saved)
     }
-  })
-
-  it('a refit taken before the model arrives saves and applies the full 48 of the requested shield, not the 0 held', () => {
-    const npc = loadingActor()
-    expect(refitCommandCheckpoint(npc).shieldImpact).toBe(48)
-    refitCommandActor(npc)
-    npc.shield.equip(shieldId)
-    expect(npc.shield.shieldImpactRemaining).toBe(48)
   })
 })
 

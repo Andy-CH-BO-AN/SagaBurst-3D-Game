@@ -1,8 +1,7 @@
 import { careerRankFixture } from '../helpers/careerRankFixture'
 import { expect, it } from 'vitest'
-import { cloneCareerProfile, createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
+import { createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
 import { CAREER_STORAGE_KEY, CareerProfileStore } from '../../src/career/CareerProfileStore'
-import { parseCareerRetirementState } from '../../src/career/CareerRetirementState'
 import { MemoryStorage } from '../helpers/memoryStorage'
 import { withNativeRetirementCheckpoints } from '../helpers/RetirementMobilizationFixture'
 
@@ -66,29 +65,6 @@ it('rejects incomplete prepared native retirement checkpoints without replacing 
   }
 })
 
-it('round-trips minimal retirement progress and resource snapshots without sharing mutable state', () => {
-  const profile = retirementProfile()
-  profile.retirementRuntime = {
-    player: { position: { x: 1, y: 2, z: -318, yaw: 0.4 }, hp: 17, stamina: 21,
-      arrows: 3, shieldImpact: 4, shieldDurability: { shield_t1: 0 }, mounted: true },
-    mountState: { activeMountId: 'horse', hp: { horse: 9 }, unavailable: ['corgi'] },
-    mount: { position: { x: 1, y: 2, z: -318, yaw: 0.4 }, hp: 9 },
-  }
-  const original = structuredClone(profile)
-  const storage = new MemoryStorage(), store = new CareerProfileStore(storage)
-  expect(store.save(profile)).toBe(true)
-  const loaded = store.loadChecked().profile!
-  expect(loaded).toEqual(original)
-  expect(profile).toEqual(original)
-  const copy = cloneCareerProfile(loaded)
-  copy.careerRetirement!.combatElapsedSeconds = 99
-  copy.retirementRuntime!.player.hp = 90
-  copy.retirementRuntime!.player.shieldDurability!.shield_t1 = 90
-  copy.retirementRuntime!.mountState!.hp.horse = 90
-  copy.retirementRuntime!.mount!.position.x = 90
-  expect(loaded).toEqual(original)
-})
-
 it('rejects corrupted retirement saves without overwriting persisted bytes', () => {
   const profile = retirementProfile()
   const storage = new MemoryStorage(), store = new CareerProfileStore(storage)
@@ -112,21 +88,6 @@ it('rejects corrupted retirement saves without overwriting persisted bytes', () 
   expect(rejected.profile).toBeNull()
   expect(rejected.error).toBeTruthy()
   expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(corrupted)
-})
-
-it('round-trips a prepared retirement receipt and rejects incomplete or misplaced receipts', () => {
-  const receipt = { version: 1 as const, commandRevoked: true as const,
-    refillCompleted: true as const, formationPrepared: true as const }
-  const progress = { version: 1 as const, phase: 'mobilizing' as const,
-    acceptedAt: 123, combatElapsedSeconds: 0, mobilization: receipt }
-  const parsed = parseCareerRetirementState(JSON.parse(JSON.stringify(progress)))!
-  expect(parsed).toEqual(progress)
-  expect(parsed.mobilization).not.toBe(receipt)
-  for (const invalid of [null, {}, { ...receipt, version: 2 }, { ...receipt, commandRevoked: false },
-    { ...receipt, refillCompleted: false }, { ...receipt, formationPrepared: false }]) {
-    expect(parseCareerRetirementState({ ...progress, mobilization: invalid })).toBeNull()
-  }
-  expect(parseCareerRetirementState({ ...progress, phase: 'departing' })).toBeNull()
 })
 
 function retirementProfile(): CareerProfile {

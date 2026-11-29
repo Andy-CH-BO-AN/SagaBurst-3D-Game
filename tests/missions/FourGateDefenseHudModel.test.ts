@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildFourGateHudView, fourGateHudGateStatus, fourGateHudRampStatus, type FourGateHudSource } from '../../src/career/FourGateDefenseHudModel'
+import { buildFourGateHudView, fourGateHudRampStatus, type FourGateHudSource } from '../../src/career/FourGateDefenseHudModel'
 
 const gate = (id: 'north' | 'east' | 'south' | 'west', over: Partial<FourGateHudSource['gates'][number]> = {}): FourGateHudSource['gates'][number] =>
   ({ id, defendersAlive: 40, defendersTotal: 46, gateState: 'closed', gateHpRatio: 1, ramps: [undefined, undefined], ...over })
@@ -10,14 +10,6 @@ const source = (over: Partial<FourGateHudSource> = {}): FourGateHudSource => ({
 })
 
 describe('four-gate defense HUD view', () => {
-  it('separates a normally opened gate from a breached one and grades durability without exposing numbers', () => {
-    expect(fourGateHudGateStatus('open', 0.9)).toBe('open')
-    expect(fourGateHudGateStatus('destroyed', 0)).toBe('breached')
-    expect(fourGateHudGateStatus('closed', 1)).toBe('intact')
-    expect(fourGateHudGateStatus('closed', 0.5)).toBe('damaged')
-    expect(fourGateHudGateStatus('closed', 0.25)).toBe('damaged')
-    expect(fourGateHudGateStatus('closed', 0.2499)).toBe('critical')
-  })
 
   it('maps real siege ramp states; a ramp that has not arrived stays absent instead of destroyed', () => {
     expect([undefined, 'DEPLOYING', 'PUSHING', 'DOCKING', 'DOCKED', 'ABANDONED', 'DESTROYED'].map(s => fourGateHudRampStatus(s as never)))

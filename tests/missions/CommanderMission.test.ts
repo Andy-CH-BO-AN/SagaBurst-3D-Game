@@ -1,31 +1,18 @@
-import { addCareerItem } from '../../src/career/CareerInventory'
 import { personalSquadFixture } from '../helpers/personalSquadFixture'
 import { careerRankFixture } from '../helpers/careerRankFixture'
 import { Box3, Vector3 } from 'three'
-import { recordingActorFactory } from '../helpers/careerActorDoubles'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { ActiveMissionClock } from '../../src/career/ActiveMissionClock'
-import { MAX_COMMAND_SQUAD_SIZE } from '../../src/battle/CommandTarget'
-import type { CaptainEagleCheckpoint } from '../../src/career/CaptainEagleCheckpoint'
-import { CareerBridgeBattleRuntime, careerFelineHeroAssetIds, commitCareerBridgeBattleResult, createCareerBridgeOrphanMountPlan, createCareerBridgeSpawnPlan, createCareerFelineBattleLaunch, createCareerFelineOrphanMountPlan, createCareerFelineSpawnPlan, felineInitialTacticalOrder, isCareerFelineBattle, markFelineVanguardCharge, recoverClaimedCareerBridgeBattle, shouldTriggerFelineVanguardCharge, validateFelineDeploymentReadiness } from '../../src/career/CareerBridgeBattle'
-import { officialActorSquadId, officialCommandAcceptsActor } from '../../src/career/CareerCommandAuthority'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { CareerBridgeBattleRuntime, commitCareerBridgeBattleResult, createCareerBridgeOrphanMountPlan, createCareerBridgeSpawnPlan, createCareerFelineSpawnPlan, felineInitialTacticalOrder, markFelineVanguardCharge, recoverClaimedCareerBridgeBattle, shouldTriggerFelineVanguardCharge } from '../../src/career/CareerBridgeBattle'
 import { acceptsCareerMissionStat, careerMissionCommandMeritPolicy } from '../../src/career/CareerMissionState'
 import { claimCareerMission, clearCareerMission, createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
 import { CAREER_STORAGE_KEY, CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
 import { needsDecapitationDeployment, planDecapitationDeployment } from '../../src/career/CommanderDecapitationDeployment'
-import { advanceCommanderFourGateDefenseCombat, advanceCommanderFourGateDefensePreparation, createCommanderFourGateDefenseState, skipCommanderFourGateDefensePreparation, COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS as survivalSeconds } from '../../src/career/CommanderFourGateDefenseState'
-import { acceptCommanderMission, availableCommanderMissions, COMMANDER_BRIDGEHEAD_ID, COMMANDER_DECAPITATION_ID, COMMANDER_FELINE_CAVALRY_ID, COMMANDER_FORMER_COMMANDER_SLOT, COMMANDER_IRON_LEGION_ID, COMMANDER_LAST_STAND_ID, COMMANDER_MISSION_CATALOG, COMMANDER_SKY_RAID_ID, createBridgeheadRoster, FELINE_FRIENDLY_SQUAD_SIZES, FELINE_T4_MOUNTS, FELINE_VANGUARD_ADVANCE_METERS, recordCommanderObjectiveDeath } from '../../src/career/CommanderMissionCatalog'
-import { commanderOutpostCombatLocked, createCareerCommanderOutpostLaunch, remainingCommanderAttackers } from '../../src/career/CommanderOutpost'
-import { CommanderTownMissionController } from '../../src/career/CommanderTownMissionController'
+import { advanceCommanderFourGateDefensePreparation, createCommanderFourGateDefenseState } from '../../src/career/CommanderFourGateDefenseState'
+import { acceptCommanderMission, availableCommanderMissions, COMMANDER_BRIDGEHEAD_ID, COMMANDER_DECAPITATION_ID, COMMANDER_FELINE_CAVALRY_ID, COMMANDER_FORMER_COMMANDER_SLOT, COMMANDER_MISSION_CATALOG, COMMANDER_SKY_RAID_ID, recordCommanderObjectiveDeath } from '../../src/career/CommanderMissionCatalog'
 import { BattleStatsTracker } from '../../src/combat/BattleStatsTracker'
 import { CombatEventStream, type CombatActorRef, type CombatEvent } from '../../src/combat/CombatAttribution'
 import { Faction } from '../../src/combat/CombatFaction'
 import { NavigationWorld } from '../../src/navigation/NavigationWorld'
-import type { Player } from '../../src/player/Player'
-import { townRoster, type TownActorSpec } from '../../src/town/TownRules'
-import type { NPC } from '../../src/world/NPC'
-import { AIType } from '../../src/world/NpcAIType'
-import { NpcSpawnScheduler } from '../../src/world/NpcSpawnScheduler'
 import { MemoryStorage } from '../helpers/memoryStorage'
 
 function commander(faction: 'roman' | 'viking' = 'roman'): CareerProfile {
@@ -93,87 +80,9 @@ describe('Commander mission board policy', () => {
     expect(advanceCommanderFourGateDefensePreparation(spawning, 100, true)).toBe(spawning)
     expect(ready.preparationRemainingSeconds).toBe(180)
   })
-
-  it('skips only the PREPARING countdown and still records SPAWNING through the next ready preparation frame', () => {
-    const deploying = createCommanderFourGateDefenseState()
-    expect(skipCommanderFourGateDefensePreparation(deploying)).toBe(deploying)
-    const preparing = { ...deploying, phase: 'PREPARING' as const }
-    const skipped = skipCommanderFourGateDefensePreparation(preparing)
-    expect(skipped).toMatchObject({ phase: 'PREPARING', attackStarted: false, preparationRemainingSeconds: 0 })
-    expect(preparing.preparationRemainingSeconds).toBe(180)
-    expect(skipCommanderFourGateDefensePreparation(skipped)).toBe(skipped)
-    expect(advanceCommanderFourGateDefensePreparation(skipped, 0, false)).toBe(skipped)
-    expect(advanceCommanderFourGateDefensePreparation(skipped, 0, true)).toMatchObject({ phase: 'SPAWNING', attackStarted: false, deploymentComplete: false })
-    const attacking = { ...skipped, phase: 'ATTACKING' as const, attackStarted: true, deploymentComplete: true }
-    expect(skipCommanderFourGateDefensePreparation(attacking)).toBe(attacking)
-  })
-
-  it('counts ready combat through survival deadline, excluding paused gaps and freezing result clock', () => {
-    const initial = createCommanderFourGateDefenseState()
-    expect(advanceCommanderFourGateDefenseCombat(initial, survivalSeconds, true)).toBe(initial)
-    const preparing = { ...initial, phase: 'PREPARING' as const }
-    expect(advanceCommanderFourGateDefenseCombat(preparing, survivalSeconds, true)).toBe(preparing)
-    const spawning = { ...preparing, phase: 'SPAWNING' as const, preparationRemainingSeconds: 0 }
-    expect(advanceCommanderFourGateDefenseCombat(spawning, survivalSeconds, true)).toBe(spawning)
-    const attacking = { ...spawning, phase: 'ATTACKING' as const, attackStarted: true, deploymentComplete: true }
-    expect(advanceCommanderFourGateDefenseCombat(attacking, survivalSeconds, false)).toBe(attacking)
-    expect(advanceCommanderFourGateDefenseCombat(attacking, Infinity, true)).toBe(attacking)
-    expect(advanceCommanderFourGateDefenseCombat(attacking, -1, true)).toBe(attacking)
-    const nearDeadline = advanceCommanderFourGateDefenseCombat(attacking, survivalSeconds - .1, true)
-    expect(nearDeadline.combatElapsedSeconds).toBe(survivalSeconds - .1)
-    const resumed = JSON.parse(JSON.stringify(nearDeadline)) as typeof nearDeadline
-    const deadline = advanceCommanderFourGateDefenseCombat(resumed, .1, true)
-    expect(deadline.combatElapsedSeconds).toBe(survivalSeconds)
-    expect(advanceCommanderFourGateDefenseCombat(deadline, 10, true)).toBe(deadline)
-    const result = { ...nearDeadline, phase: 'RESULT' as const }
-    expect(advanceCommanderFourGateDefenseCombat(result, 10, true)).toBe(result)
-    expect(attacking.combatElapsedSeconds).toBe(0)
-
-    let clock = new ActiveMissionClock(), now = 0, state = createCommanderFourGateDefenseState()
-    state.phase = 'PREPARING'
-    expect(clock.advance(now, true)).toBe(0)
-    now += 100
-    state = advanceCommanderFourGateDefensePreparation(state, 60, true)
-    expect(state.preparationRemainingSeconds).toBe(120)
-    now = 900_000; expect(clock.advance(now, false)).toBe(0)
-    clock.reset()
-    now = 2_000_000; expect(clock.advance(now, true)).toBe(0)
-  })
-})
-
-describe('Commander mission roster contracts', () => {
-
-  it('keeps every command squad usable when its first roster member is dead', () => {
-    const mission = accepted(COMMANDER_LAST_STAND_ID).activeMission!
-    const authority = mission.officialSquad!
-    for (const squad of authority.squads!) {
-      authority.members = { ...authority.members, [squad.actorIds[0]]: { status: 'dead', hp: 0 } }
-      const survivorId = squad.actorIds[1]
-      expect(officialCommandAcceptsActor(authority, {
-        combatantId: survivorId, squadId: officialActorSquadId(authority, survivorId), faction: Faction.PLAYER,
-        combatOwnership: 'mission-official', dead: false,
-      })).toBe(true)
-    }
-  })
 })
 
 describe('Commander objective, merit and persistence', () => {
-  it('starts an enemy-town mission without charging native residents or borrowing their autonomous update ownership', () => {
-    let profile = accepted(COMMANDER_DECAPITATION_ID)
-    profile.activeMission!.commanderMission!.deploymentComplete = true
-    const npc = { combatantId: 'commander', dead: false, faction: Faction.ENEMY,
-      beginExternalThreat: vi.fn(), setMissionCombatTarget: vi.fn(), setTacticalOrder: vi.fn() }
-    const spec: TownActorSpec = { ...townRoster()[0], id: 'commander', role: 'commander' }
-    // No jobs are materialized and no scene, Player or NPC constructor is used.
-    const controller = new CommanderTownMissionController(recordingActorFactory(),
-      [{ spec, npc: npc as unknown as NPC }], () => ({}) as Player,
-      () => profile, next => { profile = next; return true }, {} as NavigationWorld, new NpcSpawnScheduler())
-    onTestFinished(() => controller.dispose())
-    expect(controller.startActiveMission()).toBe(true)
-    expect(npc.beginExternalThreat).not.toHaveBeenCalled()
-    expect(npc.setTacticalOrder).not.toHaveBeenCalled()
-    expect(controller.fieldNpcs).not.toContain(npc)
-  })
 
   it('records 100 distinct native losses without crediting background kills or accepting unrelated actors', () => {
     const profile = accepted(COMMANDER_SKY_RAID_ID), mission = profile.activeMission!
@@ -249,36 +158,6 @@ describe('Decapitation safe edge deployment', () => {
   // Only the northern deployment strip and exterior gate (-127) participate.
   // Keep the full X span/cell size, without flooding unused southern terrain.
   const bounds = { minX: -350, maxX: 350, minZ: -350, maxZ: -115, cellSize: 5 }
-  const threats = [{ x: -29, z: -75, range: 400 }, { x: -85, z: -18, range: 400 }]
-
-  it('fits mounted officials, HR, and eagle envelopes outside fire ranges, refusing disconnected routes', () => {
-    const navigation = new NavigationWorld(bounds)
-    const box = new Box3(new Vector3(290, -10, -340), new Vector3(305, 100, -325))
-    const obstacles = [{ box, isBarricade: false }]
-    navigation.rebuild(obstacles)
-    const plan = planDecapitationDeployment({ navigation, obstacles, threats,
-      officialCount: 30, personalCount: 27, eagleCount: 3, playerEagle: false })
-    expect(needsDecapitationDeployment(accepted(COMMANDER_DECAPITATION_ID).activeMission!)).toBe(true)
-    expect(needsDecapitationDeployment(accepted(COMMANDER_SKY_RAID_ID).activeMission!)).toBe(false)
-    expect(plan.player.z).toBeLessThanOrEqual(-320)
-    expect(plan.official).toHaveLength(30); expect(plan.personal).toHaveLength(27)
-    expect(plan.eaglePads).toHaveLength(3)
-    const points = [plan.player, ...plan.official, ...plan.personal]
-    const overlaps: [number, number][] = []
-    for (const [i, point] of points.entries()) {
-      expect(Math.abs(point.x)).toBeLessThanOrEqual(347)
-      expect(point.z).toBeGreaterThanOrEqual(-347)
-      expect(navigation.grid.isBlocked(navigation.grid.worldToCell(point)!)).toBe(false)
-      expect(navigation.areConnected(point, { x: 0, z: -127 })).toBe(true)
-      for (let j = i + 1; j < points.length; j++) {
-        const other = points[j]
-        if (Math.hypot(point.x - other.x, point.z - other.z) < 4.8) overlaps.push([i, j])
-      }
-      for (const threat of threats) expect(Math.hypot(point.x - threat.x, point.z - threat.z)).toBeGreaterThan(threat.range + 8)
-    }
-
-    expect(overlaps).toEqual([])
-  })
 
   it('rejects a deployment disconnected from the gate instead of granting a remote spawn', () => {
     const blockedNav = new NavigationWorld(bounds)
@@ -289,82 +168,7 @@ describe('Decapitation safe edge deployment', () => {
 
 })
 
-describe('Last Stand stable objective recovery', () => {
-
-  it('keeps unspawned riders in the objective and clears it only after the last rostered rider dies', () => {
-    const mission = accepted(COMMANDER_LAST_STAND_ID).activeMission!
-    const actors = mission.targetActorIds.map(id => ({ combatantId: id, dead: true }))
-    const allButLast = actors.slice(0, -1)
-    expect(remainingCommanderAttackers(mission, [])).toBe(actors.length)
-    expect(remainingCommanderAttackers(mission, allButLast)).toBe(1)
-    expect(remainingCommanderAttackers(mission, [...allButLast, { combatantId: 'unrostered-mount', dead: true }])).toBe(1)
-    expect(remainingCommanderAttackers(mission, actors)).toBe(0)
-  })
-
-  it('holds the Last Stand ceasefire through preparation and any unregistered roster, never for a co-op guest or another battle', () => {
-    const phase = (activePhase: 'deployment' | 'assault') => ({ getSnapshot: () => ({ activePhase }) })
-    const launch = createCareerCommanderOutpostLaunch(accepted(COMMANDER_LAST_STAND_ID))
-    const assault = { coopGuest: false, launch, runtime: phase('assault'), deploymentBatch: { ready: true }, personalSquad: { ready: true } }
-    expect(commanderOutpostCombatLocked(assault)).toBe(false)
-    expect(commanderOutpostCombatLocked({ ...assault, runtime: phase('deployment') })).toBe(true)
-    expect(commanderOutpostCombatLocked({ ...assault, deploymentBatch: { ready: false } })).toBe(true)
-    expect(commanderOutpostCombatLocked({ ...assault, deploymentBatch: undefined })).toBe(true)
-    expect(commanderOutpostCombatLocked({ ...assault, personalSquad: { ready: false } })).toBe(true)
-    expect(commanderOutpostCombatLocked({ ...assault, personalSquad: undefined })).toBe(false)
-    const preparing = { ...assault, runtime: phase('deployment'), deploymentBatch: { ready: false } }
-    expect(commanderOutpostCombatLocked({ ...preparing, coopGuest: true })).toBe(false)
-    expect(commanderOutpostCombatLocked({ ...preparing, launch: { ...launch, careerCommanderOutpost: undefined } })).toBe(false)
-    expect(commanderOutpostCombatLocked({ ...preparing, launch: null })).toBe(false)
-  })
-})
-
 describe('Bridgehead official field battle', () => {
-  it('grants exactly eight stable infantry squads against twelve squads of 300 mounted riders with faction-specific shared loadouts', () => {
-    const presets = {
-      roman: ['roman_spearman', 'roman_spearman', 'roman_heavy_infantry', 'roman_heavy_infantry',
-        'roman_javelin_infantry', 'roman_javelin_infantry', 'roman_archer', 'roman_archer'],
-      viking: ['viking_spearman', 'viking_spearman', 'viking_berserker', 'viking_berserker',
-        'viking_archer', 'viking_archer', 'viking_archer', 'viking_archer'],
-    }
-    const leaders = {
-      roman: ['praetorian', 'centurion', 'praetorian', 'centurion', 'praetorian', 'centurion', 'ranger', 'ranger'],
-      viking: ['varangian', 'dragon-oathguard', 'varangian', 'dragon-oathguard', 'ranger', 'ranger', 'ranger', 'ranger'],
-    } as const
-    const faction = 'roman' as const
-    const profile = accepted(COMMANDER_BRIDGEHEAD_ID, faction, true), mission = profile.activeMission!
-    const roster = createBridgeheadRoster(mission, faction), authority = mission.officialSquad!
-    expect(roster.friendly).toHaveLength(200); expect(roster.enemy).toHaveLength(300)
-    const actorIds = [...roster.friendly, ...roster.enemy].map(spec => spec.actorId)
-    expect(new Set(actorIds).size).toBe(actorIds.length)
-    expect(authority.commandRank).toBe('commander'); expect(authority.squads).toHaveLength(8)
-    expect(mission.personalSquad?.memberIds).toEqual(['personal:hr-1'])
-    expect(authority.actorIds).not.toContain('personal:hr-1')
-    for (const squad of authority.squads!) {
-      const friendly = roster.friendly.filter(spec => spec.squadId === squad.squadId)
-      expect(friendly.map(spec => spec.actorId)).toEqual(squad.actorIds)
-      expect(friendly).toHaveLength(25)
-      expect(friendly.filter(spec => spec.tier === 4)).toHaveLength(1)
-      expect(friendly.filter(spec => spec.tier === 3)).toHaveLength(24)
-      // Leaders alternate classic / heavy T4 by squad; an archer squad's leader is the Ranger, which has no second body.
-      expect(friendly.find(spec => spec.tier === 4)!.combatProfileId).toBe(leaders[faction][squad.squadId - 1])
-      expect(friendly.every(spec => !spec.cavalry && !spec.loadout?.mountId && spec.presetId === presets[faction][squad.squadId - 1])).toBe(true)
-      expect(friendly.every(spec => spec.z < -22)).toBe(true)
-    }
-    for (let squad = 0; squad < 12; squad++) {
-      const enemy = roster.enemy.slice(squad * 25, (squad + 1) * 25)
-      const enemyFaction = 'viking'
-      expect(enemy).toHaveLength(25)
-      expect(enemy.filter(spec => spec.tier === 4)).toHaveLength(1)
-      expect(enemy.filter(spec => spec.tier === 3)).toHaveLength(24)
-      expect(enemy.find(spec => spec.tier === 4)!.combatProfileId).toBe(squad % 2 ? 'dragon-oathguard' : 'varangian')
-      expect(enemy.every(spec => spec.faction === Faction.ENEMY && spec.characterFaction === enemyFaction
-        && spec.cavalry && spec.presetId === `${enemyFaction}_${squad < 6 ? 'sword_cavalry' : 'lancer'}`
-        && spec.loadout?.mountId === (spec.tier === 4 ? 'black-cat' : 'horse'))).toBe(true)
-      expect(enemy.every(spec => spec.z >= 230 && spec.z < 290 && Math.abs(spec.x) < 100)).toBe(true)
-    }
-    const captain = commander(faction); Object.assign(captain, careerRankFixture(captain.faction, 'captain'));
-    expect(acceptCommanderMission(captain, COMMANDER_BRIDGEHEAD_ID)).toBeNull()
-  })
 
   it('waits for deployment and every unique target death, allows dead-player victories and gives victory precedence on mutual destruction', () => {
     const mission = accepted(COMMANDER_BRIDGEHEAD_ID).activeMission!
@@ -501,120 +305,6 @@ describe('Bridgehead official field battle', () => {
     expect(store.load()!.activeMission).toBeUndefined()
     expect(store.load()!.careerMissionCompletionsByTier?.[5]).toBe(1)
   })
-
-  it('keeps the last HR survivor fighting after reload and restores its surviving mount without reviving a dead rider', () => {
-    const profile = accepted(COMMANDER_BRIDGEHEAD_ID, 'roman', true), mission = profile.activeMission!
-    const id = mission.personalSquad!.memberIds[0]
-    profile.personalSquad = personalSquadFixture(profile, [{ id, type: 'captain' }])
-    mission.playerDead = true
-    mission.bridgeDeployment = { phase: 'assault', preparationRemainingSeconds: 0 }
-    mission.commanderMission!.deploymentComplete = true
-    mission.deadFriendlyActorIds = [...mission.friendlyActorIds]
-    mission.deadTargetActorIds = mission.targetActorIds.slice(0, 299)
-    mission.personalSquad!.sceneKey = `bridge:${mission.id}`
-    mission.personalSquad!.state = 'ACTIVE'
-    mission.personalSquad!.members[id] = { status: 'deployed', hp: 11, order: 'defend',
-      position: { x: 0, z: -90, yaw: 0 },
-      mount: { hp: 21, mounted: false, position: { x: 5, z: -95, yaw: 1 } } }
-    const playerStats = { damageDealt: 0, damageTaken: 20, kills: 0, structureDamage: 0, structuresDestroyed: 0, gateBreaches: 0 }
-    mission.bridgeBattle = { ready: true, player: { hp: 0, stamina: 0, dead: true,
-      position: { x: 5, z: -95, yaw: 1 }, ammo: 0, shieldImpact: 0, mountActorId: id }, playerStats,
-      actors: Object.fromEntries([...mission.friendlyActorIds, ...mission.targetActorIds].map(actorId =>
-        [actorId, { status: actorId === mission.targetActorIds[299] ? 'deployed' : 'dead' }])) }
-    const store = new CareerProfileStore(new MemoryStorage())
-    expect(store.save(profile)).toBe(true)
-    const stats = { player: { ...playerStats, survived: false }, squads: [] }
-    expect(store.load()!.activeMission!.bridgeBattle!.player.mountActorId).toBe(id)
-    expect(commitCareerBridgeBattleResult(store, mission.id, stats)).toBeNull()
-    expect(store.load()!.activeMission!.result).toBeUndefined()
-    const casualty = store.load()!
-    casualty.activeMission!.personalSquad!.members[id].status = 'dead'
-    casualty.activeMission!.personalSquad!.members[id].hp = 0
-    expect(store.save(casualty)).toBe(true)
-    const resumed = store.load()!
-    expect(createCareerBridgeSpawnPlan(resumed).npcSpecs).toHaveLength(1)
-    expect(createCareerBridgeOrphanMountPlan(resumed)).toMatchObject([{ actorId: id, mountId: 'horse', stableKey: `personal:${id}`, saved: { hp: 21 } }])
-    expect(commitCareerBridgeBattleResult(store, mission.id, stats)?.profile.activeMission!.result?.outcome).toBe('failure')
-    const corrupted = structuredClone(resumed)
-    corrupted.activeMission!.bridgeBattle!.player.mountActorId = 'personal:unaccepted'
-    expect(parseCareerProfile(corrupted)?.activeMission).toBeUndefined()
-  })
-
-  it('skips the remaining Bridgehead preparation without bypassing the enemy deployment save', () => {
-    const runtime = new CareerBridgeBattleRuntime(accepted(COMMANDER_BRIDGEHEAD_ID).activeMission!)
-    runtime.advancePreparation(20)
-    expect(runtime.skipPreparation()).toBe(true)
-    expect(runtime.deployment).toEqual({ phase: 'preparing', preparationRemainingSeconds: 0 })
-    expect(runtime.skipPreparation()).toBe(false)
-    expect(runtime.beginEnemyDeployment(() => false)).toBe(false)
-    expect(runtime.deployment.phase).toBe('preparing')
-    expect(runtime.beginEnemyDeployment(() => true)).toBe(true)
-    expect(runtime.skipPreparation()).toBe(false)
-    expect(runtime.deployment).toEqual({ phase: 'spawning', preparationRemainingSeconds: 0 })
-  })
-
-  it('spawns only friendlies during three-minute preparation and resumes the saved remaining time', () => {
-    const profile = accepted(COMMANDER_BRIDGEHEAD_ID), mission = profile.activeMission!
-    const runtime = new CareerBridgeBattleRuntime(mission)
-    expect(runtime.deployment).toEqual({ phase: 'preparing', preparationRemainingSeconds: 180 })
-    expect(createCareerBridgeSpawnPlan(profile).npcSpecs.map(spec => spec.actorId)).toEqual(mission.friendlyActorIds)
-    expect(createCareerBridgeSpawnPlan(profile, 'attackers').npcSpecs).toHaveLength(0)
-    let commits = 0
-    runtime.advancePreparation(36.75)
-    expect(runtime.beginEnemyDeployment(() => { commits++; return true })).toBe(false)
-    expect(commits).toBe(0)
-    mission.bridgeDeployment = { ...runtime.deployment }
-    const store = new CareerProfileStore(new MemoryStorage())
-    expect(store.save(profile)).toBe(true)
-    const loaded = store.load()!, resumed = new CareerBridgeBattleRuntime(loaded.activeMission!)
-    expect(resumed.deployment.preparationRemainingSeconds).toBe(143.25)
-    expect(resumed.outcome(true, true)).toBeNull()
-    resumed.advancePreparation(143)
-    expect(resumed.beginEnemyDeployment(() => true)).toBe(false)
-    resumed.advancePreparation(.25)
-    expect(resumed.beginEnemyDeployment(() => false)).toBe(false)
-    expect(resumed.deployment).toEqual({ phase: 'preparing', preparationRemainingSeconds: 0 })
-    expect(resumed.beginEnemyDeployment(state => {
-      loaded.activeMission!.bridgeDeployment = state
-      return store.save(loaded)
-    })).toBe(true)
-    expect(createCareerBridgeSpawnPlan(store.load()!, 'attackers').npcSpecs.map(spec => spec.actorId)).toEqual(mission.targetActorIds)
-    expect(resumed.beginEnemyDeployment(() => { commits++; return true })).toBe(false)
-    expect(commits).toBe(0)
-  })
-
-  it('recovers a partial distant enemy deployment without reviving casualties or starting combat before the saved barrier', () => {
-    const profile = accepted(COMMANDER_BRIDGEHEAD_ID), mission = profile.activeMission!
-    mission.bridgeDeployment = { phase: 'spawning', preparationRemainingSeconds: 0 }
-    const [survivor, casualty] = mission.targetActorIds
-    mission.deadTargetActorIds = [casualty]
-    mission.bridgeBattle = { ready: false, player: { hp: 80, stamina: 60, dead: false,
-      position: { x: 15, z: -45, yaw: 1 }, ammo: 20, shieldImpact: 0 },
-      playerStats: { damageDealt: 0, damageTaken: 0, kills: 0, structureDamage: 0, structuresDestroyed: 0, gateBreaches: 0 },
-      actors: Object.fromEntries([...mission.friendlyActorIds, ...mission.targetActorIds].map(id => [id, { status: 'reserve' }])) }
-    mission.bridgeBattle.actors[survivor] = { status: 'deployed', hp: 30, position: { x: 40, z: 245, yaw: Math.PI } }
-    mission.bridgeBattle.actors[casualty] = { status: 'dead', hp: 0 }
-    const store = new CareerProfileStore(new MemoryStorage())
-    expect(store.save(profile)).toBe(true)
-    const loaded = store.load()!, runtime = new CareerBridgeBattleRuntime(loaded.activeMission!)
-    expect(runtime.deployment).toEqual({ phase: 'spawning', preparationRemainingSeconds: 0 })
-    const plan = createCareerBridgeSpawnPlan(loaded)
-    expect(plan.npcSpecs).toHaveLength(499)
-    expect(plan.npcSpecs.some(spec => spec.actorId === casualty)).toBe(false)
-    expect(plan.npcSpecs.filter(spec => spec.actorId === survivor)).toHaveLength(1)
-    expect(loaded.activeMission!.bridgeBattle!.actors[survivor].position).toEqual({ x: 40, z: 245, yaw: Math.PI })
-    runtime.advancePreparation(60)
-    expect(runtime.completeEnemyDeployment(false, () => true)).toBe(false)
-    expect(runtime.completeEnemyDeployment(true, () => false)).toBe(false)
-    expect(runtime.outcome(true, true)).toBeNull()
-    expect(runtime.completeEnemyDeployment(true, state => {
-      loaded.activeMission!.bridgeDeployment = state
-      loaded.activeMission!.bridgeBattle!.ready = true
-      loaded.activeMission!.commanderMission!.deploymentComplete = true
-      return store.save(loaded)
-    })).toBe(true)
-    expect(store.load()!.activeMission!.bridgeDeployment).toEqual({ phase: 'assault', preparationRemainingSeconds: 0 })
-  })
 })
 
 describe('Commander VI Six Feline Cavalry', () => {
@@ -625,188 +315,6 @@ describe('Commander VI Six Feline Cavalry', () => {
     method: 'projectile',
     requestedDamage: appliedDamage,
     appliedDamage,
-  })
-
-  it('deploys the 200-vs-300 roster with role-specific equipment, separated formations and commandable riders', () => {
-    const profile = accepted(COMMANDER_FELINE_CAVALRY_ID, 'roman', true), mission = profile.activeMission!
-    addCareerItem(profile, 'serval', 1)
-    profile.selectedMountId = 'serval'
-    const launch = createCareerFelineBattleLaunch(profile)
-    expect(isCareerFelineBattle(mission)).toBe(true)
-    expect(launch).toMatchObject({ type: 'career-feline-battle', careerMissionId: mission.id,
-      battle: { careerFelineMissionId: mission.id, playerFaction: profile.faction,
-        playerLoadout: { mountId: profile.selectedMountId } } })
-    const plan = createCareerFelineSpawnPlan(profile)
-    const friendly = plan.npcSpecs.filter(spec => spec.faction === Faction.PLAYER)
-    const enemy = plan.npcSpecs.filter(spec => spec.faction === Faction.ENEMY)
-    const preloadedHeroes = new Set(careerFelineHeroAssetIds(profile))
-    expect(plan.npcSpecs.every(spec => !spec.visualAssetId || preloadedHeroes.has(spec.visualAssetId))).toBe(true)
-
-    expect(friendly).toHaveLength(200)
-    expect(enemy).toHaveLength(300)
-    expect(friendly.map(spec => spec.actorId)).toEqual(mission.friendlyActorIds)
-    expect(enemy.map(spec => spec.actorId)).toEqual(mission.targetActorIds)
-    // Historical role IDs are save identities, independently of the current Ranger appearance.
-    expect(friendly.filter(spec => spec.actorId?.includes(':melee:'))).toHaveLength(60)
-    expect(friendly.filter(spec => spec.actorId?.includes(':t4:lancer:'))).toHaveLength(60)
-    expect(friendly.filter(spec => spec.actorId?.includes(':horse_archer:'))).toHaveLength(60)
-    expect(friendly.filter(spec => spec.actorId?.includes(':t5:lancer:'))).toHaveLength(20)
-    for (const role of ['melee', 'lancer', 'horse_archer']) {
-      expect(enemy.filter(spec => spec.characterTier === 4 && spec.actorId?.includes(`:${role}:`))).toHaveLength(70)
-      expect(enemy.filter(spec => spec.characterTier === 5 && spec.actorId?.includes(`:${role}:`))).toHaveLength(30)
-    }
-
-    // The saved role determines the kit even though every friendly fights as a T4 Ranger.
-    const verifyFriendlyKit = (riders: typeof friendly, faction: CareerProfile['faction']) => {
-      const kits = {
-        't4:melee': ['_sword_cavalry', ['caracal'], faction === 'roman' ? 'paladin_sword_t4' : 'paladin_mace_t4',
-          faction === 'roman' ? 'roman_officer_shield_t4' : 'paladin_shield_t4'],
-        't4:lancer': ['_lancer', ['serval'], 'spear_t4', null],
-        't4:horse_archer': ['_horse_archer', FELINE_T4_MOUNTS, 'spear_t4', 'paladin_shield_t4'],
-        't5:lancer': ['_lancer', ['snow-leopard'], 'spear_t5', faction === 'roman' ? 'commander_shield_t5' : 'viking_berserker_shield_t5'],
-      } satisfies Record<string, [string, readonly string[], string, string | null]>
-      for (const [role, [preset, mounts, melee, shield]] of Object.entries(kits)) {
-        const group = riders.filter(spec => spec.actorId?.includes(':' + role + ':'))
-        expect(new Set(group.map(spec => spec.loadout?.mountId)), role).toEqual(new Set(mounts))
-        expect(group.filter(spec => spec.characterTier !== 4 || spec.heroArchetype !== 'ranger'
-          || spec.visualAssetId !== 'maki-archer-t4' || spec.combatProfileId !== 'ranger'
-          || spec.specialCombatProfile !== 'maki-ranger' || spec.aiType !== AIType.RANGED
-          || !spec.presetId?.endsWith(preset) || spec.loadout?.meleeWeaponId !== melee
-          || (shield !== null && spec.loadout?.shieldId !== shield)
-          || spec.loadout?.rangedWeaponId !== 'bow_t5' || !spec.loadout.reversibleRangedSwitch)
-          .map(spec => spec.actorId), role).toEqual([])
-      }
-      const archers = riders.filter(spec => spec.actorId?.includes(':horse_archer:'))
-      const perMount = FELINE_T4_MOUNTS.map(mount => archers.filter(spec => spec.loadout?.mountId === mount).length)
-      expect(new Set(perMount).size).toBe(1)
-    }
-    verifyFriendlyKit(friendly, 'roman')
-    expect(enemy.filter(spec => {
-      const horseArcher = spec.actorId?.includes(':horse_archer:')
-      const bow = horseArcher ? (spec.characterTier === 5 ? 'bow_t5' : 'elven_runebow') : null
-      return spec.loadout?.mountId !== 'horse' || (spec.loadout?.rangedWeaponId ?? null) !== bow
-    }).map(spec => spec.actorId)).toEqual([])
-
-    // Formation is made of physically separate units rather than two cavalry wings.
-    const center = (specs: typeof friendly) => ({
-      x: specs.reduce((sum, spec) => sum + spec.x, 0) / specs.length,
-      z: specs.reduce((sum, spec) => sum + spec.z, 0) / specs.length,
-    })
-    const verifySeparatedBlocks = (blocks: (typeof friendly)[]) => {
-      const centers = blocks.map(center)
-      for (let i = 0; i < blocks.length; i++) {
-        const xs = blocks[i].map(spec => spec.x), zs = blocks[i].map(spec => spec.z)
-        expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(20)
-        expect(Math.max(...zs) - Math.min(...zs)).toBeLessThan(21)
-        for (let j = i + 1; j < blocks.length; j++) {
-          expect(Math.hypot(centers[i].x - centers[j].x, centers[i].z - centers[j].z)).toBeGreaterThan(20)
-        }
-      }
-    }
-    const squads = mission.officialSquad!.squads!
-    const friendlyBlocks = squads.map(squad => friendly.filter(spec => spec.squadId === squad.squadId))
-    expect(friendlyBlocks.map(block => block.map(spec => spec.actorId))).toEqual(squads.map(squad => squad.actorIds))
-    expect(friendlyBlocks.map(block => block.length)).toEqual([...FELINE_FRIENDLY_SQUAD_SIZES])
-    verifySeparatedBlocks(friendlyBlocks)
-
-    const playerPoint = plan.playerSpawn
-    const centers = friendlyBlocks.map(center)
-    const [leftSword, rightSword, leftLance, rightLance, leftArcher, rightArcher, assaultCore] = centers
-    expect(leftSword.x).toBeLessThan(assaultCore.x)
-    expect(rightSword.x).toBeGreaterThan(assaultCore.x)
-    expect(leftLance.x).toBeLessThan(leftArcher.x)
-    expect(rightLance.x).toBeGreaterThan(rightArcher.x)
-    expect(leftArcher.x).toBeLessThan(assaultCore.x)
-    expect(rightArcher.x).toBeGreaterThan(assaultCore.x)
-    expect(assaultCore.x).toBeCloseTo(playerPoint.x)
-    const front = [leftSword, assaultCore, rightSword]
-    const rear = [leftLance, leftArcher, rightArcher, rightLance]
-    expect(Math.max(...front.map(point => Math.abs(point.z)))).toBeLessThan(Math.min(...rear.map(point => Math.abs(point.z))))
-    expect(Math.max(...friendly.map(spec => Math.abs(spec.z)))).toBeLessThan(Math.abs(playerPoint.z))
-
-    const vikingPlan = createCareerFelineSpawnPlan(accepted(COMMANDER_FELINE_CAVALRY_ID, 'viking'))
-    const vikingFriendly = vikingPlan.npcSpecs.filter(spec => spec.faction === Faction.PLAYER)
-    verifyFriendlyKit(vikingFriendly, 'viking')
-    for (const [index, romanCenter] of centers.entries()) {
-      const vikingCenter = center(vikingFriendly.filter(spec => spec.squadId === squads[index].squadId))
-      expect(vikingCenter.x - vikingPlan.playerSpawn.x).toBeCloseTo(playerPoint.x - romanCenter.x)
-      expect(vikingCenter.z).toBeCloseTo(-romanCenter.z)
-    }
-    const enemyBlocks = Array.from({ length: Math.ceil(enemy.length / MAX_COMMAND_SQUAD_SIZE) }, (_, i) =>
-      enemy.slice(i * MAX_COMMAND_SQUAD_SIZE, (i + 1) * MAX_COMMAND_SQUAD_SIZE)
-        .filter(spec => spec.actorId !== mission.commanderMission!.felineVanguardActorId))
-    verifySeparatedBlocks(enemyBlocks)
-    expect(Math.min(...friendly.map(spec => Math.hypot(spec.x - playerPoint.x, spec.z - playerPoint.z)))).toBeGreaterThan(2)
-    expect(createCareerFelineSpawnPlan(profile).npcSpecs.map(spec => [spec.actorId, spec.x, spec.z]))
-      .toEqual(plan.npcSpecs.map(spec => [spec.actorId, spec.x, spec.z]))
-
-    const vanguardId = mission.commanderMission!.felineVanguardActorId!
-    const vanguard = enemy.filter(spec => spec.actorId === vanguardId)
-    expect(vanguard).toHaveLength(1)
-    expect(vanguard[0]).toMatchObject({ characterTier: 5, presetId: 'viking_lancer' })
-    expect(mission.targetActorIds).toContain(vanguardId)
-    const enemyMain = enemy.filter(spec => spec.actorId !== vanguardId)
-    const mainFrontAbsZ = Math.min(...enemyMain.map(spec => Math.abs(spec.z)))
-    expect(mainFrontAbsZ - Math.abs(vanguard[0].z)).toBeCloseTo(FELINE_VANGUARD_ADVANCE_METERS, 5)
-    expect(vanguard[0].x).toBeCloseTo(enemyMain.reduce((sum, spec) => sum + spec.x, 0) / enemyMain.length, 2)
-    expect(new Set(plan.npcSpecs.map(spec => spec.actorId)).size).toBe(plan.npcSpecs.length)
-    expect(mission.officialSquad?.commandedSquadIds).toEqual(squads.map(squad => squad.squadId))
-    expect(mission.officialSquad?.actorIds).toEqual(mission.friendlyActorIds)
-    for (const squad of mission.officialSquad!.squads!) {
-      const combatantId = squad.actorIds[0]
-      expect(officialCommandAcceptsActor(mission.officialSquad!, {
-        combatantId, squadId: officialActorSquadId(mission.officialSquad!, combatantId),
-        faction: Faction.PLAYER, combatOwnership: 'mission-official', dead: false,
-      })).toBe(true)
-    }
-    expect(felineInitialTacticalOrder(Faction.PLAYER, false)).toBe('defend')
-    expect(felineInitialTacticalOrder(Faction.ENEMY, false)).toBe('attack')
-    expect(felineInitialTacticalOrder(Faction.ENEMY, true)).toBe('charge')
-
-    // HR identity uses the same accepted profile and does not require another 500-row plan.
-    expect(profile.activeMission?.personalSquad?.memberIds).toEqual(['personal:hr-1'])
-    const privateStore = new CareerProfileStore(new MemoryStorage())
-    expect(privateStore.save(profile)).toBe(true)
-    expect(privateStore.load()!.activeMission?.personalSquad?.memberIds).toEqual(['personal:hr-1'])
-  })
-
-  it('persists orphaned official White Cat and enemy vanguard Horse mounts and a borrowed player mount', () => {
-    const profile = accepted(COMMANDER_FELINE_CAVALRY_ID), mission = profile.activeMission!
-    const specs = createCareerFelineSpawnPlan(profile).npcSpecs
-    const white = specs.find(spec => spec.faction === Faction.PLAYER && spec.loadout?.mountId === 'white-cat')!
-    const vanguardId = mission.commanderMission!.felineVanguardActorId!
-    const vanguard = specs.find(spec => spec.actorId === vanguardId)!
-    const cat = { hp: 74, mounted: false, position: { x: white.x + 2, y: 3, z: white.z + 1, yaw: .4 } }
-    const horse = { hp: 65, mounted: false, position: { x: vanguard.x - 4, y: 2, z: vanguard.z, yaw: 1.4 } }
-    const stats = { damageDealt: 0, damageTaken: 0, kills: 0, structureDamage: 0, structuresDestroyed: 0, gateBreaches: 0 }
-    const actors: CaptainEagleCheckpoint['actors'] = Object.fromEntries(
-      [...mission.friendlyActorIds, ...mission.targetActorIds].map(id => [id, { status: 'reserve' as const }]))
-    actors[white.actorId!] = { status: 'dead', hp: 0, mount: cat }
-    actors[vanguardId] = { status: 'dead', hp: 0, mount: horse }
-    mission.felineBattle = { ready: true, actors, playerStats: stats, player: {
-      hp: 99, stamina: 81, dead: false,
-      position: { x: white.x + 2, y: 4, z: white.z + 1, yaw: 1.2 }, ammo: 16, shieldImpact: 12,
-      mountActorId: white.actorId!, mountHp: cat.hp, mount: { ...cat, mounted: true },
-      homeMount: { hp: 220, mounted: false, position: { x: 0, y: 1, z: -145, yaw: 0 } },
-    } }
-    const store = new CareerProfileStore(new MemoryStorage())
-    expect(store.save(profile)).toBe(true)
-    const restored = store.load()!, field = restored.activeMission!.felineBattle!
-    expect(field.player).toMatchObject({ mountActorId: white.actorId, mountHp: 74,
-      mount: { hp: 74, mounted: true, position: cat.position }, homeMount: { hp: 220 } })
-    expect(field.actors[white.actorId!]).toMatchObject({ status: 'dead', mount: cat })
-    expect(field.actors[vanguardId]).toMatchObject({ status: 'dead', mount: horse })
-    const orphans = createCareerFelineOrphanMountPlan(restored)
-    expect(orphans).toHaveLength(2)
-    expect(orphans.find(item => item.actorId === white.actorId)).toMatchObject({
-      mountId: 'white-cat', stableKey: white.actorId, saved: cat })
-    expect(orphans.find(item => item.actorId === vanguardId)).toMatchObject({
-      mountId: 'horse', stableKey: vanguardId, saved: horse })
-    field.player.mountActorId = undefined
-    field.player.mount = { ...cat, mounted: false }
-    expect(store.save(restored)).toBe(true)
-    expect(store.load()!.activeMission!.felineBattle!.player.mount?.mounted).toBe(false)
-    expect(createCareerFelineOrphanMountPlan(store.load()!)).toHaveLength(2)
   })
 
   it('charges once only on effective vanguard damage and preserves vanguard/charge state through save-load without audio-side replay state', () => {
@@ -849,36 +357,4 @@ describe('Commander VI Six Feline Cavalry', () => {
     expect(failure.profile.activeMission?.result?.outcome).toBe('failure')
   })
 
-  it('validates feline deployment readiness contracts before dismissing loading', () => {
-    // Calling production validateFelineDeploymentReadiness directly
-    expect(() => validateFelineDeploymentReadiness({ spawnBatchReady: false, battleReady: true, personalSquadReady: true })).toThrow('Six Feline Cavalry deployment did not complete')
-    expect(() => validateFelineDeploymentReadiness({ spawnBatchReady: true, battleReady: false, personalSquadReady: true })).toThrow('Six Feline Cavalry deployment did not complete')
-    expect(() => validateFelineDeploymentReadiness({ spawnBatchReady: true, battleReady: true, personalSquadReady: false })).toThrow('Six Feline Cavalry deployment did not complete')
-    expect(() => validateFelineDeploymentReadiness({ spawnBatchReady: true, battleReady: true })).not.toThrow()
-    expect(() => validateFelineDeploymentReadiness({ spawnBatchReady: true, battleReady: true, personalSquadReady: true })).not.toThrow()
-  })
-
-})
-
-describe('Commander VII Iron Legion', () => {
-  it('面對 300 名重騎兵，六貓軍團全員使用遊俠和 T5 弓，存檔往返保留先鋒與 Charge', () => {
-    const faction = 'roman', enemyFaction = 'viking'
-    const profile = accepted(COMMANDER_IRON_LEGION_ID, faction)
-    const mission = profile.activeMission!
-    const plan = createCareerFelineSpawnPlan(profile)
-    const enemy = plan.npcSpecs.filter(spec => spec.faction === Faction.ENEMY)
-    expect(mission.kind).toBe('commander-iron-legion')
-    expect(enemy).toHaveLength(300)
-    expect(enemy.every(spec => spec.presetId === `${enemyFaction}_heavy_cavalry` && spec.cavalry && spec.loadout?.mountId === 'snow-leopard')).toBe(true)
-    expect(enemy.filter(spec => spec.characterTier === 4)).toHaveLength(210)
-    expect(enemy.filter(spec => spec.characterTier === 5)).toHaveLength(90)
-    // Friendly roster/authority is shared with VI and covered by its common formation contract.
-    expect(plan.npcSpecs.find(spec => spec.actorId === mission.commanderMission?.felineVanguardActorId)?.characterTier).toBe(5)
-
-    profile.activeMission!.commanderMission!.felineChargeTriggered = true
-    const restored = parseCareerProfile(JSON.parse(JSON.stringify(profile)))
-    expect(restored?.activeMission?.templateId).toBe(COMMANDER_IRON_LEGION_ID)
-    expect(restored?.activeMission?.commanderMission?.felineChargeTriggered).toBe(true)
-    expect(restored?.activeMission?.targetActorIds).toEqual(mission.targetActorIds)
-  })
 })

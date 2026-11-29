@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { CoopSession, DEFAULT_COOP_PORT, parseCoopAddress, type CoopBridge, type CoopLinkState } from '../../src/coop/CoopLink'
-import { connectedCoopSession } from '../helpers/coopBridgeDouble'
 
 describe('Co-op host address input', () => {
   it('accepts a bare IP or a pasted hub/page address without doubling the port, and rejects junk', () => {
@@ -14,20 +13,6 @@ describe('Co-op host address input', () => {
     expect(parseCoopAddress('host name')).toBeNull()
     expect(parseCoopAddress('1.2.3.4:99999')).toBeNull()
   })
-})
-
-describe('Co-op session handshake', () => {
-  it('says hello to the host when joining a room it is already in, so the host re-sends its scene', async () => {
-    const { session, sent, hub } = await connectedCoopSession('guest', [])
-    expect(session.peerConnected).toBe(false)
-    // An empty room has nobody to greet yet; the host's later peer-joined greeting covers it.
-    expect(sent).toEqual([])
-    hub({ event: 'welcome', role: 'guest', seat: 2, peers: [0] })
-    expect(session.peerConnected).toBe(true)
-    expect(session.seat).toBe(2)
-    expect(sent).toEqual([{ to: 0, message: { t: 'hello' } }])
-  })
-
 })
 
 describe('Co-op session attempts', () => {

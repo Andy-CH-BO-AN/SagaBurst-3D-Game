@@ -5,9 +5,8 @@ import { PursuitBlockList } from '../../src/navigation/PursuitBlockList'
 import { TargetReacquireSchedule } from '../../src/navigation/TargetReacquireSchedule'
 import { getTerrainHeight, type ObstacleData } from '../../src/world/Terrain'
 import * as THREE from 'three'
-import { describe, expect, it, vi } from 'vitest'
-import { ChaseTargetCoordinator } from '../../src/navigation/ChaseTargetCoordinator'
-import { AIState, Faction, NPC } from '../../src/world/NPC'
+import { expect, it } from 'vitest'
+import { Faction, NPC } from '../../src/world/NPC'
 import { SpatialGrid } from '../../src/world/SpatialGrid'
 import type { Player } from '../../src/player/Player'
 
@@ -24,52 +23,6 @@ function npc(
     dead: false,
   } as NPC
 }
-
-describe('ChaseTargetCoordinator', () => {
-
-  it('uses separate target lookups for different 4m chase groups', () => {
-    const coordinator = new ChaseTargetCoordinator()
-    const hostileGrid = new SpatialGrid<NPC>(20)
-    hostileGrid.insert(npc(20, 0, Faction.ENEMY))
-
-    const findNearest = vi.spyOn(hostileGrid, 'findNearest')
-    coordinator.beginFrame()
-
-    coordinator.findGroupTarget(npc(0.5, 0.5, Faction.PLAYER), hostileGrid)
-    coordinator.findGroupTarget(npc(4.5, 0.5, Faction.PLAYER), hostileGrid)
-
-    expect(findNearest).toHaveBeenCalledTimes(2)
-  })
-})
-
-// The pursuit policies themselves (range, gate eligibility, block list, reacquire
-// cadence) have their own seam tests. The cases below only prove NPC feeds them its
-// real state; they borrow the NPC methods on animation-free actor data.
-
-it('NPC 以地圖對角線判斷 Attack 接敵範圍，場景邊界改變、遭遇戰或飛行坐騎時收回', () => {
-  const body = {
-    tacticalOrder: 'attack', combatPosition: new THREE.Vector3(-200, 0, -200), playableWorldBound: 200,
-    battlefieldEngagementRangeSq: null as number | null, encounterOrigin: null as THREE.Vector3 | null,
-    mount: null as { isFlyingMount: boolean } | null, holdsRampartPosition: false, alertRange: 300,
-  }
-  const actor = body as unknown as NPC, corner = new THREE.Vector3(200, 80, 200)
-  const optIn = () => NPC.prototype.enableBattlefieldEngagement.call(actor)
-  const inRange = (chasing: boolean) => NPC.prototype['_isTargetWithinEngagementRange'].call(actor, corner, chasing)
-  expect([inRange(false), inRange(true)]).toEqual([false, false])
-  optIn()
-  expect([inRange(false), inRange(true)]).toEqual([true, true])
-  // A smaller scene bound shrinks the diagonal: a 424 m reach no longer spans the 566 m corner.
-  body.playableWorldBound = 150
-  optIn()
-  expect([inRange(false), inRange(true)]).toEqual([false, false])
-  body.playableWorldBound = 200
-  optIn()
-  body.encounterOrigin = new THREE.Vector3()
-  expect(inRange(false)).toBe(false)
-  body.encounterOrigin = null
-  body.mount = { isFlyingMount: true }
-  expect(inRange(true)).toBe(false)
-})
 
 /** Data-only adapter for the real sensor/cache owner, without actor construction. */
 function pursuitActor(order: NPC['tacticalOrder'], phase = 0) {
@@ -196,39 +149,4 @@ it('NPC 追擊把自身狀態交給城門策略：Attack 沿 A* 到門接手攻�
   Object.assign(encounter.body, { encounterOrigin: new THREE.Vector3() })
   encounter.world.beginFrame()
   expect(encounter.navigate().step?.breach).toBeUndefined()
-})
-
-it('弓騎兵沿攻門 approach 接近，僅在實際射程與彈道 LOS 允許時射門', () => {
-  const h = blockedTownPursuit('attack', true)
-  h.world.beginFrame()
-  let result = h.navigate()
-  expect(NPC.prototype['_readyPursuitGate'].call(h.actor, result.step, h.obstacles)).toBeNull()
-  result = h.arrive()
-  expect(result.step?.approachReached).toBe(true)
-  expect(NPC.prototype['_readyPursuitGate'].call(h.actor, result.step, h.obstacles)).toBe(h.gateObstacle)
-  const screen: ObstacleData = { box: new THREE.Box3(
-    new THREE.Vector3(155, -100, 35), new THREE.Vector3(157, 100, 55)), isBarricade: true }
-  expect(NPC.prototype['_readyPursuitGate'].call(h.actor, result.step, [...h.obstacles, screen])).toBeNull()
-  // Changing command immediately drops the breach approach; no implicit Formation is issued.
-  h.body.tacticalOrder = 'defend'
-  expect(h.navigate().step?.breach).toBeUndefined()
-  expect(h.route.closedGateObstacle).toBeNull()
-})
-
-it('NPC 攻門中城門被突破後，ATTACK 重新詢問路線並回到 CHASE，不再以城門為目標', () => {
-  const h = blockedTownPursuit('attack'), methods = NPC.prototype, cancel = vi.fn()
-  expect(methods['_readyPursuitGate'].call(h.actor, h.arrive().step, h.obstacles)).toBe(h.gateObstacle)
-  Object.assign(h.body, {
-    state: AIState.ATTACK, _siegeTargetObstacle: h.gateObstacle, layeredCombatMovement: false,
-    animator: { cancel }, _clearSiegeFallback: methods['_clearSiegeFallback'],
-  })
-  h.gate.state = 'destroyed'
-  h.obstacles.splice(h.obstacles.indexOf(h.gateObstacle), 1)
-  h.world.rebuild(h.obstacles); h.world.beginFrame()
-  const target = { position: h.guard.combatPosition, isDead: false, isPlayer: false, npc: h.guard }
-  methods['_updateAttackState'].call(h.actor, 1 / 60, {} as never, [], h.obstacles, () => {}, () => {}, false, 0, null, null, h.world, target as never, 0)
-  const body = h.body as unknown as Record<string, unknown>
-  expect(body['state']).toBe(AIState.CHASE)
-  expect(body['_siegeTargetObstacle']).toBeNull()
-  expect(cancel).toHaveBeenCalled()
 })

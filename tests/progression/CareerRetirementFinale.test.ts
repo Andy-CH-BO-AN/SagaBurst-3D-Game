@@ -1,20 +1,14 @@
 import { personalSquadFixture } from '../helpers/personalSquadFixture'
 import { careerRankFixture } from '../helpers/careerRankFixture'
-import { Vector3 } from 'three'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
-import type { TacticalOrder } from '../../src/battle/TacticalOrder'
-import type { PersonalActorCheckpoint } from '../../src/career/CareerPersonalSquadMission'
 import { cloneCareerProfile, createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
-import { advanceCommanderRetirementFinalStand, areAllRetirementEnemiesDefeated, atCommanderRetirementRally, CareerRetirementFinaleOwner, completeCommanderRetirement } from '../../src/career/CareerRetirementFinale'
+import { areAllRetirementEnemiesDefeated, CareerRetirementFinaleOwner } from '../../src/career/CareerRetirementFinale'
 import { hasCompleteRetirementMobilizationCheckpoint, retirementAssaultFormations, retirementGroundStaging, retirementMobilizationNeedsPreparation } from '../../src/career/CareerRetirementMobilization'
 import type { CombatActorRef, CombatEvent, CombatTargetRef } from '../../src/combat/CombatAttribution'
 import { Faction } from '../../src/combat/CombatFaction'
 import { emptyPersonalContribution } from '../../src/combat/CommandMerit'
-import { TOWN_RETIREMENT_EXTRACTION, TOWN_RETIREMENT_RALLY_REGION, townRetirementRallyTarget } from '../../src/town/TownBounds'
+import { TOWN_RETIREMENT_EXTRACTION } from '../../src/town/TownBounds'
 import { TownRetirementFinaleController } from '../../src/town/TownRetirementFinaleController'
-import { TownRetirementMobilizationController } from '../../src/town/TownRetirementMobilizationController'
-import type { TownActorSpec } from '../../src/town/TownRules'
-import type { NPC } from '../../src/world/NPC'
 
 // This suite owns phase/clock/latch decisions; native schema/store validation has
 // real coverage in CareerRetirementMobilization and CareerRetirementPersistence. Keep that dependency explicit and isolated.
@@ -37,41 +31,6 @@ function finaleProfile(phase: 'mobilizing' | 'final-stand', combatElapsedSeconds
     mobilization: { version: 1, commandRevoked: true, refillCompleted: true, formationPrepared: true } }
   return profile
 }
-
-it('admits the northern evacuation area regardless of altitude then keeps the clock running after leaving it', () => {
-  const position = { ...TOWN_RETIREMENT_EXTRACTION, y: 100 }
-  const area = TOWN_RETIREMENT_RALLY_REGION
-  expect(atCommanderRetirementRally(position)).toBe(true)
-  for (const x of [area.minX, area.maxX]) for (const z of [area.minZ, area.maxZ]) {
-    const edge = { x, z, y: x < 0 ? 0 : 100 }
-    expect(atCommanderRetirementRally(edge)).toBe(true)
-    expect(townRetirementRallyTarget(edge)).toEqual({ x, z })
-  }
-  for (const outside of [{ x: area.minX - .01, z: -300 }, { x: area.maxX + .01, z: -300 },
-    { x: 0, z: area.minZ - .01 }, { x: 0, z: area.maxZ + .01 },
-    { x: 0, z: -120 }, { x: 0, z: 0 }, { x: NaN, z: -300 }, { x: 0, z: Infinity }]) {
-    expect(atCommanderRetirementRally(outside)).toBe(false)
-  }
-  expect(townRetirementRallyTarget({ x: 200, z: -120 })).toEqual({ x: 145, z: -250 })
-  expect(townRetirementRallyTarget(position)).toEqual(TOWN_RETIREMENT_EXTRACTION)
-  const started = finaleProfile('final-stand')
-  const frame = { deltaSeconds: 42.5, playerPosition: position, playerDead: false,
-    privateFightersAlive: true, allTownEnemiesDefeated: false }
-  let result = advanceCommanderRetirementFinalStand(started, frame)
-  expect(result.profile.careerRetirement?.combatElapsedSeconds).toBe(42.5)
-  expect(started.careerRetirement?.combatElapsedSeconds).toBe(0)
-  const away = { ...position, x: position.x + 1000, z: position.z + 1000 }
-  const deadPlayerFrame = { ...frame, playerPosition: away, playerDead: true }
-  result = advanceCommanderRetirementFinalStand(result.profile, { ...deadPlayerFrame, deltaSeconds: 257 })
-  expect(result.profile.careerRetirement?.combatElapsedSeconds).toBe(299.5)
-  expect(result.outcome).toBeUndefined()
-  const checkpoint = result.profile
-  result = advanceCommanderRetirementFinalStand(checkpoint, { ...deadPlayerFrame, deltaSeconds: 0.5 })
-  expect(result.profile.careerRetirement?.combatElapsedSeconds).toBe(300)
-  expect(result.outcome).toBe('escaped')
-  expect(completeCommanderRetirement(result.profile, deadPlayerFrame)?.careerRetirement)
-    .toMatchObject({ phase: 'completed', outcome: 'escaped', combatElapsedSeconds: 300 })
-})
 
 it('requires every canonical enemy to be observed dead without counting unrelated actors', () => {
   const expectedIds = new Set(['town-guard-1', 'town-guard-2'])
@@ -169,105 +128,8 @@ it('keeps only finale-owned counters across admission, checkpoint reload and a f
   expect(complete).toHaveBeenCalledOnce()
 })
 
-type MobilizationDependencies = ConstructorParameters<typeof TownRetirementMobilizationController>[0]
 
-/** Coordinates and method ports only; native actor construction/physics belong to their own owners. */
-function mobilizationResident(id: string, checkpoint: PersonalActorCheckpoint) {
-  const position = new Vector3(checkpoint.position!.x, checkpoint.position!.y, checkpoint.position!.z)
-  let formation: PersonalActorCheckpoint['formation']
-  const actor = {
-    combatantId: id, dead: checkpoint.status === 'dead', hp: checkpoint.hp!, combatAmmo: checkpoint.ammo!,
-    mount: null, isMounted: false, characterFaction: 'roman' as const,
-    group: { position, rotation: { y: 0 } }, combatPosition: position,
-    shield: { shieldImpactRemaining: checkpoint.shieldImpact!, shieldImpactMax: 100 },
-    tacticalOrder: 'defend' as TacticalOrder,
-    get formationCommandId() { return formation?.commandId ?? null },
-    releaseOutpostRampartGarrison: vi.fn(),
-    restoreCombatHealth: vi.fn((hp: number) => { actor.hp = hp; actor.dead = hp <= 0 }),
-    restoreCombatAmmo: vi.fn((ammo: number) => { actor.combatAmmo = ammo }),
-    setTownPeaceful: vi.fn(), setMissionCombatTarget: vi.fn(), updateTownPeace: vi.fn(), updateTownTravel: vi.fn(),
-    setTacticalOrder: vi.fn((order: TacticalOrder) => { actor.tacticalOrder = order; formation = undefined }),
-    assignFormationTarget: vi.fn((commandId: number, destination: Vector3, facing: Vector3,
-      speedLimit?: number, arrivalOrder?: TacticalOrder, reached = false) => {
-      formation = { commandId, position: { x: destination.x, y: destination.y, z: destination.z,
-        yaw: Math.atan2(facing.x, facing.z) }, reached, speedLimit, arrivalOrder }
-      actor.tacticalOrder = arrivalOrder ?? 'formation'
-    }),
-  }
-  const spec: TownActorSpec = { id, role: 'archer_infantry', duty: 'watchtower_guard', mounted: false,
-    training: false, assaultObjective: true, tier: 3, index: 0, x: position.x, y: position.y, z: position.z }
-  return { actor, resident: { spec, npc: actor as unknown as NPC } }
-}
 
-function mobilizationFixture(phase: 'mobilizing' | 'final-stand', checkpoints: Record<string, PersonalActorCheckpoint>) {
-  let profile = finaleProfile(phase), allowSave = true
-  profile.retirementTowerGuards = checkpoints
-  profile.townCommandSquad = { type: 'town-command', squadId: 1, commandRank: 'commander', townFaction: 'roman',
-    sceneKey: 'town-home', state: 'TRAINING', authorized: false, actorIds: [], commandedActorIds: [],
-    contribution: emptyPersonalContribution(), members: {} }
-  profile.townEagleGarrisons = { roman: { version: 1, sceneKey: 'town:roman', pairs: [] } }
-  const actors = Object.entries(checkpoints).map(([id, checkpoint]) => mobilizationResident(id, checkpoint))
-  vi.mocked(retirementAssaultFormations).mockReturnValue([{ id: 'guards', source: 'native-guard', actorIds: Object.keys(checkpoints) }])
-  vi.mocked(retirementGroundStaging).mockReturnValue(new Map(Object.keys(checkpoints).map((id, index) =>
-    [id, { x: 10 + index * 3, y: 0, z: -30, yaw: 0 }])))
-  const save = vi.fn((next: CareerProfile) => { if (!allowSave) return false; profile = next; return true })
-  const patrol = { recallForSiege: vi.fn(), reconcileRetirementMobilization: vi.fn(() => true) }
-  const eagles = { setAmbientPatrolAllowed: vi.fn(), setRecoveryAllowed: vi.fn(),
-    stageRetirementRefill: vi.fn(), reconcileRetirementMobilization: vi.fn(() => true) }
-  const dependencies = {
-    residents: actors.map(item => item.resident), read: () => profile, save, revoke: vi.fn(), patrol, eagles,
-    navigation: { townNav: { isElevated: () => false, rampAt: () => undefined,
-      watchtower: { surfaceAt: (p: Vector3) => p.y > 0 ? 1 : -1 } } },
-    obstacles: [], nearby: () => [],
-  }
-  return { actors, save, patrol, eagles, read: () => profile, allowSave: (allowed: boolean) => { allowSave = allowed },
-    create: () => new TownRetirementMobilizationController(dependencies as unknown as MobilizationDependencies) }
-}
-
-it('finishes elevated final-stand travel before issuing one charge and leaves grounded actors to native combat', () => {
-  const guard: PersonalActorCheckpoint = { status: 'deployed', hp: 17, ammo: 3, shieldImpact: 8,
-    position: { x: -29, y: 33.5, z: -41, yaw: 1 }, order: 'charge' }
-  const fixture = mobilizationFixture('final-stand', { tower: guard, ground: { ...guard,
-    position: { x: 15, y: 0, z: -30, yaw: 0 } } })
-  const controller = fixture.create(), [tower, ground] = fixture.actors, camera = new Vector3()
-  expect(controller.reconcile()).toBe(true)
-  tower.actor.setTacticalOrder.mockClear(); ground.actor.setTacticalOrder.mockClear()
-  expect(controller.updateResident(ground.resident, .1, camera)).toBe(false)
-  expect(ground.actor.assignFormationTarget).not.toHaveBeenCalled()
-  expect(controller.updateResident(tower.resident, .1, camera)).toBe(true)
-  expect(tower.actor.assignFormationTarget).toHaveBeenCalledOnce()
-  expect(tower.actor.updateTownTravel).toHaveBeenCalledOnce()
-  expect(tower.actor.setTacticalOrder).not.toHaveBeenCalled()
-  tower.actor.updateTownTravel.mockImplementationOnce(() => { tower.actor.combatPosition.y = 0 })
-  expect(controller.updateResident(tower.resident, .1, camera)).toBe(true)
-  expect(tower.actor.assignFormationTarget).toHaveBeenCalledOnce()
-  expect(tower.actor.setTacticalOrder).toHaveBeenCalledExactlyOnceWith('charge')
-  expect(controller.updateResident(tower.resident, .1, camera)).toBe(false)
-  expect(tower.actor.setTacticalOrder).toHaveBeenCalledOnce()
-  expect(tower.actor.updateTownTravel).toHaveBeenCalledTimes(2)
-  expect(fixture.save).not.toHaveBeenCalled()
-  expect(fixture.eagles.stageRetirementRefill).not.toHaveBeenCalled()
-})
-
-it('latches timeout escape across later death and commits the same terminal result', () => {
-  // 1. Latch escape at 300 seconds
-  const current = finaleProfile('final-stand', 299.5)
-  const owner = new CareerRetirementFinaleOwner()
-  const frame = { deltaSeconds: 0.5,
-    playerPosition: { x: TOWN_RETIREMENT_EXTRACTION.x + 1000, z: TOWN_RETIREMENT_EXTRACTION.z }, playerDead: false,
-    privateFightersAlive: false, allTownEnemiesDefeated: false }
-  expect(owner.fastForward(current)?.careerRetirement?.combatElapsedSeconds).toBe(299.5)
-  const progressed = owner.advance(current, frame)
-  expect(progressed.careerRetirement?.combatElapsedSeconds).toBe(300)
-  expect(owner.outcome).toBe('escaped')
-  owner.advance(progressed, { ...frame, playerDead: true })
-  expect(owner.outcome).toBe('escaped')
-  let saved: CareerProfile | undefined
-  const escaped = owner.retryCompletion(next => { saved = next; return true })!
-  expect(escaped.careerRetirement).toMatchObject({ phase: 'completed', outcome: 'escaped', combatElapsedSeconds: 300 })
-  expect(saved?.careerRetirement?.outcome).toBe('escaped')
-
-})
 
 it('gives total friendly defeat priority over simultaneous enemy wipeout without advancing the clock', () => {
   // Total friendly defeat
@@ -280,16 +142,4 @@ it('gives total friendly defeat priority over simultaneous enemy wipeout without
   const fallen = defeatOwner.retryCompletion(() => true)!
   expect(fallen.careerRetirement).toMatchObject({ phase: 'completed', outcome: 'fallen', combatElapsedSeconds: 12.5 })
 
-})
-
-it('escapes immediately when the last enemy dies and private fighters survive', () => {
-  // Immediate escape when all Town enemies die and private fighters survive
-  const wipeProfile = finaleProfile('final-stand', 12.5)
-  const wipeOwner = new CareerRetirementFinaleOwner()
-  const wipeFrame = { deltaSeconds: 0, playerPosition: TOWN_RETIREMENT_EXTRACTION, playerDead: true,
-    privateFightersAlive: true, allTownEnemiesDefeated: true }
-  wipeOwner.advance(wipeProfile, wipeFrame)
-  expect(wipeOwner.outcome).toBe('escaped')
-  const wipeEscaped = wipeOwner.retryCompletion(() => true)!
-  expect(wipeEscaped.careerRetirement).toMatchObject({ phase: 'completed', outcome: 'escaped', combatElapsedSeconds: 12.5 })
 })

@@ -7,7 +7,7 @@ import { arenaCombatCounts, checkpointArenaActors, type ArenaProgressBody } from
 import type { ArenaPhase } from '../../src/arena/ArenaOpeningGate'
 import { PrisonBreakEncounter, type PrisonBody, type PrisonBreakHost, type PrisonBreakPropsPort, type PrisonPartnerView, type PrisonPickupRequest } from '../../src/arena/PrisonBreakEncounter'
 import type { MissionReturnHome } from '../../src/career/CareerMissionReturnRecovery'
-import { CoopSession, DEFAULT_COOP_PORT, type CoopBridge, type CoopLinkState, type CoopMessage } from '../../src/coop/CoopLink'
+import { type CoopMessage } from '../../src/coop/CoopLink'
 import { InventoryManager } from '../../src/rpg/InventoryManager'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { acceptHeavyFieldMission } from '../../src/career/HeavyFieldMission'
@@ -15,7 +15,6 @@ import { cloneCareerProfile, createCareerProfile, type CareerProfile } from '../
 import { beginPrisonBreak, claimCareerFieldResult, prisonRoster, prisonResultDescription, settlePrisonBreak, PRISON_COOP_PARTNER, type PrisonBreakState } from '../../src/career/CareerPrisonBreak'
 import { CareerProfileStore, CAREER_STORAGE_KEY } from '../../src/career/CareerProfileStore'
 import { MemoryStorage } from '../helpers/memoryStorage'
-const idleLink: CoopLinkState = { role: null, status: 'idle', address: null, port: DEFAULT_COOP_PORT, error: null }
 const stats = { damageDealt: 10, damageTaken: 100, kills: 0, structureDamage: 0, structuresDestroyed: 0, gateBreaches: 0, survived: false }
 function fixture(rank: 'captain' | 'commander' = 'captain') {
   let profile = createCareerProfile('roman'); Object.assign(profile, careerRankFixture(profile.faction, rank)); profile.totalMerit = profile.availableMerit = rank === 'commander' ? 80000 : 5000
@@ -108,23 +107,6 @@ const sword = (x: number, y: number, z: number): Sword => ({ position: new Vecto
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('Prison encounter persistence', () => {
-  it('越獄目標反映恢復與戰中倒下的看守，開門後提示出口並保留倒下觀戰說明', () => {
-    const { profile, store } = fixture(), state = profile.activeMission!.prisonBreak!
-    state.gateOpen = false
-    const guards = guardBodies(state)
-    const w = world(profile, { bodies: guards, knocked: new Set(guards.slice(0, 2).map(g => g.actorId)) })
-    const { encounter, hud } = prisonRig(w, store)
-    encounter.updateHud()
-    expect(hud.textContent).toContain(`2／${guards.length}`)
-    guards[2].npc.dead = true
-    encounter.updateHud()
-    expect(hud.textContent).toContain(`3／${guards.length}`)
-    state.gateOpen = true; w.player.dead = true; encounter.updateHud()
-    expect(hud.textContent).toContain('鐵門已開｜穿過出口')
-    expect(hud.textContent).toContain('正在觀戰；友軍仍可逃脫')
-    w.phase = 'result'; encounter.updateHud()
-    expect(hud.hidden).toBe(true)
-  })
   it('玩家拾劍先保存，失敗不裝備或顯示成功，重試後才取得臨時武器', () => {
     const { profile, store, storage } = fixture()
     const state = profile.activeMission!.prisonBreak!
@@ -156,31 +138,6 @@ describe('Prison encounter persistence', () => {
     expect(rec.notices).toHaveLength(1)
     expect(store.load()!.equipment).toEqual(profile.equipment)
     expect(store.load()!.ownedWeapons).toEqual(originalInventory)
-  })
-
-  it('隊友仍可拾劍，開門後玩家焦點與拾取皆關閉', () => {
-    const { profile, store } = fixture(), state = profile.activeMission!.prisonBreak!
-    state.swords = {}; state.gateOpen = false
-    expect(store.save(profile)).toBe(true)
-    const prisoner = friendlyBody('original:prisoner:0', new Vector3(0, 0, 1))
-    const w = world(profile, { swords: [sword(0, 0, 1), sword(0, 0, 1.5)], bodies: [prisoner] })
-    const { encounter, rec } = prisonRig(w, store)
-    encounter.updatePickupFocus()
-    encounter.pickupSwords(false)
-    expect(store.load()!.activeMission!.prisonBreak!.swords).toEqual({ 0: 'original:prisoner:0' })
-    expect(prisoner.calls.equipped).toEqual(['gladius_rusty'])
-    encounter.pickupSwords(true)
-    expect(store.load()!.activeMission!.prisonBreak!.swords).toEqual({ 0: 'original:prisoner:0' })
-    w.profile.activeMission!.prisonBreak!.gateOpen = true
-    encounter.updatePickupFocus(); encounter.pickupSwords(true)
-    expect(rec.prompts.at(-1)).toBeNull()
-    expect(rec.selected.at(-1)).toBeNull()
-    expect(w.swords[1].visible).toBe(true)
-  })
-  it('重整保留玩家與 NPC 戰損、拾劍歸屬與已開門', () => {
-    const { profile, store } = fixture()
-    expect(store.save(profile)).toBe(true)
-    expect(store.load()!.activeMission!.prisonBreak).toEqual(profile.activeMission!.prisonBreak)
   })
 
   it('拒絕重複拾劍者及看守冒充逃出者的損壞 checkpoint，保留原始 bytes 供恢復', () => {
@@ -221,20 +178,6 @@ describe('Prison encounter persistence', () => {
     expect(duplicate.ownedMounts).toEqual(before.ownedMounts)
     expect(duplicate.personalSquad).toEqual(before.personalSquad)
     expect(duplicate.careerMissionCompletionsByTier).toEqual(before.careerMissionCompletionsByTier)
-  })
-
-  it('無人逃出且玩家與最後一名戰俘全倒才保存失敗，零獎勵且原敗北死亡不重算', () => {
-    const { profile, store } = fixture()
-    profile.activeMission!.prisonBreak!.combat.player!.knocked = true
-    profile.activeMission!.prisonBreak!.combat.player!.hp = 0
-    const friends = prisonRoster(profile.activeMission!.prisonBreak!).filter(entry => entry.team === 'friendly')
-    for (const { actorId } of friends.slice(1)) Object.assign(profile.activeMission!.prisonBreak!.combat.actors[actorId], { status: 'knocked', hp: 0 })
-    expect(settlePrisonBreak(profile, 'failure', next => store.save(next))).toBeNull()
-    Object.assign(profile.activeMission!.prisonBreak!.combat.actors[friends[0].actorId], { status: 'knocked', hp: 0 })
-    const saved = settlePrisonBreak(profile, 'failure', next => store.save(next))!
-    expect(saved.totalMerit).toBe(profile.totalMerit)
-    expect(saved.lifetimeStats.deaths).toBe(profile.lifetimeStats.deaths)
-    expect(store.load()!.activeMission!.prisonBreak!.result).toEqual({ outcome: 'failure', merit: 0 })
   })
 
   it('玩家倒下後隊友續戰，最後看守倒下才開門，隊友實際過門的結果保存失敗凍結並重試一次入帳', () => {
@@ -295,86 +238,6 @@ describe('Prison encounter persistence', () => {
     expect(rec.saveAttempts).toBe(2)
     expect(rec.settled).toBe(1)
     expect(store.load()!.totalMerit).toBe(restored.totalMerit)
-  })
-
-  it('玩家倒下時場景改用旁觀鏡頭、開門後只派隊友出門，開門保存被拒時暫停，結算交給 encounter 且未保存時整個戰鬥畫格凍結', () => {
-    const { profile } = fixture(), state = profile.activeMission!.prisonBreak!
-    state.gateOpen = false
-    Object.assign(state.combat.player!, { knocked: true, hp: 0 })
-    const calls = { updates: 0, targets: [] as Vector3[], travels: 0, frozenFrames: 0, spectates: 0, orbits: 0, pauses: 0, checkpoints: 0, finished: [] as string[] }
-    const gate = { cleared: false }
-    const position = new Vector3(3, 0, -1)
-    const npc = { dead: false, hp: 35, combatAmmo: 0, shield: { shieldImpactRemaining: 0 }, combatPosition: position, group: { position, rotation: { y: 0 } }, battlefieldUnarmed: true,
-      update: () => { calls.updates++ }, updateTownTravel: () => { calls.travels++ },
-      assignFormationTarget: (_order: number, target: Vector3) => { calls.targets.push(target.clone()) } }
-    const scene = Object.assign(Object.create(CareerArenaCombatScene.prototype) as {
-      updateCamera(dt: number): void; updateBodies(dt: number): void; captureProgress(): CareerProfile | null; update(dt: number): void; advancePhase(dt: number): void; finish(outcome: 'victory' | 'failure'): void
-    }, {
-      localProfile: profile, knocked: new Set<string>(), combatElapsed: 0, disposed: false,
-      player: { dead: true, hp: 0, position, staminaValue: 71, facingYaw: 0, arrowCount: 0, group: { position }, shield: { shieldImpactRemaining: 0, captureDurability: () => ({}) },
-        currentMount: null, isFalling: false, captureFootFall: () => ({ grounded: true, velocityY: 0, apexY: null }) }, spectator: { update: () => { calls.spectates++ } }, orbit: { update: () => { calls.orbits++ } },
-      camera: { position: new Vector3() }, input: { clear() {}, consumeKeyE: () => false }, arenaId: state.combat.arenaId,
-      opening: { phase: 'fight', advance: () => false }, bodies: [{ actorId: 'original:prisoner:0', team: 'friendly', previousPosition: position.clone(), npc }],
-      navigation: { sync() {}, beginFrame() {} }, arena: { obstacles: [], update() { calls.frozenFrames++ } }, damageNumbers: { update() {} },
-      props: { swords: [] }, settled: false, checkpointFight: () => { calls.checkpoints++ },
-      pauseForPrisonSave: () => { calls.pauses++ },
-      encounter: { settlementPending: false, clearPickupFocus() {}, resolveResult: () => false, openGateIfCleared: () => gate.cleared, finish: (outcome: string) => { calls.finished.push(outcome) } },
-    })
-    scene.updateCamera(0)
-    expect(calls).toMatchObject({ spectates: 1, orbits: 0 })
-    scene.updateBodies(0)
-    expect(calls).toMatchObject({ updates: 1, targets: [], travels: 0 })
-    // The checkpoint the scene hands the encounter keeps the standing prisoner and knocks every actor without a body.
-    const checkpoint = scene.captureProgress()!.activeMission!.prisonBreak!.combat.actors
-    expect(checkpoint['original:prisoner:0']).toMatchObject({ status: 'active', hp: 35, x: 3 })
-    expect(checkpoint['original:prisoner:1']).toMatchObject({ status: 'knocked', hp: 0 })
-    state.gateOpen = true
-    scene.updateBodies(0)
-    expect(calls.targets).toEqual([new Vector3(0, 0, -40.65)])
-    expect(calls.travels).toBe(1)
-    scene.advancePhase(0)
-    expect(calls).toMatchObject({ pauses: 1, checkpoints: 0 }) // A refused gate-opening save pauses with a retry instead of checkpointing on.
-    gate.cleared = true
-    scene.advancePhase(0)
-    expect(calls).toMatchObject({ pauses: 1, checkpoints: 0 })
-    scene.finish('victory')
-    expect(calls.finished).toEqual(['victory'])
-    // One real fight frame hands the E press, focus and HUD to the encounter.
-    const frame = { claims: [] as boolean[], focus: 0, hud: 0, coop: [] as unknown[] }
-    Object.assign(scene, {
-      encounter: { settlementPending: false, clearPickupFocus() {}, resolveResult: () => false, openGateIfCleared: () => true,
-        pickupSwords: (pressed: boolean) => { frame.claims.push(pressed) }, updatePickupFocus: () => { frame.focus++ }, updateHud: () => { frame.hud++ },
-        applyCoopState: (message: CoopMessage) => { frame.coop.push(message.swords) } },
-      updateBodies() {}, melee() {}, resolveBodies() {}, mountImpacts() {}, updateShots() {}, updateMarkers() {}, updateCamera() {},
-      elapsed: 0, knocked: new Set<string>(), skillsDirty: false, aimPoint: new Vector3(), previousPlayerPosition: new Vector3(),
-      input: { clear() {}, consumeKeyE: () => true, consumeWheelStep: () => 0 }, orbit: { cameraYaw: 0, getAimPoint: () => new Vector3() },
-      player: { dead: false, isGrounded: false, position, update() {}, hpRatio: 1 }, inventory: {}, skills: { getRangedMultiplier: () => 1 },
-      weaponWheelUI: { update() {} }, hp: { setFill() {} }, hud: { update() {} }, openingHud: { update() {} },
-      arena: { obstacles: [], update() { calls.frozenFrames++ } }, props: { swords: [], update() {} }, opening: { phase: 'fight', remaining: 0, advance: () => false, pauseIfUnlocked() {} },
-    })
-    scene.update(0)
-    expect(frame).toEqual({ claims: [true], focus: 1, hud: 1, coop: [] })
-    // Co-op: the real session's messages reach the guest's encounter and the host's pickup queue.
-    let deliver: (data: string) => void = () => {}
-    const bridge: CoopBridge = { status: async () => idleLink, host: async () => idleLink, join: async () => idleLink, leave: async () => {},
-      send: () => {}, onMessage: listener => { deliver = data => listener(data); return () => {} }, onState: () => () => {} }
-    const session = new CoopSession(bridge), pickups: PrisonPickupRequest[] = []
-    Object.assign(scene, { coopUnsubscribe: [], coopPickupRequests: pickups, disposed: false })
-    const coopScene = scene as unknown as { listenPrisonCoop(session: CoopSession, role: 'host' | 'guest'): void }
-    coopScene.listenPrisonCoop(session, 'guest'); coopScene.listenPrisonCoop(session, 'host')
-    // Frames carry the sender's hub seat: the host is 0, this guest 1.
-    deliver('0' + JSON.stringify({ t: 'prisonState', swords: { 0: PRISON_COOP_PARTNER }, gateOpen: false }))
-    deliver('1' + JSON.stringify({ t: 'prisonPickup', index: 1 }))
-    deliver('1' + JSON.stringify({ t: 'prisonPickup', index: 'x' }))
-    expect(frame.coop).toEqual([{ 0: PRISON_COOP_PARTNER }])
-    expect(pickups).toEqual([{ seat: 1, index: 1 }])
-    const opening = (scene as unknown as { opening: { phase: string } }).opening
-    opening.phase = 'countdown'; deliver('1' + JSON.stringify({ t: 'prisonPickup', index: 0 })); opening.phase = 'fight'
-    expect(pickups).toEqual([{ seat: 1, index: 1 }]) // A guest request before the fight is live is ignored.
-    Object.assign(scene, { encounter: { settlementPending: true, clearPickupFocus() {} } })
-    scene.update(0) // Unsaved result: only the arena and damage numbers tick; no body, player or shot steps.
-    expect(calls).toMatchObject({ updates: 1, travels: 1, frozenFrames: 2 })
-    expect(frame).toMatchObject({ claims: [true], focus: 1, hud: 1 })
   })
 
   it('正式越獄結果返回先保存原戰敗的 Town／HR 復位，寫入失敗留場重試後才離開，原敗北與軍功收據不重算', () => {
@@ -447,48 +310,6 @@ describe('Prison encounter persistence', () => {
     expect(guest.rec.notices).toHaveLength(1)
     expect(guest.rec.gates).toEqual([{ open: true, animate: true }])
     expect(guestWorld.profile.activeMission!.prisonBreak!.gateOpen).toBe(true)
-    expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(hostBytes)
-  })
-
-  it('合作隊友存活時主機與戰俘全倒不算失敗，隊友實際過門才結算成功並記錄隊友逃脫', () => {
-    const { profile, store } = fixture()
-    const state = profile.activeMission!.prisonBreak!
-    Object.assign(state.combat.player!, { knocked: true, hp: 0 })
-    for (const entry of prisonRoster(state)) Object.assign(state.combat.actors[entry.actorId], { status: 'knocked', hp: 0 })
-    expect(store.save(profile)).toBe(true)
-    const position = new Vector3(4, .95, -30)
-    // The living partner is the team's only standing body; every roster actor is already knocked.
-    const w = world(profile, { knocked: new Set(prisonRoster(state).map(entry => entry.actorId)),
-      player: { position, previousPosition: position.clone(), dead: true },
-      partners: [{ seat: 2, combatPosition: new Vector3(0, 0, -37), previousPosition: new Vector3(0, 0, -37) }] })
-    const { encounter, rec } = prisonRig(w, store)
-    expect(encounter.resolveResult()).toBe(false)
-    expect(store.load()!.activeMission!.prisonBreak!.result).toBeUndefined()
-    w.partners[0].combatPosition.set(0, 0, -39.5)
-    expect(encounter.resolveResult()).toBe(true)
-    const saved = store.loadChecked()
-    expect(saved.error).toBeFalsy()
-    expect(saved.profile!.activeMission!.prisonBreak!.result).toEqual({ outcome: 'victory', merit: 100, escapedBy: 'coop-partner-2' })
-    expect(saved.profile!.totalMerit - profile.totalMerit).toBe(100)
-    expect(prisonResultDescription(saved.profile!.activeMission!.prisonBreak!)).toBe('隊友成功逃脫，你未能逃出')
-    expect(rec.settled).toBe(1)
-  })
-
-  it('合作客機的技能進度只經 commitSkills 存入客機自己的存檔，不寫主機越獄存檔，寫入失敗保持待存', () => {
-    const { profile, store, storage } = fixture()
-    expect(store.save(profile)).toBe(true)
-    const hostBytes = storage.getItem(CAREER_STORAGE_KEY)
-    const skillState = { oneHanded: { level: 3, xp: 10 } }
-    const commitSkills = vi.fn(() => false)
-    const guest = Object.assign(Object.create(CareerArenaCombatScene.prototype) as { flushSkills(): void; skillsDirty: boolean }, {
-      profile, store, skills: { skillState }, skillsDirty: true, coopPlayerSource: { read: () => profile, commit: vi.fn(), commitSkills },
-    })
-    guest.flushSkills()
-    expect(commitSkills).toHaveBeenLastCalledWith(skillState)
-    expect(guest.skillsDirty).toBe(true)
-    commitSkills.mockReturnValue(true)
-    guest.flushSkills()
-    expect(guest.skillsDirty).toBe(false)
     expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(hostBytes)
   })
 

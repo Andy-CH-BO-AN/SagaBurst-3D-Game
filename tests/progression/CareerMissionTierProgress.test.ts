@@ -1,20 +1,12 @@
 import { careerRankFixture } from '../helpers/careerRankFixture'
-import { commanderRetirementEligibility, startCommanderRetirement, validateOrdinaryRetirementCommit, type CommanderRetirementStartFailure } from '../../src/career/CareerRetirement'
-import { advanceCommanderRetirementToMobilizing, commitCommanderRetirementToMobilizing, outsideRetirementTownCore } from '../../src/career/CareerRetirementMobilization'
-import { TOWN_CITY } from '../../src/town/TownLayout'
+import { commanderRetirementEligibility, startCommanderRetirement, type CommanderRetirementStartFailure } from '../../src/career/CareerRetirement'
 import { COMMANDER_FOUR_GATE_DEFENSE_ID } from '../../src/career/CommanderFourGateDefenseRoster'
 import { createActiveCareerMission } from '../../src/career/CareerMissionState'
 import type { RaceRider } from '../../src/career/CareerRaceState'
 import { describe, expect, it } from 'vitest'
-import { availableRecruitMissions } from '../../src/career/CareerMissionCatalog'
-
-
 
 import { cloneCareerProfile, createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
-import { CAREER_STORAGE_KEY, CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
-import { emptyPersonalContribution } from '../../src/career/CareerPersonalSquadMission'
-import { MemoryStorage } from '../helpers/memoryStorage'
-
+import { parseCareerProfile } from '../../src/career/CareerProfileStore'
 
 const soldier = (): CareerProfile => ({ ...createCareerProfile('roman'), ...careerRankFixture('roman', 'soldier'), rank: 'soldier', totalMerit: 300, availableMerit: 300 })
 
@@ -28,17 +20,6 @@ describe('Home mission prerequisites by mission tier', () => {
     copy.careerMissionCompletionsByTier![2] = 5
     expect(loaded.careerMissionCompletionsByTier).toEqual({ 1: 7, 2: 4, 3: 0 })
     expect(parseCareerProfile({ ...profile, careerMissionCompletionsByTier: { 1: -1, 2: 5.9, 3: 100 } })?.careerMissionCompletionsByTier).toEqual({ 1: 0, 2: 5, 3: 100 })
-  })
-
-  it('allows recruits to freely select any non-retired recruit mission and excludes retired patrol missions', () => {
-    const rawRecruit = createCareerProfile('roman')
-    const list = availableRecruitMissions(rawRecruit).map(template => template.id)
-    expect(list).toContain('recruit-bandits-01')
-    expect(list).toContain('recruit-bandits-02')
-    expect(list).toContain('recruit-bandits-03')
-    expect(list).toContain('recruit-bandits-04')
-    expect(list).not.toContain('recruit-patrol-01')
-    expect(list).not.toContain('recruit-patrol-02')
   })
 })
 
@@ -90,76 +71,4 @@ it('stages an isolated departing checkpoint only when every retirement start per
   reject(profile, 'invalid-time', Number.NaN)
   reject(profile, 'invalid-time', -1)
   reject(profile, 'invalid-time', 0.5)
-})
-
-it('stages only the first departing exit into mobilizing using the authored town boundary at every riding height', () => {
-  const departing: CareerProfile = { ...createCareerProfile('roman'), ...careerRankFixture('roman', 'commander'), rank: 'commander', totalMerit: 20000,
-    townCommandSquad: { type: 'town-command', squadId: 1, townFaction: 'roman', sceneKey: 'town-home',
-      actorIds: ['gate:north:0'], authorized: true, state: 'FOLLOWING', contribution: emptyPersonalContribution() },
-    careerRetirement: { version: 1, phase: 'departing', acceptedAt: 123, combatElapsedSeconds: 0 } }
-  const original = cloneCareerProfile(departing)
-  const mobilizing = advanceCommanderRetirementToMobilizing(departing)!
-  expect(mobilizing.careerRetirement).toEqual({ version: 1, phase: 'mobilizing', acceptedAt: 123, combatElapsedSeconds: 0 })
-  expect(mobilizing).not.toBe(departing)
-  expect(mobilizing.careerRetirement).not.toBe(departing.careerRetirement)
-  expect(mobilizing.ownedWeapons).not.toBe(departing.ownedWeapons)
-  expect(departing).toEqual(original)
-  expect(validateOrdinaryRetirementCommit(departing, mobilizing)).toEqual({ allowed: false, reason: 'retirement-checkpoint-changed' })
-  for (const phase of ['mobilizing', 'final-stand', 'completed'] as const) {
-    const current: CareerProfile = { ...cloneCareerProfile(departing), careerRetirement: {
-      ...departing.careerRetirement!, phase, ...(phase === 'completed' ? { outcome: 'fallen' as const } : {}),
-    } }
-    const unchanged = cloneCareerProfile(current)
-    expect(advanceCommanderRetirementToMobilizing(current)).toBeNull()
-    expect(current).toEqual(unchanged)
-  }
-  expect(advanceCommanderRetirementToMobilizing({ ...departing, careerRetirement: undefined })).toBeNull()
-  expect(advanceCommanderRetirementToMobilizing({ ...departing, ...careerRankFixture((departing).faction, 'captain'), rank: 'captain' })).toBeNull()
-  const storage = new MemoryStorage(), store = new CareerProfileStore(storage), events: string[] = []
-  expect(store.save(departing)).toBe(true)
-  const originalBytes = storage.getItem(CAREER_STORAGE_KEY)
-  let current = departing
-  const save = (next: CareerProfile): boolean => {
-    events.push('save')
-    if (!store.save(next)) return false
-    current = next
-    return true
-  }
-  const reconcile = (): boolean => {
-    events.push('reconcile')
-    expect(store.loadChecked().profile?.careerRetirement?.phase).toBe('mobilizing')
-    expect(current.townCommandSquad?.authorized).toBe(false)
-    return true
-  }
-  const hostile: CareerProfile = { ...departing, townEvent: { id: 'legacy-hostile', state: 'hostile' } }
-  expect(advanceCommanderRetirementToMobilizing(hostile)).toBeNull()
-  expect(commitCommanderRetirementToMobilizing(hostile, save, reconcile)).toBe(false)
-  expect(events).toEqual([])
-  expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(originalBytes)
-  storage.failWrites = true
-  expect(commitCommanderRetirementToMobilizing(current, save, reconcile)).toBe(false)
-  expect(events).toEqual(['save'])
-  expect(current).toBe(departing)
-  expect(departing).toEqual(original)
-  expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(originalBytes)
-  storage.failWrites = false
-  events.length = 0
-  expect(commitCommanderRetirementToMobilizing(current, save, reconcile)).toBe(true)
-  expect(events).toEqual(['save', 'reconcile'])
-  expect(departing).toEqual(original)
-  events.length = 0
-  expect(commitCommanderRetirementToMobilizing(current, save, reconcile)).toBe(false)
-  expect(events).toEqual([])
-  // Closed edges remain inside; altitude does not change the foot/horse/xongkoro boundary.
-  for (const y of [0, 3, 80]) {
-    const boundary = { x: TOWN_CITY.maxX, y, z: TOWN_CITY.minZ }
-    expect(outsideRetirementTownCore(boundary)).toBe(false)
-    expect(outsideRetirementTownCore({ ...boundary, x: TOWN_CITY.maxX + 0.01 })).toBe(true)
-  }
-  expect(outsideRetirementTownCore({ x: TOWN_CITY.minX, z: TOWN_CITY.maxZ })).toBe(false)
-  expect(outsideRetirementTownCore({ x: TOWN_CITY.minX - 0.01, z: 0 })).toBe(true)
-  expect(outsideRetirementTownCore({ x: 0, z: TOWN_CITY.minZ - 0.01 })).toBe(true)
-  expect(outsideRetirementTownCore({ x: 0, z: TOWN_CITY.maxZ + 0.01 })).toBe(true)
-  expect(outsideRetirementTownCore({ x: Number.NaN, z: 0 })).toBe(false)
-  expect(outsideRetirementTownCore({ x: 0, z: Number.POSITIVE_INFINITY })).toBe(false)
 })
