@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { NavigationPathFollower } from '../../src/navigation/NavigationPathFollower'
 import {
+  NAV_PATH_GROUP_CELLS,
+  NAV_SHARED_PATH_CACHE_LIMIT,
   NavigationWorld,
 } from '../../src/navigation/NavigationWorld'
 import {
@@ -197,4 +199,32 @@ it('serves the waiting FIFO after eight moving footprints change every frame wit
   }
   expect(served.size).toBe(owners.length)
   expect(latestGoalServed).toBe(true)
+})
+
+it('caps sharedPathCache at NAV_SHARED_PATH_CACHE_LIMIT and evicts oldest entries', () => {
+  const groups = NAV_SHARED_PATH_CACHE_LIMIT + 5
+  // Each query sits on its own group cell and asks for that same cell. The production
+  // cap still fills and evicts FIFO, without an A* search across a town-sized grid.
+  const cellSize = 2
+  const world = new NavigationWorld({
+    minX: 0, maxX: groups * NAV_PATH_GROUP_CELLS * cellSize,
+    minZ: 0, maxZ: NAV_PATH_GROUP_CELLS * cellSize, cellSize,
+  }, groups + 1)
+  world.rebuild([])
+  world.beginFrame()
+  const find = vi.spyOn(world.grid, 'findPathCells')
+  onTestFinished(() => find.mockRestore())
+  const at = (index: number) => ({
+    x: (index * NAV_PATH_GROUP_CELLS + 0.5) * cellSize,
+    z: 0.5 * cellSize,
+  })
+  let missed = 0
+  for (let i = 0; i < groups; i++) if (world.queryPath(at(i), at(i)).status !== 'path') missed++
+  expect(missed).toBe(0)
+  const callsAfterFill = find.mock.calls.length
+  expect(callsAfterFill).toBe(groups)
+  world.queryPath(at(groups - 1), at(groups - 1))
+  expect(find.mock.calls.length).toBe(callsAfterFill)
+  world.queryPath(at(0), at(0))
+  expect(find.mock.calls.length).toBe(callsAfterFill + 1)
 })

@@ -118,7 +118,9 @@ export function parseOfficialCommandAuthority(value: unknown): OfficialCommandAu
   if ((raw.type !== 'mission-official' && raw.type !== 'town-command') || raw.squadId !== 1
     || (raw.townFaction !== 'roman' && raw.townFaction !== 'viking')
     || !Array.isArray(raw.actorIds) || raw.actorIds.length > (commander ? MAX_COMMAND_SQUADS * MAX_COMMAND_SQUAD_SIZE : 100)
-    || !raw.actorIds.every(validId) || new Set(raw.actorIds).size !== raw.actorIds.length) return undefined
+    || !raw.actorIds.every(validId)) return undefined
+  const rosterIds = new Set(raw.actorIds)
+  if (rosterIds.size !== raw.actorIds.length) return undefined
   let squads: OfficialCommandSquad[] | undefined
   if (commander || raw.squads !== undefined || raw.commandRank !== undefined) {
     if (!commander
@@ -133,7 +135,7 @@ export function parseOfficialCommandAuthority(value: unknown): OfficialCommandAu
         || squad.actorIds.length > MAX_COMMAND_SQUAD_SIZE) return undefined
       squadIds.add(squad.squadId)
       for (const id of squad.actorIds) {
-        if (!validId(id) || actorIds.has(id) || !raw.actorIds.includes(id)) return undefined
+        if (!validId(id) || actorIds.has(id) || !rosterIds.has(id)) return undefined
         actorIds.add(id)
       }
       squads.push({ squadId: squad.squadId, actorIds: [...squad.actorIds],

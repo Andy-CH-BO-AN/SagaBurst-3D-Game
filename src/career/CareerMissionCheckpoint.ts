@@ -39,7 +39,10 @@ export class CareerMissionCheckpoint {
     if (!this.autoSave && !reason.manual && !reason.force) return false
     const pendingDeath = reason.deathMissionId !== undefined && reason.deathMissionId !== this.acknowledgedDeathMissionId
     if (!reason.manual && !reason.immediate && !pendingDeath && !(reason.periodic && (reason.force || this.elapsed >= PERIODIC_CHECKPOINT_SECONDS))) return false
-    const profile = cloneCareerProfile(this.readProfile())
+    const source = this.readProfile()
+    // snapshot() replaces activeMission before commit. Cloning that mission first
+    // copies every defender and attacker record only to throw the copy away.
+    const profile = cloneCareerProfile(source.activeMission ? { ...source, activeMission: undefined } : source)
     profile.activeMission = snapshot()
     const saved = this.commit(profile)
     if (saved) {

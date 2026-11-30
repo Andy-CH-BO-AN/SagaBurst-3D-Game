@@ -985,7 +985,8 @@ export class CommanderFourGateDefenseController {
     const authority = active.officialSquad ? structuredClone(active.officialSquad) : undefined
     if (authority) {
       authority.members = { ...authority.members }
-      for (const npc of this.military) if (authority.actorIds.includes(npc.combatantId)) authority.members[npc.combatantId] = state.actors[npc.combatantId]
+      const memberIds = new Set(authority.actorIds)
+      for (const npc of this.military) if (memberIds.has(npc.combatantId)) authority.members[npc.combatantId] = state.actors[npc.combatantId]
       authority.contribution = this.officialContribution ?? authority.contribution
       const contributions = new Map(this.tracker?.officialSquadCheckpoints().map(s => [s.squadId, s.contribution]))
       for (const squad of authority.squads ?? []) squad.contribution = contributions.get(squad.squadId) ?? squad.contribution
