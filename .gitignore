@@ -75,6 +75,10 @@ public/models/characters/v2/*/lod0.g*.glb
 /dist-desktop/
 /release/
 
-# Claude Code local state
+# Claude Code local state. CLAUDE.local.md is also loaded by Grok Build unless gitignore skips it.
 .claude/worktrees/
 .claude/settings.local.json
+CLAUDE.local.md
+
+# Cursor local debug output (recreated by debug mode; not project source)
+.cursor/debug.log
