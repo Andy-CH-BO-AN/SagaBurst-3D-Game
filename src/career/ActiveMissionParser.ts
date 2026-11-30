@@ -455,10 +455,11 @@ export function parseActiveMission(value: unknown, faction: CareerProfile['facti
   if (commanderMission && (!commanderState || rank !== 'commander')) return undefined
   if (heavyMission && (!commanderState || !careerHeavyFieldMissionRankOk({ rank }, template!.id))) return undefined
   const officialSquad = parseOfficialCommandAuthority(raw.officialSquad)
+  const friendlyIds = new Set(allFriendlyActorIds)
   const acceptedOfficialSquad = officialSquad?.type === 'mission-official' && officialSquad.missionId === raw.id
     && officialSquad.townFaction === faction
     && (officialSquad.commandRank !== 'commander' || rank === 'commander')
-    && officialSquad.actorIds.every(id => allFriendlyActorIds.includes(id)) ? officialSquad : undefined
+    && officialSquad.actorIds.every(id => friendlyIds.has(id)) ? officialSquad : undefined
   const personalSquad = parsePersonalMission(raw.personalSquad)
   const ctx: MissionParseContext = { raw, template, faction, rank, fourGateMission, targetActorIds, friendlyActorIds, knownActorIds,
     officialSquad, acceptedOfficialSquad, personalSquad }
