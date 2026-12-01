@@ -13,6 +13,7 @@ LOD 門檻與普通士兵 HP 以程式常數為準（`src/world/HumanoidAssetReg
 - `HumanoidAssetRegistry` 在產生角色前載入 manifest 與 GLB；**正式模式不以程序人物靜默替代失敗資產**。`HeroAssetCatalog` 集中 T4／T5 描述，`SETUP_PLAYER_HERO_IDS` 限制自由模式選角。`HeroCombatProfile` 共用 Player 與 NPC 的英雄數值，NPC **不套玩家技能**。
 - 選定 T5 的三個 LOD 驗證相同骨架 bind 與動畫樣本後共用單一骨架與 mixer；來源 raw clips 保留。
 - 實例銷毀與 render warmup 結束時只釋放各自的 skeleton bone texture，**保留共享 geometry、material 與 texture**。
+- `CombatRenderWarmup` 除 compile／offscreen render 外，以 `uploadMaterialTextures` 上傳 warmup 場景、所有已載入人物模板（faction 與 asset ID）及遊戲場景（含隱藏 LOD 層與 LOD0-only 裝備）的材質貼圖；`renderer.compile` 不上傳貼圖，漏掉會在敵人首次進入 LOD0 的那幀才上傳而卡頓。
 
 ## 身分與職業
 
