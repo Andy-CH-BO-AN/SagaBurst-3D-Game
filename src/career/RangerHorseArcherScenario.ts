@@ -1,7 +1,13 @@
 import { PRESET_SCENARIO_L } from '../battle/BattleConfig'
 import { BattleSpawner, type BattleSpawnPlan } from '../battle/BattleSpawner'
+import { getHeroCombatModifiers } from '../battle/HeroCombatProfile'
+import { getNpcRangedAttackRange, getRangedCooldown } from '../combat/CombatBalance'
+import { mountGroundSpeed, type GroundMountKind } from '../combat/MountStats'
+import { SPRINT_MULTIPLIER } from '../movement/MovementBalance'
+import { WEAPONS } from '../rpg/WeaponDatabase'
 import type { FelineMountVariant } from '../world/BlackCatVisual'
 import type { HeroAssetId } from '../world/HeroAssetCatalog'
+import { PLAYABLE_WORLD_BOUND } from '../world/Terrain'
 import { FELINE_FRIENDLY_GROUPS, type FelineCavalryGroup } from './CommanderMissionCatalog'
 import { felineFriendlyMountId, felineRangerCavalrySpec, felineRoleTemplateSlots } from './CareerBridgeBattle'
 
@@ -28,7 +34,70 @@ export function rangerHorseArcherMountId(mix: RangerHorseArcherMountMix, sideInd
   return SNOW_LEOPARD_MIX_CATS[Math.floor((sideIndex - SNOW_LEOPARD_RANGER_COUNT) / catShare)]
 }
 
-/** Keeps every formation slot (identity, allegiance, squad and position) and replaces only its unit. */
+/** Rear rank stops this far inside the playable square. L/M are translated outward until they hit it. */
+export const RANGER_HORSE_ARCHER_EDGE_CLEARANCE = 10
+
+const RANGER_MOUNT_KIND: Record<string, GroundMountKind> = {
+  'black-cat': 'BLACK_CAT',
+  'white-cat': 'WHITE_CAT',
+  'orange-cat': 'ORANGE_CAT',
+  serval: 'SERVAL',
+  caracal: 'CARACAL',
+  'snow-leopard': 'SNOW_LEOPARD',
+}
+
+/** Ground speed of a scenario L/M mount. NPC riders do not get the armored-horse hero exception. */
+export function rangerHorseArcherMountBaseSpeed(mountId: string): number {
+  const kind = RANGER_MOUNT_KIND[mountId]
+  if (!kind) throw new Error(`Scenario L/M mount has no charge speed: ${mountId}`)
+  return mountGroundSpeed(kind)
+}
+
+/** NPC starts `bowRelease` once `attackTimer` reaches `cooldown - this`. See the ranged attack update. */
+const BOW_RELEASE_LEAD_SECONDS = 0.04
+
+/**
+ * Earliest arrow impact if the closest pair sprint straight at each other the whole way
+ * and loose `bow_t5` at ranger range. Sprint is not dropped for stamina or the bow orbit,
+ * so this is sooner than a real charge. At the shared front line (|z| = 125, 250 m apart)
+ * it lands during the 3s benchmark warmup.
+ */
+export function rangerHorseArcherChargeHitSeconds(separationMeters: number, mountBaseSpeed: number): number {
+  const rider = getHeroCombatModifiers('ranger')
+  const speed = mountBaseSpeed * SPRINT_MULTIPLIER * (rider?.moveSpeedMultiplier ?? 1)
+  const closing = speed * 2
+  if (!(closing > 0) || !(separationMeters > 0)) return Infinity
+  const range = getNpcRangedAttackRange('bow', true, 'ranger', undefined, 'bow_t5')
+  const draw = getRangedCooldown('bow') / (rider?.attackSpeedMultiplier ?? 1) - BOW_RELEASE_LEAD_SECONDS
+  const arrowSpeed = WEAPONS.bow_t5?.arrowSpeedMax
+  if (arrowSpeed === undefined || !(arrowSpeed > 0) || !(draw >= 0)) {
+    throw new Error('Ranger bow charge timing is not defined')
+  }
+  const timeToRange = Math.max(0, separationMeters - range) / closing
+  const fireDistance = range - closing * draw
+  if (fireDistance <= 0) return timeToRange + Math.max(0, range) / closing
+  return timeToRange + draw + fireDistance / (arrowSpeed + speed)
+}
+
+/** Slide the finished roster outward. Relative slots, facing and x are unchanged. */
+function separateRangerHorseArcherArmies(plan: BattleSpawnPlan): BattleSpawnPlan {
+  const rear = plan.npcSpecs.reduce((max, spec) => Math.max(max, Math.abs(spec.z)), 0)
+  const delta = Math.round((PLAYABLE_WORLD_BOUND - RANGER_HORSE_ARCHER_EDGE_CLEARANCE - rear) * 100) / 100
+  if (!(delta > 0)) return plan
+  const shiftZ = (z: number) => {
+    const sign = Math.sign(z)
+    if (sign === 0) throw new Error('Scenario L/M spawn sits on the center line')
+    return Math.round((z + sign * delta) * 100) / 100
+  }
+  return {
+    ...plan,
+    playerSpawn: { ...plan.playerSpawn, z: shiftZ(plan.playerSpawn.z) },
+    npcSpecs: plan.npcSpecs.map(spec => ({ ...spec, z: shiftZ(spec.z) })),
+  }
+}
+
+/** Keeps every formation slot (identity, allegiance, squad and x) and replaces only its unit,
+ * then moves both armies out to the playable edge so the charge outlasts benchmark warmup. */
 export function createRangerHorseArcherScenarioPlan(config = PRESET_SCENARIO_L, mix: RangerHorseArcherMountMix = 'six-feline'): BattleSpawnPlan {
   const template = BattleSpawner.createSpawnPlan(config)
   const npcSpecs = (['roman', 'viking'] as const).flatMap(faction => {
@@ -52,7 +121,7 @@ export function createRangerHorseArcherScenarioPlan(config = PRESET_SCENARIO_L, 
     }
     return side
   })
-  return { ...template, npcSpecs }
+  return separateRangerHorseArcherArmies({ ...template, npcSpecs })
 }
 
 /** Melee/shield ids that need their GLB prepared before spawn. */
