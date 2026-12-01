@@ -1272,6 +1272,13 @@ export class HumanoidAssetRegistry {
     return template?.levels[lodIndex]?.scene
   }
 
+  /** Every loaded faction and asset-ID template level; instances share these materials and textures. */
+  static forEachLoadedTemplateScene(callback: (levelScene: THREE.Group) => void): void {
+    for (const template of [...this.templates.values(), ...this.assets.values()]) {
+      for (const gltf of template.levels) callback(gltf.scene)
+    }
+  }
+
   static forEachLODLevel(callback: (levelScene: THREE.Group, faction: CharacterFaction, lodIndex: number) => void): void {
     for (const [faction, template] of this.templates) {
       template.levels.forEach((gltf, index) => {

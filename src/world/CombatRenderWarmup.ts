@@ -4,6 +4,7 @@ import { prewarmProjectileVisuals, createProjectileWarmupGroup } from './ArrowPr
 import { CharacterBowVisual } from './CharacterBowVisual'
 import { createVikingHornAccessory } from './HumanoidAssetRegistry'
 import { WeaponMeshFactory } from './WeaponMeshFactory'
+import { uploadMaterialTextures } from '../rendering/MaterialTextureUpload'
 
 export class CombatRenderWarmup {
   private static warmed = false
@@ -140,6 +141,13 @@ export class CombatRenderWarmup {
           // Ignore compile errors on empty or headless scenes
         }
       }
+
+      // Step D: The 16x16 pass frustum-culls most clones and never draws hidden LOD
+      // levels. Upload their maps now instead of on the frame an actor enters LOD0.
+      const uploaded = new Set<THREE.Texture>()
+      uploadMaterialTextures(renderer, warmupScene, uploaded)
+      HumanoidAssetRegistry.forEachLoadedTemplateScene(levelScene => uploadMaterialTextures(renderer, levelScene, uploaded))
+      if (gameScene) uploadMaterialTextures(renderer, gameScene, uploaded)
 
       // 4. Mark warmed ONLY upon successful completion of compile + render pass
       this.warmed = true
