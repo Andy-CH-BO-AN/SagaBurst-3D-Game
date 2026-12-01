@@ -26,6 +26,13 @@ SagaBurst 標準效能量測
   --timeout-ms=N            預設 25000
   --initial-timeout-ms=N    等待完整生成的時限，預設 15000（K/L/M 建議 120000）
   --out=PATH               指定輸出 JSON 路徑
+
+before-contact 在第一次 damage_applied／hit_blocked／actor_killed 或死亡時停止。
+warmup 預設 3000ms，從初始戰鬥狀態算起，不是從頁面載入算起。
+frame／GPU 窗口是 observationStart（warmup 結束）到最後一個尚未接戰的 1 秒 snapshot。
+若該 snapshot 的 atMs 早於 observationStart，這次沒有量到接近：樣本只在 warmup，
+frameSampleCount 為 0，gpuRender.reason 為 no-completed-queries。加 runs 不會補上接近段。
+L／M 先前就是這個空窗；兩軍已沿 Z 外移到可玩邊界內，見 SKILL.md。
 `)
   process.exit(0)
 }
