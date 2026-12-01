@@ -144,12 +144,16 @@ const assertComparable = (checks) => {
   }
 }
 
+// Reports written before --device-scale-factor existed always ran at Playwright's viewport default.
+const deviceScale = (report) => report.deviceScaleFactor ?? 1
+
 // ── Four-Gate Benchmark Comparison Mode ──
 if (baseline.tool === 'four-gate-benchmark' || candidate.tool === 'four-gate-benchmark') {
   assertComparable([
     ['tool', baseline.tool, candidate.tool],
     ['faction', baseline.faction, candidate.faction],
     ['viewport', baseline.viewport, candidate.viewport],
+    ['deviceScaleFactor', deviceScale(baseline), deviceScale(candidate)],
     ['skipPreparation', baseline.skipPreparation, candidate.skipPreparation],
     ['warmupMs', baseline.warmupMs, candidate.warmupMs],
     ['observationMs', baseline.observationMs, candidate.observationMs],
@@ -210,6 +214,7 @@ assertComparable([
   ['phase', baseline.phase, candidate.phase],
   ['renderProbe', baseline.renderProbe, candidate.renderProbe],
   ['viewport', baseline.viewport, candidate.viewport],
+  ['deviceScaleFactor', deviceScale(baseline), deviceScale(candidate)],
 ])
 
 const base = findMedian(baseline, scenario)
