@@ -12,6 +12,7 @@ description: 用固定瀏覽器、warm-up、取樣窗口與 JSON 輸出，量測
 - 使用本機有畫面的 Google Chrome、display 與 GPU/WebGL；不以 headless、軟體渲染或 in-app browser 數據宣稱正式效能。
 - macOS 預設 Chrome 路徑為 `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`；其他位置以 `SAGABURST_CHROME_PATH` 指定。不靜默改用 bundled Chromium。
 - 從 repo root 執行，先確認既有 Vite 位址；需要時傳 `--host=HOST:PORT`。runner 預設 `127.0.0.1:5173`，使用 DEV profiler／census hooks，不能把其結果稱為未插樁 production build 量測。
+- 指定 viewport 時 Playwright 的 `deviceScaleFactor` 預設是 1，所以 1280×720 的既有報表是 DPR 1，不是 Retina 的原生 2。`--device-scale-factor=N`（預設 1，允許到 4）覆寫 context。遊戲仍套用場景上限：戰場 `Math.min(devicePixelRatio, 2)`（`BATTLE_SCENE_MAX_PIXEL_RATIO`）；城鎮與四門 `Math.min(devicePixelRatio, 1.5)`（`GAMEPLAY_SCENE_MAX_PIXEL_RATIO`）。因此 `--device-scale-factor=2` 在 H/K/L/M 得到 renderer DPR 2，在四門得到 1.5。報表的 `deviceScaleFactor` 是要求值，`renderSurface.rendererPixelRatio` 與 drawing buffer 是 renderer 實際值。比較時此欄不同會失敗；舊報表缺欄位視為 1。Chrome 的 `--force-device-scale-factor` 不會蓋過 Playwright viewport 的預設 1。
 - 每次執行一個 browser process／page，run 間重新導向；baseline/candidate 使用相同硬體、瀏覽器、場景、相機、畫面尺寸與取樣設定，記錄 commit 及插樁差異。配對量測依序跑，不同時跑 Blender bake、測試／build 或其他 browser QA。JSON、截圖與臨時 builds 放 ignored `output/`。
 - 多個 worktree server 共用 `node_modules` 時使用獨立 Vite `cacheDir` 與 port；確認 origin／source commit／資產一致，不能把原 checkout 的 public 目錄誤用成 candidate。
 

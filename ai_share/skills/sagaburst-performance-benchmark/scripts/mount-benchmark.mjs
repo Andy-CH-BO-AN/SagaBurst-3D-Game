@@ -25,6 +25,8 @@ SagaBurst 標準效能量測
   --observation-ms=N       預設 20000
   --timeout-ms=N            預設 25000
   --initial-timeout-ms=N    等待完整生成的時限，預設 15000（K/L/M 建議 120000）
+  --device-scale-factor=N  Playwright deviceScaleFactor，預設 1（viewport 下的既有行為）
+                           戰場 renderer 再以 BATTLE_SCENE_MAX_PIXEL_RATIO（2）為上限
   --out=PATH               指定輸出 JSON 路徑
 
 before-contact 在第一次 damage_applied／hit_blocked／actor_killed 或死亡時停止。
@@ -82,6 +84,10 @@ const warmupMs = Number(valueOf('warmup-ms', '3000'))
 const observationMs = Number(valueOf('observation-ms', '20000'))
 const timeoutMs = Number(valueOf('timeout-ms', '25000'))
 const initialBattleStateTimeoutMs = Number(valueOf('initial-timeout-ms', '15000'))
+const deviceScaleFactor = Number(valueOf('device-scale-factor', '1'))
+if (!Number.isFinite(deviceScaleFactor) || deviceScaleFactor <= 0 || deviceScaleFactor > 4) {
+  throw new Error(`--device-scale-factor 必須是 (0, 4] 的數字，收到 ${valueOf('device-scale-factor', '1')}`)
+}
 const tag = valueOf('tag', `${scenarioArg.toLowerCase()}-${phase}`)
 const requireSubphase = !args.has('--no-subphase')
 const chromePath = process.env.SAGABURST_CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
@@ -265,7 +271,7 @@ function aggregate(samples) {
 }
 
 const browser = await chromium.launch({ headless: false, executablePath: chromePath })
-const context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor })
 const page = await context.newPage()
 await page.addInitScript(({ combatTimeoutMs }) => {
   window.__sagaburstHudSamples = []
@@ -326,9 +332,23 @@ await page.addInitScript(({ combatTimeoutMs }) => {
   })
 }, { combatTimeoutMs: timeoutMs })
 
+function readRenderSurface() {
+  return page.evaluate(() => {
+    const renderer = window.game?.renderer ?? window.__townScene?.scene?.renderer
+    const canvas = renderer?.domElement
+    return {
+      devicePixelRatio: window.devicePixelRatio,
+      rendererPixelRatio: typeof renderer?.getPixelRatio === 'function' ? renderer.getPixelRatio() : null,
+      drawingBufferWidth: canvas?.width ?? null,
+      drawingBufferHeight: canvas?.height ?? null,
+    }
+  })
+}
+
 async function runOne(scenario, run) {
   const consoleErrors = []
   const pageErrors = []
+  let renderSurface = null
   const onConsole = (message) => {
     if (message.type() === 'error' && !message.text().includes('favicon.ico')) consoleErrors.push(message.text())
   }
@@ -341,6 +361,7 @@ async function runOne(scenario, run) {
   try {
     await page.goto(url, { waitUntil: 'load', timeout: 60_000 })
     await page.waitForSelector('#dev-combat-status', { timeout: 60_000 })
+    renderSurface = await readRenderSurface()
     const initialBattleState = await waitForInitialBattleState(page, scenario)
     await page.waitForTimeout(warmupMs)
     const combatEvidenceMode = phase !== 'during-combat'
@@ -489,6 +510,7 @@ async function runOne(scenario, run) {
       contactEvidence: { source: 'combat-events-hit-or-death', subscribed: hits.subscribed, hitCount: hits.count, firstHitAtMs: hits.firstAtMs },
       initialBattleState,
       sampleCount: samples.length,
+      renderSurface,
       recordedSnapshotCount: parsed.length,
       contactEvidenceSeen: parsed.some((sample) => isCombatEvidence(sample)),
       samples,
@@ -508,6 +530,7 @@ async function runOne(scenario, run) {
       url,
       status: 'failed',
       error: String(error),
+      renderSurface,
       consoleErrors,
       pageErrors,
     }
@@ -535,6 +558,8 @@ const report = {
   tag,
   commit: readGitCommit(),
   viewport: '1280x720',
+  deviceScaleFactor,
+  renderSurface: rows.find((row) => row.renderSurface)?.renderSurface ?? null,
   renderProbe,
   phase,
   scenarios: scenarios.map((scenario) => scenario.id),

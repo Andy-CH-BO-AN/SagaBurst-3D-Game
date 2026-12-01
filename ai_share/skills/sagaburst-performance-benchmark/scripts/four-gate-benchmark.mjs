@@ -28,6 +28,8 @@ renderer.render 計時（Renderer Submit，含 driver back-pressure）與 render
   --observation-ms=N    預設 20000
   --load-timeout-ms=N   預設 180000
   --skip-preparation    不量 preparation 窗口，部署完成即按 H（配對比較兩邊須一致）
+  --device-scale-factor=N  Playwright deviceScaleFactor，預設 1
+                           四門是 Town，renderer 上限為 GAMEPLAY_SCENE_MAX_PIXEL_RATIO（1.5）
   --out=PATH            輸出 JSON
 `)
   process.exit(0)
@@ -41,6 +43,10 @@ const warmupMs = Number(valueOf('warmup-ms', '3000'))
 const observationMs = Number(valueOf('observation-ms', '20000'))
 const loadTimeoutMs = Number(valueOf('load-timeout-ms', '180000'))
 const skipPreparation = process.argv.includes('--skip-preparation')
+const deviceScaleFactor = Number(valueOf('device-scale-factor', '1'))
+if (!Number.isFinite(deviceScaleFactor) || deviceScaleFactor <= 0 || deviceScaleFactor > 4) {
+  throw new Error(`--device-scale-factor 必須是 (0, 4] 的數字，收到 ${valueOf('device-scale-factor', '1')}`)
+}
 const chromePath = process.env.SAGABURST_CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const out = valueOf('out', path.join('output', 'local-diagnostics', `four-gate-${tag}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`))
 
@@ -203,10 +209,23 @@ async function measure(label) {
   }
 }
 
+function readRenderSurface() {
+  return page.evaluate(() => {
+    const renderer = window.game?.renderer ?? window.__townScene?.scene?.renderer
+    const canvas = renderer?.domElement
+    return {
+      devicePixelRatio: window.devicePixelRatio,
+      rendererPixelRatio: typeof renderer?.getPixelRatio === 'function' ? renderer.getPixelRatio() : null,
+      drawingBufferWidth: canvas?.width ?? null,
+      drawingBufferHeight: canvas?.height ?? null,
+    }
+  })
+}
+
 async function runOne(run) {
   // A fresh context per run: empty storage, so no previous save boots and gets aborted.
   await context?.close()
-  context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+  context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor })
   page = await context.newPage()
   await page.addInitScript(instrument)
   const errors = []
@@ -214,11 +233,13 @@ async function runOne(run) {
   const onConsole = message => { if (message.type() === 'error' && !message.text().includes('favicon')) errors.push(message.text()) }
   page.on('pageerror', onError); page.on('console', onConsole)
   const startedAt = new Date().toISOString()
+  let renderSurface = null
   try {
     // A fresh QA save each run: the same accepted mission, full roster and camera.
     await page.goto(`http://${host}/?careerQa=commander-v&faction=${faction}`, { waitUntil: 'load' })
     await waitFor(() => Boolean(window.__townScene?.scene?.defense?.deployment) && !document.getElementById('career-town-loading')
       && window.__townScene.scene.defense.phase === 'PREPARING', loadTimeoutMs, 'Town four-gate deployment')
+    renderSurface = await readRenderSurface()
     const preparation = skipPreparation ? null : await measure('preparation')
     await page.keyboard.press('KeyH')
     await waitFor(() => window.__townScene.scene.defense.phase === 'ATTACKING'
@@ -226,9 +247,9 @@ async function runOne(run) {
     const siege = await measure('siege')
     const valid = siege.before.enemiesAlive === siege.before.enemiesExpected
       && siege.before.friendlyAlive === siege.before.friendlyTotal && siege.before.civiliansAlive === siege.before.civilianTotal
-    return { run, startedAt, ok: valid && errors.length === 0, valid, errors, preparation, siege }
+    return { run, startedAt, ok: valid && errors.length === 0, valid, errors, renderSurface, preparation, siege }
   } catch (error) {
-    return { run, startedAt, ok: false, errors: [...errors, error.message] }
+    return { run, startedAt, ok: false, errors: [...errors, error.message], renderSurface }
   } finally {
     page.off('pageerror', onError); page.off('console', onConsole)
   }
@@ -274,7 +295,10 @@ const summarize = key => {
   return base
 }
 const report = {
-  tool: 'four-gate-benchmark', tag, commit: readGitCommit(), host, faction, chromePath, viewport: '1280x720', warmupMs, observationMs,
+  tool: 'four-gate-benchmark', tag, commit: readGitCommit(), host, faction, chromePath, viewport: '1280x720',
+  deviceScaleFactor,
+  renderSurface: results.find(result => result.renderSurface)?.renderSurface ?? null,
+  warmupMs, observationMs,
   instrumentation: 'DEV build; rAF callback timing + renderer.render wrapper + TownDevProfiler',
   okRuns: ok.length, totalRuns: results.length,
   skipPreparation,
