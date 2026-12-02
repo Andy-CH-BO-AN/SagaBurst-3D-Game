@@ -289,11 +289,14 @@ export class Lod2EquipmentBatcher {
     renderer: THREE.WebGLRenderer,
     camera: THREE.Camera,
     actors: readonly Lod2EquipmentBatchActor[],
+    /** DEV profiler only. Called after syncActors and before renderer.render. */
+    beforeRender?: () => void,
   ): void {
     this.syncActors(camera, actors)
     const prevAuto = this.scene.matrixWorldAutoUpdate
     this.scene.matrixWorldAutoUpdate = false
     try {
+      if (beforeRender) beforeRender()
       renderer.render(this.scene, camera)
     } finally {
       this.scene.matrixWorldAutoUpdate = prevAuto

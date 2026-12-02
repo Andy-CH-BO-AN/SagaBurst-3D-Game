@@ -105,6 +105,8 @@ import { createHeroBenchmarkRecorder } from './debug/HeroBenchmarkRecorder'
 import { measureGpuRender } from './debug/HeroBenchmarkRenderMetrics'
 import { ModelStudio, resolveModelStudioMode, type ModelStudioMode } from './debug/ModelStudio'
 import { NpcSubphaseAggregator, NpcSubphaseCollector, SUBPHASE_COHORT } from './debug/NpcSubphaseProfiler'
+import { emptyPopulation, noteNpcPopulation, resetPopulation, type PopulationCounts } from './debug/profilerAccounting'
+import { countSkinnedMeshes, RenderSubmitProbe } from './debug/RenderSubmitProbe'
 import { applyDevSimpleMaterials, getActiveRenderProbe } from './debug/RendererCostIsolation'
 import { RuntimeProfiler } from './debug/RuntimeProfiler'
 import { XONGKORO } from './movement/XongkoroConfig'
@@ -314,6 +316,8 @@ export class Game {
     this.commandSelectionMarker?.dispose()
     this.commandSelectionMarker = undefined
     this.spawningStopped = true
+    this._renderProbe?.detach()
+    this._renderProbe = null
     for (const batch of this.spawnBatches) batch.cancel()
     this.personalSquad?.cancelPendingSpawns()
     window.removeEventListener('pagehide', this.flushVeteranOutpostOnPageHide)
@@ -789,6 +793,9 @@ export class Game {
   private _subphaseFrameIndex = 0
   private _npcSubphaseCollector: NpcSubphaseCollector | null = null
   private _npcSubphaseAggregator: NpcSubphaseAggregator | null = null
+  /** Attached only for DEV devcombat, the same switch as RuntimeProfiler. */
+  private _renderProbe: RenderSubmitProbe | null = null
+  private readonly _population: PopulationCounts = emptyPopulation()
   private readonly _careerOfficialIds = new Set<string>()
   private readonly _careerEnemyIds = new Set<string>()
   private startingHorse: Mount | null = null
@@ -1362,6 +1369,10 @@ export class Game {
       this._npcSubphaseCollector = new NpcSubphaseCollector()
       this._npcSubphaseAggregator = new NpcSubphaseAggregator()
     }
+    if (import.meta.env.DEV && this.isDevCombat) {
+      this._renderProbe = new RenderSubmitProbe()
+      this._renderProbe.attach(this.renderer)
+    }
 
     // Resolve BattleSpawnPlan if applicable
     let battlePlan: BattleSpawnPlan | null = null
@@ -1855,6 +1866,8 @@ export class Game {
         return this.runtimeProfiler.getSnapshotGeneration()
       }
       ;(window as any).__getRuntimeProfilerFrames = () => this.runtimeProfiler.getFrameSamples()
+      ;(window as any).__getNpcSubphaseSnapshots = () => this.runtimeProfiler.getSubphaseSnapshots()
+      ;(window as any).__countSkinnedMeshes = () => countSkinnedMeshes(this.scene)
       ;(window as any).__measureGpuRender = () => measureGpuRender(this.renderer)
       // Frozen-scene A/B of optional render paths; production keeps every path on.
       ;(window as any).__perfToggle = (name: string, enabled: boolean) => {
@@ -5425,6 +5438,10 @@ export class Game {
     if (this.spawningStopped) return
     const profile = import.meta.env.DEV && this.isDevCombat
     const frameStart = profile ? performance.now() : 0
+    if (profile) {
+      this._renderProbe?.beginFrame()
+      resetPopulation(this._population)
+    }
     let t0 = 0
     const dt = Math.min(this.clock.getDelta(), 0.05)
     this._updateCareerTutorial(dt)
@@ -5441,7 +5458,18 @@ export class Game {
 
     if (import.meta.env.DEV && this._isSimulationFrozen) {
       this.soundManager.updateEagleWingbeats([])
-      if (profile) t0 = performance.now()
+      if (profile) {
+        this.camera.updateMatrixWorld()
+        this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert()
+        this._projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+        this._cameraFrustum.setFromProjectionMatrix(this._projScreenMatrix)
+        for (const npc of this.npcs) {
+          const cameraDistance = npc.group.position.distanceTo(this.camera.position)
+          this._frustumSphere.set(npc.group.position, 6.0)
+          noteNpcPopulation(this._population, npc, cameraDistance, this._cameraFrustum.intersectsSphere(this._frustumSphere))
+        }
+        t0 = performance.now()
+      }
       this._renderMainScene()
       const renderSubmitMs = profile ? performance.now() - t0 : 0
 
@@ -5458,6 +5486,8 @@ export class Game {
           impactMs: 0,
           renderSubmitMs,
           otherMs: Math.max(0, cpuFrameMs - renderSubmitMs),
+          population: this._population,
+          render: this._renderProbe?.sample(),
         }, frameEnd)
 
         if (newSnapshot || !this.hasDevCombatRenderedInitialHud) {
@@ -5560,6 +5590,7 @@ export class Game {
       }
       this._frustumSphere.set(npc.group.position, 6.0)
       const inFrustum = this._cameraFrustum.intersectsSphere(this._frustumSphere)
+      if (profile) noteNpcPopulation(this._population, npc, cameraDistance, inFrustum)
 
       // Cohort: does this NPC fall in the sampled slice this frame?
       const inCohort = import.meta.env.DEV && this._npcSubphaseEnabled
@@ -5762,13 +5793,15 @@ export class Game {
         impactMs,
         renderSubmitMs,
         otherMs,
+        population: this._population,
+        render: this._renderProbe?.sample(),
       }, frameEnd)
 
       // Keep subphase and raw NPC Update snapshots on the same ~1-second
       // reporting window. A full 8-frame cohort is never split.
       if (newSnapshot && this._npcSubphaseEnabled && this._npcSubphaseAggregator) {
         const subphaseSnapshot = this._npcSubphaseAggregator.flush()
-        if (subphaseSnapshot) this.runtimeProfiler.setNpcSubphaseSnapshot(subphaseSnapshot)
+        if (subphaseSnapshot) this.runtimeProfiler.setNpcSubphaseSnapshot(subphaseSnapshot, frameEnd)
       }
 
       if (newSnapshot || !this.hasDevCombatRenderedInitialHud) {

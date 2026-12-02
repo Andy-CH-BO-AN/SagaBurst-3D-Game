@@ -207,6 +207,7 @@ import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type C
 import { coopSiegePlacement } from '../coop/CoopSiegeMirror'
 import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import { measureGpuRender } from '../debug/HeroBenchmarkRenderMetrics'
+import { countSkinnedMeshes, RenderSubmitProbe } from '../debug/RenderSubmitProbe'
 import { setDevCareerSaveTelemetrySink, TownDevProfiler } from '../debug/TownDevProfiler'
 
 let sound: SoundManager
@@ -317,6 +318,7 @@ export class TownScene {
   private elapsed = 0
   private disposed = false
   private readonly devProfiler = import.meta.env.DEV ? new TownDevProfiler() : null
+  private readonly renderProbe = import.meta.env.DEV ? new RenderSubmitProbe() : null
   private promotionAttempt: object | null = null
   private promotionPreviewCleanup?: () => void
   private restoringAerialState = true
@@ -600,9 +602,13 @@ export class TownScene {
         setLod1ShadowProxy: (enabled: boolean) => setLod1ShadowProxyEnabled(scene.renderer, enabled),
         resetProfiler: () => {
           scene.devProfiler?.enableAndReset()
+          scene.renderProbe?.attach(scene.renderer)
+          scene.renderProbe?.beginFrame()
           setDevCareerSaveTelemetrySink(scene.devProfiler ? record => scene.devProfiler!.recordSave(record) : null)
         },
         readProfiler: () => scene.devProfiler?.readSummary() ?? null,
+        readProfilerLeafSums: () => scene.devProfiler?.readLeafSums() ?? [],
+        countSkinnedMeshes: () => countSkinnedMeshes(scene.scene),
         /** Real command/save/return paths for scripted browser QA. */
         get scene() { return scene } } })
     }
@@ -4795,17 +4801,23 @@ export class TownScene {
   private frame(time: number): void {
     if (this.disposed) return
     const devProf = import.meta.env.DEV && this.devProfiler?.isEnabled() ? this.devProfiler : null
-    const devFrameStart = devProf ? (devProf.beginFrame(), performance.now()) : 0
+    const devFrameStart = devProf ? (devProf.beginFrame(), this.renderProbe?.beginFrame(), performance.now()) : 0
     // A settled mission cannot resolve again, and a corpse cannot finish the walk home.
     // Use the result panel's direct return, including when restoring a saved return.
     const active = this.profile.activeMission
     if (this.player.dead && active?.result && active.phase === 'RETURNING' && !this.event.hostile && !this.panel) {
       this.cancelPendingSpawns()
       this.returnToTown('direct')
-      if (this.disposed) return
+      if (this.disposed) {
+        if (devProf) devProf.endFrame(performance.now() - devFrameStart)
+        return
+      }
     }
     if (!this.coopGuest) gameplayNpcSpawns.tick(time)
-    if (this.disposed) return
+    if (this.disposed) {
+      if (devProf) devProf.endFrame(performance.now() - devFrameStart)
+      return
+    }
     if (this.raceDeployFailedOnLoad && !this.panel && !this.result) { this.raceDeployFailedOnLoad = false; this.showRaceDeployFailure() }
     if (this.deploymentFailed && !this.spawnErrorShown) {
       this.spawnErrorShown = true
@@ -4832,8 +4844,16 @@ export class TownScene {
       const skip = this.devSkipPreparation && preparationElapsed > 0
       this.defense.setPreparationElapsed(skip ? Math.max(preparationElapsed, this.defense.preparationRemaining) : preparationElapsed)
     }
+    const gameplayMark = devProf ? devProf.accountingMark() : 0
+    const gameplayStart = devProf ? performance.now() : 0
+    if (devProf) devProf.add('preludeMs', gameplayStart - devFrameStart)
     this.updateGameplay(dt)
-    if (this.disposed) return
+    if (devProf) devProf.addRemainder('gameplayOtherMs', performance.now() - gameplayStart, gameplayMark)
+    if (this.disposed) {
+      if (devProf) devProf.endFrame(performance.now() - devFrameStart)
+      return
+    }
+    const presentationStart = devProf ? performance.now() : 0
     separateLocalPlayerFromPeers(this.player, this.coopHost?.guestProxies ?? this.coopGuest?.peerBodies ?? [],
       this.player.currentMount?.isFlyingMount ? this.world.airspaceObstacles : this.world.obstacles)
     // Lance hits suppress mount impact only for that simulation frame, as in Game.
@@ -4858,6 +4878,7 @@ export class TownScene {
     this.sendCoopRaceStatus(dt)
     for (const [id, marker] of this.serviceMarkers) marker.visible = !this.defense.active && this.serviceAvailable(id)
     const tHud = devProf ? performance.now() : 0
+    if (devProf) devProf.add('presentationMs', tHud - presentationStart)
     const missionHud = this.profile.activeMission && !this.coopGuest
       ? this.mission?.travelEncounter?.active
         ? '\n途中遇敵 · 協助全隊擊退敵人，之後繼續前進'
@@ -4976,18 +4997,32 @@ export class TownScene {
       && !this.spawnErrorShown && !this.deploymentFailed && !this.retirementFinale?.frozen
       && !this.player.dead && !this.spectator, this.camera, dt)
     this.updateFourGateHud(dt, compactDefense)
+    if (devProf) devProf.add('hudMs', performance.now() - tHud)
+    const frameTotalMs = devProf ? performance.now() - devFrameStart : 0
     if (devProf) {
-      devProf.add('hudMs', performance.now() - tHud)
-      devProf.endFrame(performance.now() - devFrameStart)
+      const gatherStart = performance.now()
+      const actors = this.collectLiveSceneNpcs()
+      this.lod2EquipmentBatcher.renderScene(this.renderer, this.camera, actors, () => {
+        devProf.add('sceneGatherMs', performance.now() - gatherStart)
+      })
+      const afterStart = performance.now()
+      this.scheduleSiegeOpening()
+      this.raf = requestAnimationFrame(t => this.frame(t))
+      devProf.add('afterRenderMs', performance.now() - afterStart)
+      const sample = this.renderProbe?.sample()
+      if (sample) devProf.recordRender(sample)
+      devProf.endFrame(frameTotalMs)
+    } else {
+      this.lod2EquipmentBatcher.renderScene(this.renderer, this.camera, this.collectLiveSceneNpcs())
+      this.scheduleSiegeOpening()
+      this.raf = requestAnimationFrame(t => this.frame(t))
     }
-    this.lod2EquipmentBatcher.renderScene(this.renderer, this.camera, this.collectLiveSceneNpcs())
-    this.scheduleSiegeOpening()
-    this.raf = requestAnimationFrame(t => this.frame(t))
   }
   dispose(preservePointerLock = false): void {
     installShadowCasterCulling(this.renderer, null)
     if (import.meta.env.DEV) {
       delete (window as unknown as { __townScene?: unknown }).__townScene
+      this.renderProbe?.detach()
       this.devProfiler?.disable()
       setDevCareerSaveTelemetrySink(null)
     }
