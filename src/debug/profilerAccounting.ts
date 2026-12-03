@@ -43,6 +43,29 @@ export interface ActorSubphaseMs {
   readonly actorTownPeaceMs: number
   readonly actorOuterSkipMs: number
   readonly actorOtherRemainderMs: number
+  readonly actorOuterSkipRejectMs: number
+  readonly actorRuntimeUpdateMs: number
+  readonly actorRuntimeExclusiveMs: number
+  readonly actorRuntimeEquipmentMs: number
+  readonly actorRuntimeTargetMs: number
+  readonly actorRuntimeFormationMs: number
+  readonly actorRuntimeStateMs: number
+  readonly actorRuntimePhysicsMs: number
+  readonly actorRuntimeRemainderMs: number
+  readonly actorStateRecoveryMs: number
+  readonly actorStateIdleMs: number
+  readonly actorStateAlertMs: number
+  readonly actorStateChaseMs: number
+  readonly actorStateAttackMs: number
+  readonly actorChaseNavMs: number
+  readonly actorHitCallbackMs: number
+  readonly actorFireCallbackMs: number
+  readonly actorAttackSiegeNavMs: number
+  readonly actorAttackSightMs: number
+  readonly actorSwitchMeleeMs: number
+  readonly actorLoopPrepMs: number
+  readonly actorArmTierMs: number
+  readonly actorOtherRemainderRestMs: number
 }
 
 /**
@@ -50,10 +73,53 @@ export interface ActorSubphaseMs {
  * NpcSubphase buckets. `deadUpdate` is read from the phase frame instead.
  * Callers leave this at zero unless the town profiler span is active.
  */
+/** Sub-spans of actor.update when it is reached from updateRuntimeActor with a null collector. */
+export interface ActorRuntimePartMs {
+  exclusiveMs: number
+  equipmentMs: number
+  targetMs: number
+  formationMs: number
+  stateMs: number
+  physicsMs: number
+  /** Children of stateMs, one per branch taken. Optional so older callers stay valid. */
+  stateRecoveryMs?: number
+  stateIdleMs?: number
+  stateAlertMs?: number
+  stateChaseMs?: number
+  stateAttackMs?: number
+  /** _resolveChaseNavigation inside stateChaseMs. Not added to stateMs again. */
+  chaseNavMs?: number
+  /** Mission-loop melee hit / projectile fire callbacks (town.hitNpc, town.damagePlayer, town.fireNpc). Detail only. */
+  hitCallbackMs?: number
+  fireCallbackMs?: number
+  /** Attack-state detail: siege obstacle re-route, ranged sight/trajectory check, any _switchToMelee. Detail only. */
+  attackSiegeNavMs?: number
+  attackSightMs?: number
+  switchMeleeMs?: number
+  /** Scratch mark for markRuntime / chargeRuntime. Not a segment. */
+  markMs?: number
+  markCoveredMs?: number
+}
+
 export interface ActorOtherPartMs {
   townTravelMs: number
   townPeaceMs: number
   outerSkipMs: number
+  /** canSkipHeldStationaryFrame / canTierOuterSiegeStep evaluated and not taken. */
+  outerSkipRejectMs?: number
+  /**
+   * actor.update wall time minus collector-covered phases, for the mission loop
+   * call and for updateRuntimeActor (whose collector is null).
+   */
+  runtimeUpdateMs?: number
+  runtime?: ActorRuntimePartMs
+  /** Mission loop per-actor prep (dispatch checks, distance, frustum, nearby/obstacle args) minus collector time. */
+  loopPrepMs?: number
+  /** Mission loop armOuterSiegeTier block, including its hostile grid query. */
+  armTierMs?: number
+  /** Scratch mark for beginRuntimeUpdate / endRuntimeUpdate. Not a segment. */
+  updateMarkMs?: number
+  updateMarkCoveredMs?: number
 }
 
 /** Blocks inside one sceneGatherMs span. Remainder is applied by mapSceneGatherChildren. */
@@ -188,18 +254,63 @@ export function mapActorOtherChildren(
   actorOtherMs: number,
   deadUpdateMs: number,
   parts: ActorOtherPartMs = EMPTY_ACTOR_OTHER_PARTS,
-): Pick<ActorSubphaseMs, 'actorDeadUpdateMs' | 'actorTownTravelMs' | 'actorTownPeaceMs' | 'actorOuterSkipMs' | 'actorOtherRemainderMs'> {
+): Pick<ActorSubphaseMs,
+  | 'actorDeadUpdateMs' | 'actorTownTravelMs' | 'actorTownPeaceMs' | 'actorOuterSkipMs' | 'actorOtherRemainderMs'
+  | 'actorOuterSkipRejectMs' | 'actorRuntimeUpdateMs' | 'actorRuntimeExclusiveMs' | 'actorRuntimeEquipmentMs'
+  | 'actorRuntimeTargetMs' | 'actorRuntimeFormationMs' | 'actorRuntimeStateMs' | 'actorRuntimePhysicsMs'
+  | 'actorRuntimeRemainderMs' | 'actorStateRecoveryMs' | 'actorStateIdleMs' | 'actorStateAlertMs'
+  | 'actorStateChaseMs' | 'actorStateAttackMs' | 'actorChaseNavMs' | 'actorHitCallbackMs' | 'actorFireCallbackMs'
+  | 'actorAttackSiegeNavMs' | 'actorAttackSightMs' | 'actorSwitchMeleeMs'
+  | 'actorLoopPrepMs' | 'actorArmTierMs' | 'actorOtherRemainderRestMs'> {
   const actorDeadUpdateMs = Math.max(0, deadUpdateMs)
   const actorTownTravelMs = Math.max(0, parts.townTravelMs)
   const actorTownPeaceMs = Math.max(0, parts.townPeaceMs)
   const actorOuterSkipMs = Math.max(0, parts.outerSkipMs)
   const consumed = actorDeadUpdateMs + actorTownTravelMs + actorTownPeaceMs + actorOuterSkipMs
+  const actorOtherRemainderMs = Math.max(0, actorOtherMs - consumed)
+  const actorOuterSkipRejectMs = Math.max(0, parts.outerSkipRejectMs ?? 0)
+  const actorRuntimeUpdateMs = Math.max(0, parts.runtimeUpdateMs ?? 0)
+  const actorLoopPrepMs = Math.max(0, parts.loopPrepMs ?? 0)
+  const actorArmTierMs = Math.max(0, parts.armTierMs ?? 0)
+  const runtime = parts.runtime
+  const actorRuntimeExclusiveMs = Math.max(0, runtime?.exclusiveMs ?? 0)
+  const actorRuntimeEquipmentMs = Math.max(0, runtime?.equipmentMs ?? 0)
+  const actorRuntimeTargetMs = Math.max(0, runtime?.targetMs ?? 0)
+  const actorRuntimeFormationMs = Math.max(0, runtime?.formationMs ?? 0)
+  const actorRuntimeStateMs = Math.max(0, runtime?.stateMs ?? 0)
+  const actorRuntimePhysicsMs = Math.max(0, runtime?.physicsMs ?? 0)
+  const runtimeNamed = actorRuntimeExclusiveMs + actorRuntimeEquipmentMs + actorRuntimeTargetMs
+    + actorRuntimeFormationMs + actorRuntimeStateMs + actorRuntimePhysicsMs
   return {
     actorDeadUpdateMs,
     actorTownTravelMs,
     actorTownPeaceMs,
     actorOuterSkipMs,
-    actorOtherRemainderMs: Math.max(0, actorOtherMs - consumed),
+    actorOtherRemainderMs,
+    actorOuterSkipRejectMs,
+    actorRuntimeUpdateMs,
+    actorRuntimeExclusiveMs,
+    actorRuntimeEquipmentMs,
+    actorRuntimeTargetMs,
+    actorRuntimeFormationMs,
+    actorRuntimeStateMs,
+    actorRuntimePhysicsMs,
+    actorRuntimeRemainderMs: Math.max(0, actorRuntimeUpdateMs - runtimeNamed),
+    actorStateRecoveryMs: Math.max(0, runtime?.stateRecoveryMs ?? 0),
+    actorStateIdleMs: Math.max(0, runtime?.stateIdleMs ?? 0),
+    actorStateAlertMs: Math.max(0, runtime?.stateAlertMs ?? 0),
+    actorStateChaseMs: Math.max(0, runtime?.stateChaseMs ?? 0),
+    actorStateAttackMs: Math.max(0, runtime?.stateAttackMs ?? 0),
+    actorChaseNavMs: Math.max(0, runtime?.chaseNavMs ?? 0),
+    actorHitCallbackMs: Math.max(0, runtime?.hitCallbackMs ?? 0),
+    actorFireCallbackMs: Math.max(0, runtime?.fireCallbackMs ?? 0),
+    actorAttackSiegeNavMs: Math.max(0, runtime?.attackSiegeNavMs ?? 0),
+    actorAttackSightMs: Math.max(0, runtime?.attackSightMs ?? 0),
+    actorSwitchMeleeMs: Math.max(0, runtime?.switchMeleeMs ?? 0),
+    actorLoopPrepMs,
+    actorArmTierMs,
+    actorOtherRemainderRestMs: Math.max(0,
+      actorOtherRemainderMs - actorOuterSkipRejectMs - actorRuntimeUpdateMs - actorLoopPrepMs - actorArmTierMs),
   }
 }
 

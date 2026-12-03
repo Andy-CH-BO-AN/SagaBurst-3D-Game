@@ -65,7 +65,7 @@ import { WeaponMeshFactory } from './WeaponMeshFactory'
 import { getUnitCombatProfile, BattleUnitType } from '../battle/BattleConfig'
 import { getDirectionalMovementFromVector, getEffectiveSpeedMultiplier } from '../movement/DirectionalMovement'
 import type { NpcSubphaseCollector } from '../debug/NpcSubphaseProfiler'
-import { actorOtherProbe, chargeTownPeace, chargeTownTravel } from '../debug/actorOtherProbe'
+import { actorOtherProbe, actorRuntimeProbe, chargeRuntime, chargeRuntimeSpan, chargeRuntimeState, chargeTownPeace, chargeTownTravel, markRuntime, type ActorRuntimeStateBranch } from '../debug/actorOtherProbe'
 import {
   COMBAT_BALANCE,
   getRangedCombatKind,
@@ -3211,6 +3211,7 @@ export class NPC {
     chaseTargetCoordinator: ChaseTargetCoordinator | null = null,
     inFrustum: boolean = true,
   ): void {
+    const rt = import.meta.env.DEV ? actorRuntimeProbe : null
     this._activeNavigationWorld = navigationWorld
     if (this.mount) this.mount.setInFrustum?.(inFrustum)
     const shouldSleepVisual = !inFrustum
@@ -3243,7 +3244,10 @@ export class NPC {
     }
     if (this.campaignEntranceId && navigationWorld?.outpostNav
       && isRampartLayer(navigationWorld.outpostNav.getNavLayer(this.combatPosition))) this.campaignBreachCompleted = true
-    if (this._updateExclusiveMode(dt, player, allNPCs, nearbyNPCs, obstacles, onHitEntity, onFireArrow, cameraDistance, _collector, hostileNpcGrid, navigationWorld, inFrustum)) return
+    if (rt) markRuntime(rt, _collector)
+    const exclusiveFrame = this._updateExclusiveMode(dt, player, allNPCs, nearbyNPCs, obstacles, onHitEntity, onFireArrow, cameraDistance, _collector, hostileNpcGrid, navigationWorld, inFrustum)
+    if (rt) chargeRuntime(rt, 'exclusiveMs', _collector)
+    if (exclusiveFrame) return
 
     this.playerHitFocus = Math.max(0, this.playerHitFocus - dt)
 
@@ -3279,6 +3283,7 @@ export class NPC {
     if (this.mount) this.mount.beginControlledFrame()
     let recoveringBow = this.animator.currentAction === 'bowRelease' && this.bowArrowReleased
     const recoveringPilum = this.animator.currentAction === 'pilumThrow'
+    if (rt) markRuntime(rt, _collector)
     this.rebuildShield()
     this.shield.shieldRaised = this.shield.active && this.tacticalOrder === 'defend'
     this.shieldCollider.refreshVisibility()
@@ -3288,6 +3293,7 @@ export class NPC {
     // A drawn bow owns the arms while ranged is active (the lance is hidden). Lance-ready
     // would cancel that bowAim each frame and restart its fade; the melee switch cancels it.
     if (!this.animator.busy && this.isUsingLance && !this.hasActiveRangedWeapon) this.animator.poseLanceReady(this.isMounted)
+    if (rt) chargeRuntime(rt, 'equipmentMs', _collector)
 
     if (this.tacticalOrder === 'follow') {
       const contact = nearbyNPCs.some(other => other !== this && !other.dead && combatAllegiancesHostile(this, other) && other.combatPosition.distanceToSquared(this.combatPosition) <= 64
@@ -3306,6 +3312,7 @@ export class NPC {
       }
     }
     const playerBodyBaseOffset = !player.isMounted ? player.bodyBaseOffset ?? 0 : 0
+    if (rt) markRuntime(rt, _collector)
     const missionOrder = this.missionMovement ? this.tacticalOrder : null
     let defensiveTargetOrder: TacticalOrder | null = null
     const missionTarget = this.missionMovement ? this._findTarget(player, allNPCs, hostileNpcGrid) : null
@@ -3325,7 +3332,10 @@ export class NPC {
       if (this.state !== AIState.ATTACK) this.state = AIState.ATTACK
     }
     if (!missionContact && ((this.tacticalOrder === 'formation'  || this.tacticalOrder === 'defend' && this.formationTarget?.arrivalOrder === 'defend' || this.tacticalOrder === 'follow' && !this.followCombatActive) && this.formationTarget)) {
+      if (rt) chargeRuntime(rt, 'targetMs', _collector)
+      if (rt) markRuntime(rt, _collector)
       this._updateFormationMovement(dt, nearbyNPCs, obstacles, skipBoidsAndObstacles, navigationWorld)
+      if (rt) chargeRuntime(rt, 'formationMs', _collector)
     } else {
       if (import.meta.env.DEV && _collector) { var _tTargetAI = performance.now() }
       let targetInfo = missionContact ? missionTarget : this._getTarget(
@@ -3447,6 +3457,14 @@ export class NPC {
       // Correct aim height only; movement/range/target selection retain existing coordinates.
       this.rangedTargetHeightOffset = targetInfo?.isPlayer && !player.isMounted ? player.bodyBaseOffset ?? 0 : 0
       if (import.meta.env.DEV && _collector) { _collector.endPhase('targetAI', _tTargetAI!) }
+      if (rt) chargeRuntime(rt, 'targetMs', _collector)
+      if (rt) markRuntime(rt, _collector)
+      const rtBranch: ActorRuntimeStateBranch | null = !rt ? null
+        : recoveringBow || recoveringPilum ? 'stateRecoveryMs'
+          : this.state === AIState.IDLE ? 'stateIdleMs'
+            : this.state === AIState.ALERT ? 'stateAlertMs'
+              : this.state === AIState.CHASE ? 'stateChaseMs'
+                : this.state === AIState.ATTACK ? 'stateAttackMs' : null
 
       // Releasing the projectile does not end the imported release clip. Keep its
       // recovery, even if this was the last arrow or the target disappears.
@@ -3500,6 +3518,10 @@ export class NPC {
         animationAdvanced = this._updateAttackState(dt, player, nearbyNPCs, obstacles, onHitEntity, onFireArrow, skipBoidsAndObstacles, cameraDistance, _collector, hostileNpcGrid, navigationWorld, targetInfo, playerBodyBaseOffset, inFrustum)
         break
       }
+      if (rt) {
+        if (rtBranch) chargeRuntimeState(rt, rtBranch, _collector)
+        else chargeRuntime(rt, 'stateMs', _collector)
+      }
     }
 
     if (defensiveTargetOrder) this.tacticalOrder = defensiveTargetOrder
@@ -3523,6 +3545,7 @@ export class NPC {
       if (import.meta.env.DEV && _collector) { _collector.endPhase('humanoidAnim', _tAnimIdle!) }
     }
 
+    if (rt) markRuntime(rt, _collector)
     if (this.isMounted && this.mount) {
       if (import.meta.env.DEV && _collector) { var _tMount = performance.now() }
       this.mount.finishControlledFrame(dt, obstacles, _collector)
@@ -3533,6 +3556,7 @@ export class NPC {
       this._updateFootPhysics(previousPosition, dt, obstacles)
       if (import.meta.env.DEV && _collector) { _collector.endPhase('footPhysics', _tFoot!) }
     }
+    if (rt) chargeRuntime(rt, 'physicsMs', _collector)
   }
 
   /**
@@ -3769,6 +3793,9 @@ export class NPC {
     const npcLayer = layeredNav ? layeredNav.getNavLayer(this.combatPosition) : 'ground'
     const targetLayer = layeredNav ? layeredNav.getNavLayer(targetInfo.position) : 'ground'
     const isCrossLayer = layeredNav ? (npcLayer !== targetLayer) : false
+    const rtNav = import.meta.env.DEV ? actorRuntimeProbe : null
+    const rtNavStart = rtNav ? performance.now() : 0
+    const rtNavCovered = rtNav ? _collector?.coveredMs ?? 0 : 0
     const chaseNavigation = this._resolveChaseNavigation({
       position: this.combatPosition, goal: targetInfo.position, world: navigationWorld, outpost: layeredNav ?? null,
       currentLayer: npcLayer, targetLayer, differentLayer: isCrossLayer,
@@ -3780,6 +3807,7 @@ export class NPC {
       sectorId: this.townSiegeGateId, actorId: this.combatantId,
       skipGroundNavigation: skipBoidsAndObstacles,
     }, obstacles)
+    if (rtNav) chargeRuntimeSpan(rtNav, 'chaseNavMs', rtNavStart, rtNavCovered, _collector)
     const layeredStep = chaseNavigation.step
     let navigationRoute = chaseNavigation.route
     this.layeredCombatMovement = Boolean(layeredStep?.confirmedLayeredStep)
@@ -4144,6 +4172,9 @@ export class NPC {
     }
 
     let siegeObstacle: ObstacleData | null = this.holdsRampartFirePosition ? this.rampartThreat : null
+    const rtAtk = import.meta.env.DEV ? actorRuntimeProbe : null
+    let rtAtkStart = rtAtk ? performance.now() : 0
+    let rtAtkCovered = rtAtk ? _collector?.coveredMs ?? 0 : 0
     if (!siegeObstacle && this._siegeTargetObstacle) {
       const navigationRoute = this.hasSiegeObstacle ? 'unreachable' : !skipBoidsAndObstacles
         ? this._resolveNavigationMoveTarget(
@@ -4154,7 +4185,9 @@ export class NPC {
         : 'unreachable'
       if (navigationRoute === 'unreachable') {
         siegeObstacle = this._getActiveSiegeObstacle(targetInfo.position, obstacles)
-      } else {
+      }
+      if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackSiegeNavMs', rtAtkStart, rtAtkCovered, _collector)
+      if (navigationRoute !== 'unreachable') {
         // Another unit may have opened a route while this NPC was attacking.
         // Stop hitting the obstacle and return to chase/path following.
         this._clearSiegeFallback()
@@ -4197,8 +4230,8 @@ export class NPC {
     }
 
     // A human that becomes blocked again is no longer a viable shot.
-    if (
-      !siegeObstacle
+    if (rtAtk) { rtAtkStart = performance.now(); rtAtkCovered = _collector?.coveredMs ?? 0 }
+    const rangedSightBlocked = !siegeObstacle
       && this.hasActiveRangedWeapon
       && !this._attackSight.isClear(
         this._sightClock,
@@ -4208,7 +4241,8 @@ export class NPC {
         obstacles,
         () => this._findRangedTrajectoryBlocker(targetInfo.position, obstacles) === null,
       )
-    ) {
+    if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackSightMs', rtAtkStart, rtAtkCovered, _collector)
+    if (rangedSightBlocked) {
       this.animator.cancel()
       this.state = AIState.CHASE
       return animationAdvanced
@@ -5408,12 +5442,16 @@ export class NPC {
   private _switchToMelee(cancelAnimation = true): void {
     // Finish every committed release/swing. Switching never spends or replenishes ammo.
     if (this.animator.busy || !this.meleeWeaponId && this.arrows > 0) return
+    const rt = import.meta.env.DEV ? actorRuntimeProbe : null
+    const started = rt ? performance.now() : 0
     this.rangedActive = false
     this.pendingLanceChargeSpeed = 0
     this.swordPivot.visible = this.meleeWeaponId !== null && (this.townCategory !== 'civilian' || this.townArmed)
     this.bowPivot.visible = false
     if (cancelAnimation) this.animator.cancel()
     this._refreshActiveShield()
+    // No collector reaches this path, so wall time is the uncovered time.
+    if (rt) chargeRuntimeSpan(rt, 'switchMeleeMs', started, 0, null)
   }
 
   private _isRangedMeleeThreat(position: THREE.Vector3, targetBodyBaseOffset = 0): boolean {

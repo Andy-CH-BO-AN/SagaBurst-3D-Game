@@ -87,10 +87,18 @@ export class NpcSubphaseCollector {
   /** Reused publish buffer so a full-frame drain does not allocate. */
   private readonly _published: NpcSubphaseFrame = emptyFrame()
   private _framesInWindow = 0
+  /**
+   * Monotonic sum of every phase except the `mountUpdate` wrapper (its mount
+   * children are already counted). Town profiler subtracts deltas of this from
+   * wall spans so time already in a named actor subphase is not counted twice.
+   */
+  coveredMs = 0
 
   /** Call at the end of a phase to record elapsed ms since t0. */
   endPhase(phase: NpcSubphasePhase, t0: number): void {
-    this._window[phase] += performance.now() - t0
+    const elapsed = performance.now() - t0
+    this._window[phase] += elapsed
+    if (phase !== 'mountUpdate') this.coveredMs += elapsed
   }
 
   /**

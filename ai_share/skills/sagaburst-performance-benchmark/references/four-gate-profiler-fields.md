@@ -12,7 +12,18 @@
 | `actorTownTravelMs` | profiler 打開時、actorUpdate 計時跨度內的 `updateTownTravel`，不含其內部的 `updateTownPeace`。 |
 | `actorTownPeaceMs` | 同一跨度內的 `updateTownPeace`。 |
 | `actorOuterSkipMs` | 判斷為真的 `canSkipHeldStationaryFrame` / `stepHeldStationaryFrame` 與 `canTierOuterSiegeStep` / `stepTieredOuterSiege`。 |
-| `actorOtherRemainderMs` | 父段減去以上四段。含沒有 collector 的 `actor.update`、exclusive mode 前的 preamble、`armOuterSiegeTier`、判斷為假的外環檢查。 |
+| `actorOtherRemainderMs` | 父段減去 dead / travel / peace / 已採取的外環跳過。下面五段再分割它。 |
+| `actorOuterSkipRejectMs` | 有呼叫但沒走進去的 `canSkipHeldStationaryFrame` 與 `canTierOuterSiegeStep`。父段是 `actorOtherRemainderMs`。 |
+| `actorRuntimeUpdateMs` | 四門主迴圈與 `updateRuntimeActor` 的 `actor.update` 牆鐘時間，扣掉 collector 已記入的 subphase。父段是 `actorOtherRemainderMs`。 |
+| `actorLoopPrepMs` | 四門主迴圈每個 actor 的準備（civilian order、距離、frustum、grid 選擇、peers、obstacles），扣掉 `gridQuery`。 |
+| `actorArmTierMs` | `armOuterSiegeTier` 區塊與其 grid 查詢。 |
+| `actorOtherRemainderRestMs` | 餘段再減去 reject、runtime update、loop prep、arm tier。 |
+
+`actorRuntimeUpdateMs` 的子段（各自扣掉 collector 時間，加總等於它）：`actorRuntimeExclusiveMs`（`_updateExclusiveMode`）、`actorRuntimeEquipmentMs`（`rebuildShield` / `setEquipment` / `poseLanceReady`）、`actorRuntimeTargetMs`（`_findTarget` / `_getTarget`）、`actorRuntimeFormationMs`（`_updateFormationMovement`）、`actorRuntimeStateMs`（idle / alert / chase / attack）、`actorRuntimePhysicsMs`（`_updateFootPhysics` 或 `finishControlledFrame`）、`actorRuntimeRemainderMs`。
+
+`actorRuntimeStateMs` 的子段（依進入時的分支，加總等於它）：`actorStateRecoveryMs`、`actorStateIdleMs`、`actorStateAlertMs`、`actorStateChaseMs`、`actorStateAttackMs`。`actorChaseNavMs` 是 chase 內的 `_resolveChaseNavigation`，不另加。`actorHitCallbackMs`／`actorFireCallbackMs`（主迴圈近戰命中與 `fireNpc` 回呼）、`actorAttackSiegeNavMs`（attack 內的攻城障礙重新尋路）、`actorAttackSightMs`（attack 內遠程視線／`_findRangedTrajectoryBlocker`）、`actorSwitchMeleeMs`（任何 `_switchToMelee`）同樣只是明細，不加回父段。
+
+`spikes`：`actorOtherRemainderMs` 最高的 5 幀。每幀有 `rank`、`frameIndex`、`segments`、`counts`，benchmark 再補上同 index 的 `cpuFrameMs` 與 `renderMs`。彙總 JSON 的 `summary.*.spikes` 取各 run 裡最高那一筆的那組。舊 JSON 沒有這些鍵。
 
 `Game._loop` 的 `updateTownTravel` 不在此父段。actor 跨度前的 `updatePeaceResidents` 在 `missionFlowMs`。等待敵軍的 `updateTownPeace` 在 actor 跨度之後。
 
