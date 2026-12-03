@@ -43,6 +43,16 @@ export interface ActorSubphaseMs {
   readonly actorTownPeaceMs: number
   readonly actorOuterSkipMs: number
   readonly actorOtherRemainderMs: number
+  readonly actorOuterSkipRejectMs: number
+  readonly actorRuntimeUpdateMs: number
+  readonly actorRuntimeExclusiveMs: number
+  readonly actorRuntimeEquipmentMs: number
+  readonly actorRuntimeTargetMs: number
+  readonly actorRuntimeFormationMs: number
+  readonly actorRuntimeStateMs: number
+  readonly actorRuntimePhysicsMs: number
+  readonly actorRuntimeRemainderMs: number
+  readonly actorOtherRemainderRestMs: number
 }
 
 /**
@@ -50,10 +60,25 @@ export interface ActorSubphaseMs {
  * NpcSubphase buckets. `deadUpdate` is read from the phase frame instead.
  * Callers leave this at zero unless the town profiler span is active.
  */
+/** Sub-spans of actor.update when it is reached from updateRuntimeActor with a null collector. */
+export interface ActorRuntimePartMs {
+  exclusiveMs: number
+  equipmentMs: number
+  targetMs: number
+  formationMs: number
+  stateMs: number
+  physicsMs: number
+}
+
 export interface ActorOtherPartMs {
   townTravelMs: number
   townPeaceMs: number
   outerSkipMs: number
+  /** canSkipHeldStationaryFrame / canTierOuterSiegeStep evaluated and not taken. */
+  outerSkipRejectMs?: number
+  /** Wall time of actor.update inside updateRuntimeActor, only inside the profiled span. */
+  runtimeUpdateMs?: number
+  runtime?: ActorRuntimePartMs
 }
 
 /** Blocks inside one sceneGatherMs span. Remainder is applied by mapSceneGatherChildren. */
@@ -188,18 +213,44 @@ export function mapActorOtherChildren(
   actorOtherMs: number,
   deadUpdateMs: number,
   parts: ActorOtherPartMs = EMPTY_ACTOR_OTHER_PARTS,
-): Pick<ActorSubphaseMs, 'actorDeadUpdateMs' | 'actorTownTravelMs' | 'actorTownPeaceMs' | 'actorOuterSkipMs' | 'actorOtherRemainderMs'> {
+): Pick<ActorSubphaseMs,
+  | 'actorDeadUpdateMs' | 'actorTownTravelMs' | 'actorTownPeaceMs' | 'actorOuterSkipMs' | 'actorOtherRemainderMs'
+  | 'actorOuterSkipRejectMs' | 'actorRuntimeUpdateMs' | 'actorRuntimeExclusiveMs' | 'actorRuntimeEquipmentMs'
+  | 'actorRuntimeTargetMs' | 'actorRuntimeFormationMs' | 'actorRuntimeStateMs' | 'actorRuntimePhysicsMs'
+  | 'actorRuntimeRemainderMs' | 'actorOtherRemainderRestMs'> {
   const actorDeadUpdateMs = Math.max(0, deadUpdateMs)
   const actorTownTravelMs = Math.max(0, parts.townTravelMs)
   const actorTownPeaceMs = Math.max(0, parts.townPeaceMs)
   const actorOuterSkipMs = Math.max(0, parts.outerSkipMs)
   const consumed = actorDeadUpdateMs + actorTownTravelMs + actorTownPeaceMs + actorOuterSkipMs
+  const actorOtherRemainderMs = Math.max(0, actorOtherMs - consumed)
+  const actorOuterSkipRejectMs = Math.max(0, parts.outerSkipRejectMs ?? 0)
+  const actorRuntimeUpdateMs = Math.max(0, parts.runtimeUpdateMs ?? 0)
+  const runtime = parts.runtime
+  const actorRuntimeExclusiveMs = Math.max(0, runtime?.exclusiveMs ?? 0)
+  const actorRuntimeEquipmentMs = Math.max(0, runtime?.equipmentMs ?? 0)
+  const actorRuntimeTargetMs = Math.max(0, runtime?.targetMs ?? 0)
+  const actorRuntimeFormationMs = Math.max(0, runtime?.formationMs ?? 0)
+  const actorRuntimeStateMs = Math.max(0, runtime?.stateMs ?? 0)
+  const actorRuntimePhysicsMs = Math.max(0, runtime?.physicsMs ?? 0)
+  const runtimeNamed = actorRuntimeExclusiveMs + actorRuntimeEquipmentMs + actorRuntimeTargetMs
+    + actorRuntimeFormationMs + actorRuntimeStateMs + actorRuntimePhysicsMs
   return {
     actorDeadUpdateMs,
     actorTownTravelMs,
     actorTownPeaceMs,
     actorOuterSkipMs,
-    actorOtherRemainderMs: Math.max(0, actorOtherMs - consumed),
+    actorOtherRemainderMs,
+    actorOuterSkipRejectMs,
+    actorRuntimeUpdateMs,
+    actorRuntimeExclusiveMs,
+    actorRuntimeEquipmentMs,
+    actorRuntimeTargetMs,
+    actorRuntimeFormationMs,
+    actorRuntimeStateMs,
+    actorRuntimePhysicsMs,
+    actorRuntimeRemainderMs: Math.max(0, actorRuntimeUpdateMs - runtimeNamed),
+    actorOtherRemainderRestMs: Math.max(0, actorOtherRemainderMs - actorOuterSkipRejectMs - actorRuntimeUpdateMs),
   }
 }
 

@@ -65,7 +65,7 @@ import { WeaponMeshFactory } from './WeaponMeshFactory'
 import { getUnitCombatProfile, BattleUnitType } from '../battle/BattleConfig'
 import { getDirectionalMovementFromVector, getEffectiveSpeedMultiplier } from '../movement/DirectionalMovement'
 import type { NpcSubphaseCollector } from '../debug/NpcSubphaseProfiler'
-import { actorOtherProbe, chargeTownPeace, chargeTownTravel } from '../debug/actorOtherProbe'
+import { actorOtherProbe, actorRuntimeProbe, chargeTownPeace, chargeTownTravel } from '../debug/actorOtherProbe'
 import {
   COMBAT_BALANCE,
   getRangedCombatKind,
@@ -3211,6 +3211,8 @@ export class NPC {
     chaseTargetCoordinator: ChaseTargetCoordinator | null = null,
     inFrustum: boolean = true,
   ): void {
+    const rt = import.meta.env.DEV ? actorRuntimeProbe : null
+    let rtMark = 0
     this._activeNavigationWorld = navigationWorld
     if (this.mount) this.mount.setInFrustum?.(inFrustum)
     const shouldSleepVisual = !inFrustum
@@ -3243,7 +3245,10 @@ export class NPC {
     }
     if (this.campaignEntranceId && navigationWorld?.outpostNav
       && isRampartLayer(navigationWorld.outpostNav.getNavLayer(this.combatPosition))) this.campaignBreachCompleted = true
-    if (this._updateExclusiveMode(dt, player, allNPCs, nearbyNPCs, obstacles, onHitEntity, onFireArrow, cameraDistance, _collector, hostileNpcGrid, navigationWorld, inFrustum)) return
+    if (rt) rtMark = performance.now()
+    const exclusiveFrame = this._updateExclusiveMode(dt, player, allNPCs, nearbyNPCs, obstacles, onHitEntity, onFireArrow, cameraDistance, _collector, hostileNpcGrid, navigationWorld, inFrustum)
+    if (rt) rt.exclusiveMs += performance.now() - rtMark
+    if (exclusiveFrame) return
 
     this.playerHitFocus = Math.max(0, this.playerHitFocus - dt)
 
@@ -3279,6 +3284,7 @@ export class NPC {
     if (this.mount) this.mount.beginControlledFrame()
     let recoveringBow = this.animator.currentAction === 'bowRelease' && this.bowArrowReleased
     const recoveringPilum = this.animator.currentAction === 'pilumThrow'
+    if (rt) rtMark = performance.now()
     this.rebuildShield()
     this.shield.shieldRaised = this.shield.active && this.tacticalOrder === 'defend'
     this.shieldCollider.refreshVisibility()
@@ -3288,6 +3294,7 @@ export class NPC {
     // A drawn bow owns the arms while ranged is active (the lance is hidden). Lance-ready
     // would cancel that bowAim each frame and restart its fade; the melee switch cancels it.
     if (!this.animator.busy && this.isUsingLance && !this.hasActiveRangedWeapon) this.animator.poseLanceReady(this.isMounted)
+    if (rt) rt.equipmentMs += performance.now() - rtMark
 
     if (this.tacticalOrder === 'follow') {
       const contact = nearbyNPCs.some(other => other !== this && !other.dead && combatAllegiancesHostile(this, other) && other.combatPosition.distanceToSquared(this.combatPosition) <= 64
@@ -3306,6 +3313,7 @@ export class NPC {
       }
     }
     const playerBodyBaseOffset = !player.isMounted ? player.bodyBaseOffset ?? 0 : 0
+    if (rt) rtMark = performance.now()
     const missionOrder = this.missionMovement ? this.tacticalOrder : null
     let defensiveTargetOrder: TacticalOrder | null = null
     const missionTarget = this.missionMovement ? this._findTarget(player, allNPCs, hostileNpcGrid) : null
@@ -3325,7 +3333,10 @@ export class NPC {
       if (this.state !== AIState.ATTACK) this.state = AIState.ATTACK
     }
     if (!missionContact && ((this.tacticalOrder === 'formation'  || this.tacticalOrder === 'defend' && this.formationTarget?.arrivalOrder === 'defend' || this.tacticalOrder === 'follow' && !this.followCombatActive) && this.formationTarget)) {
+      if (rt) rt.targetMs += performance.now() - rtMark
+      if (rt) rtMark = performance.now()
       this._updateFormationMovement(dt, nearbyNPCs, obstacles, skipBoidsAndObstacles, navigationWorld)
+      if (rt) rt.formationMs += performance.now() - rtMark
     } else {
       if (import.meta.env.DEV && _collector) { var _tTargetAI = performance.now() }
       let targetInfo = missionContact ? missionTarget : this._getTarget(
@@ -3447,6 +3458,8 @@ export class NPC {
       // Correct aim height only; movement/range/target selection retain existing coordinates.
       this.rangedTargetHeightOffset = targetInfo?.isPlayer && !player.isMounted ? player.bodyBaseOffset ?? 0 : 0
       if (import.meta.env.DEV && _collector) { _collector.endPhase('targetAI', _tTargetAI!) }
+      if (rt) rt.targetMs += performance.now() - rtMark
+      if (rt) rtMark = performance.now()
 
       // Releasing the projectile does not end the imported release clip. Keep its
       // recovery, even if this was the last arrow or the target disappears.
@@ -3500,6 +3513,7 @@ export class NPC {
         animationAdvanced = this._updateAttackState(dt, player, nearbyNPCs, obstacles, onHitEntity, onFireArrow, skipBoidsAndObstacles, cameraDistance, _collector, hostileNpcGrid, navigationWorld, targetInfo, playerBodyBaseOffset, inFrustum)
         break
       }
+      if (rt) rt.stateMs += performance.now() - rtMark
     }
 
     if (defensiveTargetOrder) this.tacticalOrder = defensiveTargetOrder
@@ -3523,6 +3537,7 @@ export class NPC {
       if (import.meta.env.DEV && _collector) { _collector.endPhase('humanoidAnim', _tAnimIdle!) }
     }
 
+    if (rt) rtMark = performance.now()
     if (this.isMounted && this.mount) {
       if (import.meta.env.DEV && _collector) { var _tMount = performance.now() }
       this.mount.finishControlledFrame(dt, obstacles, _collector)
@@ -3533,6 +3548,7 @@ export class NPC {
       this._updateFootPhysics(previousPosition, dt, obstacles)
       if (import.meta.env.DEV && _collector) { _collector.endPhase('footPhysics', _tFoot!) }
     }
+    if (rt) rt.physicsMs += performance.now() - rtMark
   }
 
   /**

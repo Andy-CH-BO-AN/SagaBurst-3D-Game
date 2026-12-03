@@ -12,7 +12,14 @@
 | `actorTownTravelMs` | profiler 打開時、actorUpdate 計時跨度內的 `updateTownTravel`，不含其內部的 `updateTownPeace`。 |
 | `actorTownPeaceMs` | 同一跨度內的 `updateTownPeace`。 |
 | `actorOuterSkipMs` | 判斷為真的 `canSkipHeldStationaryFrame` / `stepHeldStationaryFrame` 與 `canTierOuterSiegeStep` / `stepTieredOuterSiege`。 |
-| `actorOtherRemainderMs` | 父段減去以上四段。含沒有 collector 的 `actor.update`、exclusive mode 前的 preamble、`armOuterSiegeTier`、判斷為假的外環檢查。 |
+| `actorOtherRemainderMs` | 父段減去 dead / travel / peace / 已採取的外環跳過。下面三段再分割它。 |
+| `actorOuterSkipRejectMs` | 有呼叫但沒走進去的 `canSkipHeldStationaryFrame` 與 `canTierOuterSiegeStep`。父段是 `actorOtherRemainderMs`。 |
+| `actorRuntimeUpdateMs` | `updateRuntimeActor` 裡的 `actor.update`（collector 保持 null）。父段是 `actorOtherRemainderMs`。 |
+| `actorOtherRemainderRestMs` | 餘段再減去 reject 與 runtime update。 |
+
+`actorRuntimeUpdateMs` 的子段（加總等於它）：`actorRuntimeExclusiveMs`（`_updateExclusiveMode`）、`actorRuntimeEquipmentMs`（`rebuildShield` / `setEquipment` / `poseLanceReady`）、`actorRuntimeTargetMs`（`_findTarget` / `_getTarget`）、`actorRuntimeFormationMs`（`_updateFormationMovement`）、`actorRuntimeStateMs`（idle / alert / chase / attack）、`actorRuntimePhysicsMs`（`_updateFootPhysics` 或 `finishControlledFrame`）、`actorRuntimeRemainderMs`。
+
+`spikes`：`actorOtherRemainderMs` 最高的 5 幀。每幀有 `rank`、`frameIndex`、`segments`、`counts`，benchmark 再補上同 index 的 `cpuFrameMs` 與 `renderMs`。彙總 JSON 的 `summary.*.spikes` 取各 run 裡最高那一筆的那組。舊 JSON 沒有這些鍵。
 
 `Game._loop` 的 `updateTownTravel` 不在此父段。actor 跨度前的 `updatePeaceResidents` 在 `missionFlowMs`。等待敵軍的 `updateTownPeace` 在 actor 跨度之後。
 

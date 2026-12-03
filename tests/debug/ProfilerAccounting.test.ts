@@ -60,10 +60,17 @@ describe('profiler accounting', () => {
     expect(mapped.actorOtherMs).toBeCloseTo(actorUpdateMs - named)
     const otherChildren = mapActorOtherChildren(mapped.actorOtherMs, frame.deadUpdate, {
       townTravelMs: 1, townPeaceMs: 0.5, outerSkipMs: 0.25,
+      outerSkipRejectMs: 1, runtimeUpdateMs: 4,
+      runtime: { exclusiveMs: 0.5, equipmentMs: 0.5, targetMs: 1, formationMs: 0.5, stateMs: 1, physicsMs: 0.5 },
     })
     expect(otherChildren.actorDeadUpdateMs).toBe(3)
     expect(otherChildren.actorDeadUpdateMs + otherChildren.actorTownTravelMs + otherChildren.actorTownPeaceMs
       + otherChildren.actorOuterSkipMs + otherChildren.actorOtherRemainderMs).toBeCloseTo(mapped.actorOtherMs)
+    expect(otherChildren.actorOuterSkipRejectMs + otherChildren.actorRuntimeUpdateMs + otherChildren.actorOtherRemainderRestMs)
+      .toBeCloseTo(otherChildren.actorOtherRemainderMs)
+    expect(otherChildren.actorRuntimeExclusiveMs + otherChildren.actorRuntimeEquipmentMs + otherChildren.actorRuntimeTargetMs
+      + otherChildren.actorRuntimeFormationMs + otherChildren.actorRuntimeStateMs + otherChildren.actorRuntimePhysicsMs
+      + otherChildren.actorRuntimeRemainderMs).toBeCloseTo(otherChildren.actorRuntimeUpdateMs)
     const gather = mapSceneGatherChildren(6.8, { npcListMs: 1, matrixWorldMs: 2, lodInstanceMs: 1.5, lod1FlushMs: 0.8 })
     expect(gather.sceneGatherNpcListMs + gather.sceneGatherMatrixWorldMs + gather.sceneGatherLodInstanceMs
       + gather.sceneGatherLod1FlushMs + gather.sceneGatherRemainderMs).toBeCloseTo(6.8)
@@ -95,6 +102,8 @@ describe('profiler accounting', () => {
     expect(summary.segments.actorOtherRemainderMs.medianMs).toBeNull()
     expect(summary.segments.sceneGatherNpcListMs.medianMs).toBeNull()
     expect(summary.segments.sceneGatherRemainderMs.medianMs).toBeNull()
+    expect(summary.segments.actorOuterSkipRejectMs.medianMs).toBeNull()
+    expect(summary.spikes).toEqual([])
     expect(profiler.readLeafSums()).toEqual([])
 
     profiler.enableAndReset()
@@ -103,6 +112,8 @@ describe('profiler accounting', () => {
     profiler.add('sceneGatherMs', 6)
     profiler.addActorSubphases(10, phases({ targetAI: 4, combatLogic: 1, deadUpdate: 1 }), {
       townTravelMs: 1, townPeaceMs: 0.5, outerSkipMs: 0.5,
+      outerSkipRejectMs: 0.4, runtimeUpdateMs: 1,
+      runtime: { exclusiveMs: 0.2, equipmentMs: 0.2, targetMs: 0.2, formationMs: 0.1, stateMs: 0.2, physicsMs: 0.1 },
     })
     profiler.addSceneGatherChildren(6, { npcListMs: 1, matrixWorldMs: 2, lodInstanceMs: 1.5, lod1FlushMs: 0.5 })
     profiler.endFrame(16)
@@ -120,7 +131,24 @@ describe('profiler accounting', () => {
       + medianMs(enabled.segments.sceneGatherLodInstanceMs) + medianMs(enabled.segments.sceneGatherLod1FlushMs)
       + medianMs(enabled.segments.sceneGatherRemainderMs)
     expect(gatherChildren).toBeCloseTo(medianMs(enabled.segments.sceneGatherMs))
-    expect(profiler.readLeafSums()).toEqual([16])
+    expect(medianMs(enabled.segments.actorOuterSkipRejectMs) + medianMs(enabled.segments.actorRuntimeUpdateMs)
+      + medianMs(enabled.segments.actorOtherRemainderRestMs)).toBeCloseTo(medianMs(enabled.segments.actorOtherRemainderMs))
+    expect(medianMs(enabled.segments.actorRuntimeExclusiveMs) + medianMs(enabled.segments.actorRuntimeEquipmentMs)
+      + medianMs(enabled.segments.actorRuntimeTargetMs) + medianMs(enabled.segments.actorRuntimeFormationMs)
+      + medianMs(enabled.segments.actorRuntimeStateMs) + medianMs(enabled.segments.actorRuntimePhysicsMs)
+      + medianMs(enabled.segments.actorRuntimeRemainderMs)).toBeCloseTo(medianMs(enabled.segments.actorRuntimeUpdateMs))
+    profiler.beginFrame()
+    profiler.add('actorUpdateMs', 40)
+    profiler.addActorSubphases(40, phases({}), {
+      townTravelMs: 0, townPeaceMs: 0, outerSkipMs: 0, outerSkipRejectMs: 5, runtimeUpdateMs: 20,
+      runtime: { exclusiveMs: 2, equipmentMs: 3, targetMs: 4, formationMs: 1, stateMs: 6, physicsMs: 4 },
+    })
+    profiler.endFrame(40)
+    const spiked = profiler.readSummary()
+    expect(spiked.spikes[0].frameIndex).toBe(1)
+    expect(spiked.spikes[0].actorOtherRemainderMs).toBeGreaterThan(spiked.spikes[1].actorOtherRemainderMs)
+    expect(spiked.spikes[0].segments.actorRuntimeStateMs).toBe(6)
+    expect(profiler.readLeafSums()).toEqual([16, 40])
   })
 
   it('classifies engaged actors and animation tiers with the existing policy, and does not change info.autoReset', () => {

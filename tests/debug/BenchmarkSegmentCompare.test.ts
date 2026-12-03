@@ -42,6 +42,9 @@ describe('four-gate compare segments', () => {
     fs.writeFileSync(candidate, JSON.stringify(fourGate({
       actorOtherMs: parent,
       actorDeadUpdateMs: { medianMs: 2, p95Ms: 3, maxMs: 4 },
+      actorOuterSkipRejectMs: { medianMs: 0.4, p95Ms: 1, maxMs: 2 },
+      actorRuntimeUpdateMs: { medianMs: 3, p95Ms: 4, maxMs: 5 },
+      actorOtherRemainderRestMs: { medianMs: 1, p95Ms: 2, maxMs: 3 },
       actorTownTravelMs: { medianMs: 1, p95Ms: 1, maxMs: 1 },
       actorTownPeaceMs: { medianMs: 1, p95Ms: 1, maxMs: 1 },
       actorOuterSkipMs: { medianMs: 4, p95Ms: 5, maxMs: 6 },
@@ -60,7 +63,10 @@ describe('four-gate compare segments', () => {
       const dead = segments.find(row => row.segment === 'actorDeadUpdateMs')
       const list = segments.find(row => row.segment === 'sceneGatherNpcListMs')
       const parentRow = segments.find(row => row.segment === 'actorOtherMs')
+      const reject = segments.find(row => row.segment === 'actorOuterSkipRejectMs')
       expect(dead?.medianMs.delta).toBeNull()
+      expect(reject?.medianMs.delta).toBeNull()
+      expect(reject?.medianMs.candidate).toBe(0.4)
       expect(dead?.medianMs.candidate).toBe(2)
       expect(list?.medianMs.delta).toBeNull()
       expect(parentRow?.medianMs.delta).toBe(0)

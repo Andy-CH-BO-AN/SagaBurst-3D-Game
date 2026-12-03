@@ -180,7 +180,8 @@ if (baseline.tool === 'four-gate-benchmark' || candidate.tool === 'four-gate-ben
     const nextWin = candidate.summary?.[windowKey]
     if (!baseWin || !nextWin) return null
     const metrics = fourGateKeys.map(([metric, key]) => ({ metric, ...delta(baseWin[key], nextWin[key]) }))
-    // Union of keys: a segment present on only one side (older JSON) gets a null delta.
+    // Union of keys: a segment or spike list present on only one side (older JSON) gets a null delta.
+    // spikes are not segment rows; a missing spikes array is left untouched here.
     const segNames = [...new Set([...Object.keys(baseWin.segments ?? {}), ...Object.keys(nextWin.segments ?? {})])]
     const segments = segNames.map((seg) => ({
       segment: seg,

@@ -80,6 +80,16 @@ export interface TownDevFrameRecord {
   readonly actorTownPeaceMs: number
   readonly actorOuterSkipMs: number
   readonly actorOtherRemainderMs: number
+  readonly actorOuterSkipRejectMs: number
+  readonly actorRuntimeUpdateMs: number
+  readonly actorRuntimeExclusiveMs: number
+  readonly actorRuntimeEquipmentMs: number
+  readonly actorRuntimeTargetMs: number
+  readonly actorRuntimeFormationMs: number
+  readonly actorRuntimeStateMs: number
+  readonly actorRuntimePhysicsMs: number
+  readonly actorRuntimeRemainderMs: number
+  readonly actorOtherRemainderRestMs: number
   readonly sceneGatherNpcListMs: number
   readonly sceneGatherMatrixWorldMs: number
   readonly sceneGatherLodInstanceMs: number
@@ -146,6 +156,16 @@ export interface TownDevProfilerSummary {
     readonly actorTownPeaceMs: TownSegmentStats
     readonly actorOuterSkipMs: TownSegmentStats
     readonly actorOtherRemainderMs: TownSegmentStats
+    readonly actorOuterSkipRejectMs: TownSegmentStats
+    readonly actorRuntimeUpdateMs: TownSegmentStats
+    readonly actorRuntimeExclusiveMs: TownSegmentStats
+    readonly actorRuntimeEquipmentMs: TownSegmentStats
+    readonly actorRuntimeTargetMs: TownSegmentStats
+    readonly actorRuntimeFormationMs: TownSegmentStats
+    readonly actorRuntimeStateMs: TownSegmentStats
+    readonly actorRuntimePhysicsMs: TownSegmentStats
+    readonly actorRuntimeRemainderMs: TownSegmentStats
+    readonly actorOtherRemainderRestMs: TownSegmentStats
     readonly sceneGatherNpcListMs: TownSegmentStats
     readonly sceneGatherMatrixWorldMs: TownSegmentStats
     readonly sceneGatherLodInstanceMs: TownSegmentStats
@@ -155,6 +175,16 @@ export interface TownDevProfilerSummary {
   readonly counts: { readonly [key in keyof PopulationCounts]: CountStats }
   readonly render: { readonly [key in keyof RenderPassSample]: MagnitudeStats }
   readonly saves: TownSaveTelemetrySummary
+  /** Slowest frames by actorOtherRemainderMs. Not a leaf and not a median. */
+  readonly spikes: readonly TownSpikeFrame[]
+}
+
+export interface TownSpikeFrame {
+  readonly rank: number
+  readonly frameIndex: number
+  readonly actorOtherRemainderMs: number
+  readonly segments: Readonly<Record<string, number>>
+  readonly counts: PopulationCounts
 }
 
 const MAX_FRAMES = 3600
@@ -212,6 +242,16 @@ export class TownDevProfiler {
   private curActorTownPeace = 0
   private curActorOuterSkip = 0
   private curActorOtherRemainder = 0
+  private curOuterSkipReject = 0
+  private curRuntimeUpdate = 0
+  private curRuntimeExclusive = 0
+  private curRuntimeEquipment = 0
+  private curRuntimeTarget = 0
+  private curRuntimeFormation = 0
+  private curRuntimeState = 0
+  private curRuntimePhysics = 0
+  private curRuntimeRemainder = 0
+  private curRemainderRest = 0
   private curSceneNpcList = 0
   private curSceneMatrixWorld = 0
   private curSceneLodInstance = 0
@@ -275,6 +315,16 @@ export class TownDevProfiler {
     this.curActorTownPeace += mapped.actorTownPeaceMs
     this.curActorOuterSkip += mapped.actorOuterSkipMs
     this.curActorOtherRemainder += mapped.actorOtherRemainderMs
+    this.curOuterSkipReject += mapped.actorOuterSkipRejectMs
+    this.curRuntimeUpdate += mapped.actorRuntimeUpdateMs
+    this.curRuntimeExclusive += mapped.actorRuntimeExclusiveMs
+    this.curRuntimeEquipment += mapped.actorRuntimeEquipmentMs
+    this.curRuntimeTarget += mapped.actorRuntimeTargetMs
+    this.curRuntimeFormation += mapped.actorRuntimeFormationMs
+    this.curRuntimeState += mapped.actorRuntimeStateMs
+    this.curRuntimePhysics += mapped.actorRuntimePhysicsMs
+    this.curRuntimeRemainder += mapped.actorRuntimeRemainderMs
+    this.curRemainderRest += mapped.actorOtherRemainderRestMs
   }
 
   /**
@@ -356,6 +406,16 @@ export class TownDevProfiler {
       actorTownPeaceMs: this.curActorTownPeace,
       actorOuterSkipMs: this.curActorOuterSkip,
       actorOtherRemainderMs: this.curActorOtherRemainder,
+      actorOuterSkipRejectMs: this.curOuterSkipReject,
+      actorRuntimeUpdateMs: this.curRuntimeUpdate,
+      actorRuntimeExclusiveMs: this.curRuntimeExclusive,
+      actorRuntimeEquipmentMs: this.curRuntimeEquipment,
+      actorRuntimeTargetMs: this.curRuntimeTarget,
+      actorRuntimeFormationMs: this.curRuntimeFormation,
+      actorRuntimeStateMs: this.curRuntimeState,
+      actorRuntimePhysicsMs: this.curRuntimePhysics,
+      actorRuntimeRemainderMs: this.curRuntimeRemainder,
+      actorOtherRemainderRestMs: this.curRemainderRest,
       sceneGatherNpcListMs: this.curSceneNpcList,
       sceneGatherMatrixWorldMs: this.curSceneMatrixWorld,
       sceneGatherLodInstanceMs: this.curSceneLodInstance,
@@ -417,6 +477,16 @@ export class TownDevProfiler {
         actorTownPeaceMs: summarizeSeries(frames.map(f => f.actorTownPeaceMs)),
         actorOuterSkipMs: summarizeSeries(frames.map(f => f.actorOuterSkipMs)),
         actorOtherRemainderMs: summarizeSeries(frames.map(f => f.actorOtherRemainderMs)),
+        actorOuterSkipRejectMs: summarizeSeries(frames.map(f => f.actorOuterSkipRejectMs)),
+        actorRuntimeUpdateMs: summarizeSeries(frames.map(f => f.actorRuntimeUpdateMs)),
+        actorRuntimeExclusiveMs: summarizeSeries(frames.map(f => f.actorRuntimeExclusiveMs)),
+        actorRuntimeEquipmentMs: summarizeSeries(frames.map(f => f.actorRuntimeEquipmentMs)),
+        actorRuntimeTargetMs: summarizeSeries(frames.map(f => f.actorRuntimeTargetMs)),
+        actorRuntimeFormationMs: summarizeSeries(frames.map(f => f.actorRuntimeFormationMs)),
+        actorRuntimeStateMs: summarizeSeries(frames.map(f => f.actorRuntimeStateMs)),
+        actorRuntimePhysicsMs: summarizeSeries(frames.map(f => f.actorRuntimePhysicsMs)),
+        actorRuntimeRemainderMs: summarizeSeries(frames.map(f => f.actorRuntimeRemainderMs)),
+        actorOtherRemainderRestMs: summarizeSeries(frames.map(f => f.actorOtherRemainderRestMs)),
         sceneGatherNpcListMs: summarizeSeries(frames.map(f => f.sceneGatherNpcListMs)),
         sceneGatherMatrixWorldMs: summarizeSeries(frames.map(f => f.sceneGatherMatrixWorldMs)),
         sceneGatherLodInstanceMs: summarizeSeries(frames.map(f => f.sceneGatherLodInstanceMs)),
@@ -469,6 +539,7 @@ export class TownDevProfiler {
         medianBytes: median(saves.map(s => s.bytes)),
         maxBytes: saves.length ? maxBytes : null,
       },
+      spikes: remainderSpikes(frames),
     }
   }
 
@@ -497,6 +568,16 @@ export class TownDevProfiler {
     this.curActorTownPeace = 0
     this.curActorOuterSkip = 0
     this.curActorOtherRemainder = 0
+    this.curOuterSkipReject = 0
+    this.curRuntimeUpdate = 0
+    this.curRuntimeExclusive = 0
+    this.curRuntimeEquipment = 0
+    this.curRuntimeTarget = 0
+    this.curRuntimeFormation = 0
+    this.curRuntimeState = 0
+    this.curRuntimePhysics = 0
+    this.curRuntimeRemainder = 0
+    this.curRemainderRest = 0
     this.curSceneNpcList = 0
     this.curSceneMatrixWorld = 0
     this.curSceneLodInstance = 0
@@ -510,6 +591,32 @@ export class TownDevProfiler {
 
 const EMPTY_POPULATION = emptyPopulation()
 const EMPTY_RENDER = emptyRenderPass()
+const SPIKE_LIMIT = 5
+const SPIKE_SEGMENT_KEYS = [
+  'frameTotalMs', 'actorUpdateMs', 'actorOtherMs', 'actorDeadUpdateMs', 'actorTownTravelMs', 'actorTownPeaceMs',
+  'actorOuterSkipMs', 'actorOtherRemainderMs', 'actorOuterSkipRejectMs', 'actorRuntimeUpdateMs',
+  'actorRuntimeExclusiveMs', 'actorRuntimeEquipmentMs', 'actorRuntimeTargetMs', 'actorRuntimeFormationMs',
+  'actorRuntimeStateMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs', 'actorOtherRemainderRestMs',
+  'sceneGatherMs', 'sceneGatherMatrixWorldMs', 'sceneGatherNpcListMs', 'sceneGatherLodInstanceMs',
+  'sceneGatherLod1FlushMs', 'sceneGatherRemainderMs',
+] as const satisfies readonly (keyof TownDevFrameRecord)[]
+
+function remainderSpikes(frames: readonly TownDevFrameRecord[]): TownSpikeFrame[] {
+  const order = frames.map((_, index) => index)
+  order.sort((a, b) => frames[b].actorOtherRemainderMs - frames[a].actorOtherRemainderMs || a - b)
+  return order.slice(0, SPIKE_LIMIT).map((frameIndex, rank) => {
+    const frame = frames[frameIndex]
+    const segments: Record<string, number> = {}
+    for (const key of SPIKE_SEGMENT_KEYS) segments[key] = frame[key]
+    return {
+      rank: rank + 1,
+      frameIndex,
+      actorOtherRemainderMs: frame.actorOtherRemainderMs,
+      segments,
+      counts: frame.population,
+    }
+  })
+}
 
 let devCareerSaveSink: ((record: TownSaveTelemetryRecord) => void) | null = null
 

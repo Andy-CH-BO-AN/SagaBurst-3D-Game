@@ -7,9 +7,15 @@
  * not call performance.now(). Battlefield Game._loop never sets it:
  * that updateTownTravel is npcUpdate, not town actorOther.
  */
-import type { ActorOtherPartMs } from './profilerAccounting'
+import type { ActorOtherPartMs, ActorRuntimePartMs } from './profilerAccounting'
 
 export let actorOtherProbe: ActorOtherPartMs | null = null
+/** Set only around actor.update inside a profiled updateRuntimeActor call. */
+export let actorRuntimeProbe: ActorRuntimePartMs | null = null
+
+export function setActorRuntimeProbe(next: ActorRuntimePartMs | null): void {
+  actorRuntimeProbe = next
+}
 
 export function setActorOtherProbe(next: ActorOtherPartMs | null): void {
   actorOtherProbe = next
