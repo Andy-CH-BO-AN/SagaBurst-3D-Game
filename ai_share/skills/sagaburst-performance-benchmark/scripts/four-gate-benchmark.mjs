@@ -30,6 +30,7 @@ renderer.render 計時（Renderer Submit，含 driver back-pressure）與 render
   --skip-preparation    不量 preparation 窗口，部署完成即按 H（配對比較兩邊須一致）
   --device-scale-factor=N  Playwright deviceScaleFactor，預設 1
                            四門是 Town，renderer 上限為 GAMEPLAY_SCENE_MAX_PIXEL_RATIO（1.5）
+  --query=a=1&b=2       附加到遊戲網址的 DEV 參數（配對 A/B 開關，例如 farPoseScale=1.5）
   --out=PATH            輸出 JSON
 `)
   process.exit(0)
@@ -43,6 +44,7 @@ const warmupMs = Number(valueOf('warmup-ms', '3000'))
 const observationMs = Number(valueOf('observation-ms', '20000'))
 const loadTimeoutMs = Number(valueOf('load-timeout-ms', '180000'))
 const skipPreparation = process.argv.includes('--skip-preparation')
+const extraQuery = valueOf('query', '').replace(/^[?&]+/, '')
 const deviceScaleFactor = Number(valueOf('device-scale-factor', '1'))
 if (!Number.isFinite(deviceScaleFactor) || deviceScaleFactor <= 0 || deviceScaleFactor > 4) {
   throw new Error(`--device-scale-factor 必須是 (0, 4] 的數字，收到 ${valueOf('device-scale-factor', '1')}`)
@@ -296,7 +298,7 @@ async function runOne(run) {
   let renderSurface = null
   try {
     // A fresh QA save each run: the same accepted mission, full roster and camera.
-    await page.goto(`http://${host}/?careerQa=commander-v&faction=${faction}`, { waitUntil: 'load' })
+    await page.goto(`http://${host}/?careerQa=commander-v&faction=${faction}${extraQuery ? `&${extraQuery}` : ''}`, { waitUntil: 'load' })
     await waitFor(() => Boolean(window.__townScene?.scene?.defense?.deployment) && !document.getElementById('career-town-loading')
       && window.__townScene.scene.defense.phase === 'PREPARING', loadTimeoutMs, 'Town four-gate deployment')
     renderSurface = await readRenderSurface()
@@ -395,6 +397,7 @@ const report = {
   instrumentation: 'DEV build; rAF callback timing + renderer.render wrapper + TownDevProfiler. New fields record only while TownDevProfiler is enabled (resetProfiler).',
   okRuns: ok.length, totalRuns: results.length,
   skipPreparation,
+  query: extraQuery || null,
   summary: { ...(skipPreparation ? {} : { preparation: summarize('preparation') }), siege: summarize('siege') },
   population: ok[0] ? { preparation: ok[0].preparation?.before ?? null, siege: ok[0].siege.before } : null,
   results,
