@@ -89,6 +89,17 @@ export interface TownDevFrameRecord {
   readonly actorRuntimeStateMs: number
   readonly actorRuntimePhysicsMs: number
   readonly actorRuntimeRemainderMs: number
+  readonly actorStateRecoveryMs: number
+  readonly actorStateIdleMs: number
+  readonly actorStateAlertMs: number
+  readonly actorStateChaseMs: number
+  readonly actorStateAttackMs: number
+  readonly actorChaseNavMs: number
+  readonly actorHitCallbackMs: number
+  readonly actorFireCallbackMs: number
+  readonly actorAttackSiegeNavMs: number
+  readonly actorAttackSightMs: number
+  readonly actorSwitchMeleeMs: number
   readonly actorLoopPrepMs: number
   readonly actorArmTierMs: number
   readonly actorOtherRemainderRestMs: number
@@ -167,6 +178,17 @@ export interface TownDevProfilerSummary {
     readonly actorRuntimeStateMs: TownSegmentStats
     readonly actorRuntimePhysicsMs: TownSegmentStats
     readonly actorRuntimeRemainderMs: TownSegmentStats
+    readonly actorStateRecoveryMs: TownSegmentStats
+    readonly actorStateIdleMs: TownSegmentStats
+    readonly actorStateAlertMs: TownSegmentStats
+    readonly actorStateChaseMs: TownSegmentStats
+    readonly actorStateAttackMs: TownSegmentStats
+    readonly actorChaseNavMs: TownSegmentStats
+    readonly actorHitCallbackMs: TownSegmentStats
+    readonly actorFireCallbackMs: TownSegmentStats
+    readonly actorAttackSiegeNavMs: TownSegmentStats
+    readonly actorAttackSightMs: TownSegmentStats
+    readonly actorSwitchMeleeMs: TownSegmentStats
     readonly actorLoopPrepMs: TownSegmentStats
     readonly actorArmTierMs: TownSegmentStats
     readonly actorOtherRemainderRestMs: TownSegmentStats
@@ -255,6 +277,17 @@ export class TownDevProfiler {
   private curRuntimeState = 0
   private curRuntimePhysics = 0
   private curRuntimeRemainder = 0
+  private curStateRecovery = 0
+  private curStateIdle = 0
+  private curStateAlert = 0
+  private curStateChase = 0
+  private curStateAttack = 0
+  private curChaseNav = 0
+  private curHitCallback = 0
+  private curFireCallback = 0
+  private curAttackSiegeNav = 0
+  private curAttackSight = 0
+  private curSwitchMelee = 0
   private curLoopPrep = 0
   private curArmTier = 0
   private curRemainderRest = 0
@@ -330,6 +363,17 @@ export class TownDevProfiler {
     this.curRuntimeState += mapped.actorRuntimeStateMs
     this.curRuntimePhysics += mapped.actorRuntimePhysicsMs
     this.curRuntimeRemainder += mapped.actorRuntimeRemainderMs
+    this.curStateRecovery += mapped.actorStateRecoveryMs
+    this.curStateIdle += mapped.actorStateIdleMs
+    this.curStateAlert += mapped.actorStateAlertMs
+    this.curStateChase += mapped.actorStateChaseMs
+    this.curStateAttack += mapped.actorStateAttackMs
+    this.curChaseNav += mapped.actorChaseNavMs
+    this.curHitCallback += mapped.actorHitCallbackMs
+    this.curFireCallback += mapped.actorFireCallbackMs
+    this.curAttackSiegeNav += mapped.actorAttackSiegeNavMs
+    this.curAttackSight += mapped.actorAttackSightMs
+    this.curSwitchMelee += mapped.actorSwitchMeleeMs
     this.curLoopPrep += mapped.actorLoopPrepMs
     this.curArmTier += mapped.actorArmTierMs
     this.curRemainderRest += mapped.actorOtherRemainderRestMs
@@ -423,6 +467,17 @@ export class TownDevProfiler {
       actorRuntimeStateMs: this.curRuntimeState,
       actorRuntimePhysicsMs: this.curRuntimePhysics,
       actorRuntimeRemainderMs: this.curRuntimeRemainder,
+      actorStateRecoveryMs: this.curStateRecovery,
+      actorStateIdleMs: this.curStateIdle,
+      actorStateAlertMs: this.curStateAlert,
+      actorStateChaseMs: this.curStateChase,
+      actorStateAttackMs: this.curStateAttack,
+      actorChaseNavMs: this.curChaseNav,
+      actorHitCallbackMs: this.curHitCallback,
+      actorFireCallbackMs: this.curFireCallback,
+      actorAttackSiegeNavMs: this.curAttackSiegeNav,
+      actorAttackSightMs: this.curAttackSight,
+      actorSwitchMeleeMs: this.curSwitchMelee,
       actorLoopPrepMs: this.curLoopPrep,
       actorArmTierMs: this.curArmTier,
       actorOtherRemainderRestMs: this.curRemainderRest,
@@ -496,6 +551,17 @@ export class TownDevProfiler {
         actorRuntimeStateMs: summarizeSeries(frames.map(f => f.actorRuntimeStateMs)),
         actorRuntimePhysicsMs: summarizeSeries(frames.map(f => f.actorRuntimePhysicsMs)),
         actorRuntimeRemainderMs: summarizeSeries(frames.map(f => f.actorRuntimeRemainderMs)),
+        actorStateRecoveryMs: summarizeSeries(frames.map(f => f.actorStateRecoveryMs)),
+        actorStateIdleMs: summarizeSeries(frames.map(f => f.actorStateIdleMs)),
+        actorStateAlertMs: summarizeSeries(frames.map(f => f.actorStateAlertMs)),
+        actorStateChaseMs: summarizeSeries(frames.map(f => f.actorStateChaseMs)),
+        actorStateAttackMs: summarizeSeries(frames.map(f => f.actorStateAttackMs)),
+        actorChaseNavMs: summarizeSeries(frames.map(f => f.actorChaseNavMs)),
+        actorHitCallbackMs: summarizeSeries(frames.map(f => f.actorHitCallbackMs)),
+        actorFireCallbackMs: summarizeSeries(frames.map(f => f.actorFireCallbackMs)),
+        actorAttackSiegeNavMs: summarizeSeries(frames.map(f => f.actorAttackSiegeNavMs)),
+        actorAttackSightMs: summarizeSeries(frames.map(f => f.actorAttackSightMs)),
+        actorSwitchMeleeMs: summarizeSeries(frames.map(f => f.actorSwitchMeleeMs)),
         actorLoopPrepMs: summarizeSeries(frames.map(f => f.actorLoopPrepMs)),
         actorArmTierMs: summarizeSeries(frames.map(f => f.actorArmTierMs)),
         actorOtherRemainderRestMs: summarizeSeries(frames.map(f => f.actorOtherRemainderRestMs)),
@@ -589,6 +655,17 @@ export class TownDevProfiler {
     this.curRuntimeState = 0
     this.curRuntimePhysics = 0
     this.curRuntimeRemainder = 0
+    this.curStateRecovery = 0
+    this.curStateIdle = 0
+    this.curStateAlert = 0
+    this.curStateChase = 0
+    this.curStateAttack = 0
+    this.curChaseNav = 0
+    this.curHitCallback = 0
+    this.curFireCallback = 0
+    this.curAttackSiegeNav = 0
+    this.curAttackSight = 0
+    this.curSwitchMelee = 0
     this.curLoopPrep = 0
     this.curArmTier = 0
     this.curRemainderRest = 0
@@ -610,7 +687,7 @@ const SPIKE_SEGMENT_KEYS = [
   'frameTotalMs', 'actorUpdateMs', 'actorOtherMs', 'actorDeadUpdateMs', 'actorTownTravelMs', 'actorTownPeaceMs',
   'actorOuterSkipMs', 'actorOtherRemainderMs', 'actorOuterSkipRejectMs', 'actorRuntimeUpdateMs',
   'actorRuntimeExclusiveMs', 'actorRuntimeEquipmentMs', 'actorRuntimeTargetMs', 'actorRuntimeFormationMs',
-  'actorRuntimeStateMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs', 'actorLoopPrepMs', 'actorArmTierMs', 'actorOtherRemainderRestMs',
+  'actorRuntimeStateMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs', 'actorStateRecoveryMs', 'actorStateIdleMs', 'actorStateAlertMs', 'actorStateChaseMs', 'actorStateAttackMs', 'actorChaseNavMs', 'actorHitCallbackMs', 'actorFireCallbackMs', 'actorAttackSiegeNavMs', 'actorAttackSightMs', 'actorSwitchMeleeMs', 'actorLoopPrepMs', 'actorArmTierMs', 'actorOtherRemainderRestMs',
   'sceneGatherMs', 'sceneGatherMatrixWorldMs', 'sceneGatherNpcListMs', 'sceneGatherLodInstanceMs',
   'sceneGatherLod1FlushMs', 'sceneGatherRemainderMs',
 ] as const satisfies readonly (keyof TownDevFrameRecord)[]

@@ -52,6 +52,17 @@ export interface ActorSubphaseMs {
   readonly actorRuntimeStateMs: number
   readonly actorRuntimePhysicsMs: number
   readonly actorRuntimeRemainderMs: number
+  readonly actorStateRecoveryMs: number
+  readonly actorStateIdleMs: number
+  readonly actorStateAlertMs: number
+  readonly actorStateChaseMs: number
+  readonly actorStateAttackMs: number
+  readonly actorChaseNavMs: number
+  readonly actorHitCallbackMs: number
+  readonly actorFireCallbackMs: number
+  readonly actorAttackSiegeNavMs: number
+  readonly actorAttackSightMs: number
+  readonly actorSwitchMeleeMs: number
   readonly actorLoopPrepMs: number
   readonly actorArmTierMs: number
   readonly actorOtherRemainderRestMs: number
@@ -70,6 +81,21 @@ export interface ActorRuntimePartMs {
   formationMs: number
   stateMs: number
   physicsMs: number
+  /** Children of stateMs, one per branch taken. Optional so older callers stay valid. */
+  stateRecoveryMs?: number
+  stateIdleMs?: number
+  stateAlertMs?: number
+  stateChaseMs?: number
+  stateAttackMs?: number
+  /** _resolveChaseNavigation inside stateChaseMs. Not added to stateMs again. */
+  chaseNavMs?: number
+  /** Mission-loop melee hit / projectile fire callbacks (town.hitNpc, town.damagePlayer, town.fireNpc). Detail only. */
+  hitCallbackMs?: number
+  fireCallbackMs?: number
+  /** Attack-state detail: siege obstacle re-route, ranged sight/trajectory check, any _switchToMelee. Detail only. */
+  attackSiegeNavMs?: number
+  attackSightMs?: number
+  switchMeleeMs?: number
   /** Scratch mark for markRuntime / chargeRuntime. Not a segment. */
   markMs?: number
   markCoveredMs?: number
@@ -232,7 +258,10 @@ export function mapActorOtherChildren(
   | 'actorDeadUpdateMs' | 'actorTownTravelMs' | 'actorTownPeaceMs' | 'actorOuterSkipMs' | 'actorOtherRemainderMs'
   | 'actorOuterSkipRejectMs' | 'actorRuntimeUpdateMs' | 'actorRuntimeExclusiveMs' | 'actorRuntimeEquipmentMs'
   | 'actorRuntimeTargetMs' | 'actorRuntimeFormationMs' | 'actorRuntimeStateMs' | 'actorRuntimePhysicsMs'
-  | 'actorRuntimeRemainderMs' | 'actorLoopPrepMs' | 'actorArmTierMs' | 'actorOtherRemainderRestMs'> {
+  | 'actorRuntimeRemainderMs' | 'actorStateRecoveryMs' | 'actorStateIdleMs' | 'actorStateAlertMs'
+  | 'actorStateChaseMs' | 'actorStateAttackMs' | 'actorChaseNavMs' | 'actorHitCallbackMs' | 'actorFireCallbackMs'
+  | 'actorAttackSiegeNavMs' | 'actorAttackSightMs' | 'actorSwitchMeleeMs'
+  | 'actorLoopPrepMs' | 'actorArmTierMs' | 'actorOtherRemainderRestMs'> {
   const actorDeadUpdateMs = Math.max(0, deadUpdateMs)
   const actorTownTravelMs = Math.max(0, parts.townTravelMs)
   const actorTownPeaceMs = Math.max(0, parts.townPeaceMs)
@@ -267,6 +296,17 @@ export function mapActorOtherChildren(
     actorRuntimeStateMs,
     actorRuntimePhysicsMs,
     actorRuntimeRemainderMs: Math.max(0, actorRuntimeUpdateMs - runtimeNamed),
+    actorStateRecoveryMs: Math.max(0, runtime?.stateRecoveryMs ?? 0),
+    actorStateIdleMs: Math.max(0, runtime?.stateIdleMs ?? 0),
+    actorStateAlertMs: Math.max(0, runtime?.stateAlertMs ?? 0),
+    actorStateChaseMs: Math.max(0, runtime?.stateChaseMs ?? 0),
+    actorStateAttackMs: Math.max(0, runtime?.stateAttackMs ?? 0),
+    actorChaseNavMs: Math.max(0, runtime?.chaseNavMs ?? 0),
+    actorHitCallbackMs: Math.max(0, runtime?.hitCallbackMs ?? 0),
+    actorFireCallbackMs: Math.max(0, runtime?.fireCallbackMs ?? 0),
+    actorAttackSiegeNavMs: Math.max(0, runtime?.attackSiegeNavMs ?? 0),
+    actorAttackSightMs: Math.max(0, runtime?.attackSightMs ?? 0),
+    actorSwitchMeleeMs: Math.max(0, runtime?.switchMeleeMs ?? 0),
     actorLoopPrepMs,
     actorArmTierMs,
     actorOtherRemainderRestMs: Math.max(0,

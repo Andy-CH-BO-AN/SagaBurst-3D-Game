@@ -251,7 +251,7 @@ async function measure(label) {
       frameTotalMs: 'TownDevProfiler span from beginFrame to just before lod2 renderScene. Excludes scene gather, renderer.render, and scheduleSiegeOpening.',
       renderSubmitMs: 'Median of individual renderer.render call durations. renderMs on each rAF frame is their sum and is what untimedMs subtracts.',
       untimedMs: 'cpuFrameMs - per-frame renderer.render sum - leaf segments. Actor child segments are inside actorUpdateMs and are not added again. actorOther children partition actorOtherMs. sceneGather children partition sceneGatherMs. Neither group is a leaf.',
-      actorOtherChildren: 'actorDeadUpdateMs + actorTownTravelMs + actorTownPeaceMs + actorOuterSkipMs + actorOtherRemainderMs partition actorOtherMs. actorOuterSkipRejectMs + actorRuntimeUpdateMs + actorLoopPrepMs + actorArmTierMs + actorOtherRemainderRestMs partition actorOtherRemainderMs. actorRuntimeUpdateMs is actor.update wall time minus collector-covered subphases, for the mission loop call and updateRuntimeActor. actorRuntime* children partition it the same way by NPC.update region. None of these are leaves.',
+      actorOtherChildren: 'actorDeadUpdateMs + actorTownTravelMs + actorTownPeaceMs + actorOuterSkipMs + actorOtherRemainderMs partition actorOtherMs. actorOuterSkipRejectMs + actorRuntimeUpdateMs + actorLoopPrepMs + actorArmTierMs + actorOtherRemainderRestMs partition actorOtherRemainderMs. actorRuntimeUpdateMs is actor.update wall time minus collector-covered subphases, for the mission loop call and updateRuntimeActor. actorRuntime* children partition it the same way by NPC.update region. actorStateRecoveryMs + actorStateIdleMs + actorStateAlertMs + actorStateChaseMs + actorStateAttackMs partition actorRuntimeStateMs by the branch taken; actorChaseNavMs is _resolveChaseNavigation inside _updateChaseState and is not added again. actorHitCallbackMs / actorFireCallbackMs are the mission-loop melee hit and fireNpc callbacks wherever NPC.update calls them. actorAttackSiegeNavMs / actorAttackSightMs are the attack-state siege re-route and ranged sight check; actorSwitchMeleeMs is every _switchToMelee. All detail only, not added again. None of these are leaves.',
       spikes: 'Top 5 profiler frames by actorOtherRemainderMs. cpuFrameMs and renderMs are the rAF callback at the same index when the arrays line up. Older JSON omits spikes.',
       sceneGatherChildren: 'sceneGatherNpcListMs + sceneGatherMatrixWorldMs + sceneGatherLodInstanceMs + sceneGatherLod1FlushMs + sceneGatherRemainderMs partition sceneGatherMs. They are collectLiveSceneNpcs and Lod2EquipmentBatcher.syncActors blocks. Mixer updates and HUD are not in this span. Not added to leaves.',
       programSwitches: 'Not available from renderer.info. programs is the compiled-program cache size. Counting switches would require wrapping WebGLState.setProgram.',
@@ -410,6 +410,10 @@ const ACTOR_RUNTIME_CHILD_KEYS = [
   'actorRuntimeUpdateMs', 'actorRuntimeExclusiveMs', 'actorRuntimeEquipmentMs', 'actorRuntimeTargetMs',
   'actorRuntimeFormationMs', 'actorRuntimeStateMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs',
 ]
+const ACTOR_STATE_CHILD_KEYS = [
+  'actorRuntimeStateMs', 'actorStateRecoveryMs', 'actorStateIdleMs', 'actorStateAlertMs', 'actorStateChaseMs', 'actorStateAttackMs', 'actorChaseNavMs', 'actorHitCallbackMs', 'actorFireCallbackMs',
+  'actorAttackSiegeNavMs', 'actorAttackSightMs', 'actorSwitchMeleeMs',
+]
 const SCENE_GATHER_CHILD_KEYS = [
   'sceneGatherMs', 'sceneGatherNpcListMs', 'sceneGatherMatrixWorldMs', 'sceneGatherLodInstanceMs', 'sceneGatherLod1FlushMs', 'sceneGatherRemainderMs',
 ]
@@ -428,12 +432,14 @@ function printChildSummary(label, segments) {
   for (const name of SCENE_GATHER_CHILD_KEYS) line(name)
   console.log(`${label} runtime update children (inside actorRuntimeUpdateMs; median / p95 / max ms)`)
   for (const name of ACTOR_RUNTIME_CHILD_KEYS) line(name)
+  console.log(`${label} state branch children (inside actorRuntimeStateMs; actorChaseNavMs is inside chase; median / p95 / max ms)`)
+  for (const name of ACTOR_STATE_CHILD_KEYS) line(name)
   const spikes = segments && reportWindowSpikes(label)
   if (spikes?.frames?.length) {
     console.log(`${label} spike frames from run ${spikes.run} (top ${spikes.frames.length} by actorOtherRemainderMs)`)
     for (const spike of spikes.frames) {
       console.log(`  #${spike.rank} frame ${spike.frameIndex} cpu ${formatMs(spike.cpuFrameMs)} render ${formatMs(spike.renderMs)} remainder ${formatMs(spike.actorOtherRemainderMs)} npc ${spike.counts?.npcTotal ?? 'null'} outerSkip ${spike.counts?.outerRingSkip ?? 'null'}`)
-      const names = ['actorOuterSkipRejectMs', 'actorRuntimeUpdateMs', 'actorRuntimeExclusiveMs', 'actorRuntimeEquipmentMs', 'actorRuntimeTargetMs', 'actorRuntimeFormationMs', 'actorRuntimeStateMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs', 'actorLoopPrepMs', 'actorArmTierMs', 'actorOtherRemainderRestMs']
+      const names = ['actorOuterSkipRejectMs', 'actorRuntimeUpdateMs', 'actorRuntimeExclusiveMs', 'actorRuntimeEquipmentMs', 'actorRuntimeTargetMs', 'actorRuntimeFormationMs', 'actorRuntimeStateMs', 'actorStateRecoveryMs', 'actorStateIdleMs', 'actorStateAlertMs', 'actorStateChaseMs', 'actorStateAttackMs', 'actorChaseNavMs', 'actorHitCallbackMs', 'actorFireCallbackMs', 'actorAttackSiegeNavMs', 'actorAttackSightMs', 'actorSwitchMeleeMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs', 'actorLoopPrepMs', 'actorArmTierMs', 'actorOtherRemainderRestMs']
       for (const name of names) console.log(`    ${name} ${formatMs(spike.segments?.[name])}`)
     }
   }

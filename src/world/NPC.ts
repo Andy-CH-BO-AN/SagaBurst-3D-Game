@@ -65,7 +65,7 @@ import { WeaponMeshFactory } from './WeaponMeshFactory'
 import { getUnitCombatProfile, BattleUnitType } from '../battle/BattleConfig'
 import { getDirectionalMovementFromVector, getEffectiveSpeedMultiplier } from '../movement/DirectionalMovement'
 import type { NpcSubphaseCollector } from '../debug/NpcSubphaseProfiler'
-import { actorOtherProbe, actorRuntimeProbe, chargeRuntime, chargeTownPeace, chargeTownTravel, markRuntime } from '../debug/actorOtherProbe'
+import { actorOtherProbe, actorRuntimeProbe, chargeRuntime, chargeRuntimeSpan, chargeRuntimeState, chargeTownPeace, chargeTownTravel, markRuntime, type ActorRuntimeStateBranch } from '../debug/actorOtherProbe'
 import {
   COMBAT_BALANCE,
   getRangedCombatKind,
@@ -3459,6 +3459,12 @@ export class NPC {
       if (import.meta.env.DEV && _collector) { _collector.endPhase('targetAI', _tTargetAI!) }
       if (rt) chargeRuntime(rt, 'targetMs', _collector)
       if (rt) markRuntime(rt, _collector)
+      const rtBranch: ActorRuntimeStateBranch | null = !rt ? null
+        : recoveringBow || recoveringPilum ? 'stateRecoveryMs'
+          : this.state === AIState.IDLE ? 'stateIdleMs'
+            : this.state === AIState.ALERT ? 'stateAlertMs'
+              : this.state === AIState.CHASE ? 'stateChaseMs'
+                : this.state === AIState.ATTACK ? 'stateAttackMs' : null
 
       // Releasing the projectile does not end the imported release clip. Keep its
       // recovery, even if this was the last arrow or the target disappears.
@@ -3512,7 +3518,10 @@ export class NPC {
         animationAdvanced = this._updateAttackState(dt, player, nearbyNPCs, obstacles, onHitEntity, onFireArrow, skipBoidsAndObstacles, cameraDistance, _collector, hostileNpcGrid, navigationWorld, targetInfo, playerBodyBaseOffset, inFrustum)
         break
       }
-      if (rt) chargeRuntime(rt, 'stateMs', _collector)
+      if (rt) {
+        if (rtBranch) chargeRuntimeState(rt, rtBranch, _collector)
+        else chargeRuntime(rt, 'stateMs', _collector)
+      }
     }
 
     if (defensiveTargetOrder) this.tacticalOrder = defensiveTargetOrder
@@ -3784,6 +3793,9 @@ export class NPC {
     const npcLayer = layeredNav ? layeredNav.getNavLayer(this.combatPosition) : 'ground'
     const targetLayer = layeredNav ? layeredNav.getNavLayer(targetInfo.position) : 'ground'
     const isCrossLayer = layeredNav ? (npcLayer !== targetLayer) : false
+    const rtNav = import.meta.env.DEV ? actorRuntimeProbe : null
+    const rtNavStart = rtNav ? performance.now() : 0
+    const rtNavCovered = rtNav ? _collector?.coveredMs ?? 0 : 0
     const chaseNavigation = this._resolveChaseNavigation({
       position: this.combatPosition, goal: targetInfo.position, world: navigationWorld, outpost: layeredNav ?? null,
       currentLayer: npcLayer, targetLayer, differentLayer: isCrossLayer,
@@ -3795,6 +3807,7 @@ export class NPC {
       sectorId: this.townSiegeGateId, actorId: this.combatantId,
       skipGroundNavigation: skipBoidsAndObstacles,
     }, obstacles)
+    if (rtNav) chargeRuntimeSpan(rtNav, 'chaseNavMs', rtNavStart, rtNavCovered, _collector)
     const layeredStep = chaseNavigation.step
     let navigationRoute = chaseNavigation.route
     this.layeredCombatMovement = Boolean(layeredStep?.confirmedLayeredStep)
@@ -4159,6 +4172,9 @@ export class NPC {
     }
 
     let siegeObstacle: ObstacleData | null = this.holdsRampartFirePosition ? this.rampartThreat : null
+    const rtAtk = import.meta.env.DEV ? actorRuntimeProbe : null
+    let rtAtkStart = rtAtk ? performance.now() : 0
+    let rtAtkCovered = rtAtk ? _collector?.coveredMs ?? 0 : 0
     if (!siegeObstacle && this._siegeTargetObstacle) {
       const navigationRoute = this.hasSiegeObstacle ? 'unreachable' : !skipBoidsAndObstacles
         ? this._resolveNavigationMoveTarget(
@@ -4169,7 +4185,9 @@ export class NPC {
         : 'unreachable'
       if (navigationRoute === 'unreachable') {
         siegeObstacle = this._getActiveSiegeObstacle(targetInfo.position, obstacles)
-      } else {
+      }
+      if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackSiegeNavMs', rtAtkStart, rtAtkCovered, _collector)
+      if (navigationRoute !== 'unreachable') {
         // Another unit may have opened a route while this NPC was attacking.
         // Stop hitting the obstacle and return to chase/path following.
         this._clearSiegeFallback()
@@ -4212,8 +4230,8 @@ export class NPC {
     }
 
     // A human that becomes blocked again is no longer a viable shot.
-    if (
-      !siegeObstacle
+    if (rtAtk) { rtAtkStart = performance.now(); rtAtkCovered = _collector?.coveredMs ?? 0 }
+    const rangedSightBlocked = !siegeObstacle
       && this.hasActiveRangedWeapon
       && !this._attackSight.isClear(
         this._sightClock,
@@ -4223,7 +4241,8 @@ export class NPC {
         obstacles,
         () => this._findRangedTrajectoryBlocker(targetInfo.position, obstacles) === null,
       )
-    ) {
+    if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackSightMs', rtAtkStart, rtAtkCovered, _collector)
+    if (rangedSightBlocked) {
       this.animator.cancel()
       this.state = AIState.CHASE
       return animationAdvanced
@@ -5423,6 +5442,18 @@ export class NPC {
   private _switchToMelee(cancelAnimation = true): void {
     // Finish every committed release/swing. Switching never spends or replenishes ammo.
     if (this.animator.busy || !this.meleeWeaponId && this.arrows > 0) return
+    const rt = import.meta.env.DEV ? actorRuntimeProbe : null
+    if (!rt) { this._switchToMeleeNow(cancelAnimation); return }
+    const started = performance.now()
+    try {
+      this._switchToMeleeNow(cancelAnimation)
+    } finally {
+      // No collector reaches this path, so wall time is the uncovered time.
+      chargeRuntimeSpan(rt, 'switchMeleeMs', started, 0, null)
+    }
+  }
+
+  private _switchToMeleeNow(cancelAnimation: boolean): void {
     this.rangedActive = false
     this.pendingLanceChargeSpeed = 0
     this.swordPivot.visible = this.meleeWeaponId !== null && (this.townCategory !== 'civilian' || this.townArmed)

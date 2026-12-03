@@ -67,6 +67,26 @@ export function chargeRuntime(probe: ActorRuntimePartMs, region: ActorRuntimeReg
   probe[region] += uncoveredSince(probe.markMs ?? 0, probe.markCoveredMs ?? 0, collector)
 }
 
+export type ActorRuntimeStateBranch = 'stateRecoveryMs' | 'stateIdleMs' | 'stateAlertMs' | 'stateChaseMs' | 'stateAttackMs'
+
+/** Charge the state region once to stateMs and to the branch that ran, so the branches partition stateMs. */
+export function chargeRuntimeState(probe: ActorRuntimePartMs, branch: ActorRuntimeStateBranch, collector: NpcSubphaseCollector | null): void {
+  const elapsed = uncoveredSince(probe.markMs ?? 0, probe.markCoveredMs ?? 0, collector)
+  probe.stateMs += elapsed
+  probe[branch] = (probe[branch] ?? 0) + elapsed
+}
+
+/** Nested span inside a state branch (its own start mark), minus collector time inside it. */
+export function chargeRuntimeSpan(
+  probe: ActorRuntimePartMs,
+  key: 'chaseNavMs' | 'hitCallbackMs' | 'fireCallbackMs' | 'attackSiegeNavMs' | 'attackSightMs' | 'switchMeleeMs',
+  startMs: number,
+  startCoveredMs: number,
+  collector: NpcSubphaseCollector | null,
+): void {
+  probe[key] = (probe[key] ?? 0) + uncoveredSince(startMs, startCoveredMs, collector)
+}
+
 /** Loop-level block in the mission actor loop (prep or armOuterSiegeTier), minus collector time inside it. */
 export function chargeLoopBlock(
   probe: ActorOtherPartMs,

@@ -135,6 +135,8 @@ rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/four-gate
 | `actorRuntimePhysicsMs` | `finishControlledFrame` + `_syncToMount`，或 `_updateFootPhysics` | `actorRuntimeUpdateMs` |
 | `actorRuntimeRemainderMs` | 這次 `actor.update` 裡還沒被上面六段蓋到的部分，含前導、遭遇牽繩、follow 接觸、`_updateIdleLocomotion` 與補上的 `animator.update` | `actorRuntimeUpdateMs` |
 
+`actorRuntimeStateMs` 依該次實際走的分支再分割，加總等於它：`actorStateRecoveryMs`（弓／標槍收招）、`actorStateIdleMs`、`actorStateAlertMs`、`actorStateChaseMs`、`actorStateAttackMs`（分支以進入時的 `state` 判定）。`actorChaseNavMs` 是 `_updateChaseState` 裡的 `_resolveChaseNavigation`（含分層／地面尋路），只是 chase 的內含明細，不再加一次。`actorHitCallbackMs`／`actorFireCallbackMs`（主迴圈近戰命中與 `fireNpc` 回呼）、`actorAttackSiegeNavMs`（attack 內的攻城障礙重新尋路）、`actorAttackSightMs`（attack 內遠程視線／`_findRangedTrajectoryBlocker`）、`actorSwitchMeleeMs`（任何 `_switchToMelee`）同樣只是明細，不加回父段。
+
 `spikes` 是該窗 `actorOtherRemainderMs` 最高的 5 幀，含上述子段與 `counts`。console 另印對齊的 rAF `cpuFrameMs` / `renderMs`。舊 JSON 沒有 `spikes` 與這些新鍵；compare 對缺鍵的 delta 仍是 null。
 
 `mountUpdate` 是上述 mount 子段的外層，不能再加一次。人物 `THREE.LOD.update`（`EquipmentVisualLODController.followHumanoid`）發生在 `renderer.render` 裡，沒有獨立 subphase，所以不在 `actorLodVisualMs`。四門前六段是該幀每個有 collector 的 `actor.update` 的實測加總。戰場 `rows[].npcSubphases` 是既有 8 幀 cohort 的全體估計（`cohortEstimate: true`），不是 `npcUpdateMs` 的餘數分割；外環跳過數只存在於四門。`Game._loop` 的 `updateTownTravel` 屬於戰場 `npcUpdateMs`，不寫進這五段。`updatePeaceResidents` 在 actor 跨度之前，留在 `missionFlowMs`。等待敵軍的 `updateTownPeace` 在 actor 跨度之後。`updateRuntimeActor` 傳入的 collector 仍是 null，所以它的 `actor.update` 整段記在 `actorRuntimeUpdateMs`；四門主迴圈的 `actor.update` 只有 collector 沒蓋到的部分記在這裡。判斷為假的外環檢查記在 `actorOuterSkipRejectMs`。

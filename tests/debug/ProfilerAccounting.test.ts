@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { beginRuntimeUpdate, chargeRuntime, endRuntimeUpdate, markRuntime } from '../../src/debug/actorOtherProbe'
+import { beginRuntimeUpdate, chargeRuntime, chargeRuntimeState, endRuntimeUpdate, markRuntime } from '../../src/debug/actorOtherProbe'
 import { NpcSubphaseCollector, type NpcSubphaseFrame } from '../../src/debug/NpcSubphaseProfiler'
 import {
   humanoidAnimationTier,
@@ -91,10 +91,16 @@ describe('profiler accounting', () => {
       collector.endPhase('mountPhysics', 105)
       collector.endPhase('mountUpdate', 104)
       chargeRuntime(probe.runtime, 'physicsMs', collector)
+      markRuntime(probe.runtime, collector)
+      clock = 114
+      collector.endPhase('combatLogic', 111)
+      chargeRuntimeState(probe.runtime, 'stateAttackMs', collector)
       endRuntimeUpdate(probe, collector)
+      expect(probe.runtime.stateMs).toBe(1)
+      expect(probe.runtime.stateAttackMs).toBe(1)
       expect(probe.runtime.targetMs).toBe(1)
       expect(probe.runtime.physicsMs).toBe(2)
-      expect(probe.runtimeUpdateMs).toBe(3)
+      expect(probe.runtimeUpdateMs).toBe(4)
     } finally {
       now.mockRestore()
     }

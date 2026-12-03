@@ -21,6 +21,8 @@
 
 `actorRuntimeUpdateMs` 的子段（各自扣掉 collector 時間，加總等於它）：`actorRuntimeExclusiveMs`（`_updateExclusiveMode`）、`actorRuntimeEquipmentMs`（`rebuildShield` / `setEquipment` / `poseLanceReady`）、`actorRuntimeTargetMs`（`_findTarget` / `_getTarget`）、`actorRuntimeFormationMs`（`_updateFormationMovement`）、`actorRuntimeStateMs`（idle / alert / chase / attack）、`actorRuntimePhysicsMs`（`_updateFootPhysics` 或 `finishControlledFrame`）、`actorRuntimeRemainderMs`。
 
+`actorRuntimeStateMs` 的子段（依進入時的分支，加總等於它）：`actorStateRecoveryMs`、`actorStateIdleMs`、`actorStateAlertMs`、`actorStateChaseMs`、`actorStateAttackMs`。`actorChaseNavMs` 是 chase 內的 `_resolveChaseNavigation`，不另加。`actorHitCallbackMs`／`actorFireCallbackMs`（主迴圈近戰命中與 `fireNpc` 回呼）、`actorAttackSiegeNavMs`（attack 內的攻城障礙重新尋路）、`actorAttackSightMs`（attack 內遠程視線／`_findRangedTrajectoryBlocker`）、`actorSwitchMeleeMs`（任何 `_switchToMelee`）同樣只是明細，不加回父段。
+
 `spikes`：`actorOtherRemainderMs` 最高的 5 幀。每幀有 `rank`、`frameIndex`、`segments`、`counts`，benchmark 再補上同 index 的 `cpuFrameMs` 與 `renderMs`。彙總 JSON 的 `summary.*.spikes` 取各 run 裡最高那一筆的那組。舊 JSON 沒有這些鍵。
 
 `Game._loop` 的 `updateTownTravel` 不在此父段。actor 跨度前的 `updatePeaceResidents` 在 `missionFlowMs`。等待敵軍的 `updateTownPeace` 在 actor 跨度之後。
