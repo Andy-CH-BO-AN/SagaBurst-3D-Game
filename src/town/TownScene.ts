@@ -130,7 +130,7 @@ import { personalUnitDisplayName } from '../ui/UnitDisplayName'
 import { WeaponWheelUI } from '../ui/WeaponWheelUI'
 import { registerTextureRenderer } from '../world/RuntimeGltfLoader'
 import { ArrowProjectile, createProjectileWarmupGroup } from '../world/ArrowProjectile'
-import { Lod2EquipmentBatcher } from '../world/Lod2EquipmentBatcher'
+import { Lod2EquipmentBatcher, type Lod2SyncTiming } from '../world/Lod2EquipmentBatcher'
 import { ProjectileInstanceBatch } from '../world/ProjectileInstanceBatch'
 import { BlackCatVisual } from '../world/BlackCatVisual'
 import { CorgiVisual } from '../world/CorgiVisual'
@@ -5002,9 +5002,18 @@ export class TownScene {
     if (devProf) {
       const gatherStart = performance.now()
       const actors = this.collectLiveSceneNpcs()
+      const npcListMs = performance.now() - gatherStart
+      const syncTiming: Lod2SyncTiming = { matrixWorldMs: 0, lodInstanceMs: 0, lod1FlushMs: 0 }
       this.lod2EquipmentBatcher.renderScene(this.renderer, this.camera, actors, () => {
-        devProf.add('sceneGatherMs', performance.now() - gatherStart)
-      })
+        const sceneGatherMs = performance.now() - gatherStart
+        devProf.add('sceneGatherMs', sceneGatherMs)
+        devProf.addSceneGatherChildren(sceneGatherMs, {
+          npcListMs,
+          matrixWorldMs: syncTiming.matrixWorldMs,
+          lodInstanceMs: syncTiming.lodInstanceMs,
+          lod1FlushMs: syncTiming.lod1FlushMs,
+        })
+      }, syncTiming)
       const afterStart = performance.now()
       this.scheduleSiegeOpening()
       this.raf = requestAnimationFrame(t => this.frame(t))

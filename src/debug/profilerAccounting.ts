@@ -6,9 +6,18 @@
  *
  * Actor sub-segments reuse NpcSubphaseProfiler phase buckets. They partition
  * one frame's actorUpdate wall time. `mountUpdate` is the parent span around
- * the mount child phases and is not added again. `deadUpdate` and any
- * uninstrumented actor work (including outer-ring skip paths) stay in
- * `actorOtherMs`.
+ * the mount child phases and is not added again.
+ *
+ * `actorOtherMs` is itself partitioned by `mapActorOtherChildren`. `deadUpdate`
+ * is the existing collector bucket (not a second timer). Town travel, town
+ * peace, and the four-gate outer-ring skip are measured only while
+ * TownDevProfiler is enabled and only inside the actorUpdate span. What those
+ * spans do not cover stays in `actorOtherRemainderMs`. None of these children
+ * are frame leaves.
+ *
+ * `sceneGatherMs` is partitioned by `mapSceneGatherChildren` from the real
+ * collectLiveSceneNpcs + Lod2EquipmentBatcher.syncActors blocks. Mixer updates
+ * and HUD gather are not inside that span.
  *
  * Character mesh LOD selection is THREE.LOD.update during renderer.render
  * (EquipmentVisualLODController.followHumanoid). There is no subphase for it,
@@ -29,6 +38,38 @@ export interface ActorSubphaseMs {
   readonly actorAnimationMs: number
   readonly actorLodVisualMs: number
   readonly actorOtherMs: number
+  readonly actorDeadUpdateMs: number
+  readonly actorTownTravelMs: number
+  readonly actorTownPeaceMs: number
+  readonly actorOuterSkipMs: number
+  readonly actorOtherRemainderMs: number
+}
+
+/**
+ * Mutable accumulators for the actorOther children that are not already
+ * NpcSubphase buckets. `deadUpdate` is read from the phase frame instead.
+ * Callers leave this at zero unless the town profiler span is active.
+ */
+export interface ActorOtherPartMs {
+  townTravelMs: number
+  townPeaceMs: number
+  outerSkipMs: number
+}
+
+/** Blocks inside one sceneGatherMs span. Remainder is applied by mapSceneGatherChildren. */
+export interface SceneGatherPartMs {
+  readonly npcListMs: number
+  readonly matrixWorldMs: number
+  readonly lodInstanceMs: number
+  readonly lod1FlushMs: number
+}
+
+export interface SceneGatherChildMs {
+  readonly sceneGatherNpcListMs: number
+  readonly sceneGatherMatrixWorldMs: number
+  readonly sceneGatherLodInstanceMs: number
+  readonly sceneGatherLod1FlushMs: number
+  readonly sceneGatherRemainderMs: number
 }
 
 /** Leaf segments of one rAF callback, excluding frameTotal and actor children. */
@@ -111,7 +152,13 @@ export interface MagnitudeStats {
   readonly max: number | null
 }
 
-export function mapActorSubphases(frame: NpcSubphaseFrame, actorUpdateMs: number): ActorSubphaseMs {
+const EMPTY_ACTOR_OTHER_PARTS: ActorOtherPartMs = Object.freeze({ townTravelMs: 0, townPeaceMs: 0, outerSkipMs: 0 })
+
+export function mapActorSubphases(
+  frame: NpcSubphaseFrame,
+  actorUpdateMs: number,
+  parts: ActorOtherPartMs = EMPTY_ACTOR_OTHER_PARTS,
+): ActorSubphaseMs {
   const actorAiDecisionMs = frame.combatLogic
   const actorTargetSearchMs = frame.targetAI
   const actorMovementMs = frame.gridQuery + frame.separation + frame.obstacleAvoid + frame.moveFace
@@ -119,13 +166,56 @@ export function mapActorSubphases(frame: NpcSubphaseFrame, actorUpdateMs: number
   const actorAnimationMs = frame.humanoidAnim + frame.mountHorseAnimation
   const actorLodVisualMs = frame.mountRiderEquipment + frame.mountSaddleTransform + frame.mountRiderTransform
   const named = actorAiDecisionMs + actorTargetSearchMs + actorMovementMs + actorAnimationMs + actorLodVisualMs
+  const actorOtherMs = Math.max(0, actorUpdateMs - named)
+  const children = mapActorOtherChildren(actorOtherMs, frame.deadUpdate, parts)
   return {
     actorAiDecisionMs,
     actorTargetSearchMs,
     actorMovementMs,
     actorAnimationMs,
     actorLodVisualMs,
-    actorOtherMs: Math.max(0, actorUpdateMs - named),
+    actorOtherMs,
+    ...children,
+  }
+}
+
+/**
+ * Partition actorOtherMs. `deadUpdateMs` is the existing collector bucket.
+ * Travel time must already exclude nested updateTownPeace. Remainder is
+ * non-negative; measured children are not scaled.
+ */
+export function mapActorOtherChildren(
+  actorOtherMs: number,
+  deadUpdateMs: number,
+  parts: ActorOtherPartMs = EMPTY_ACTOR_OTHER_PARTS,
+): Pick<ActorSubphaseMs, 'actorDeadUpdateMs' | 'actorTownTravelMs' | 'actorTownPeaceMs' | 'actorOuterSkipMs' | 'actorOtherRemainderMs'> {
+  const actorDeadUpdateMs = Math.max(0, deadUpdateMs)
+  const actorTownTravelMs = Math.max(0, parts.townTravelMs)
+  const actorTownPeaceMs = Math.max(0, parts.townPeaceMs)
+  const actorOuterSkipMs = Math.max(0, parts.outerSkipMs)
+  const consumed = actorDeadUpdateMs + actorTownTravelMs + actorTownPeaceMs + actorOuterSkipMs
+  return {
+    actorDeadUpdateMs,
+    actorTownTravelMs,
+    actorTownPeaceMs,
+    actorOuterSkipMs,
+    actorOtherRemainderMs: Math.max(0, actorOtherMs - consumed),
+  }
+}
+
+/** Partition sceneGatherMs. Children are the measured blocks; remainder closes the span. */
+export function mapSceneGatherChildren(sceneGatherMs: number, parts: SceneGatherPartMs): SceneGatherChildMs {
+  const sceneGatherNpcListMs = Math.max(0, parts.npcListMs)
+  const sceneGatherMatrixWorldMs = Math.max(0, parts.matrixWorldMs)
+  const sceneGatherLodInstanceMs = Math.max(0, parts.lodInstanceMs)
+  const sceneGatherLod1FlushMs = Math.max(0, parts.lod1FlushMs)
+  const named = sceneGatherNpcListMs + sceneGatherMatrixWorldMs + sceneGatherLodInstanceMs + sceneGatherLod1FlushMs
+  return {
+    sceneGatherNpcListMs,
+    sceneGatherMatrixWorldMs,
+    sceneGatherLodInstanceMs,
+    sceneGatherLod1FlushMs,
+    sceneGatherRemainderMs: Math.max(0, sceneGatherMs - named),
   }
 }
 

@@ -11,6 +11,8 @@
  * cpuFrameMs (benchmark rAF wrapper) is the whole callback, including those.
  * Leaf segments + per-frame renderer.render + untimedMs reconstruct cpuFrameMs.
  * Actor child segments partition actorUpdateMs and are not leaves.
+ * actorOther children partition actorOtherMs. sceneGather children partition
+ * sceneGatherMs. Neither group is added through add(), so they are not leaves.
  */
 import type { NpcSubphaseFrame } from './NpcSubphaseProfiler'
 import {
@@ -20,12 +22,15 @@ import {
   emptyRenderPass,
   leafSegmentSum,
   mapActorSubphases,
+  mapSceneGatherChildren,
   summarizeCounts,
   summarizeMagnitudes,
+  type ActorOtherPartMs,
   type CountStats,
   type MagnitudeStats,
   type PopulationCounts,
   type RenderPassSample,
+  type SceneGatherPartMs,
 } from './profilerAccounting'
 
 export type TownDevSegmentKey =
@@ -70,6 +75,16 @@ export interface TownDevFrameRecord {
   readonly actorAnimationMs: number
   readonly actorLodVisualMs: number
   readonly actorOtherMs: number
+  readonly actorDeadUpdateMs: number
+  readonly actorTownTravelMs: number
+  readonly actorTownPeaceMs: number
+  readonly actorOuterSkipMs: number
+  readonly actorOtherRemainderMs: number
+  readonly sceneGatherNpcListMs: number
+  readonly sceneGatherMatrixWorldMs: number
+  readonly sceneGatherLodInstanceMs: number
+  readonly sceneGatherLod1FlushMs: number
+  readonly sceneGatherRemainderMs: number
   readonly population: PopulationCounts
   readonly render: RenderPassSample
 }
@@ -126,6 +141,16 @@ export interface TownDevProfilerSummary {
     readonly actorAnimationMs: TownSegmentStats
     readonly actorLodVisualMs: TownSegmentStats
     readonly actorOtherMs: TownSegmentStats
+    readonly actorDeadUpdateMs: TownSegmentStats
+    readonly actorTownTravelMs: TownSegmentStats
+    readonly actorTownPeaceMs: TownSegmentStats
+    readonly actorOuterSkipMs: TownSegmentStats
+    readonly actorOtherRemainderMs: TownSegmentStats
+    readonly sceneGatherNpcListMs: TownSegmentStats
+    readonly sceneGatherMatrixWorldMs: TownSegmentStats
+    readonly sceneGatherLodInstanceMs: TownSegmentStats
+    readonly sceneGatherLod1FlushMs: TownSegmentStats
+    readonly sceneGatherRemainderMs: TownSegmentStats
   }
   readonly counts: { readonly [key in keyof PopulationCounts]: CountStats }
   readonly render: { readonly [key in keyof RenderPassSample]: MagnitudeStats }
@@ -182,6 +207,16 @@ export class TownDevProfiler {
   private curActorAnimation = 0
   private curActorLodVisual = 0
   private curActorOther = 0
+  private curActorDead = 0
+  private curActorTownTravel = 0
+  private curActorTownPeace = 0
+  private curActorOuterSkip = 0
+  private curActorOtherRemainder = 0
+  private curSceneNpcList = 0
+  private curSceneMatrixWorld = 0
+  private curSceneLodInstance = 0
+  private curSceneLod1Flush = 0
+  private curSceneGatherRemainder = 0
   private addedThisFrame = 0
   private readonly curPopulation = emptyPopulation()
   private readonly curRender = emptyRenderPass()
@@ -222,16 +257,38 @@ export class TownDevProfiler {
     this.add(key, Math.max(0, wallMs - nested))
   }
 
-  /** Partition actorUpdateMs with existing NpcSubphase buckets. No-op while disabled. */
-  addActorSubphases(actorUpdateMs: number, phases: NpcSubphaseFrame): void {
+  /**
+   * Partition actorUpdateMs with existing NpcSubphase buckets, then partition
+   * actorOtherMs. No-op while disabled. Does not touch addedThisFrame.
+   */
+  addActorSubphases(actorUpdateMs: number, phases: NpcSubphaseFrame, parts?: ActorOtherPartMs | null): void {
     if (!this.enabled) return
-    const mapped = mapActorSubphases(phases, actorUpdateMs)
+    const mapped = mapActorSubphases(phases, actorUpdateMs, parts ?? undefined)
     this.curActorAi += mapped.actorAiDecisionMs
     this.curActorTarget += mapped.actorTargetSearchMs
     this.curActorMovement += mapped.actorMovementMs
     this.curActorAnimation += mapped.actorAnimationMs
     this.curActorLodVisual += mapped.actorLodVisualMs
     this.curActorOther += mapped.actorOtherMs
+    this.curActorDead += mapped.actorDeadUpdateMs
+    this.curActorTownTravel += mapped.actorTownTravelMs
+    this.curActorTownPeace += mapped.actorTownPeaceMs
+    this.curActorOuterSkip += mapped.actorOuterSkipMs
+    this.curActorOtherRemainder += mapped.actorOtherRemainderMs
+  }
+
+  /**
+   * Partition one sceneGatherMs span. The parent is recorded separately via add().
+   * No-op while disabled. Does not touch addedThisFrame.
+   */
+  addSceneGatherChildren(sceneGatherMs: number, parts: SceneGatherPartMs): void {
+    if (!this.enabled) return
+    const mapped = mapSceneGatherChildren(sceneGatherMs, parts)
+    this.curSceneNpcList += mapped.sceneGatherNpcListMs
+    this.curSceneMatrixWorld += mapped.sceneGatherMatrixWorldMs
+    this.curSceneLodInstance += mapped.sceneGatherLodInstanceMs
+    this.curSceneLod1Flush += mapped.sceneGatherLod1FlushMs
+    this.curSceneGatherRemainder += mapped.sceneGatherRemainderMs
   }
 
   setPopulation(pop: PopulationCounts): void {
@@ -294,6 +351,16 @@ export class TownDevProfiler {
       actorAnimationMs: this.curActorAnimation,
       actorLodVisualMs: this.curActorLodVisual,
       actorOtherMs: this.curActorOther,
+      actorDeadUpdateMs: this.curActorDead,
+      actorTownTravelMs: this.curActorTownTravel,
+      actorTownPeaceMs: this.curActorTownPeace,
+      actorOuterSkipMs: this.curActorOuterSkip,
+      actorOtherRemainderMs: this.curActorOtherRemainder,
+      sceneGatherNpcListMs: this.curSceneNpcList,
+      sceneGatherMatrixWorldMs: this.curSceneMatrixWorld,
+      sceneGatherLodInstanceMs: this.curSceneLodInstance,
+      sceneGatherLod1FlushMs: this.curSceneLod1Flush,
+      sceneGatherRemainderMs: this.curSceneGatherRemainder,
       population: copyPopulation(emptyPopulation(), this.curPopulation),
       render: copyRenderPass(emptyRenderPass(), this.curRender),
     })
@@ -345,6 +412,16 @@ export class TownDevProfiler {
         actorAnimationMs: summarizeSeries(frames.map(f => f.actorAnimationMs)),
         actorLodVisualMs: summarizeSeries(frames.map(f => f.actorLodVisualMs)),
         actorOtherMs: summarizeSeries(frames.map(f => f.actorOtherMs)),
+        actorDeadUpdateMs: summarizeSeries(frames.map(f => f.actorDeadUpdateMs)),
+        actorTownTravelMs: summarizeSeries(frames.map(f => f.actorTownTravelMs)),
+        actorTownPeaceMs: summarizeSeries(frames.map(f => f.actorTownPeaceMs)),
+        actorOuterSkipMs: summarizeSeries(frames.map(f => f.actorOuterSkipMs)),
+        actorOtherRemainderMs: summarizeSeries(frames.map(f => f.actorOtherRemainderMs)),
+        sceneGatherNpcListMs: summarizeSeries(frames.map(f => f.sceneGatherNpcListMs)),
+        sceneGatherMatrixWorldMs: summarizeSeries(frames.map(f => f.sceneGatherMatrixWorldMs)),
+        sceneGatherLodInstanceMs: summarizeSeries(frames.map(f => f.sceneGatherLodInstanceMs)),
+        sceneGatherLod1FlushMs: summarizeSeries(frames.map(f => f.sceneGatherLod1FlushMs)),
+        sceneGatherRemainderMs: summarizeSeries(frames.map(f => f.sceneGatherRemainderMs)),
       },
       counts: {
         npcTotal: summarizeCounts(frames.map(f => f.population.npcTotal)),
@@ -415,6 +492,16 @@ export class TownDevProfiler {
     this.curActorAnimation = 0
     this.curActorLodVisual = 0
     this.curActorOther = 0
+    this.curActorDead = 0
+    this.curActorTownTravel = 0
+    this.curActorTownPeace = 0
+    this.curActorOuterSkip = 0
+    this.curActorOtherRemainder = 0
+    this.curSceneNpcList = 0
+    this.curSceneMatrixWorld = 0
+    this.curSceneLodInstance = 0
+    this.curSceneLod1Flush = 0
+    this.curSceneGatherRemainder = 0
     this.addedThisFrame = 0
     copyPopulation(this.curPopulation, EMPTY_POPULATION)
     copyRenderPass(this.curRender, EMPTY_RENDER)

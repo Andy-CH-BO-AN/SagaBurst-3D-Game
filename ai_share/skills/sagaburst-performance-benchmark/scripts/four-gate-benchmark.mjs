@@ -250,7 +250,9 @@ async function measure(label) {
       cpuFrameMs: 'rAF callback duration. Includes simulation, HUD, scene gather, and renderer.render. Not the rAF interval and not GPU time.',
       frameTotalMs: 'TownDevProfiler span from beginFrame to just before lod2 renderScene. Excludes scene gather, renderer.render, and scheduleSiegeOpening.',
       renderSubmitMs: 'Median of individual renderer.render call durations. renderMs on each rAF frame is their sum and is what untimedMs subtracts.',
-      untimedMs: 'cpuFrameMs - per-frame renderer.render sum - leaf segments. Actor child segments are inside actorUpdateMs and are not added again.',
+      untimedMs: 'cpuFrameMs - per-frame renderer.render sum - leaf segments. Actor child segments are inside actorUpdateMs and are not added again. actorOther children partition actorOtherMs. sceneGather children partition sceneGatherMs. Neither group is a leaf.',
+      actorOtherChildren: 'actorDeadUpdateMs + actorTownTravelMs + actorTownPeaceMs + actorOuterSkipMs + actorOtherRemainderMs partition actorOtherMs. deadUpdate is the existing NpcSubphase bucket. Travel excludes nested peace. Outer skip is the taken canSkipHeldStationaryFrame/stepHeldStationaryFrame and canTierOuterSiegeStep/stepTieredOuterSiege path. Not added to leaves.',
+      sceneGatherChildren: 'sceneGatherNpcListMs + sceneGatherMatrixWorldMs + sceneGatherLodInstanceMs + sceneGatherLod1FlushMs + sceneGatherRemainderMs partition sceneGatherMs. They are collectLiveSceneNpcs and Lod2EquipmentBatcher.syncActors blocks. Mixer updates and HUD are not in this span. Not added to leaves.',
       programSwitches: 'Not available from renderer.info. programs is the compiled-program cache size. Counting switches would require wrapping WebGLState.setProgram.',
       autoReset: 'renderer.info.autoReset is left at its default. Shadow draws are snapshotted inside shadowMap.render, before Three resets info for the main pass.',
     },
@@ -385,5 +387,28 @@ const report = {
 }
 fs.mkdirSync(path.dirname(out), { recursive: true })
 fs.writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`)
+
+const ACTOR_OTHER_CHILD_KEYS = [
+  'actorOtherMs', 'actorDeadUpdateMs', 'actorTownTravelMs', 'actorTownPeaceMs', 'actorOuterSkipMs', 'actorOtherRemainderMs',
+]
+const SCENE_GATHER_CHILD_KEYS = [
+  'sceneGatherMs', 'sceneGatherNpcListMs', 'sceneGatherMatrixWorldMs', 'sceneGatherLodInstanceMs', 'sceneGatherLod1FlushMs', 'sceneGatherRemainderMs',
+]
+const formatMs = (value) => value == null || !Number.isFinite(value) ? 'null' : Number(value).toFixed(2)
+function printChildSummary(label, segments) {
+  if (!segments) return
+  const line = (name) => {
+    const stats = segments[name]
+    if (!stats) return
+    const child = name !== 'actorOtherMs' && name !== 'sceneGatherMs'
+    console.log(`${child ? '  ' : ''}${name} median ${formatMs(stats.medianMs)} p95 ${formatMs(stats.p95Ms)} max ${formatMs(stats.maxMs)}`)
+  }
+  console.log(`${label} actorOther children (inside actorOtherMs, not added to leaves; median / p95 / max ms)`)
+  for (const name of ACTOR_OTHER_CHILD_KEYS) line(name)
+  console.log(`${label} sceneGather children (inside sceneGatherMs, not added to leaves; median / p95 / max ms)`)
+  for (const name of SCENE_GATHER_CHILD_KEYS) line(name)
+}
+printChildSummary('preparation', report.summary.preparation?.segments)
+printChildSummary('siege', report.summary.siege?.segments)
 console.log(JSON.stringify({ out, okRuns: report.okRuns, summary: report.summary, population: report.population }, null, 2))
 if (!ok.length) process.exitCode = 1
