@@ -3616,7 +3616,10 @@ export class NPC {
       this.velY = 0
       this.onGround = true
       this.animator.update(dt, cameraDistance, inFrustum)
-      this.group.updateWorldMatrix(true, !this.offFrustumVisualSleep)
+      // Ancestors and root only, like every other actor this frame. The rig itself is
+      // walked once by the scene's pre-render updateMatrixWorld; doing it here too was a
+      // second full skeleton walk per crew member per frame.
+      this.group.updateWorldMatrix(true, false)
       return true
     }
     if (this.siegeEvacuation) {
