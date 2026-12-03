@@ -52,6 +52,8 @@ export interface ActorSubphaseMs {
   readonly actorRuntimeStateMs: number
   readonly actorRuntimePhysicsMs: number
   readonly actorRuntimeRemainderMs: number
+  readonly actorLoopPrepMs: number
+  readonly actorArmTierMs: number
   readonly actorOtherRemainderRestMs: number
 }
 
@@ -68,6 +70,9 @@ export interface ActorRuntimePartMs {
   formationMs: number
   stateMs: number
   physicsMs: number
+  /** Scratch mark for markRuntime / chargeRuntime. Not a segment. */
+  markMs?: number
+  markCoveredMs?: number
 }
 
 export interface ActorOtherPartMs {
@@ -76,9 +81,19 @@ export interface ActorOtherPartMs {
   outerSkipMs: number
   /** canSkipHeldStationaryFrame / canTierOuterSiegeStep evaluated and not taken. */
   outerSkipRejectMs?: number
-  /** Wall time of actor.update inside updateRuntimeActor, only inside the profiled span. */
+  /**
+   * actor.update wall time minus collector-covered phases, for the mission loop
+   * call and for updateRuntimeActor (whose collector is null).
+   */
   runtimeUpdateMs?: number
   runtime?: ActorRuntimePartMs
+  /** Mission loop per-actor prep (dispatch checks, distance, frustum, nearby/obstacle args) minus collector time. */
+  loopPrepMs?: number
+  /** Mission loop armOuterSiegeTier block, including its hostile grid query. */
+  armTierMs?: number
+  /** Scratch mark for beginRuntimeUpdate / endRuntimeUpdate. Not a segment. */
+  updateMarkMs?: number
+  updateMarkCoveredMs?: number
 }
 
 /** Blocks inside one sceneGatherMs span. Remainder is applied by mapSceneGatherChildren. */
@@ -217,7 +232,7 @@ export function mapActorOtherChildren(
   | 'actorDeadUpdateMs' | 'actorTownTravelMs' | 'actorTownPeaceMs' | 'actorOuterSkipMs' | 'actorOtherRemainderMs'
   | 'actorOuterSkipRejectMs' | 'actorRuntimeUpdateMs' | 'actorRuntimeExclusiveMs' | 'actorRuntimeEquipmentMs'
   | 'actorRuntimeTargetMs' | 'actorRuntimeFormationMs' | 'actorRuntimeStateMs' | 'actorRuntimePhysicsMs'
-  | 'actorRuntimeRemainderMs' | 'actorOtherRemainderRestMs'> {
+  | 'actorRuntimeRemainderMs' | 'actorLoopPrepMs' | 'actorArmTierMs' | 'actorOtherRemainderRestMs'> {
   const actorDeadUpdateMs = Math.max(0, deadUpdateMs)
   const actorTownTravelMs = Math.max(0, parts.townTravelMs)
   const actorTownPeaceMs = Math.max(0, parts.townPeaceMs)
@@ -226,6 +241,8 @@ export function mapActorOtherChildren(
   const actorOtherRemainderMs = Math.max(0, actorOtherMs - consumed)
   const actorOuterSkipRejectMs = Math.max(0, parts.outerSkipRejectMs ?? 0)
   const actorRuntimeUpdateMs = Math.max(0, parts.runtimeUpdateMs ?? 0)
+  const actorLoopPrepMs = Math.max(0, parts.loopPrepMs ?? 0)
+  const actorArmTierMs = Math.max(0, parts.armTierMs ?? 0)
   const runtime = parts.runtime
   const actorRuntimeExclusiveMs = Math.max(0, runtime?.exclusiveMs ?? 0)
   const actorRuntimeEquipmentMs = Math.max(0, runtime?.equipmentMs ?? 0)
@@ -250,7 +267,10 @@ export function mapActorOtherChildren(
     actorRuntimeStateMs,
     actorRuntimePhysicsMs,
     actorRuntimeRemainderMs: Math.max(0, actorRuntimeUpdateMs - runtimeNamed),
-    actorOtherRemainderRestMs: Math.max(0, actorOtherRemainderMs - actorOuterSkipRejectMs - actorRuntimeUpdateMs),
+    actorLoopPrepMs,
+    actorArmTierMs,
+    actorOtherRemainderRestMs: Math.max(0,
+      actorOtherRemainderMs - actorOuterSkipRejectMs - actorRuntimeUpdateMs - actorLoopPrepMs - actorArmTierMs),
   }
 }
 

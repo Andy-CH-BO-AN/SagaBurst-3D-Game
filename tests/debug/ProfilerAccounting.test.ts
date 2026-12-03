@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { beginRuntimeUpdate, chargeRuntime, endRuntimeUpdate, markRuntime } from '../../src/debug/actorOtherProbe'
 import { NpcSubphaseCollector, type NpcSubphaseFrame } from '../../src/debug/NpcSubphaseProfiler'
 import {
   humanoidAnimationTier,
@@ -60,17 +61,43 @@ describe('profiler accounting', () => {
     expect(mapped.actorOtherMs).toBeCloseTo(actorUpdateMs - named)
     const otherChildren = mapActorOtherChildren(mapped.actorOtherMs, frame.deadUpdate, {
       townTravelMs: 1, townPeaceMs: 0.5, outerSkipMs: 0.25,
-      outerSkipRejectMs: 1, runtimeUpdateMs: 4,
+      outerSkipRejectMs: 1, runtimeUpdateMs: 4, loopPrepMs: 0.5, armTierMs: 0.25,
       runtime: { exclusiveMs: 0.5, equipmentMs: 0.5, targetMs: 1, formationMs: 0.5, stateMs: 1, physicsMs: 0.5 },
     })
     expect(otherChildren.actorDeadUpdateMs).toBe(3)
     expect(otherChildren.actorDeadUpdateMs + otherChildren.actorTownTravelMs + otherChildren.actorTownPeaceMs
       + otherChildren.actorOuterSkipMs + otherChildren.actorOtherRemainderMs).toBeCloseTo(mapped.actorOtherMs)
-    expect(otherChildren.actorOuterSkipRejectMs + otherChildren.actorRuntimeUpdateMs + otherChildren.actorOtherRemainderRestMs)
-      .toBeCloseTo(otherChildren.actorOtherRemainderMs)
+    expect(otherChildren.actorOuterSkipRejectMs + otherChildren.actorRuntimeUpdateMs + otherChildren.actorLoopPrepMs
+      + otherChildren.actorArmTierMs + otherChildren.actorOtherRemainderRestMs).toBeCloseTo(otherChildren.actorOtherRemainderMs)
+    expect(otherChildren.actorLoopPrepMs).toBe(0.5)
     expect(otherChildren.actorRuntimeExclusiveMs + otherChildren.actorRuntimeEquipmentMs + otherChildren.actorRuntimeTargetMs
       + otherChildren.actorRuntimeFormationMs + otherChildren.actorRuntimeStateMs + otherChildren.actorRuntimePhysicsMs
       + otherChildren.actorRuntimeRemainderMs).toBeCloseTo(otherChildren.actorRuntimeUpdateMs)
+    // A collector-backed actor.update: only wall time no subphase owns reaches the runtime buckets.
+    // The mountUpdate wrapper is not subtracted on top of its mount children.
+    let clock = 100
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    try {
+      const collector = new NpcSubphaseCollector()
+      const probe = { townTravelMs: 0, townPeaceMs: 0, outerSkipMs: 0, runtimeUpdateMs: 0,
+        runtime: { exclusiveMs: 0, equipmentMs: 0, targetMs: 0, formationMs: 0, stateMs: 0, physicsMs: 0 } }
+      beginRuntimeUpdate(probe, collector)
+      markRuntime(probe.runtime, collector)
+      clock = 103
+      collector.endPhase('targetAI', 101)
+      chargeRuntime(probe.runtime, 'targetMs', collector)
+      markRuntime(probe.runtime, collector)
+      clock = 110
+      collector.endPhase('mountPhysics', 105)
+      collector.endPhase('mountUpdate', 104)
+      chargeRuntime(probe.runtime, 'physicsMs', collector)
+      endRuntimeUpdate(probe, collector)
+      expect(probe.runtime.targetMs).toBe(1)
+      expect(probe.runtime.physicsMs).toBe(2)
+      expect(probe.runtimeUpdateMs).toBe(3)
+    } finally {
+      now.mockRestore()
+    }
     const gather = mapSceneGatherChildren(6.8, { npcListMs: 1, matrixWorldMs: 2, lodInstanceMs: 1.5, lod1FlushMs: 0.8 })
     expect(gather.sceneGatherNpcListMs + gather.sceneGatherMatrixWorldMs + gather.sceneGatherLodInstanceMs
       + gather.sceneGatherLod1FlushMs + gather.sceneGatherRemainderMs).toBeCloseTo(6.8)
@@ -112,7 +139,7 @@ describe('profiler accounting', () => {
     profiler.add('sceneGatherMs', 6)
     profiler.addActorSubphases(10, phases({ targetAI: 4, combatLogic: 1, deadUpdate: 1 }), {
       townTravelMs: 1, townPeaceMs: 0.5, outerSkipMs: 0.5,
-      outerSkipRejectMs: 0.4, runtimeUpdateMs: 1,
+      outerSkipRejectMs: 0.4, runtimeUpdateMs: 1, loopPrepMs: 0.1, armTierMs: 0.05,
       runtime: { exclusiveMs: 0.2, equipmentMs: 0.2, targetMs: 0.2, formationMs: 0.1, stateMs: 0.2, physicsMs: 0.1 },
     })
     profiler.addSceneGatherChildren(6, { npcListMs: 1, matrixWorldMs: 2, lodInstanceMs: 1.5, lod1FlushMs: 0.5 })
@@ -132,6 +159,7 @@ describe('profiler accounting', () => {
       + medianMs(enabled.segments.sceneGatherRemainderMs)
     expect(gatherChildren).toBeCloseTo(medianMs(enabled.segments.sceneGatherMs))
     expect(medianMs(enabled.segments.actorOuterSkipRejectMs) + medianMs(enabled.segments.actorRuntimeUpdateMs)
+      + medianMs(enabled.segments.actorLoopPrepMs) + medianMs(enabled.segments.actorArmTierMs)
       + medianMs(enabled.segments.actorOtherRemainderRestMs)).toBeCloseTo(medianMs(enabled.segments.actorOtherRemainderMs))
     expect(medianMs(enabled.segments.actorRuntimeExclusiveMs) + medianMs(enabled.segments.actorRuntimeEquipmentMs)
       + medianMs(enabled.segments.actorRuntimeTargetMs) + medianMs(enabled.segments.actorRuntimeFormationMs)

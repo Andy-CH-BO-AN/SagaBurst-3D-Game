@@ -89,6 +89,8 @@ export interface TownDevFrameRecord {
   readonly actorRuntimeStateMs: number
   readonly actorRuntimePhysicsMs: number
   readonly actorRuntimeRemainderMs: number
+  readonly actorLoopPrepMs: number
+  readonly actorArmTierMs: number
   readonly actorOtherRemainderRestMs: number
   readonly sceneGatherNpcListMs: number
   readonly sceneGatherMatrixWorldMs: number
@@ -165,6 +167,8 @@ export interface TownDevProfilerSummary {
     readonly actorRuntimeStateMs: TownSegmentStats
     readonly actorRuntimePhysicsMs: TownSegmentStats
     readonly actorRuntimeRemainderMs: TownSegmentStats
+    readonly actorLoopPrepMs: TownSegmentStats
+    readonly actorArmTierMs: TownSegmentStats
     readonly actorOtherRemainderRestMs: TownSegmentStats
     readonly sceneGatherNpcListMs: TownSegmentStats
     readonly sceneGatherMatrixWorldMs: TownSegmentStats
@@ -251,6 +255,8 @@ export class TownDevProfiler {
   private curRuntimeState = 0
   private curRuntimePhysics = 0
   private curRuntimeRemainder = 0
+  private curLoopPrep = 0
+  private curArmTier = 0
   private curRemainderRest = 0
   private curSceneNpcList = 0
   private curSceneMatrixWorld = 0
@@ -324,6 +330,8 @@ export class TownDevProfiler {
     this.curRuntimeState += mapped.actorRuntimeStateMs
     this.curRuntimePhysics += mapped.actorRuntimePhysicsMs
     this.curRuntimeRemainder += mapped.actorRuntimeRemainderMs
+    this.curLoopPrep += mapped.actorLoopPrepMs
+    this.curArmTier += mapped.actorArmTierMs
     this.curRemainderRest += mapped.actorOtherRemainderRestMs
   }
 
@@ -415,6 +423,8 @@ export class TownDevProfiler {
       actorRuntimeStateMs: this.curRuntimeState,
       actorRuntimePhysicsMs: this.curRuntimePhysics,
       actorRuntimeRemainderMs: this.curRuntimeRemainder,
+      actorLoopPrepMs: this.curLoopPrep,
+      actorArmTierMs: this.curArmTier,
       actorOtherRemainderRestMs: this.curRemainderRest,
       sceneGatherNpcListMs: this.curSceneNpcList,
       sceneGatherMatrixWorldMs: this.curSceneMatrixWorld,
@@ -486,6 +496,8 @@ export class TownDevProfiler {
         actorRuntimeStateMs: summarizeSeries(frames.map(f => f.actorRuntimeStateMs)),
         actorRuntimePhysicsMs: summarizeSeries(frames.map(f => f.actorRuntimePhysicsMs)),
         actorRuntimeRemainderMs: summarizeSeries(frames.map(f => f.actorRuntimeRemainderMs)),
+        actorLoopPrepMs: summarizeSeries(frames.map(f => f.actorLoopPrepMs)),
+        actorArmTierMs: summarizeSeries(frames.map(f => f.actorArmTierMs)),
         actorOtherRemainderRestMs: summarizeSeries(frames.map(f => f.actorOtherRemainderRestMs)),
         sceneGatherNpcListMs: summarizeSeries(frames.map(f => f.sceneGatherNpcListMs)),
         sceneGatherMatrixWorldMs: summarizeSeries(frames.map(f => f.sceneGatherMatrixWorldMs)),
@@ -577,6 +589,8 @@ export class TownDevProfiler {
     this.curRuntimeState = 0
     this.curRuntimePhysics = 0
     this.curRuntimeRemainder = 0
+    this.curLoopPrep = 0
+    this.curArmTier = 0
     this.curRemainderRest = 0
     this.curSceneNpcList = 0
     this.curSceneMatrixWorld = 0
@@ -596,7 +610,7 @@ const SPIKE_SEGMENT_KEYS = [
   'frameTotalMs', 'actorUpdateMs', 'actorOtherMs', 'actorDeadUpdateMs', 'actorTownTravelMs', 'actorTownPeaceMs',
   'actorOuterSkipMs', 'actorOtherRemainderMs', 'actorOuterSkipRejectMs', 'actorRuntimeUpdateMs',
   'actorRuntimeExclusiveMs', 'actorRuntimeEquipmentMs', 'actorRuntimeTargetMs', 'actorRuntimeFormationMs',
-  'actorRuntimeStateMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs', 'actorOtherRemainderRestMs',
+  'actorRuntimeStateMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs', 'actorLoopPrepMs', 'actorArmTierMs', 'actorOtherRemainderRestMs',
   'sceneGatherMs', 'sceneGatherMatrixWorldMs', 'sceneGatherNpcListMs', 'sceneGatherLodInstanceMs',
   'sceneGatherLod1FlushMs', 'sceneGatherRemainderMs',
 ] as const satisfies readonly (keyof TownDevFrameRecord)[]

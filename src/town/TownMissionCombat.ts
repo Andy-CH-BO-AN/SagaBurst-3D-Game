@@ -9,7 +9,7 @@ import { combatAllegiancesHostile } from '../combat/CombatFaction'
 import { applyMountImpactDamage, checkMountImpact } from '../combat/MountImpact'
 import type { ProjectileFlightBudget } from '../combat/ProjectileBallistics'
 import type { NavigationWorld } from '../navigation/NavigationWorld'
-import { actorOtherProbe, setActorOtherProbe, setActorRuntimeProbe } from '../debug/actorOtherProbe'
+import { actorOtherProbe, beginRuntimeUpdate, chargeLoopBlock, endRuntimeUpdate, setActorOtherProbe } from '../debug/actorOtherProbe'
 import { NpcSubphaseCollector, type NpcSubphaseFrame } from '../debug/NpcSubphaseProfiler'
 import { emptyPopulation, noteNpcPopulation, resetPopulation, type ActorOtherPartMs, type PopulationCounts } from '../debug/profilerAccounting'
 import type { TownDevProfiler } from '../debug/TownDevProfiler'
@@ -173,7 +173,7 @@ export class TownMissionCombat {
   private readonly population: PopulationCounts = emptyPopulation()
   /** Reused actorOther child accumulator. Zeroed only when the profiler span starts. */
   private readonly actorOtherParts: ActorOtherPartMs = {
-    townTravelMs: 0, townPeaceMs: 0, outerSkipMs: 0, outerSkipRejectMs: 0, runtimeUpdateMs: 0,
+    townTravelMs: 0, townPeaceMs: 0, outerSkipMs: 0, outerSkipRejectMs: 0, runtimeUpdateMs: 0, loopPrepMs: 0, armTierMs: 0,
     runtime: { exclusiveMs: 0, equipmentMs: 0, targetMs: 0, formationMs: 0, stateMs: 0, physicsMs: 0 },
   }
 
@@ -213,6 +213,8 @@ export class TownMissionCombat {
     this.actorOtherParts.outerSkipMs = 0
     this.actorOtherParts.outerSkipRejectMs = 0
     this.actorOtherParts.runtimeUpdateMs = 0
+    this.actorOtherParts.loopPrepMs = 0
+    this.actorOtherParts.armTierMs = 0
     const runtime = this.actorOtherParts.runtime!
     runtime.exclusiveMs = 0
     runtime.equipmentMs = 0
@@ -787,35 +789,21 @@ export class TownMissionCombat {
   private updateRuntimeActor(actor: NPC, dt: number): void {
     if (this.updateRetirementActor(actor, dt)) return
     if (this.updateEagleCombatDuty(actor, dt)) return
-    if (import.meta.env.DEV && actorOtherProbe?.runtime) {
-      const probe = actorOtherProbe
-      const started = performance.now()
-      setActorRuntimeProbe(probe.runtime!)
-      try {
-        actor.update(dt, this.town.player(), this.runtimeActors,
-          this.warfareGrid.getNearbyInto(actor.combatPosition, 8, this.neighbors), this.actorObstacles(actor), this.town.hp,
-          (damage, isPlayer, target) => {
-            if (isPlayer) this.town.damagePlayer(actor, damage, 'melee')
-            else if (target) this.town.hitNpc(target, damage, 'melee', actor)
-          }, (origin, direction, kind, lifecycle) => this.town.fireNpc(origin, direction, kind, actor, ...(lifecycle ? [lifecycle] as const : [])),
-          false, actor.group.position.distanceTo(this.town.cameraPosition), null, this.warfareGrid, this.town.navigation, null,
-          this.isActorInFrustum(actor.group.position))
-        this.town.onActorMoved?.(actor)
-      } finally {
-        setActorRuntimeProbe(null)
-        probe.runtimeUpdateMs = (probe.runtimeUpdateMs ?? 0) + (performance.now() - started)
-      }
-      return
+    const probe = import.meta.env.DEV && actorOtherProbe?.runtime ? actorOtherProbe : null
+    if (probe) beginRuntimeUpdate(probe, null)
+    try {
+      actor.update(dt, this.town.player(), this.runtimeActors,
+        this.warfareGrid.getNearbyInto(actor.combatPosition, 8, this.neighbors), this.actorObstacles(actor), this.town.hp,
+        (damage, isPlayer, target) => {
+          if (isPlayer) this.town.damagePlayer(actor, damage, 'melee')
+          else if (target) this.town.hitNpc(target, damage, 'melee', actor)
+        }, (origin, direction, kind, lifecycle) => this.town.fireNpc(origin, direction, kind, actor, ...(lifecycle ? [lifecycle] as const : [])),
+        false, actor.group.position.distanceTo(this.town.cameraPosition), null, this.warfareGrid, this.town.navigation, null,
+        this.isActorInFrustum(actor.group.position))
+      this.town.onActorMoved?.(actor)
+    } finally {
+      if (probe) endRuntimeUpdate(probe, null)
     }
-    actor.update(dt, this.town.player(), this.runtimeActors,
-      this.warfareGrid.getNearbyInto(actor.combatPosition, 8, this.neighbors), this.actorObstacles(actor), this.town.hp,
-      (damage, isPlayer, target) => {
-        if (isPlayer) this.town.damagePlayer(actor, damage, 'melee')
-        else if (target) this.town.hitNpc(target, damage, 'melee', actor)
-      }, (origin, direction, kind, lifecycle) => this.town.fireNpc(origin, direction, kind, actor, ...(lifecycle ? [lifecycle] as const : [])),
-      false, actor.group.position.distanceTo(this.town.cameraPosition), null, this.warfareGrid, this.town.navigation, null,
-      this.isActorInFrustum(actor.group.position))
-    this.town.onActorMoved?.(actor)
   }
 
   private updateRuntimeMountImpacts(actors: readonly NPC[], elapsed: number): void {
@@ -1327,6 +1315,9 @@ export class TownMissionCombat {
         if (devProf) this.noteProfiledActorAt(actor)
         continue
       }
+      let prepMark = 0
+      let prepCovered = 0
+      if (import.meta.env.DEV && otherParts) { prepMark = performance.now(); prepCovered = collector?.coveredMs ?? 0 }
       defense.updateCivilianOrder(actor)
       const individualDefense = !officialIds.has(actor.combatantId)
         && !actor.missionMovement && warfareActive && this.shouldDefendAgainstOutskirts(actor)
@@ -1337,6 +1328,7 @@ export class TownMissionCombat {
       const distance = actor.group.position.distanceTo(cameraPos)
       const inFrustum = this.isActorInFrustum(actor.group.position)
       if (devProf) this.noteProfiledActor(actor, distance, inFrustum)
+      if (import.meta.env.DEV && otherParts) chargeLoopBlock(otherParts, 'loopPrepMs', prepMark, prepCovered, collector)
       if (isFourGateCombat && !travelOrder) {
         if (((this.fourGateTierParity + actorIndex) & 3) !== 0) {
           const skipStarted = import.meta.env.DEV && otherParts ? performance.now() : 0
@@ -1359,6 +1351,7 @@ export class TownMissionCombat {
           if (import.meta.env.DEV && otherParts) otherParts.outerSkipRejectMs = (otherParts.outerSkipRejectMs ?? 0) + (performance.now() - skipStarted)
         }
       }
+      if (import.meta.env.DEV && otherParts) { prepMark = performance.now(); prepCovered = collector?.coveredMs ?? 0 }
       const hostileGrid = externalWarfare ? this.warfareGrid : actor.faction === Faction.ENEMY ? this.defenseTownGrid : this.defenseEnemyGrid
       const nearbyGrid = externalWarfare ? this.warfareGrid : this.grid
       const nearbyRadius = externalWarfare ? 8 : 2
@@ -1378,15 +1371,24 @@ export class TownMissionCombat {
         }
       }
       this.activeDefenseActor = actor
-      actor.update(dt, playerRef, warfareActive ? this.runtimeActors : defense.peersFor(actor),
-        nearby,
-        this.actorObstacles(actor), this.town.hp,
-        this.onDefenseMeleeHit,
-        this.onDefenseFire,
-        false, distance, collector, hostileGrid, this.town.navigation, null,
-        inFrustum)
+      const peers = warfareActive ? this.runtimeActors : defense.peersFor(actor)
+      const obstacles = this.actorObstacles(actor)
+      if (import.meta.env.DEV && otherParts) {
+        chargeLoopBlock(otherParts, 'loopPrepMs', prepMark, prepCovered, collector)
+        beginRuntimeUpdate(otherParts, collector)
+        try {
+          actor.update(dt, playerRef, peers, nearby, obstacles, this.town.hp, this.onDefenseMeleeHit, this.onDefenseFire,
+            false, distance, collector, hostileGrid, this.town.navigation, null, inFrustum)
+        } finally {
+          endRuntimeUpdate(otherParts, collector)
+        }
+      } else {
+        actor.update(dt, playerRef, peers, nearby, obstacles, this.town.hp, this.onDefenseMeleeHit, this.onDefenseFire,
+          false, distance, collector, hostileGrid, this.town.navigation, null, inFrustum)
+      }
       if (travelOrder && !actor.dead) actor.tacticalOrder = travelOrder
       if (isFourGateCombat && typeof actor.armOuterSiegeTier === 'function') {
+        if (import.meta.env.DEV && otherParts) { prepMark = performance.now(); prepCovered = collector?.coveredMs ?? 0 }
         let safeFrames = 0
         if (((!inFrustum && distance > 42) || distance > 64)
           && !actor.dead && !actor.isFalling && !actor.mount?.isFlyingMount
@@ -1404,6 +1406,7 @@ export class TownMissionCombat {
           }
         }
         actor.armOuterSiegeTier(safeFrames)
+        if (import.meta.env.DEV && otherParts) chargeLoopBlock(otherParts, 'armTierMs', prepMark, prepCovered, collector)
       }
     }
     this.activeDefenseActor = null

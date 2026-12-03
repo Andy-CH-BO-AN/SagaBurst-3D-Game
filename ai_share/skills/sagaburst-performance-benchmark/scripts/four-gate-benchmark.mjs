@@ -251,7 +251,7 @@ async function measure(label) {
       frameTotalMs: 'TownDevProfiler span from beginFrame to just before lod2 renderScene. Excludes scene gather, renderer.render, and scheduleSiegeOpening.',
       renderSubmitMs: 'Median of individual renderer.render call durations. renderMs on each rAF frame is their sum and is what untimedMs subtracts.',
       untimedMs: 'cpuFrameMs - per-frame renderer.render sum - leaf segments. Actor child segments are inside actorUpdateMs and are not added again. actorOther children partition actorOtherMs. sceneGather children partition sceneGatherMs. Neither group is a leaf.',
-      actorOtherChildren: 'actorDeadUpdateMs + actorTownTravelMs + actorTownPeaceMs + actorOuterSkipMs + actorOtherRemainderMs partition actorOtherMs. actorOuterSkipRejectMs + actorRuntimeUpdateMs + actorOtherRemainderRestMs partition actorOtherRemainderMs. actorRuntime* children partition actorRuntimeUpdateMs (updateRuntimeActor actor.update). None of these are leaves.',
+      actorOtherChildren: 'actorDeadUpdateMs + actorTownTravelMs + actorTownPeaceMs + actorOuterSkipMs + actorOtherRemainderMs partition actorOtherMs. actorOuterSkipRejectMs + actorRuntimeUpdateMs + actorLoopPrepMs + actorArmTierMs + actorOtherRemainderRestMs partition actorOtherRemainderMs. actorRuntimeUpdateMs is actor.update wall time minus collector-covered subphases, for the mission loop call and updateRuntimeActor. actorRuntime* children partition it the same way by NPC.update region. None of these are leaves.',
       spikes: 'Top 5 profiler frames by actorOtherRemainderMs. cpuFrameMs and renderMs are the rAF callback at the same index when the arrays line up. Older JSON omits spikes.',
       sceneGatherChildren: 'sceneGatherNpcListMs + sceneGatherMatrixWorldMs + sceneGatherLodInstanceMs + sceneGatherLod1FlushMs + sceneGatherRemainderMs partition sceneGatherMs. They are collectLiveSceneNpcs and Lod2EquipmentBatcher.syncActors blocks. Mixer updates and HUD are not in this span. Not added to leaves.',
       programSwitches: 'Not available from renderer.info. programs is the compiled-program cache size. Counting switches would require wrapping WebGLState.setProgram.',
@@ -404,7 +404,7 @@ fs.writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`)
 
 const ACTOR_OTHER_CHILD_KEYS = [
   'actorOtherMs', 'actorDeadUpdateMs', 'actorTownTravelMs', 'actorTownPeaceMs', 'actorOuterSkipMs', 'actorOtherRemainderMs',
-  'actorOuterSkipRejectMs', 'actorRuntimeUpdateMs', 'actorOtherRemainderRestMs',
+  'actorOuterSkipRejectMs', 'actorRuntimeUpdateMs', 'actorLoopPrepMs', 'actorArmTierMs', 'actorOtherRemainderRestMs',
 ]
 const ACTOR_RUNTIME_CHILD_KEYS = [
   'actorRuntimeUpdateMs', 'actorRuntimeExclusiveMs', 'actorRuntimeEquipmentMs', 'actorRuntimeTargetMs',
@@ -433,7 +433,7 @@ function printChildSummary(label, segments) {
     console.log(`${label} spike frames from run ${spikes.run} (top ${spikes.frames.length} by actorOtherRemainderMs)`)
     for (const spike of spikes.frames) {
       console.log(`  #${spike.rank} frame ${spike.frameIndex} cpu ${formatMs(spike.cpuFrameMs)} render ${formatMs(spike.renderMs)} remainder ${formatMs(spike.actorOtherRemainderMs)} npc ${spike.counts?.npcTotal ?? 'null'} outerSkip ${spike.counts?.outerRingSkip ?? 'null'}`)
-      const names = ['actorOuterSkipRejectMs', 'actorRuntimeUpdateMs', 'actorRuntimeExclusiveMs', 'actorRuntimeEquipmentMs', 'actorRuntimeTargetMs', 'actorRuntimeFormationMs', 'actorRuntimeStateMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs', 'actorOtherRemainderRestMs']
+      const names = ['actorOuterSkipRejectMs', 'actorRuntimeUpdateMs', 'actorRuntimeExclusiveMs', 'actorRuntimeEquipmentMs', 'actorRuntimeTargetMs', 'actorRuntimeFormationMs', 'actorRuntimeStateMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs', 'actorLoopPrepMs', 'actorArmTierMs', 'actorOtherRemainderRestMs']
       for (const name of names) console.log(`    ${name} ${formatMs(spike.segments?.[name])}`)
     }
   }

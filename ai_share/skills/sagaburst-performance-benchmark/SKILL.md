@@ -116,12 +116,14 @@ rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/four-gate
 | `actorTownTravelMs` | profiler 打開時、actorUpdate 計時跨度裡的 `updateTownTravel`，已扣掉它內部呼叫的 `updateTownPeace` | `actorOtherMs` |
 | `actorTownPeaceMs` | 同一跨度裡的 `updateTownPeace`，含 travel 結尾那次 | `actorOtherMs` |
 | `actorOuterSkipMs` | 四門判斷為真的外環跳過：`canSkipHeldStationaryFrame` + `stepHeldStationaryFrame`，以及 `canTierOuterSiegeStep` + `stepTieredOuterSiege` | `actorOtherMs` |
-| `actorOtherRemainderMs` | `max(0, actorOtherMs − 以上四段)`。下面三段再分割它 | `actorOtherMs` |
+| `actorOtherRemainderMs` | `max(0, actorOtherMs − 以上四段)`。下面五段再分割它 | `actorOtherMs` |
 | `actorOuterSkipRejectMs` | 有評估但沒走進去的 `canSkipHeldStationaryFrame` / `canTierOuterSiegeStep` | `actorOtherRemainderMs` |
-| `actorRuntimeUpdateMs` | profiler 打開時、actorUpdate 跨度內 `updateRuntimeActor` 的 `actor.update`（collector 仍是 null） | `actorOtherRemainderMs` |
-| `actorOtherRemainderRestMs` | 餘段減去上面兩段。含 `armOuterSiegeTier`、主迴圈 `actor.update` 裡沒有 collector bucket 的前導，以及沒有 probe 的呼叫 | `actorOtherRemainderMs` |
+| `actorRuntimeUpdateMs` | profiler 打開時，四門主迴圈與 `updateRuntimeActor` 的 `actor.update` 牆鐘時間，扣掉同一段內 collector 已記入的 subphase（含 `deadUpdate`，不含外層 `mountUpdate`）。也就是 `actor.update` 裡沒有任何 actor 子段擁有的時間 | `actorOtherRemainderMs` |
+| `actorLoopPrepMs` | 四門主迴圈每個 actor 的準備：`updateCivilianOrder`、距離、frustum、population 記錄、grid 選擇、`peersFor`、`actorObstacles`（扣掉 `gridQuery`） | `actorOtherRemainderMs` |
+| `actorArmTierMs` | `armOuterSiegeTier` 區塊，含其敵方 grid 查詢 | `actorOtherRemainderMs` |
+| `actorOtherRemainderRestMs` | 餘段減去上面四段。含 `updateOwnedActor` / `updateEagleDuty` 分派本身、迴圈開銷與 probe 自身成本 | `actorOtherRemainderMs` |
 
-`actorRuntimeUpdateMs` 再依 `NPC.update` 的實際函式分割，加總回到它自己：
+`actorRuntimeUpdateMs` 再依 `NPC.update` 的實際函式分割，每段同樣扣掉該段內 collector 已記入的時間，加總回到它自己：
 
 | JSON 子段 | 實測範圍 | 父段 |
 | --- | --- | --- |
@@ -135,7 +137,7 @@ rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/four-gate
 
 `spikes` 是該窗 `actorOtherRemainderMs` 最高的 5 幀，含上述子段與 `counts`。console 另印對齊的 rAF `cpuFrameMs` / `renderMs`。舊 JSON 沒有 `spikes` 與這些新鍵；compare 對缺鍵的 delta 仍是 null。
 
-`mountUpdate` 是上述 mount 子段的外層，不能再加一次。人物 `THREE.LOD.update`（`EquipmentVisualLODController.followHumanoid`）發生在 `renderer.render` 裡，沒有獨立 subphase，所以不在 `actorLodVisualMs`。四門前六段是該幀每個有 collector 的 `actor.update` 的實測加總。戰場 `rows[].npcSubphases` 是既有 8 幀 cohort 的全體估計（`cohortEstimate: true`），不是 `npcUpdateMs` 的餘數分割；外環跳過數只存在於四門。`Game._loop` 的 `updateTownTravel` 屬於戰場 `npcUpdateMs`，不寫進這五段。`updatePeaceResidents` 在 actor 跨度之前，留在 `missionFlowMs`。等待敵軍的 `updateTownPeace` 在 actor 跨度之後。`updateRuntimeActor` 傳入的 collector 仍是 null，所以它的 `actor.update` 不進既有的五個 actor 子段，而記在 `actorRuntimeUpdateMs`。判斷為假的外環檢查記在 `actorOuterSkipRejectMs`。
+`mountUpdate` 是上述 mount 子段的外層，不能再加一次。人物 `THREE.LOD.update`（`EquipmentVisualLODController.followHumanoid`）發生在 `renderer.render` 裡，沒有獨立 subphase，所以不在 `actorLodVisualMs`。四門前六段是該幀每個有 collector 的 `actor.update` 的實測加總。戰場 `rows[].npcSubphases` 是既有 8 幀 cohort 的全體估計（`cohortEstimate: true`），不是 `npcUpdateMs` 的餘數分割；外環跳過數只存在於四門。`Game._loop` 的 `updateTownTravel` 屬於戰場 `npcUpdateMs`，不寫進這五段。`updatePeaceResidents` 在 actor 跨度之前，留在 `missionFlowMs`。等待敵軍的 `updateTownPeace` 在 actor 跨度之後。`updateRuntimeActor` 傳入的 collector 仍是 null，所以它的 `actor.update` 整段記在 `actorRuntimeUpdateMs`；四門主迴圈的 `actor.update` 只有 collector 沒蓋到的部分記在這裡。判斷為假的外環檢查記在 `actorOuterSkipRejectMs`。
 
 `sceneGatherMs` 只包 `TownScene.collectLiveSceneNpcs` 與 `Lod2EquipmentBatcher.syncActors`（`renderScene` 在 `renderer.render` 之前的 callback）。不含 mixer、HUD（HUD 是 `hudMs`）或人物 mesh LOD。子段同樣非 leaf，加總等於父段：
 
