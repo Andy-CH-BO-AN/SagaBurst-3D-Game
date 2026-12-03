@@ -299,7 +299,10 @@ const projectileObstacleIndexes = new WeakMap<ObstacleData[], ObstacleCollisionS
  * Returns an ephemeral superset in source order; apply the exact test to it.
  */
 export function queryProjectilePathObstacles(obstacles: readonly ObstacleData[],
-  minX: number, minZ: number, maxX: number, maxZ: number): readonly ObstacleData[] | null {
+  minX: number, minZ: number, maxX: number, maxZ: number,
+  /** Optional straight X/Z ground track; only cells and boxes it touches are returned. */
+  track?: { readonly x0: number; readonly z0: number; readonly x1: number; readonly z1: number; readonly pad: number },
+): readonly ObstacleData[] | null {
   const source = obstacles as ObstacleData[]
   if (!obstaclePathQuerySources.has(source) || obstacles.length < 64) return null
   const minCellX = Math.floor(minX / OBSTACLE_COLLISION_GRID_CELL_SIZE), maxCellX = Math.floor(maxX / OBSTACLE_COLLISION_GRID_CELL_SIZE)
@@ -312,7 +315,8 @@ export function queryProjectilePathObstacles(obstacles: readonly ObstacleData[],
     projectileObstacleIndexes.set(source, index)
   }
   index.sync(source)
-  return index.queryBounds(minX, minZ, maxX, maxZ)
+  return track ? index.querySegment(track.x0, track.z0, track.x1, track.z1, track.pad)
+    : index.queryBounds(minX, minZ, maxX, maxZ)
 }
 
 /** Swept X/Z bounds, without radius inflation on the perpendicular axis. */
