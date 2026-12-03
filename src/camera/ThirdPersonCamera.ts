@@ -7,6 +7,8 @@ import type { Player } from '../player/Player'
 import type { PlayerInput } from '../player/PlayerInput'
 import { getTerrainHeight, type ObstacleData } from '../world/Terrain'
 import { EagleFlightAim, EAGLE_AIM } from '../player/EagleFlightAim'
+import { CameraTrauma, type CameraShakeOffsets } from './CameraTrauma'
+import { isCombatFeelEnabled } from './CombatFeel'
 
 const MOUSE_SENSITIVITY = 0.002   // radians per pixel
 const MIN_PITCH = -0.4            // ~-23 deg
@@ -30,6 +32,14 @@ const NORMAL_FOV = 58
 const AIM_FOV    = 28
 const COMMANDER_EAGLE_AIM_FOV = 22
 const LEVEL_AIM_PITCH = 0.3
+/** Extra FOV at full speed: a sprint on foot, or a mount at gallop/charge pace. */
+const SPRINT_FOV_BOOST = 4
+const MOUNTED_FOV_BOOST = 9
+const MOUNTED_FOV_MIN_SPEED = 8
+const MOUNTED_FOV_FULL_SPEED = 19
+const SPEED_FOV_RATE = 4
+/** Aiming keeps most of the reticle steady while a shake plays. */
+const AIM_SHAKE_SCALE = 0.25
 
 const collisionRay = new THREE.Ray()
 const collisionLocalRay = new THREE.Ray()
@@ -137,6 +147,9 @@ export class ThirdPersonCamera {
   private aimViewBlend = 0
   private thirdPersonDistance = CAMERA_DISTANCE
   private readonly flightAim = new EagleFlightAim()
+  private readonly trauma = new CameraTrauma()
+  private readonly shake: CameraShakeOffsets = { yaw: 0, pitch: 0, roll: 0 }
+  private speedFov = 0
 
   constructor(private camera: THREE.PerspectiveCamera, private player: Player) {
     this.yaw = (player.facingYaw ?? 0) + Math.PI
@@ -163,6 +176,21 @@ export class ThirdPersonCamera {
   }
 
   get cameraPitch(): number { return this.pitch }
+
+  /** Impact shake (0–1 trauma). Rotation only: the aim ray and projectiles never move. */
+  addTrauma(amount: number): void {
+    if (isCombatFeelEnabled()) this.trauma.add(amount)
+  }
+
+  private _speedFovTarget(flying: boolean): number {
+    if (flying || !isCombatFeelEnabled()) return 0
+    const mount = this.player.currentMount
+    if (this.player.isMounted && mount) {
+      const t = (mount.movementSpeed - MOUNTED_FOV_MIN_SPEED) / (MOUNTED_FOV_FULL_SPEED - MOUNTED_FOV_MIN_SPEED)
+      return MOUNTED_FOV_BOOST * THREE.MathUtils.clamp(t, 0, 1)
+    }
+    return this.player.isSprintActive ? SPRINT_FOV_BOOST : 0
+  }
 
   /** Direction represented by the orbit reticle, corrected for the camera's player look-at offset. */
   getAimDirection(target: THREE.Vector3): THREE.Vector3 {
@@ -209,7 +237,8 @@ export class ThirdPersonCamera {
     const targetBlend = this.player.isRangedAimViewActive ? 1 : 0
     const alpha = 1 - Math.exp(-18 * dt)
     this.aimViewBlend = THREE.MathUtils.lerp(this.aimViewBlend, targetBlend, alpha)
-    this.camera.fov = THREE.MathUtils.lerp(NORMAL_FOV,
+    this.speedFov = THREE.MathUtils.lerp(this.speedFov, this._speedFovTarget(Boolean(flight)), 1 - Math.exp(-SPEED_FOV_RATE * dt))
+    this.camera.fov = THREE.MathUtils.lerp(NORMAL_FOV + this.speedFov,
       commanderEagle ? COMMANDER_EAGLE_AIM_FOV : AIM_FOV, this.aimViewBlend)
     this.camera.updateProjectionMatrix()
 
@@ -256,5 +285,14 @@ export class ThirdPersonCamera {
     this.firstPersonPosition.copy(this.cameraTarget).addScaledVector(this.aimDirection, safeFirstPersonDistance)
     this.camera.position.lerpVectors(this.thirdPersonPosition, this.firstPersonPosition, this.aimViewBlend)
     this.camera.lookAt(this.lookTarget.copy(this.camera.position).add(this.aimDirection))
+
+    if (!isCombatFeelEnabled()) this.trauma.clear()
+    if (this.trauma.level > 0) {
+      this.trauma.update(dt, this.shake)
+      const scale = THREE.MathUtils.lerp(1, AIM_SHAKE_SCALE, this.aimViewBlend)
+      this.camera.rotateY(this.shake.yaw * scale)
+      this.camera.rotateX(this.shake.pitch * scale)
+      this.camera.rotateZ(this.shake.roll * scale)
+    }
   }
 }

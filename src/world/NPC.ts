@@ -2143,6 +2143,9 @@ export class NPC {
     if (!this.dead) this.currentHp = restoredHp
   }
 
+  /** Presentation hit-stop on this body's animation clock; total action time is unchanged. */
+  holdForImpact(seconds: number): void { this.animator.holdForImpact(seconds) }
+
   takeDamage(amount: number): boolean {
     return this._applyDamage(amount, false)
   }

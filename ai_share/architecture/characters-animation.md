@@ -41,6 +41,7 @@ LOD 門檻與普通士兵 HP 以程式常數為準（`src/world/HumanoidAssetReg
 - `HUMANOID_LOD_DISTANCES` 是人物 LOD 門檻的唯一來源。LOD0 是裝備 socket authority；切換、fade、seek 必須補齊姿勢與時間，**不能重播 gameplay 事件**。
 - 陰影 pass 中，LOD1 NPC 人物改以同一人物的 LOD2 網格投影（畫面仍畫 LOD1）：`Lod1ShadowProxy` 只在 LOD1／LOD2 蒙皮網格**共用同一 Skeleton、bind matrix 與 bind mode**（姿勢必然相同）且兩層不含剛性或多材質網格時採用，否則維持 LOD1 投影；LOD0 不變、LOD2 不投影。由 `ShadowCasterCulling` 在 `shadowMap.render` 期間暫時切換並於結束（含例外）還原；`Game` 與 `TownScene`（含四門）的 NPC 都傳入 `characterVisualGroup` 加入此政策；坐騎不適用。
 - 距離節流只減少視覺求值；AI、移動、攻擊事件與 gameplay timer 每幀推進。
+- 打擊感（`camera/CombatFeel`）只訂閱已結算的 `CombatEventStream`：本機 Player 參與的命中加鏡頭 trauma（只轉相機，瞄準射線與投射物不動），並以 `holdForImpact` 讓攻守雙方的 Animator 時鐘停頓。`HitStopClock` 在停頓後以至多 2× 補回被停的時間，**動作總時長不變**；新動作開始或完成時清除剩餘補償。區網合作中不停頓 NPC（主機時鐘權威）。玩家可於訓練場暫停選單關閉（`sagaburst_combat_feel_v1`）。`TownScene` 共用 `ThirdPersonCamera`，已有加速視角，但戰鬥事件尚未接 `CombatFeelDirector`（無停頓與震動）。
 
 ## 存檔與互動
 
