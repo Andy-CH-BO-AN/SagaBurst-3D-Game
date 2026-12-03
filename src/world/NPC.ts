@@ -5443,23 +5443,15 @@ export class NPC {
     // Finish every committed release/swing. Switching never spends or replenishes ammo.
     if (this.animator.busy || !this.meleeWeaponId && this.arrows > 0) return
     const rt = import.meta.env.DEV ? actorRuntimeProbe : null
-    if (!rt) { this._switchToMeleeNow(cancelAnimation); return }
-    const started = performance.now()
-    try {
-      this._switchToMeleeNow(cancelAnimation)
-    } finally {
-      // No collector reaches this path, so wall time is the uncovered time.
-      chargeRuntimeSpan(rt, 'switchMeleeMs', started, 0, null)
-    }
-  }
-
-  private _switchToMeleeNow(cancelAnimation: boolean): void {
+    const started = rt ? performance.now() : 0
     this.rangedActive = false
     this.pendingLanceChargeSpeed = 0
     this.swordPivot.visible = this.meleeWeaponId !== null && (this.townCategory !== 'civilian' || this.townArmed)
     this.bowPivot.visible = false
     if (cancelAnimation) this.animator.cancel()
     this._refreshActiveShield()
+    // No collector reaches this path, so wall time is the uncovered time.
+    if (rt) chargeRuntimeSpan(rt, 'switchMeleeMs', started, 0, null)
   }
 
   private _isRangedMeleeThreat(position: THREE.Vector3, targetBodyBaseOffset = 0): boolean {
