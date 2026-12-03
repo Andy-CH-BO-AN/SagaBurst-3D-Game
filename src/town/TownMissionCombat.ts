@@ -9,6 +9,8 @@ import { combatAllegiancesHostile } from '../combat/CombatFaction'
 import { applyMountImpactDamage, checkMountImpact } from '../combat/MountImpact'
 import type { ProjectileFlightBudget } from '../combat/ProjectileBallistics'
 import type { NavigationWorld } from '../navigation/NavigationWorld'
+import { NpcSubphaseCollector, type NpcSubphaseFrame } from '../debug/NpcSubphaseProfiler'
+import { emptyPopulation, noteNpcPopulation, resetPopulation, type PopulationCounts } from '../debug/profilerAccounting'
 import type { TownDevProfiler } from '../debug/TownDevProfiler'
 import type { Player } from '../player/Player'
 import type { HpBar } from '../ui/HpBar'
@@ -94,7 +96,7 @@ interface TownCombatScene {
   coopPartners?(): readonly NPC[]
   isInFrustum?(position: THREE.Vector3, radius?: number): boolean
   /** DEV-only segmented profiler; never populated in production builds. */
-  devProfiler?: Pick<TownDevProfiler, 'isEnabled' | 'add'>
+  devProfiler?: Pick<TownDevProfiler, 'isEnabled' | 'add' | 'addActorSubphases' | 'setPopulation'>
 }
 
 const EXTERNAL_GARRISON_RETURN_ID = -4401
@@ -165,6 +167,33 @@ export class TownMissionCombat {
     this.town.fireNpc(origin, direction, kind, this.activeDefenseActor!, ...(lifecycle ? [lifecycle] as const : []))
 
   constructor(private readonly missions: MissionControllers, private readonly town: TownCombatScene) {}
+  /** Allocated on the first profiled frame, never per frame, and unused while the profiler is off. */
+  private actorPhaseCollector: NpcSubphaseCollector | null = null
+  private readonly population: PopulationCounts = emptyPopulation()
+
+  private profilerCollector(devProf: TownCombatScene['devProfiler'] | null): NpcSubphaseCollector | null {
+    if (!devProf) return null
+    return this.actorPhaseCollector ??= new NpcSubphaseCollector()
+  }
+
+  private noteProfiledActor(actor: NPC, distance: number, inFrustum: boolean): void {
+    noteNpcPopulation(this.population, actor, distance, inFrustum)
+  }
+
+  /** Frustum/distance for actors that left the loop before those values were computed. Profiler only. */
+  private noteProfiledActorAt(actor: NPC): void {
+    this.noteProfiledActor(
+      actor,
+      actor.group.position.distanceTo(this.town.cameraPosition),
+      this.isActorInFrustum(actor.group.position),
+    )
+  }
+
+  private publishPopulation(devProf: NonNullable<TownCombatScene['devProfiler']>, phases?: NpcSubphaseFrame, actorMs = 0): void {
+    this.population.outerRingSkip = this.population.heldStationarySkip + this.population.tieredOuterSkip
+    devProf.setPopulation(this.population)
+    if (phases) devProf.addActorSubphases(actorMs, phases)
+  }
 
   private isActorInFrustum(position: THREE.Vector3): boolean {
     return this.town.isInFrustum ? this.town.isInFrustum(position, 6) : true
@@ -1078,6 +1107,8 @@ export class TownMissionCombat {
    * Explicit friendly formations/follow orders still use the production travel pipeline. */
   private updateFourGatePreparation(dt: number): void {
     const devProf = import.meta.env.DEV && this.town.devProfiler?.isEnabled() ? this.town.devProfiler : null
+    const collector = this.profilerCollector(devProf)
+    if (devProf) resetPopulation(this.population)
     const defense = this.missions.defense
     const actorSet = this.prepActorsSet
     actorSet.clear()
@@ -1101,6 +1132,7 @@ export class TownMissionCombat {
       if (actor.dead) { this.updateCorpse(actor, dt); continue }
       const distance = actor.combatPosition.distanceTo(this.town.cameraPosition)
       const inFrustum = this.isActorInFrustum(actor.group.position)
+      if (devProf) this.noteProfiledActor(actor, distance, inFrustum)
       if (!enemies.has(actor.combatantId)) {
         if (this.town.updateEagleDuty?.(actor, dt, false)) continue
         actor.updateTownTravel(dt, distance, this.grid.getNearbyInto(actor.combatPosition, actor.mount?.isFlyingMount ? 60 : 4, this.neighbors),
@@ -1117,7 +1149,11 @@ export class TownMissionCombat {
         actor.updateTownPeace(dt, distance, false, false, 0, 0, inFrustum)
       }
     }
-    if (devProf) devProf.add('actorUpdateMs', performance.now() - tActors)
+    const prepActorMs = devProf ? performance.now() - tActors : 0
+    if (devProf) {
+      devProf.add('actorUpdateMs', prepActorMs)
+      this.publishPopulation(devProf, collector?.publishAndReset(), prepActorMs)
+    }
     for (const mount of defense.enemyMounts) if (mount.dead || !mount.riderNpc && !mount.riderPlayer) {
       mount.setCameraDistance(mount.group.position.distanceTo(this.town.cameraPosition))
       mount.setInFrustum?.(this.isActorInFrustum(mount.group.position))
@@ -1217,6 +1253,8 @@ export class TownMissionCombat {
     if (devProf) devProf.add('siegeMs', performance.now() - tSiege)
     this.town.navigation.resumePathSearches()
     const tActors = devProf ? performance.now() : 0
+    const collector = this.profilerCollector(devProf)
+    if (devProf) resetPopulation(this.population)
     const isFourGateCombat = defense.active?.kind === 'commander-four-gate-defense' && Boolean(defense.combatEnabled)
     if (isFourGateCombat) this.fourGateTierParity = (this.fourGateTierParity + 1) % 12
     const playerRef = this.town.player()
@@ -1226,8 +1264,14 @@ export class TownMissionCombat {
     for (let actorIndex = 0; actorIndex < actors.length; actorIndex++) {
       const actor = actors[actorIndex]
       const resident = residents.get(actor)
-      if (this.updateOwnedActor(actor, updates.take(actor, Boolean(resident)), dt, outskirts, resident)) continue
-      if (this.town.updateEagleDuty?.(actor, dt, defense.phase !== 'PREPARING' && defense.phase !== 'RESULT' && defense.phase !== 'RESET' && !defense.active?.result)) continue
+      if (this.updateOwnedActor(actor, updates.take(actor, Boolean(resident)), dt, outskirts, resident)) {
+        if (devProf) this.noteProfiledActorAt(actor)
+        continue
+      }
+      if (this.town.updateEagleDuty?.(actor, dt, defense.phase !== 'PREPARING' && defense.phase !== 'RESULT' && defense.phase !== 'RESET' && !defense.active?.result)) {
+        if (devProf) this.noteProfiledActorAt(actor)
+        continue
+      }
       defense.updateCivilianOrder(actor)
       const individualDefense = !officialIds.has(actor.combatantId)
         && !actor.missionMovement && warfareActive && this.shouldDefendAgainstOutskirts(actor)
@@ -1237,14 +1281,17 @@ export class TownMissionCombat {
       if (travelOrder) actor.tacticalOrder = 'attack'
       const distance = actor.group.position.distanceTo(cameraPos)
       const inFrustum = this.isActorInFrustum(actor.group.position)
+      if (devProf) this.noteProfiledActor(actor, distance, inFrustum)
       if (isFourGateCombat && !travelOrder) {
         if (((this.fourGateTierParity + actorIndex) & 3) !== 0
           && actor.canSkipHeldStationaryFrame?.(distance, inFrustum)) {
+          if (devProf) this.population.heldStationarySkip++
           actor.stepHeldStationaryFrame?.(dt, distance, inFrustum)
           continue
         }
         if (((this.fourGateTierParity + actorIndex) % 3) !== 0
           && actor.canTierOuterSiegeStep?.(distance, inFrustum)) {
+          if (devProf) this.population.tieredOuterSkip++
           actor.stepTieredOuterSiege?.(dt, this.actorObstacles(actor), distance, inFrustum)
           continue
         }
@@ -1257,13 +1304,23 @@ export class TownMissionCombat {
         || actor.hasFormationTarget
         || Boolean(actor.mount?.isFlyingMount)
         || (actor.isMounted && actor.hasActiveRangedWeapon)
+      let nearby: NPC[] = TownMissionCombat.EMPTY_NPCS
+      if (needsNearby) {
+        if (collector) {
+          const queryStarted = performance.now()
+          nearby = nearbyGrid.getNearbyInto(actor.combatPosition, nearbyRadius, this.neighbors)
+          collector.endPhase('gridQuery', queryStarted)
+        } else {
+          nearby = nearbyGrid.getNearbyInto(actor.combatPosition, nearbyRadius, this.neighbors)
+        }
+      }
       this.activeDefenseActor = actor
       actor.update(dt, playerRef, warfareActive ? this.runtimeActors : defense.peersFor(actor),
-        needsNearby ? nearbyGrid.getNearbyInto(actor.combatPosition, nearbyRadius, this.neighbors) : TownMissionCombat.EMPTY_NPCS,
+        nearby,
         this.actorObstacles(actor), this.town.hp,
         this.onDefenseMeleeHit,
         this.onDefenseFire,
-        false, distance, null, hostileGrid, this.town.navigation, null,
+        false, distance, collector, hostileGrid, this.town.navigation, null,
         inFrustum)
       if (travelOrder && !actor.dead) actor.tacticalOrder = travelOrder
       if (isFourGateCombat && typeof actor.armOuterSiegeTier === 'function') {
@@ -1287,7 +1344,12 @@ export class TownMissionCombat {
       }
     }
     this.activeDefenseActor = null
-    if (devProf) devProf.add('actorUpdateMs', performance.now() - tActors)
+    const phases = collector?.publishAndReset()
+    const actorMs = devProf ? performance.now() - tActors : 0
+    if (devProf) {
+      devProf.add('actorUpdateMs', actorMs)
+      this.publishPopulation(devProf, phases, actorMs)
+    }
     const tCol = devProf ? performance.now() : 0
     this.resolveCombatActorCollisions(actors)
     if (devProf) devProf.add('collisionMs', performance.now() - tCol)

@@ -1,7 +1,32 @@
 /**
  * Lightweight DEV-only segmented profiler for Town and Four-Gate benchmarks.
  * Pure TypeScript (no Three.js) and stripped by Vite in production builds.
+ *
+ * Recording stays inside isEnabled(), which is false until enableAndReset()
+ * (the four-gate runner's resetProfiler). Disabled calls return before any
+ * timer read or frame push.
+ *
+ * frameTotalMs is beginFrame → the instant just before lod2 renderScene.
+ * It does not include scene gather, renderer.render, or scheduleSiegeOpening.
+ * cpuFrameMs (benchmark rAF wrapper) is the whole callback, including those.
+ * Leaf segments + per-frame renderer.render + untimedMs reconstruct cpuFrameMs.
+ * Actor child segments partition actorUpdateMs and are not leaves.
  */
+import type { NpcSubphaseFrame } from './NpcSubphaseProfiler'
+import {
+  copyPopulation,
+  copyRenderPass,
+  emptyPopulation,
+  emptyRenderPass,
+  leafSegmentSum,
+  mapActorSubphases,
+  summarizeCounts,
+  summarizeMagnitudes,
+  type CountStats,
+  type MagnitudeStats,
+  type PopulationCounts,
+  type RenderPassSample,
+} from './profilerAccounting'
 
 export type TownDevSegmentKey =
   | 'missionFlowMs'
@@ -12,6 +37,17 @@ export type TownDevSegmentKey =
   | 'shotsMs'
   | 'persistMs'
   | 'hudMs'
+  | 'preludeMs'
+  | 'gameplayOtherMs'
+  | 'presentationMs'
+  | 'sceneGatherMs'
+  | 'afterRenderMs'
+  | 'actorAiDecisionMs'
+  | 'actorTargetSearchMs'
+  | 'actorMovementMs'
+  | 'actorAnimationMs'
+  | 'actorLodVisualMs'
+  | 'actorOtherMs'
 
 export interface TownDevFrameRecord {
   readonly frameTotalMs: number
@@ -23,6 +59,19 @@ export interface TownDevFrameRecord {
   readonly shotsMs: number
   readonly persistMs: number
   readonly hudMs: number
+  readonly preludeMs: number
+  readonly gameplayOtherMs: number
+  readonly presentationMs: number
+  readonly sceneGatherMs: number
+  readonly afterRenderMs: number
+  readonly actorAiDecisionMs: number
+  readonly actorTargetSearchMs: number
+  readonly actorMovementMs: number
+  readonly actorAnimationMs: number
+  readonly actorLodVisualMs: number
+  readonly actorOtherMs: number
+  readonly population: PopulationCounts
+  readonly render: RenderPassSample
 }
 
 export interface TownSaveTelemetryRecord {
@@ -66,7 +115,20 @@ export interface TownDevProfilerSummary {
     readonly shotsMs: TownSegmentStats
     readonly persistMs: TownSegmentStats
     readonly hudMs: TownSegmentStats
+    readonly preludeMs: TownSegmentStats
+    readonly gameplayOtherMs: TownSegmentStats
+    readonly presentationMs: TownSegmentStats
+    readonly sceneGatherMs: TownSegmentStats
+    readonly afterRenderMs: TownSegmentStats
+    readonly actorAiDecisionMs: TownSegmentStats
+    readonly actorTargetSearchMs: TownSegmentStats
+    readonly actorMovementMs: TownSegmentStats
+    readonly actorAnimationMs: TownSegmentStats
+    readonly actorLodVisualMs: TownSegmentStats
+    readonly actorOtherMs: TownSegmentStats
   }
+  readonly counts: { readonly [key in keyof PopulationCounts]: CountStats }
+  readonly render: { readonly [key in keyof RenderPassSample]: MagnitudeStats }
   readonly saves: TownSaveTelemetrySummary
 }
 
@@ -109,6 +171,20 @@ export class TownDevProfiler {
   private curShots = 0
   private curPersist = 0
   private curHud = 0
+  private curPrelude = 0
+  private curGameplayOther = 0
+  private curPresentation = 0
+  private curSceneGather = 0
+  private curAfterRender = 0
+  private curActorAi = 0
+  private curActorTarget = 0
+  private curActorMovement = 0
+  private curActorAnimation = 0
+  private curActorLodVisual = 0
+  private curActorOther = 0
+  private addedThisFrame = 0
+  private readonly curPopulation = emptyPopulation()
+  private readonly curRender = emptyRenderPass()
 
   isEnabled(): boolean {
     return this.enabled
@@ -131,8 +207,46 @@ export class TownDevProfiler {
     this.resetCurrent()
   }
 
+  /** Segment sum so far this frame. Used to subtract nested segments from a wall span. */
+  accountingMark(): number {
+    return this.enabled ? this.addedThisFrame : 0
+  }
+
+  /**
+   * Store wallMs minus segments added since mark.
+   * Actor child segments are not added through add(), so they are not subtracted twice.
+   */
+  addRemainder(key: TownDevSegmentKey, wallMs: number, mark: number): void {
+    if (!this.enabled) return
+    const nested = this.addedThisFrame - mark
+    this.add(key, Math.max(0, wallMs - nested))
+  }
+
+  /** Partition actorUpdateMs with existing NpcSubphase buckets. No-op while disabled. */
+  addActorSubphases(actorUpdateMs: number, phases: NpcSubphaseFrame): void {
+    if (!this.enabled) return
+    const mapped = mapActorSubphases(phases, actorUpdateMs)
+    this.curActorAi += mapped.actorAiDecisionMs
+    this.curActorTarget += mapped.actorTargetSearchMs
+    this.curActorMovement += mapped.actorMovementMs
+    this.curActorAnimation += mapped.actorAnimationMs
+    this.curActorLodVisual += mapped.actorLodVisualMs
+    this.curActorOther += mapped.actorOtherMs
+  }
+
+  setPopulation(pop: PopulationCounts): void {
+    if (!this.enabled) return
+    copyPopulation(this.curPopulation, pop)
+  }
+
+  recordRender(sample: RenderPassSample): void {
+    if (!this.enabled) return
+    copyRenderPass(this.curRender, sample)
+  }
+
   add(key: TownDevSegmentKey, ms: number): void {
     if (!this.enabled || !Number.isFinite(ms) || ms < 0) return
+    this.addedThisFrame += ms
     switch (key) {
       case 'missionFlowMs': this.curMissionFlow += ms; break
       case 'gridBuildMs': this.curGridBuild += ms; break
@@ -142,6 +256,17 @@ export class TownDevProfiler {
       case 'shotsMs': this.curShots += ms; break
       case 'persistMs': this.curPersist += ms; break
       case 'hudMs': this.curHud += ms; break
+      case 'preludeMs': this.curPrelude += ms; break
+      case 'gameplayOtherMs': this.curGameplayOther += ms; break
+      case 'presentationMs': this.curPresentation += ms; break
+      case 'sceneGatherMs': this.curSceneGather += ms; break
+      case 'afterRenderMs': this.curAfterRender += ms; break
+      case 'actorAiDecisionMs': this.curActorAi += ms; break
+      case 'actorTargetSearchMs': this.curActorTarget += ms; break
+      case 'actorMovementMs': this.curActorMovement += ms; break
+      case 'actorAnimationMs': this.curActorAnimation += ms; break
+      case 'actorLodVisualMs': this.curActorLodVisual += ms; break
+      case 'actorOtherMs': this.curActorOther += ms; break
     }
   }
 
@@ -158,7 +283,26 @@ export class TownDevProfiler {
       shotsMs: this.curShots,
       persistMs: this.curPersist,
       hudMs: this.curHud,
+      preludeMs: this.curPrelude,
+      gameplayOtherMs: this.curGameplayOther,
+      presentationMs: this.curPresentation,
+      sceneGatherMs: this.curSceneGather,
+      afterRenderMs: this.curAfterRender,
+      actorAiDecisionMs: this.curActorAi,
+      actorTargetSearchMs: this.curActorTarget,
+      actorMovementMs: this.curActorMovement,
+      actorAnimationMs: this.curActorAnimation,
+      actorLodVisualMs: this.curActorLodVisual,
+      actorOtherMs: this.curActorOther,
+      population: copyPopulation(emptyPopulation(), this.curPopulation),
+      render: copyRenderPass(emptyRenderPass(), this.curRender),
     })
+  }
+
+  /** Per-frame leaf sums, parallel to endFrame order, for the benchmark's untimed remainder. */
+  readLeafSums(): number[] {
+    if (!this.enabled && this.frames.length === 0) return []
+    return this.frames.map(frame => leafSegmentSum(frame))
   }
 
   recordSave(record: TownSaveTelemetryRecord): void {
@@ -190,6 +334,51 @@ export class TownDevProfiler {
         shotsMs: summarizeSeries(frames.map(f => f.shotsMs)),
         persistMs: summarizeSeries(frames.map(f => f.persistMs)),
         hudMs: summarizeSeries(frames.map(f => f.hudMs)),
+        preludeMs: summarizeSeries(frames.map(f => f.preludeMs)),
+        gameplayOtherMs: summarizeSeries(frames.map(f => f.gameplayOtherMs)),
+        presentationMs: summarizeSeries(frames.map(f => f.presentationMs)),
+        sceneGatherMs: summarizeSeries(frames.map(f => f.sceneGatherMs)),
+        afterRenderMs: summarizeSeries(frames.map(f => f.afterRenderMs)),
+        actorAiDecisionMs: summarizeSeries(frames.map(f => f.actorAiDecisionMs)),
+        actorTargetSearchMs: summarizeSeries(frames.map(f => f.actorTargetSearchMs)),
+        actorMovementMs: summarizeSeries(frames.map(f => f.actorMovementMs)),
+        actorAnimationMs: summarizeSeries(frames.map(f => f.actorAnimationMs)),
+        actorLodVisualMs: summarizeSeries(frames.map(f => f.actorLodVisualMs)),
+        actorOtherMs: summarizeSeries(frames.map(f => f.actorOtherMs)),
+      },
+      counts: {
+        npcTotal: summarizeCounts(frames.map(f => f.population.npcTotal)),
+        inCamera: summarizeCounts(frames.map(f => f.population.inCamera)),
+        outOfCamera: summarizeCounts(frames.map(f => f.population.outOfCamera)),
+        engaged: summarizeCounts(frames.map(f => f.population.engaged)),
+        notEngaged: summarizeCounts(frames.map(f => f.population.notEngaged)),
+        lod0: summarizeCounts(frames.map(f => f.population.lod0)),
+        lod1: summarizeCounts(frames.map(f => f.population.lod1)),
+        lod2: summarizeCounts(frames.map(f => f.population.lod2)),
+        animEveryFrame: summarizeCounts(frames.map(f => f.population.animEveryFrame)),
+        animFar12Hz: summarizeCounts(frames.map(f => f.population.animFar12Hz)),
+        animVeryFar6Hz: summarizeCounts(frames.map(f => f.population.animVeryFar6Hz)),
+        animOffFrustum2Hz: summarizeCounts(frames.map(f => f.population.animOffFrustum2Hz)),
+        animVisualSleep: summarizeCounts(frames.map(f => f.population.animVisualSleep)),
+        heldStationarySkip: summarizeCounts(frames.map(f => f.population.heldStationarySkip)),
+        tieredOuterSkip: summarizeCounts(frames.map(f => f.population.tieredOuterSkip)),
+        outerRingSkip: summarizeCounts(frames.map(f => f.population.outerRingSkip)),
+      },
+      render: {
+        mainCalls: summarizeMagnitudes(frames.map(f => f.render.mainCalls)),
+        mainTriangles: summarizeMagnitudes(frames.map(f => f.render.mainTriangles)),
+        mainLines: summarizeMagnitudes(frames.map(f => f.render.mainLines)),
+        mainPoints: summarizeMagnitudes(frames.map(f => f.render.mainPoints)),
+        programs: summarizeMagnitudes(frames.map(f => f.render.programs).filter((value): value is number => value !== null)),
+        geometries: summarizeMagnitudes(frames.map(f => f.render.geometries)),
+        textures: summarizeMagnitudes(frames.map(f => f.render.textures)),
+        shadowCpuMs: summarizeMagnitudes(frames.map(f => f.render.shadowCpuMs)),
+        shadowCastingLights: summarizeMagnitudes(frames.map(f => f.render.shadowCastingLights)),
+        shadowMapRenders: summarizeMagnitudes(frames.map(f => f.render.shadowMapRenders)),
+        shadowCalls: summarizeMagnitudes(frames.map(f => f.render.shadowCalls)),
+        shadowTriangles: summarizeMagnitudes(frames.map(f => f.render.shadowTriangles)),
+        shadowLines: summarizeMagnitudes(frames.map(f => f.render.shadowLines)),
+        shadowPoints: summarizeMagnitudes(frames.map(f => f.render.shadowPoints)),
       },
       saves: {
         count: saves.length,
@@ -215,8 +404,25 @@ export class TownDevProfiler {
     this.curShots = 0
     this.curPersist = 0
     this.curHud = 0
+    this.curPrelude = 0
+    this.curGameplayOther = 0
+    this.curPresentation = 0
+    this.curSceneGather = 0
+    this.curAfterRender = 0
+    this.curActorAi = 0
+    this.curActorTarget = 0
+    this.curActorMovement = 0
+    this.curActorAnimation = 0
+    this.curActorLodVisual = 0
+    this.curActorOther = 0
+    this.addedThisFrame = 0
+    copyPopulation(this.curPopulation, EMPTY_POPULATION)
+    copyRenderPass(this.curRender, EMPTY_RENDER)
   }
 }
+
+const EMPTY_POPULATION = emptyPopulation()
+const EMPTY_RENDER = emptyRenderPass()
 
 let devCareerSaveSink: ((record: TownSaveTelemetryRecord) => void) | null = null
 

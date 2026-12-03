@@ -1,0 +1,313 @@
+/**
+ * Pure aggregation for DEV profiler / benchmark JSON.
+ * No timers, no renderer calls, no per-frame work. Callers invoke these only
+ * while an existing profiler switch is already on (TownDevProfiler,
+ * RuntimeProfiler, or NpcSubphaseProfiler).
+ *
+ * Actor sub-segments reuse NpcSubphaseProfiler phase buckets. They partition
+ * one frame's actorUpdate wall time. `mountUpdate` is the parent span around
+ * the mount child phases and is not added again. `deadUpdate` and any
+ * uninstrumented actor work (including outer-ring skip paths) stay in
+ * `actorOtherMs`.
+ *
+ * Character mesh LOD selection is THREE.LOD.update during renderer.render
+ * (EquipmentVisualLODController.followHumanoid). There is no subphase for it,
+ * so `actorLodVisualMs` is only the existing mounted visual buckets.
+ */
+import {
+  humanoidPoseInterval,
+  HUMANOID_FAR_ANIMATION_INTERVAL,
+  OFF_FRUSTUM_ANIMATION_INTERVAL,
+  VERY_FAR_ANIMATION_INTERVAL,
+} from '../world/CharacterLODPolicy'
+import type { NpcSubphaseFrame } from './NpcSubphaseProfiler'
+
+export interface ActorSubphaseMs {
+  readonly actorAiDecisionMs: number
+  readonly actorTargetSearchMs: number
+  readonly actorMovementMs: number
+  readonly actorAnimationMs: number
+  readonly actorLodVisualMs: number
+  readonly actorOtherMs: number
+}
+
+/** Leaf segments of one rAF callback, excluding frameTotal and actor children. */
+export const FRAME_LEAF_SEGMENT_KEYS = [
+  'preludeMs',
+  'gameplayOtherMs',
+  'missionFlowMs',
+  'gridBuildMs',
+  'siegeMs',
+  'actorUpdateMs',
+  'collisionMs',
+  'shotsMs',
+  'persistMs',
+  'presentationMs',
+  'hudMs',
+  'sceneGatherMs',
+  'afterRenderMs',
+] as const
+
+export type FrameLeafSegmentKey = typeof FRAME_LEAF_SEGMENT_KEYS[number]
+
+export type HumanoidAnimationTier =
+  | 'everyFrame'
+  | 'far12Hz'
+  | 'veryFar6Hz'
+  | 'offFrustum2Hz'
+  | 'visualSleep'
+
+export interface PopulationCounts {
+  npcTotal: number
+  inCamera: number
+  outOfCamera: number
+  engaged: number
+  notEngaged: number
+  lod0: number
+  lod1: number
+  lod2: number
+  animEveryFrame: number
+  animFar12Hz: number
+  animVeryFar6Hz: number
+  animOffFrustum2Hz: number
+  animVisualSleep: number
+  /** Four-gate only: canSkipHeldStationaryFrame path. Omitted on the field. */
+  heldStationarySkip: number
+  /** Four-gate only: stepTieredOuterSiege path. Omitted on the field. */
+  tieredOuterSkip: number
+  /** heldStationarySkip + tieredOuterSkip. */
+  outerRingSkip: number
+}
+
+export interface RenderPassSample {
+  mainCalls: number
+  mainTriangles: number
+  mainLines: number
+  mainPoints: number
+  /** Compiled program cache size, not per-frame program switches. */
+  programs: number | null
+  geometries: number
+  textures: number
+  shadowCpuMs: number
+  /** Lights passed into enabled shadowMap.render calls this frame. */
+  shadowCastingLights: number
+  /** Enabled shadowMap.render invocations this frame (not cascade viewports). */
+  shadowMapRenders: number
+  shadowCalls: number
+  shadowTriangles: number
+  shadowLines: number
+  shadowPoints: number
+}
+
+export interface CountStats {
+  readonly min: number | null
+  readonly median: number | null
+  readonly max: number | null
+}
+
+export interface MagnitudeStats {
+  readonly median: number | null
+  readonly p95: number | null
+  readonly max: number | null
+}
+
+export function mapActorSubphases(frame: NpcSubphaseFrame, actorUpdateMs: number): ActorSubphaseMs {
+  const actorAiDecisionMs = frame.combatLogic
+  const actorTargetSearchMs = frame.targetAI
+  const actorMovementMs = frame.gridQuery + frame.separation + frame.obstacleAvoid + frame.moveFace
+    + frame.footPhysics + frame.mountPhysics + frame.mountObstacleCollision
+  const actorAnimationMs = frame.humanoidAnim + frame.mountHorseAnimation
+  const actorLodVisualMs = frame.mountRiderEquipment + frame.mountSaddleTransform + frame.mountRiderTransform
+  const named = actorAiDecisionMs + actorTargetSearchMs + actorMovementMs + actorAnimationMs + actorLodVisualMs
+  return {
+    actorAiDecisionMs,
+    actorTargetSearchMs,
+    actorMovementMs,
+    actorAnimationMs,
+    actorLodVisualMs,
+    actorOtherMs: Math.max(0, actorUpdateMs - named),
+  }
+}
+
+export function leafSegmentSum(frame: Partial<Record<FrameLeafSegmentKey, number>>): number {
+  let sum = 0
+  for (const key of FRAME_LEAF_SEGMENT_KEYS) sum += frame[key] ?? 0
+  return sum
+}
+
+/** cpuFrameMs − per-frame renderer.render sum − leaf segments. Signed so overlap stays visible. */
+export function untimedRemainder(cpuFrameMs: number, renderSubmitMs: number, leafSumMs: number): number {
+  return cpuFrameMs - renderSubmitMs - leafSumMs
+}
+
+/**
+ * Same buckets humanoidPoseInterval already returns.
+ * Mount mixer cadence (mountAnimationInterval) is a different policy and is not counted here.
+ */
+export function humanoidAnimationTier(interval: number): HumanoidAnimationTier {
+  if (!Number.isFinite(interval)) return 'visualSleep'
+  if (interval === HUMANOID_FAR_ANIMATION_INTERVAL) return 'far12Hz'
+  if (interval === VERY_FAR_ANIMATION_INTERVAL) return 'veryFar6Hz'
+  if (interval === OFF_FRUSTUM_ANIMATION_INTERVAL) return 'offFrustum2Hz'
+  return 'everyFrame'
+}
+
+export function humanoidAnimationTierFor(cameraDistance: number, inFrustum: boolean): HumanoidAnimationTier {
+  return humanoidAnimationTier(humanoidPoseInterval(cameraDistance, inFrustum))
+}
+
+/** Engaged: alive and (AIState.ATTACK or hasLiveCombatTarget). Dead actors are not engaged. */
+export function isEngagedCombatant(actor: { dead: boolean, currentState: string, hasLiveCombatTarget: boolean }): boolean {
+  return !actor.dead && (actor.currentState === 'ATTACK' || actor.hasLiveCombatTarget)
+}
+
+export function emptyPopulation(): PopulationCounts {
+  return {
+    npcTotal: 0,
+    inCamera: 0,
+    outOfCamera: 0,
+    engaged: 0,
+    notEngaged: 0,
+    lod0: 0,
+    lod1: 0,
+    lod2: 0,
+    animEveryFrame: 0,
+    animFar12Hz: 0,
+    animVeryFar6Hz: 0,
+    animOffFrustum2Hz: 0,
+    animVisualSleep: 0,
+    heldStationarySkip: 0,
+    tieredOuterSkip: 0,
+    outerRingSkip: 0,
+  }
+}
+
+export function resetPopulation(pop: PopulationCounts): void {
+  pop.npcTotal = 0
+  pop.inCamera = 0
+  pop.outOfCamera = 0
+  pop.engaged = 0
+  pop.notEngaged = 0
+  pop.lod0 = 0
+  pop.lod1 = 0
+  pop.lod2 = 0
+  pop.animEveryFrame = 0
+  pop.animFar12Hz = 0
+  pop.animVeryFar6Hz = 0
+  pop.animOffFrustum2Hz = 0
+  pop.animVisualSleep = 0
+  pop.heldStationarySkip = 0
+  pop.tieredOuterSkip = 0
+  pop.outerRingSkip = 0
+}
+
+export function copyPopulation(target: PopulationCounts, source: PopulationCounts): PopulationCounts {
+  target.npcTotal = source.npcTotal
+  target.inCamera = source.inCamera
+  target.outOfCamera = source.outOfCamera
+  target.engaged = source.engaged
+  target.notEngaged = source.notEngaged
+  target.lod0 = source.lod0
+  target.lod1 = source.lod1
+  target.lod2 = source.lod2
+  target.animEveryFrame = source.animEveryFrame
+  target.animFar12Hz = source.animFar12Hz
+  target.animVeryFar6Hz = source.animVeryFar6Hz
+  target.animOffFrustum2Hz = source.animOffFrustum2Hz
+  target.animVisualSleep = source.animVisualSleep
+  target.heldStationarySkip = source.heldStationarySkip
+  target.tieredOuterSkip = source.tieredOuterSkip
+  target.outerRingSkip = source.outerRingSkip
+  return target
+}
+
+export function noteNpcPopulation(
+  pop: PopulationCounts,
+  actor: { dead: boolean, currentState: string, hasLiveCombatTarget: boolean, currentLod: number },
+  cameraDistance: number,
+  inFrustum: boolean,
+): void {
+  pop.npcTotal++
+  if (inFrustum) pop.inCamera++
+  else pop.outOfCamera++
+  if (isEngagedCombatant(actor)) pop.engaged++
+  else pop.notEngaged++
+  if (actor.currentLod === 0) pop.lod0++
+  else if (actor.currentLod === 1) pop.lod1++
+  else if (actor.currentLod === 2) pop.lod2++
+  const tier = humanoidAnimationTierFor(cameraDistance, inFrustum)
+  if (tier === 'everyFrame') pop.animEveryFrame++
+  else if (tier === 'far12Hz') pop.animFar12Hz++
+  else if (tier === 'veryFar6Hz') pop.animVeryFar6Hz++
+  else if (tier === 'offFrustum2Hz') pop.animOffFrustum2Hz++
+  else pop.animVisualSleep++
+}
+
+export function emptyRenderPass(): RenderPassSample {
+  return {
+    mainCalls: 0,
+    mainTriangles: 0,
+    mainLines: 0,
+    mainPoints: 0,
+    programs: null,
+    geometries: 0,
+    textures: 0,
+    shadowCpuMs: 0,
+    shadowCastingLights: 0,
+    shadowMapRenders: 0,
+    shadowCalls: 0,
+    shadowTriangles: 0,
+    shadowLines: 0,
+    shadowPoints: 0,
+  }
+}
+
+export function copyRenderPass(target: RenderPassSample, source: RenderPassSample): RenderPassSample {
+  target.mainCalls = source.mainCalls
+  target.mainTriangles = source.mainTriangles
+  target.mainLines = source.mainLines
+  target.mainPoints = source.mainPoints
+  target.programs = source.programs
+  target.geometries = source.geometries
+  target.textures = source.textures
+  target.shadowCpuMs = source.shadowCpuMs
+  target.shadowCastingLights = source.shadowCastingLights
+  target.shadowMapRenders = source.shadowMapRenders
+  target.shadowCalls = source.shadowCalls
+  target.shadowTriangles = source.shadowTriangles
+  target.shadowLines = source.shadowLines
+  target.shadowPoints = source.shadowPoints
+  return target
+}
+
+export function medianOf(values: readonly number[]): number | null {
+  if (values.length === 0) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+export function percentileOf(values: readonly number[], p: number): number | null {
+  if (values.length === 0) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]
+}
+
+export function summarizeCounts(values: readonly number[]): CountStats {
+  if (values.length === 0) return { min: null, median: null, max: null }
+  let min = Infinity
+  let max = -Infinity
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i]
+    if (value < min) min = value
+    if (value > max) max = value
+  }
+  return { min, median: medianOf(values), max }
+}
+
+export function summarizeMagnitudes(values: readonly number[]): MagnitudeStats {
+  if (values.length === 0) return { median: null, p95: null, max: null }
+  let max = -Infinity
+  for (let i = 0; i < values.length; i++) if (values[i] > max) max = values[i]
+  return { median: medianOf(values), p95: percentileOf(values, 0.95), max }
+}

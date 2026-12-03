@@ -160,6 +160,81 @@ function percentile(values, p) {
   return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] : null
 }
 
+// Keep in sync with src/debug/profilerAccounting.ts mapActorSubphases.
+// Field values are NpcSubphase cohort estimates (8-frame window scaled to the full population),
+// not a partition of npcUpdateMs. mountUpdate is the parent of the mount child phases and is omitted.
+const ACTOR_PHASE_MAP = {
+  actorAiDecisionMs: ['combatLogic'],
+  actorTargetSearchMs: ['targetAI'],
+  actorMovementMs: ['gridQuery', 'separation', 'obstacleAvoid', 'moveFace', 'footPhysics', 'mountPhysics', 'mountObstacleCollision'],
+  actorAnimationMs: ['humanoidAnim', 'mountHorseAnimation'],
+  actorLodVisualMs: ['mountRiderEquipment', 'mountSaddleTransform', 'mountRiderTransform'],
+}
+const FIELD_COUNT_KEYS = [
+  'npcTotal', 'inCamera', 'outOfCamera', 'engaged', 'notEngaged',
+  'lod0', 'lod1', 'lod2',
+  'animEveryFrame', 'animFar12Hz', 'animVeryFar6Hz', 'animOffFrustum2Hz', 'animVisualSleep',
+]
+const FIELD_RENDER_KEYS = [
+  'mainCalls', 'mainTriangles', 'mainLines', 'mainPoints', 'programs', 'geometries', 'textures',
+  'shadowCpuMs', 'shadowCastingLights', 'shadowMapRenders',
+  'shadowCalls', 'shadowTriangles', 'shadowLines', 'shadowPoints',
+]
+const RAW_SUBPHASES = [
+  'gridQuery', 'targetAI', 'separation', 'obstacleAvoid', 'moveFace', 'combatLogic',
+  'humanoidAnim', 'mountUpdate', 'mountPhysics', 'mountObstacleCollision', 'mountHorseAnimation',
+  'mountRiderEquipment', 'mountSaddleTransform', 'mountRiderTransform', 'footPhysics', 'deadUpdate',
+]
+
+function summarizeCount(values) {
+  const nums = values.filter((value) => Number.isFinite(value))
+  if (nums.length === 0) return { min: null, median: null, max: null }
+  return { min: Math.min(...nums), median: median(nums), max: Math.max(...nums) }
+}
+
+function summarizeMagnitude(values) {
+  const nums = values.filter((value) => Number.isFinite(value))
+  if (nums.length === 0) return { median: null, p95: null, max: null }
+  return { median: median(nums), p95: percentile(nums, 0.95), max: Math.max(...nums) }
+}
+
+function frameField(samples, key) {
+  return summarizeCount(samples.map((sample) => sample[key]))
+}
+
+function frameMagnitude(samples, key) {
+  return summarizeMagnitude(samples.map((sample) => sample[key]))
+}
+
+function summarizeSubphases(snapshots) {
+  if (!snapshots.length) return null
+  const mapped = snapshots.map((entry) => {
+    const snapshot = entry.snapshot ?? {}
+    return Object.fromEntries(Object.entries(ACTOR_PHASE_MAP).map(([name, keys]) => [
+      name,
+      keys.reduce((sum, key) => sum + (snapshot[key]?.avg ?? 0), 0),
+    ]))
+  })
+  const phases = Object.fromEntries(RAW_SUBPHASES.map((phase) => [phase, {
+    medianMs: median(snapshots.map((entry) => entry.snapshot?.[phase]?.avg)),
+    p95Ms: percentile(snapshots.map((entry) => entry.snapshot?.[phase]?.avg).filter((value) => Number.isFinite(value)), 0.95),
+    maxMs: (() => {
+      const values = snapshots.map((entry) => entry.snapshot?.[phase]?.max).filter((value) => Number.isFinite(value))
+      return values.length ? Math.max(...values) : null
+    })(),
+  }]))
+  return {
+    cohortEstimate: true,
+    note: '8-frame cohort estimate of full-population phase cost (same buckets as the devcombat HUD). Not a remainder partition of npcUpdateMs. actorLodVisualMs is mounted visual sync only; mesh LOD selection runs inside renderer.render. Outer-ring skip counts are four-gate only and are omitted here.',
+    phases,
+    mapped: Object.fromEntries(Object.keys(ACTOR_PHASE_MAP).map((name) => [name, {
+      medianMs: median(mapped.map((row) => row[name])),
+      p95Ms: percentile(mapped.map((row) => row[name]), 0.95),
+      maxMs: mapped.length ? Math.max(...mapped.map((row) => row[name])) : null,
+    }])),
+  }
+}
+
 function onePercentLowFps(intervalsMs) {
   const sorted = intervalsMs.filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b)
   if (sorted.length === 0) return null
@@ -384,12 +459,16 @@ async function runOne(scenario, run) {
         || /^Dead:\s+[1-9]/m.test(document.querySelector('#dev-combat-status')?.textContent ?? ''),
       observationStartMs + observationMs, { polling: 100, timeout: observationMs + 10_000 })
     }
-    const { recorded, frameSamplesAll, gpuRaw, hits } = await page.evaluate(() => {
+    const { recorded, frameSamplesAll, gpuRaw, hits, subphaseSnapshots, skinnedMeshes } = await page.evaluate(() => {
       const probe = window.__sagaburstGpuProbe
       window.__sagaburstGpuProbe = null
+      const frameSamplesAll = window.__getRuntimeProfilerFrames?.() ?? []
+      const subphaseSnapshots = window.__getNpcSubphaseSnapshots?.() ?? []
       return {
         recorded: window.__sagaburstHudSamples ?? [],
-        frameSamplesAll: window.__getRuntimeProfilerFrames?.() ?? [],
+        frameSamplesAll,
+        subphaseSnapshots,
+        skinnedMeshes: window.__countSkinnedMeshes?.() ?? null,
         hits: { ...window.__sagaburstHits },
         gpuRaw: probe?.finish?.() ?? null,
       }
@@ -490,6 +569,14 @@ async function runOne(scenario, run) {
       gpuRenderMedianMs: gpuRender.medianMs,
       gpuRenderP95Ms: gpuRender.p95Ms,
     }
+    const counts = Object.fromEntries(FIELD_COUNT_KEYS.map((key) => [key, frameField(frameSamples, key)]))
+    const render = {
+      ...Object.fromEntries(FIELD_RENDER_KEYS.map((key) => [key, frameMagnitude(frameSamples, key)])),
+      programSwitches: null,
+      programSwitchesReason: 'renderer.info.programs is the compiled-program cache size. Per-frame program switches are not exposed without wrapping WebGLState.setProgram.',
+      autoReset: 'renderer.info.autoReset stays at its default. Shadow counters are the info delta inside shadowMap.render, before Three resets info for the main pass.',
+    }
+    const npcSubphases = summarizeSubphases((subphaseSnapshots ?? []).filter((entry) => inFrameWindow(entry.atMs)))
     const last = parsed.at(-1)
     return {
       scenario: scenario.id,
@@ -500,6 +587,10 @@ async function runOne(scenario, run) {
       url,
       status: 'ok',
       metrics,
+      counts,
+      render,
+      npcSubphases,
+      skinnedMeshes: skinnedMeshes ? { ...skinnedMeshes, sampledAt: 'after-window' } : null,
       gpuRender,
       frameSampleCount: frameSamples.length,
       frameWindow,

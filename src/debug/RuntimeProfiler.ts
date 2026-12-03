@@ -8,6 +8,7 @@
  */
 
 import type { NpcSubphaseSnapshot } from './NpcSubphaseProfiler'
+import type { PopulationCounts, RenderPassSample } from './profilerAccounting'
 
 export interface ProfilerFrameMetrics {
   cpuFrameMs: number
@@ -19,6 +20,9 @@ export interface ProfilerFrameMetrics {
   impactMs: number
   renderSubmitMs: number
   otherMs: number
+  /** Present only while the devcombat profiler is recording. */
+  population?: PopulationCounts
+  render?: RenderPassSample
 }
 
 export interface MetricStat {
@@ -31,6 +35,33 @@ export interface ProfilerFrameSample {
   readonly frameIntervalMs: number
   readonly cpuFrameMs: number
   readonly renderSubmitMs: number
+  readonly npcTotal?: number
+  readonly inCamera?: number
+  readonly outOfCamera?: number
+  readonly engaged?: number
+  readonly notEngaged?: number
+  readonly lod0?: number
+  readonly lod1?: number
+  readonly lod2?: number
+  readonly animEveryFrame?: number
+  readonly animFar12Hz?: number
+  readonly animVeryFar6Hz?: number
+  readonly animOffFrustum2Hz?: number
+  readonly animVisualSleep?: number
+  readonly mainCalls?: number
+  readonly mainTriangles?: number
+  readonly mainLines?: number
+  readonly mainPoints?: number
+  readonly programs?: number | null
+  readonly geometries?: number
+  readonly textures?: number
+  readonly shadowCpuMs?: number
+  readonly shadowCastingLights?: number
+  readonly shadowMapRenders?: number
+  readonly shadowCalls?: number
+  readonly shadowTriangles?: number
+  readonly shadowLines?: number
+  readonly shadowPoints?: number
 }
 
 const MAX_FRAME_SAMPLES = 3600
@@ -116,6 +147,7 @@ export class RuntimeProfiler {
 
   // NPC subphase snapshot (DEV-only, populated by recordNpcSubphase)
   private latestSubphaseSnapshot: NpcSubphaseSnapshot | null = null
+  private readonly subphaseSnapshots: Array<{ atMs: number, snapshot: NpcSubphaseSnapshot }> = []
 
   constructor(sampleWindowMs: number = 1000) {
     this.sampleWindowMs = sampleWindowMs
@@ -136,11 +168,44 @@ export class RuntimeProfiler {
     if (dt <= 0) return false
 
     if (this.frameSamples.length >= MAX_FRAME_SAMPLES) this.frameSamples.shift()
+    const population = metrics.population
+    const render = metrics.render
     this.frameSamples.push({
       atMs: now,
       frameIntervalMs: dt,
       cpuFrameMs: metrics.cpuFrameMs,
       renderSubmitMs: metrics.renderSubmitMs,
+      ...(population ? {
+        npcTotal: population.npcTotal,
+        inCamera: population.inCamera,
+        outOfCamera: population.outOfCamera,
+        engaged: population.engaged,
+        notEngaged: population.notEngaged,
+        lod0: population.lod0,
+        lod1: population.lod1,
+        lod2: population.lod2,
+        animEveryFrame: population.animEveryFrame,
+        animFar12Hz: population.animFar12Hz,
+        animVeryFar6Hz: population.animVeryFar6Hz,
+        animOffFrustum2Hz: population.animOffFrustum2Hz,
+        animVisualSleep: population.animVisualSleep,
+      } : {}),
+      ...(render ? {
+        mainCalls: render.mainCalls,
+        mainTriangles: render.mainTriangles,
+        mainLines: render.mainLines,
+        mainPoints: render.mainPoints,
+        programs: render.programs,
+        geometries: render.geometries,
+        textures: render.textures,
+        shadowCpuMs: render.shadowCpuMs,
+        shadowCastingLights: render.shadowCastingLights,
+        shadowMapRenders: render.shadowMapRenders,
+        shadowCalls: render.shadowCalls,
+        shadowTriangles: render.shadowTriangles,
+        shadowLines: render.shadowLines,
+        shadowPoints: render.shadowPoints,
+      } : {}),
     })
 
     this.accumulatedDurationMs += dt
@@ -201,8 +266,14 @@ export class RuntimeProfiler {
    * Called by Game._loop() after each 8-frame cohort window completes.
    * DEV-only; production never calls this.
    */
-  setNpcSubphaseSnapshot(snapshot: NpcSubphaseSnapshot): void {
+  setNpcSubphaseSnapshot(snapshot: NpcSubphaseSnapshot, atMs = 0): void {
     this.latestSubphaseSnapshot = snapshot
+    if (this.subphaseSnapshots.length >= MAX_FRAME_SAMPLES) this.subphaseSnapshots.shift()
+    this.subphaseSnapshots.push({ atMs, snapshot })
+  }
+
+  getSubphaseSnapshots(): ReadonlyArray<{ atMs: number, snapshot: NpcSubphaseSnapshot }> {
+    return this.subphaseSnapshots
   }
 
   getSnapshotGeneration(): number {
@@ -237,6 +308,7 @@ export class RuntimeProfiler {
     resetAccumulator(this.accOther)
     this.latestSnapshot = null
     this.latestSubphaseSnapshot = null
+    this.subphaseSnapshots.length = 0
   }
 
   /**

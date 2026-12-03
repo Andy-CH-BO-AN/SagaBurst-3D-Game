@@ -80,12 +80,20 @@ const browser = await chromium.launch({ headless: false, executablePath: chromeP
 let context, page
 const instrument = () => {
   // Every rAF callback's synchronous duration; the game loop is one rAF chain.
+  // renderMs is the sum of renderer.render calls inside that callback (usually one).
   const frames = []
+  const submit = []
   window.__fourGateFrames = frames
+  window.__fourGateSubmit = submit
   const raf = window.requestAnimationFrame.bind(window)
   window.requestAnimationFrame = callback => raf(time => {
     const start = performance.now()
-    try { callback(time) } finally { frames.push({ at: start, cpu: performance.now() - start }) }
+    const submitFrom = submit.length
+    try { callback(time) } finally {
+      let renderMs = 0
+      for (let i = submitFrom; i < submit.length; i++) renderMs += submit[i]
+      frames.push({ at: start, cpu: performance.now() - start, renderMs })
+    }
   })
 }
 
@@ -133,11 +141,13 @@ async function measure(label) {
     const renderer = window.__townScene.scene.renderer
     if (!renderer.__fourGateWrapped) {
       const render = renderer.render.bind(renderer)
-      renderer.__fourGateSubmit = []
-      renderer.render = (...args) => { const s = performance.now(); try { return render(...args) } finally { renderer.__fourGateSubmit.push(performance.now() - s) } }
+      renderer.render = (...args) => {
+        const s = performance.now()
+        try { return render(...args) } finally { window.__fourGateSubmit.push(performance.now() - s) }
+      }
       renderer.__fourGateWrapped = true
     }
-    renderer.__fourGateSubmit.length = 0
+    window.__fourGateSubmit.length = 0
     window.__townScene?.resetProfiler?.()
     window.__fourGateGpuProbe = window.__townScene?.measureGpuRender?.() ?? null
   })
@@ -148,14 +158,21 @@ async function measure(label) {
     await page.waitForTimeout(2000)
     censusSamples.push(await census())
   }
-  const { frames, submit, gpuRaw, profiler } = await page.evaluate(() => {
+  const { frames, submit, gpuRaw, profiler, leafSums, skinnedMeshes } = await page.evaluate(() => {
     const gpuProbe = window.__fourGateGpuProbe
     window.__fourGateGpuProbe = null
+    // Copy recorded frames before the skinned-mesh traverse so that walk is not inside them.
+    const recordedFrames = window.__fourGateFrames.slice()
+    const recordedSubmit = window.__fourGateSubmit.slice()
+    const recordedLeaves = window.__townScene?.readProfilerLeafSums?.() ?? []
+    const recordedProfiler = window.__townScene?.readProfiler?.() ?? null
     return {
-      frames: window.__fourGateFrames.slice(),
-      submit: window.__townScene.scene.renderer.__fourGateSubmit.slice(),
+      frames: recordedFrames,
+      submit: recordedSubmit,
       gpuRaw: gpuProbe?.finish?.() ?? null,
-      profiler: window.__townScene?.readProfiler?.() ?? null,
+      profiler: recordedProfiler,
+      leafSums: recordedLeaves,
+      skinnedMeshes: window.__townScene?.countSkinnedMeshes?.() ?? null,
     }
   })
   const intervals = frames.slice(1).map((frame, i) => frame.at - frames[i].at)
@@ -184,6 +201,17 @@ async function measure(label) {
         unresolved: 0,
         reason: 'probe-unavailable',
       }
+  const aligned = Math.min(frames.length, leafSums.length)
+  const untimed = []
+  for (let i = 0; i < aligned; i++) untimed.push(frames[i].cpu - (frames[i].renderMs ?? 0) - leafSums[i])
+  const segments = profiler?.segments ? {
+    ...profiler.segments,
+    untimedMs: {
+      medianMs: median(untimed),
+      p95Ms: percentile(untimed, .95),
+      maxMs: untimed.length ? Math.max(...untimed) : null,
+    },
+  } : null
   const after = await census()
   const civilianMaxMoveM = before?.civilianPositions && after?.civilianPositions
     ? Math.max(0, ...before.civilianPositions.map(([x, z], i) => Math.hypot(after.civilianPositions[i][0] - x, after.civilianPositions[i][1] - z))) : null
@@ -201,7 +229,31 @@ async function measure(label) {
     gpuRenderMedianMs: gpuRender.medianMs,
     gpuRenderP95Ms: gpuRender.p95Ms,
     gpuRender,
-    segments: profiler?.segments ?? null,
+    segments,
+    counts: profiler?.counts ?? null,
+    render: profiler?.render ? {
+      ...profiler.render,
+      programSwitches: null,
+    } : null,
+    skinnedMeshes: skinnedMeshes ? {
+      ...skinnedMeshes,
+      sampledAt: 'after-window',
+    } : null,
+    accounting: {
+      alignedFrames: aligned,
+      rafFrames: frames.length,
+      profilerFrames: leafSums.length,
+      leafSegments: [
+        'preludeMs', 'gameplayOtherMs', 'missionFlowMs', 'gridBuildMs', 'siegeMs', 'actorUpdateMs',
+        'collisionMs', 'shotsMs', 'persistMs', 'presentationMs', 'hudMs', 'sceneGatherMs', 'afterRenderMs',
+      ],
+      cpuFrameMs: 'rAF callback duration. Includes simulation, HUD, scene gather, and renderer.render. Not the rAF interval and not GPU time.',
+      frameTotalMs: 'TownDevProfiler span from beginFrame to just before lod2 renderScene. Excludes scene gather, renderer.render, and scheduleSiegeOpening.',
+      renderSubmitMs: 'Median of individual renderer.render call durations. renderMs on each rAF frame is their sum and is what untimedMs subtracts.',
+      untimedMs: 'cpuFrameMs - per-frame renderer.render sum - leaf segments. Actor child segments are inside actorUpdateMs and are not added again.',
+      programSwitches: 'Not available from renderer.info. programs is the compiled-program cache size. Counting switches would require wrapping WebGLState.setProgram.',
+      autoReset: 'renderer.info.autoReset is left at its default. Shadow draws are snapshotted inside shadowMap.render, before Three resets info for the main pass.',
+    },
     saves: profiler?.saves ?? null,
     drawCalls: median(censusSamples.map(s => s?.drawCalls)),
     triangles: median(censusSamples.map(s => s?.triangles)),
@@ -285,6 +337,31 @@ const summarize = key => {
       maxMs: median(ok.map(result => result[key]?.segments?.[seg]?.maxMs)),
     }]))
   }
+  const countSource = ok[0]?.[key]?.counts
+  if (countSource) {
+    base.counts = Object.fromEntries(Object.keys(countSource).map(name => [name, {
+      min: median(ok.map(result => result[key]?.counts?.[name]?.min)),
+      median: median(ok.map(result => result[key]?.counts?.[name]?.median)),
+      max: median(ok.map(result => result[key]?.counts?.[name]?.max)),
+    }]))
+  }
+  const renderSource = ok[0]?.[key]?.render
+  if (renderSource) {
+    base.render = Object.fromEntries(Object.keys(renderSource).filter(name => name !== 'programSwitches').map(name => [name, {
+      median: median(ok.map(result => result[key]?.render?.[name]?.median)),
+      p95: median(ok.map(result => result[key]?.render?.[name]?.p95)),
+      max: median(ok.map(result => result[key]?.render?.[name]?.max)),
+    }]))
+    base.render.programSwitches = null
+  }
+  if (ok[0]?.[key]?.skinnedMeshes) {
+    base.skinnedMeshes = {
+      total: median(ok.map(result => result[key]?.skinnedMeshes?.total)),
+      visible: median(ok.map(result => result[key]?.skinnedMeshes?.visible)),
+      sampledAt: 'after-window',
+    }
+  }
+  if (ok[0]?.[key]?.accounting) base.accounting = ok[0][key].accounting
   if (ok[0]?.[key]?.saves) {
     base.saves = Object.fromEntries([
       'count', 'totalMsSum', 'medianTotalMs', 'maxTotalMs',
@@ -299,7 +376,7 @@ const report = {
   deviceScaleFactor,
   renderSurface: results.find(result => result.renderSurface)?.renderSurface ?? null,
   warmupMs, observationMs,
-  instrumentation: 'DEV build; rAF callback timing + renderer.render wrapper + TownDevProfiler',
+  instrumentation: 'DEV build; rAF callback timing + renderer.render wrapper + TownDevProfiler. New fields record only while TownDevProfiler is enabled (resetProfiler).',
   okRuns: ok.length, totalRuns: results.length,
   skipPreparation,
   summary: { ...(skipPreparation ? {} : { preparation: summarize('preparation') }), siege: summarize('siege') },

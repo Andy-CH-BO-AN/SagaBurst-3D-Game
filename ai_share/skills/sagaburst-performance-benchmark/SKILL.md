@@ -79,7 +79,7 @@ D–M runner 與四門 runner 都輸出以下欄位：
 
 Town 沒有 `#dev-combat-status` profiler，改用 `four-gate-benchmark.mjs`：每 run 以全新 browser context 載入 DEV `?careerQa=commander-v`，量 preparation（守軍與平民已部署、攻方未生成）與 siege（按 H 跳過準備、攻方全員生成後）兩窗；指標為 rAF callback JS CPU、`renderer.render` 耗時（Renderer Submit）、frame interval FPS、上節的尾端與 GPU 欄位、`renderer.info` draw calls／triangles，並記錄雙方存活、任務守軍、平民在大廳數與平民最大位移。攻方生成與否以 `enemiesAlive === enemiesExpected` 驗證；任何 console／page error 即標成失敗。
 
-- `segments` 來自 DEV-only `TownDevProfiler`：`frameTotalMs`、`missionFlowMs`、`gridBuildMs`、`siegeMs`、`actorUpdateMs`、`collisionMs`、`shotsMs`、`persistMs`、`hudMs`，各含 median、P95 與 max。用來歸因 siege 窗非 render 的 CPU 成本。
+- `segments` 來自 DEV-only `TownDevProfiler`：`frameTotalMs`、`missionFlowMs`、`gridBuildMs`、`siegeMs`、`actorUpdateMs`、`collisionMs`、`shotsMs`、`persistMs`、`hudMs`，各含 median、P95 與 max。用來歸因 siege 窗非 render 的 CPU 成本。新版另含下方「分段補洞與 actor 子段」；舊 JSON 沒有那些鍵。
 - `saves` 記錄取樣窗內每次存檔的 parse／clone／stringify／setItem 耗時與位元組（count、median、max）。判斷存檔是否造成尖峰時，比對 save 次數與 `persistMs` max。
 - 守城人口不固定時（守方戰損、攻方部署進度），比較前先核對兩邊 siege 開始時的雙方存活數。
 
@@ -88,6 +88,52 @@ rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/four-gate
 ```
 
 `--skip-preparation` 只量 siege 窗；配對比較兩邊須同設定。插樁不同於 devcombat profiler，數據不可與 D–M 報表直接比較。
+
+### 分段補洞、actor 子段、人數與 renderer.info
+
+這些欄位只在既有 profiler 開關打開時計量。四門是 `TownDevProfiler`（runner 在取樣窗呼叫 `resetProfiler` → `enableAndReset`）。戰場是 `RuntimeProfiler`（`?devcombat`）加上 `NpcSubphaseProfiler`（runner 已加 `npcsubphase=1`）。開關關閉時，計時與計數函式直接 return，不呼叫 `performance.now()`、不配置每幀陣列、不多一次 `renderer.render`、不 `gl.finish`、不改 `shadowMap.autoUpdate` 或 `renderer.info.autoReset`。
+
+`cpuFrameMs` 是 rAF callback 的 JS 耗時，含模擬、HUD、場景收集與 `renderer.render`，不是 frame interval，也不是 GPU 時間。`frameTotalMs` 是 `TownDevProfiler` 從 `beginFrame` 到 `lod2EquipmentBatcher.renderScene` 之前。它不含場景收集、`renderer.render` 與 `scheduleSiegeOpening`。`renderSubmitMs` 仍是各次 `renderer.render` 耗時的 median（含 driver back-pressure）。untimed 用的是同一個 callback 內這些呼叫的加總。
+
+四門 leaf（加總時用這些，不要再加 `frameTotalMs` 或 actor 子段）是 `preludeMs`、`gameplayOtherMs`、`missionFlowMs`、`gridBuildMs`、`siegeMs`、`actorUpdateMs`、`collisionMs`、`shotsMs`、`persistMs`、`presentationMs`、`hudMs`、`sceneGatherMs`、`afterRenderMs`。`segments.untimedMs` = `cpuFrame − 該幀 renderer.render 加總 − leaf 加總`。`accounting` 記錄對齊的幀數，以及 `cpuFrameMs` / `frameTotalMs` 各蓋住哪一段。
+
+`actorUpdateMs` 的子段重用 `NpcSubphaseProfiler` 的 bucket，不另做一套計時。對應是：
+
+| JSON 子段 | 既有 bucket | 不含 |
+| --- | --- | --- |
+| `actorAiDecisionMs` | `combatLogic` | 目標搜尋 |
+| `actorTargetSearchMs` | `targetAI` | |
+| `actorMovementMs` | `gridQuery` + `separation` + `obstacleAvoid` + `moveFace` + `footPhysics` + `mountPhysics` + `mountObstacleCollision` | |
+| `actorAnimationMs` | `humanoidAnim` + `mountHorseAnimation` | |
+| `actorLodVisualMs` | `mountRiderEquipment` + `mountSaddleTransform` + `mountRiderTransform` | 人物 mesh LOD |
+| `actorOtherMs` | `max(0, actorUpdateMs − 以上五段)` | |
+
+`mountUpdate` 是上述 mount 子段的外層，不能再加一次。`deadUpdate`、外環跳過路徑、`updateTownTravel` / `updateTownPeace` 與沒有 collector 的分支留在 `actorOtherMs`。人物 `THREE.LOD.update`（`EquipmentVisualLODController.followHumanoid`）發生在 `renderer.render` 裡，沒有獨立 subphase，所以不在 `actorLodVisualMs`。四門這六段是該幀每個 `actor.update` 的實測加總。戰場 `rows[].npcSubphases` 是既有 8 幀 cohort 的全體估計（`cohortEstimate: true`），不是 `npcUpdateMs` 的餘數分割；外環跳過數只存在於四門。
+
+人數在四門是 `counts`（min / median / max），在戰場是 `rows[].counts`，都用迴圈裡已經算好的距離與 frustum，不改判定：
+
+- `npcTotal`：該幀 actor 更新名單（戰場是做了既有 frustum 測試的 NPC）。
+- `inCamera` / `outOfCamera`：既有球體測試，半徑 6（`TownScene.isPointInFrustum` 與 `Game._loop` 的 `_frustumSphere`）。
+- `engaged` / `notEngaged`：未死亡，且 `currentState === ATTACK` 或 `hasLiveCombatTarget`。死亡算未交戰。
+- `outerRingSkip` = `heldStationarySkip` + `tieredOuterSkip`：只計數走進 `canSkipHeldStationaryFrame` → `stepHeldStationaryFrame` 或 `canTierOuterSiegeStep` → `stepTieredOuterSiege` 的呼叫。條件與這兩個函式本體不改。戰場沒有這條路徑，JSON 不含這三鍵。
+- `lod0` / `lod1` / `lod2`：既有 `currentLod`。
+- `animEveryFrame` / `animFar12Hz` / `animVeryFar6Hz` / `animOffFrustum2Hz` / `animVisualSleep`：`humanoidPoseInterval(distance, inFrustum)` 的既有回傳值。坐騎 mixer 的 `mountAnimationInterval` 是另一套門檻，不計入這裡。
+
+`render`（四門與 `rows[].render`）在 profiler 打開時讀 `renderer.info`，不改 `autoReset`。Three 先跑 `shadowMap.render`，再在 `autoReset === true` 時 `info.reset()`，然後才畫 main pass，所以函式返回後 `info.render` 只剩 main pass。陰影 draw 是在 `shadowMap.render` 裡取的前後差。`mainCalls` / `mainTriangles` / `mainLines` / `mainPoints` 是 main pass。`programs` 是已編譯 program cache 的長度，不是本幀切換次數；`programSwitches` 固定 `null`，因為不包 `WebGLState.setProgram`。`geometries` / `textures` 是 `info.memory`。`shadowCpuMs` 是 `shadowMap.render` 的 CPU 時間。`shadowCastingLights` 是 enabled 呼叫收到的 light 陣列長度。`shadowMapRenders` 是 enabled 的 `shadowMap.render` 次數，不是 cascade viewport 數。viewport 級的 pass 數在 Three 閉包裡，沒有便宜的讀法，因此不記。`skinnedMeshes` 是 `{total, visible, sampledAt: 'after-window'}`，在取樣窗複製完之後才 traverse，不進每幀成本。
+
+新欄位不要拿去和舊 JSON 做 A/B。`compare-benchmark.mjs` 對缺欄位仍可跑：舊的數字鍵照舊比較，新 segment 在缺值時 delta 為 null。
+
+M1 Pro、有畫面的 Chrome、1280×720、`--device-scale-factor=1`（腳本預設 headed，viewport 寫死 1280×720）時，之後這樣量。四門 siege：
+
+```sh
+rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/four-gate-benchmark.mjs --host=127.0.0.1:5173 --runs=3 --skip-preparation --device-scale-factor=1 --tag=siege --out=output/local-diagnostics/four-gate-siege.json
+```
+
+場景 K、before-contact（runner 自己加 `npcsubphase=1`；600 人要加長初始等待）：
+
+```sh
+rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/mount-benchmark.mjs --scenario=K --phase=before-contact --runs=3 --host=127.0.0.1:5173 --initial-timeout-ms=120000 --device-scale-factor=1 --tag=k-before --out=output/local-diagnostics/k-before.json
+```
 
 ## 指定物種的動態坐騎樣本
 
