@@ -4181,6 +4181,7 @@ export class NPC {
     const rtAtk = import.meta.env.DEV ? actorRuntimeProbe : null
     let rtAtkStart = rtAtk ? performance.now() : 0
     let rtAtkCovered = rtAtk ? _collector?.coveredMs ?? 0 : 0
+    const rtPreStart = rtAtkStart, rtPreCovered = rtAtkCovered
     if (!siegeObstacle && this._siegeTargetObstacle) {
       const navigationRoute = this.hasSiegeObstacle ? 'unreachable' : !skipBoidsAndObstacles
         ? this._resolveNavigationMoveTarget(
@@ -4254,6 +4255,7 @@ export class NPC {
       return animationAdvanced
     }
 
+    if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackPreMs', rtPreStart, rtPreCovered, _collector)
     if (import.meta.env.DEV && _collector) { var _tFaceAtk = performance.now() }
     // Keep attacking at full weapon range; start circling only inside 90%.
     // At 90–100% the mounted bow continues a forward approach while shooting.
@@ -4347,6 +4349,7 @@ export class NPC {
       if (import.meta.env.DEV && _collector) { var _tAnimAtk = performance.now() }
       const rangedEvents = this.animator.update(dt, cameraDistance, inFrustum)
       if (import.meta.env.DEV && _collector) { _collector.endPhase('humanoidAnim', _tAnimAtk!) }
+      if (rtAtk) { rtAtkStart = performance.now(); rtAtkCovered = _collector?.coveredMs ?? 0 }
       if (isBow && !this.offFrustumVisualSleep) this._updateBowVisual(progress, attackTargetPosition)
       animationAdvanced = true
       const shouldFire = rangedEvents.projectileRelease
@@ -4375,6 +4378,7 @@ export class NPC {
         if (this.arrows === 0) this._switchToMelee()
         this.state = AIState.CHASE
       }
+      if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackRangedPostMs', rtAtkStart, rtAtkCovered, _collector)
     } else {
       // A target can leave physical reach during recovery. Recheck before
       // starting the next swing rather than attacking at the old data range.
@@ -4426,11 +4430,14 @@ export class NPC {
       if (import.meta.env.DEV && _collector) { _collector.endPhase('humanoidAnim', _tAnimMelee!) }
       animationAdvanced = true
 
+      if (rtAtk) { rtAtkStart = performance.now(); rtAtkCovered = _collector?.coveredMs ?? 0 }
       this.weaponSweep.capture(this.getWeaponGripPosition(this.sweepGrip), this.getWeaponTipPosition())
       if ((meleeEvents.hitActiveStarted || this.animator.meleeHitActive) && !this.attackHitProcessed) {
         if (siegeObstacle) {
           if (this._isObstacleInMeleeRange(siegeObstacle, 0.4)) {
             this.attackHitProcessed = true
+            const rtDmgStart = rtAtk ? performance.now() : 0
+            const rtDmgCovered = rtAtk ? _collector?.coveredMs ?? 0 : 0
             const finalDamage = applyHeroMeleeDamage(
               Math.round(this.meleeDamage * berserker.meleeDamageMultiplier),
               this.combatProfileId,
@@ -4441,6 +4448,7 @@ export class NPC {
               weaponId: this.meleeWeaponId ?? undefined,
               emit: this.combatEventSink,
             })
+            if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackObstacleDamageMs', rtDmgStart, rtDmgCovered, _collector)
             if (result.destroyed) {
               this._clearSiegeFallback()
               this.state = AIState.CHASE
@@ -4565,6 +4573,7 @@ export class NPC {
         }
       }
 
+      if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackMeleeHitMs', rtAtkStart, rtAtkCovered, _collector)
       if (meleeEvents.actionCompleted) {
         this.attackTimer = AI_ATTACK_GAP / (berserker.meleeAttackRateMultiplier * attackSpeed)
         this.pendingLanceChargeSpeed = 0

@@ -188,6 +188,7 @@ export class TownMissionCombat {
       exclusiveMs: 0, equipmentMs: 0, targetMs: 0, formationMs: 0, stateMs: 0, physicsMs: 0,
       stateRecoveryMs: 0, stateIdleMs: 0, stateAlertMs: 0, stateChaseMs: 0, stateAttackMs: 0, chaseNavMs: 0, hitCallbackMs: 0, fireCallbackMs: 0,
       attackSiegeNavMs: 0, attackSightMs: 0, switchMeleeMs: 0,
+      attackPreMs: 0, attackRangedPostMs: 0, attackMeleeHitMs: 0, attackObstacleDamageMs: 0,
     },
   }
 
@@ -247,6 +248,10 @@ export class TownMissionCombat {
     runtime.attackSiegeNavMs = 0
     runtime.attackSightMs = 0
     runtime.switchMeleeMs = 0
+    runtime.attackPreMs = 0
+    runtime.attackRangedPostMs = 0
+    runtime.attackMeleeHitMs = 0
+    runtime.attackObstacleDamageMs = 0
     return this.actorOtherParts
   }
 

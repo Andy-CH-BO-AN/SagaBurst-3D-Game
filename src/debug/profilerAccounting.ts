@@ -63,6 +63,10 @@ export interface ActorSubphaseMs {
   readonly actorAttackSiegeNavMs: number
   readonly actorAttackSightMs: number
   readonly actorSwitchMeleeMs: number
+  readonly actorAttackPreMs: number
+  readonly actorAttackRangedPostMs: number
+  readonly actorAttackMeleeHitMs: number
+  readonly actorAttackObstacleDamageMs: number
   readonly actorLoopPrepMs: number
   readonly actorArmTierMs: number
   readonly actorOtherRemainderRestMs: number
@@ -96,6 +100,11 @@ export interface ActorRuntimePartMs {
   attackSiegeNavMs?: number
   attackSightMs?: number
   switchMeleeMs?: number
+  /** Attack-state spans: entry to facing, ranged post-animation, melee hit processing and its obstacle damage. Detail only. */
+  attackPreMs?: number
+  attackRangedPostMs?: number
+  attackMeleeHitMs?: number
+  attackObstacleDamageMs?: number
   /** Scratch mark for markRuntime / chargeRuntime. Not a segment. */
   markMs?: number
   markCoveredMs?: number
@@ -261,6 +270,7 @@ export function mapActorOtherChildren(
   | 'actorRuntimeRemainderMs' | 'actorStateRecoveryMs' | 'actorStateIdleMs' | 'actorStateAlertMs'
   | 'actorStateChaseMs' | 'actorStateAttackMs' | 'actorChaseNavMs' | 'actorHitCallbackMs' | 'actorFireCallbackMs'
   | 'actorAttackSiegeNavMs' | 'actorAttackSightMs' | 'actorSwitchMeleeMs'
+  | 'actorAttackPreMs' | 'actorAttackRangedPostMs' | 'actorAttackMeleeHitMs' | 'actorAttackObstacleDamageMs'
   | 'actorLoopPrepMs' | 'actorArmTierMs' | 'actorOtherRemainderRestMs'> {
   const actorDeadUpdateMs = Math.max(0, deadUpdateMs)
   const actorTownTravelMs = Math.max(0, parts.townTravelMs)
@@ -307,6 +317,10 @@ export function mapActorOtherChildren(
     actorAttackSiegeNavMs: Math.max(0, runtime?.attackSiegeNavMs ?? 0),
     actorAttackSightMs: Math.max(0, runtime?.attackSightMs ?? 0),
     actorSwitchMeleeMs: Math.max(0, runtime?.switchMeleeMs ?? 0),
+    actorAttackPreMs: Math.max(0, runtime?.attackPreMs ?? 0),
+    actorAttackRangedPostMs: Math.max(0, runtime?.attackRangedPostMs ?? 0),
+    actorAttackMeleeHitMs: Math.max(0, runtime?.attackMeleeHitMs ?? 0),
+    actorAttackObstacleDamageMs: Math.max(0, runtime?.attackObstacleDamageMs ?? 0),
     actorLoopPrepMs,
     actorArmTierMs,
     actorOtherRemainderRestMs: Math.max(0,
