@@ -20,6 +20,7 @@ import { applyEquipmentAttachment } from './EquipmentAttachmentContract'
 import * as THREE from 'three'
 import { ShieldState, ShieldCollider, WeaponSweep } from '../combat/ShieldBlocking'
 import { DeathFadeController, skipHiddenCorpseMatrices, skipMatrixWorldWhenHidden } from './DeathFade'
+import { SKIP_HIDDEN_MATRIX_SUBTREES } from './RenderExperiments'
 import { OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE } from './CharacterLODPolicy'
 import type { Player } from '../player/Player'
 import type { SpatialGrid } from './SpatialGrid'
@@ -1112,6 +1113,8 @@ export class NPC {
     const humanoidLOD = this.bodyMesh.children.find((child): child is THREE.LOD => child instanceof THREE.LOD)
     if (humanoidLOD) this.equipmentVisualLOD.followHumanoid(humanoidLOD)
     this.alertSprite = this._createAlertSprite()
+    // Shown only while alerted; hidden sprites keep no world matrix work.
+    if (SKIP_HIDDEN_MATRIX_SUBTREES) skipMatrixWorldWhenHidden(this.alertSprite)
     this.alertSprite.position.set(0, 2.3, 0)
     this.alertSprite.visible = false
     this.group.add(this.alertSprite)

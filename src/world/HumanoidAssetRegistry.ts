@@ -1,4 +1,5 @@
 import { CHARACTER_LOD_DISTANCES, FarAnimationCadence, HUMANOID_ANIMATION_THROTTLE_DISTANCE, deferFarHumanoidPose, humanoidPoseInterval } from './CharacterLODPolicy'
+import { SKIP_HIDDEN_MATRIX_SUBTREES } from './RenderExperiments'
 import type { ArticulatedFingerPoses } from './FingerContactPolicy'
 import { getOrdinarySoldierAssetId } from '../combat/OrdinarySoldierProfile'
 import { prepareSeatSupport } from './SkinnedSeatContact'
@@ -1330,7 +1331,9 @@ export class HumanoidAssetRegistry {
       // After LOD2 meshes share the primary skeleton, so merged pairs bind to it directly.
       if (index === 2 && !preserveOriginalLod2 && template.vikingCaptainLod2Consolidation) consolidateVikingCaptainLod2(level, template.vikingCaptainLod2Consolidation)
       else if (index === 2 && !preserveOriginalLod2 && template.genericLod2Consolidation) consolidateGenericLod2(level, template.genericLod2Consolidation, assetId ?? config.faction)
-      if (sharedLodPose && index > 0) skipMatrixWorldWhenHidden(level)
+      // Hidden LOD levels are never drawn. A shared-pose level has no skeleton of its own; an
+      // independent level re-walks its whole subtree (force) on the frame THREE.LOD shows it.
+      if (sharedLodPose ? index > 0 : SKIP_HIDDEN_MATRIX_SUBTREES) skipMatrixWorldWhenHidden(level)
       lod.addLevel(level, HUMANOID_LOD_DISTANCES[index])
       if (sharedLodPose && index > 0) return
       mixers.push(new THREE.AnimationMixer(level))
@@ -1357,6 +1360,15 @@ export class HumanoidAssetRegistry {
         skeleton = firstSkinnedMesh(level).skeleton
       }
     })
+    // THREE.LOD switches levels inside renderer.render, after the scene's matrix walk. A level that
+    // was skipped while hidden would draw one frame at its stale matrices; refresh it on the switch.
+    const selectLevel = lod.update.bind(lod)
+    lod.update = camera => {
+      const before = lod.getCurrentLevel()
+      selectLevel(camera)
+      const after = lod.getCurrentLevel()
+      if (after !== before) lod.levels[after]?.object.updateMatrixWorld(true)
+    }
     root.add(lod)
     if (!primaryScene || !skeleton) throw new Error(`Failed to clone ${config.faction} humanoid`)
     const animation = new MixerController(mixers, clipsPerLevel, rawClipsPerLevel, template.manifest.animations?.embedded, template.manifest.relaxedLeftThumbForward)

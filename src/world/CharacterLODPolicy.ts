@@ -1,14 +1,15 @@
+import { FAR_POSE_CADENCE_SCALE } from './RenderExperiments'
 /** Geometry selection shared by humanoids and ground mounts.
  * Flying mounts keep their own policy. */
 export const CHARACTER_LOD_DISTANCES = [0, 10, 30] as const
 
 /** Humanoid pose sampling beyond this camera distance runs at the far cadence. */
 export const HUMANOID_ANIMATION_THROTTLE_DISTANCE = 28
-export const HUMANOID_FAR_ANIMATION_INTERVAL = 1 / 12
+export const HUMANOID_FAR_ANIMATION_INTERVAL = 1 / 12 * FAR_POSE_CADENCE_SCALE
 /** Beyond this distance (well inside LOD2) humans and ground mounts sample at 6 Hz;
  * melee contact poses are never throttled (callers pass distance 0). */
 export const VERY_FAR_ANIMATION_DISTANCE = 55
-export const VERY_FAR_ANIMATION_INTERVAL = 1 / 6
+export const VERY_FAR_ANIMATION_INTERVAL = 1 / 6 * FAR_POSE_CADENCE_SCALE
 /** Off-frustum visual sleep applies strictly past LOD2 (30m), where castShadow is already off. */
 export const OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE = 35
 /** Off-frustum actors in 12m–35m advance pose mixers at 2 Hz; >35m visual sleep pauses until frustum entry. */
@@ -33,7 +34,7 @@ export function mountAnimationInterval(cameraDistance: number, inFrustum = true)
 
 /** Ground-mount (horse and quadruped) animation beyond this distance runs at the far cadence. */
 export const MOUNT_ANIMATION_THROTTLE_DISTANCE = 35
-export const MOUNT_FAR_ANIMATION_INTERVAL = 1 / 15
+export const MOUNT_FAR_ANIMATION_INTERVAL = 1 / 15 * FAR_POSE_CADENCE_SCALE
 
 /** True while a far humanoid's next pose sample is not yet due. */
 export function deferFarHumanoidPose(cameraDistance: number, pendingSeconds: number): boolean {
