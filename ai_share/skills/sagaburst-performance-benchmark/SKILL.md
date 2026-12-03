@@ -135,7 +135,7 @@ rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/four-gate
 | `actorRuntimePhysicsMs` | `finishControlledFrame` + `_syncToMount`，或 `_updateFootPhysics` | `actorRuntimeUpdateMs` |
 | `actorRuntimeRemainderMs` | 這次 `actor.update` 裡還沒被上面六段蓋到的部分，含前導、遭遇牽繩、follow 接觸、`_updateIdleLocomotion` 與補上的 `animator.update` | `actorRuntimeUpdateMs` |
 
-`actorRuntimeStateMs` 依該次實際走的分支再分割，加總等於它：`actorStateRecoveryMs`（弓／標槍收招）、`actorStateIdleMs`、`actorStateAlertMs`、`actorStateChaseMs`、`actorStateAttackMs`（分支以進入時的 `state` 判定）。`actorChaseNavMs` 是 `_updateChaseState` 裡的 `_resolveChaseNavigation`（含分層／地面尋路），只是 chase 的內含明細，不再加一次。`actorHitCallbackMs`／`actorFireCallbackMs`（主迴圈近戰命中與 `fireNpc` 回呼）、`actorAttackSiegeNavMs`（attack 內的攻城障礙重新尋路）、`actorAttackSightMs`（attack 內遠程視線／`_findRangedTrajectoryBlocker`）、`actorSwitchMeleeMs`（任何 `_switchToMelee`）同樣只是明細，不加回父段。
+`actorRuntimeStateMs` 依該次實際走的分支再分割，加總等於它：`actorStateRecoveryMs`（弓／標槍收招）、`actorStateIdleMs`、`actorStateAlertMs`、`actorStateChaseMs`、`actorStateAttackMs`（分支以進入時的 `state` 判定）。`actorChaseNavMs` 是 `_updateChaseState` 裡的 `_resolveChaseNavigation`（含分層／地面尋路），只是 chase 的內含明細，不再加一次。`actorHitCallbackMs`／`actorFireCallbackMs`（主迴圈近戰命中與 `fireNpc` 回呼）、`actorAttackSiegeNavMs`（attack 內的攻城障礙重新尋路）、`actorAttackSightMs`（attack 內遠程視線／`_findRangedTrajectoryBlocker`）、`actorSwitchMeleeMs`（任何 `_switchToMelee`）同樣只是明細，不加回父段。attack 另有四段明細（同樣扣掉 collector 已記時間、不加回父段）：`actorAttackPreMs`（進入到轉向前，含攻城重新尋路與視線檢查）、`actorAttackRangedPostMs`（遠程動畫後的弓弦外觀與放箭）、`actorAttackMeleeHitMs`（近戰揮砍軌跡與命中處理）、`actorAttackObstacleDamageMs`（其中砍城門／拒馬的 `damageObstacle`）。
 
 `spikes` 是該窗 `actorOtherRemainderMs` 最高的 5 幀，含上述子段與 `counts`。console 另印對齊的 rAF `cpuFrameMs` / `renderMs`。舊 JSON 沒有 `spikes` 與這些新鍵；compare 對缺鍵的 delta 仍是 null。
 
