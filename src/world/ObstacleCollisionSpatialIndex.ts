@@ -112,7 +112,24 @@ export class ObstacleCollisionSpatialIndex {
     return this._queryBounds(minX, minZ, maxX, maxZ, true)
   }
 
-  private _queryBounds(minX: number, minZ: number, maxX: number, maxZ: number, exact: boolean): readonly ObstacleData[] {
+  /**
+   * Exact X/Z swept envelope restricted to a straight X/Z segment (a ballistic
+   * arc's ground track). Only cells and static boxes the padded segment touches
+   * are returned; dynamic and unculled records keep queryBounds' rules, so the
+   * result is still a superset for any path whose X/Z projection is this segment.
+   */
+  querySegment(x0: number, z0: number, x1: number, z1: number, pad: number): readonly ObstacleData[] {
+    const segment = this.segment
+    segment.x0 = x0; segment.z0 = z0; segment.x1 = x1; segment.z1 = z1; segment.pad = pad
+    return this._queryBounds(Math.min(x0, x1) - pad, Math.min(z0, z1) - pad, Math.max(x0, x1) + pad, Math.max(z0, z1) + pad, true, segment)
+  }
+
+  private readonly segment = { x0: 0, z0: 0, x1: 0, z1: 0, pad: 0 }
+
+  private _queryBounds(
+    minX: number, minZ: number, maxX: number, maxZ: number, exact: boolean,
+    segment: { x0: number; z0: number; x1: number; z1: number; pad: number } | null = null,
+  ): readonly ObstacleData[] {
     this.queryBuffer.length = 0
     this.queryIndices.length = 0
     if (this.obstacles.length === 0) return this.queryBuffer
@@ -125,8 +142,25 @@ export class ObstacleCollisionSpatialIndex {
 
     const isProjectile = this.mode === 'projectile'
     const exactPad = isProjectile ? 1e-6 : 0
+    const size = OBSTACLE_COLLISION_GRID_CELL_SIZE
     for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
-      for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
+      let fromCellZ = minCellZ, toCellZ = maxCellZ
+      if (segment) {
+        // Z extent of the padded segment inside this column.
+        const dx = segment.x1 - segment.x0
+        let zLo = minZ, zHi = maxZ
+        if (Math.abs(dx) > 1e-9) {
+          const tA = (Math.max(minX, cellX * size) - segment.x0) / dx
+          const tB = (Math.min(maxX, (cellX + 1) * size) - segment.x0) / dx
+          const t0 = Math.max(0, Math.min(tA, tB)), t1 = Math.min(1, Math.max(tA, tB))
+          const zA = segment.z0 + (segment.z1 - segment.z0) * t0, zB = segment.z0 + (segment.z1 - segment.z0) * t1
+          zLo = Math.max(minZ, Math.min(zA, zB) - segment.pad)
+          zHi = Math.min(maxZ, Math.max(zA, zB) + segment.pad)
+        }
+        fromCellZ = Math.max(minCellZ, Math.floor(zLo / size))
+        toCellZ = Math.min(maxCellZ, Math.floor(zHi / size))
+      }
+      for (let cellZ = fromCellZ; cellZ <= toCellZ; cellZ++) {
         const cell = this.cells.get(this._cellKey(cellX, cellZ))
         if (!cell) continue
 
@@ -139,6 +173,7 @@ export class ObstacleCollisionSpatialIndex {
             const box = isProjectile && obstacle.projectileBounds ? obstacle.projectileBounds : obstacle.box
             if (maxX + exactPad < box.min.x || minX - exactPad > box.max.x
               || maxZ + exactPad < box.min.z || minZ - exactPad > box.max.z) continue
+            if (segment && !segmentTouchesBoxXZ(segment, box.min.x, box.min.z, box.max.x, box.max.z)) continue
           }
           this.queryIndices.push(obstacleIndex)
         }
@@ -203,4 +238,31 @@ export class ObstacleCollisionSpatialIndex {
   private _cellKey(cellX: number, cellZ: number): number {
     return packSpatialCellKey(cellX, cellZ)
   }
+}
+
+/** Slab test: does the padded X/Z segment touch this X/Z box? */
+function segmentTouchesBoxXZ(
+  segment: { x0: number; z0: number; x1: number; z1: number; pad: number },
+  minX: number, minZ: number, maxX: number, maxZ: number,
+): boolean {
+  const pad = segment.pad
+  let t0 = 0, t1 = 1
+  const dx = segment.x1 - segment.x0, dz = segment.z1 - segment.z0
+  if (Math.abs(dx) <= 1e-12) {
+    if (segment.x0 < minX - pad || segment.x0 > maxX + pad) return false
+  } else {
+    let a = (minX - pad - segment.x0) / dx, b = (maxX + pad - segment.x0) / dx
+    if (a > b) { const t = a; a = b; b = t }
+    t0 = Math.max(t0, a); t1 = Math.min(t1, b)
+    if (t0 > t1) return false
+  }
+  if (Math.abs(dz) <= 1e-12) {
+    if (segment.z0 < minZ - pad || segment.z0 > maxZ + pad) return false
+  } else {
+    let a = (minZ - pad - segment.z0) / dz, b = (maxZ + pad - segment.z0) / dz
+    if (a > b) { const t = a; a = b; b = t }
+    t0 = Math.max(t0, a); t1 = Math.min(t1, b)
+    if (t0 > t1) return false
+  }
+  return true
 }
