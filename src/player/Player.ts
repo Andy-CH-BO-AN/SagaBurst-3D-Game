@@ -219,6 +219,8 @@ export class Player {
 
   get position(): THREE.Vector3 { return this.group.position }
   get staminaRatio(): number    { return this.stamina / MAX_STAMINA }
+  /** On-foot or flight sprint currently applied this frame. */
+  get isSprintActive(): boolean { return this.isSprinting }
   get hpRatio(): number         { return Math.max(0, this.currentHp / this.maxHp) }
 
   get combatPosition(): THREE.Vector3 {
@@ -718,6 +720,9 @@ export class Player {
     }
     return this.hitEventPending || this.animator.meleeHitActive
   }
+
+  /** Presentation hit-stop on this body's animation clock; total action time is unchanged. */
+  holdForImpact(seconds: number): void { this.animator?.holdForImpact(seconds) }
 
   markHitProcessed(): void {
     this.attackHitProcessed = true

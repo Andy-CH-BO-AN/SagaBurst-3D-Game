@@ -168,6 +168,7 @@ import { createTerrain, EntityCollisionBody, getScenePlayableWorldBound, getTerr
 import { WeaponPickup } from './world/WeaponPickup'
 import { XongkoroVisual } from './world/XongkoroVisual'
 import { coopSession } from './coop/CoopLink'
+import { CombatFeelDirector, PLAYER_ACTOR_ID } from './camera/CombatFeel'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from './coop/CoopMission'
 import { announceCoopTownReturn, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, showCoopGuestEnd, type CoopPlayerSource } from './coop/CoopLaunch'
 
@@ -1134,6 +1135,16 @@ export class Game {
             && (event.target.targetType === 'npc' ? event.target.targetId : event.target.ownerActorId)?.startsWith(`${outpostMission.id}:`) === true,
         ) : undefined,
     )
+
+    // Presentation only: settled combat events add camera shake and brief hit-stop holds.
+    this.combatEvents.subscribe(new CombatFeelDirector({
+      addTrauma: amount => { if (this.controlMode === 'player') this.thirdPersonCamera?.addTrauma(amount) },
+      holdActor: (actorId, seconds) => this._holdActorForImpact(actorId, seconds),
+      nudgeTarget: (target, strength) => {
+        if (target.targetType !== 'training') return
+        this.trainingGround?.dummies.find(dummy => dummy.damageTarget.targetId === target.targetId)?.nudge(this.player.position, strength)
+      },
+    }).handle)
 
     this.initialization = this.initialize(battleConfig, campaignConfig, progress).catch(error => {
       this.compass?.dispose()
@@ -5153,6 +5164,16 @@ export class Game {
       .filter(npc => !npc.dead && isPlayerHostileNpc(npc))
   }
 
+  private _holdActorForImpact(actorId: string, seconds: number): void {
+    if (actorId === PLAYER_ACTOR_ID) {
+      this.player.holdForImpact(seconds)
+      return
+    }
+    // In co-op the host's NPC clocks are authoritative and the guest only mirrors them.
+    if (this.coopHost || this.coopGuest) return
+    this.npcs.find(npc => npc.combatantId === actorId)?.holdForImpact(seconds)
+  }
+
   // ── Melee Combat Hit Detection (Player Sword -> Enemies / Damageable Obstacles) ──
   private _checkPlayerMeleeHits(): void {
     if (this._commanderOutpostCombatLocked()) return
@@ -5757,6 +5778,7 @@ export class Game {
     this._updateMountHud()
     this.damageNumbers.update(dt, this.camera)
     this.trainingUI?.updateLabels(this.camera)
+    if (this.trainingGround) for (const dummy of this.trainingGround.dummies) dummy.updateWobble(dt)
 
     this.coopHost?.update(dt)
     this.combatTrajectoryDebugger?.update(this.player, this.npcs, this.arrows, this._debugAimPoint)
