@@ -65,6 +65,7 @@ import { WeaponMeshFactory } from './WeaponMeshFactory'
 import { getUnitCombatProfile, BattleUnitType } from '../battle/BattleConfig'
 import { getDirectionalMovementFromVector, getEffectiveSpeedMultiplier } from '../movement/DirectionalMovement'
 import type { NpcSubphaseCollector } from '../debug/NpcSubphaseProfiler'
+import { actorOtherProbe, chargeTownPeace, chargeTownTravel } from '../debug/actorOtherProbe'
 import {
   COMBAT_BALANCE,
   getRangedCombatKind,
@@ -1286,15 +1287,19 @@ export class NPC {
   }
   /** Peace uses animation and assigned motion only: no battle target search or A*. */
   updateTownPeace(dt: number, distance: number, training: boolean, startAttack: boolean, speed = 0, trainingPhase = 0, inFrustum = true): boolean {
+    const probe = import.meta.env.DEV ? actorOtherProbe : null
+    const peaceStarted = probe ? performance.now() : 0
     if (this.pendingFall.active) {
       this.setOffFrustumVisualSleep?.(false)
       this._updateRiderFall(dt, this.fallObstacles)
       this.animator.update(dt, distance, true)
+      if (probe) chargeTownPeace(probe, peaceStarted)
       return false
     }
     if (this.dead) {
       this.setOffFrustumVisualSleep?.(false)
       if (!this.deathFade.update(this.group, dt)) this.animator.update(dt, distance, true)
+      if (probe) chargeTownPeace(probe, peaceStarted)
       return false
     }
     if (this.mount) this.mount.setInFrustum?.(inFrustum)
@@ -1321,6 +1326,7 @@ export class NPC {
     if (training && this.rangedCombatKind === 'javelin' && events.projectileRelease) this.bowPivot.visible = false
     if (this.isMounted) this._syncToMount()
     if (this.townCategory === 'civilian') { this.swordPivot.visible = false; this.bowPivot.visible = false; this.shieldPivot.visible = false }
+    if (probe) chargeTownPeace(probe, peaceStarted)
     return events.projectileRelease
   }
   /** Physical boarding is a temporary movement override, preserving the player's exact air order. */
@@ -1335,18 +1341,27 @@ export class NPC {
   /** Reuses tactical formation/follow movement without combat acquisition or attacks. */
   updateTownTravel(dt: number, distance: number, nearby: NPC[], obstacles: ObstacleData[], navigation: NavigationWorld,
     followAnchor?: { position: THREE.Vector3; yaw: number }, inFrustum = true): void {
+    const probe = import.meta.env.DEV ? actorOtherProbe : null
+    const travelStarted = probe ? performance.now() : 0
+    const peaceBefore = probe ? probe.townPeaceMs : 0
     this.fallObstacles = obstacles
     if (this.pendingFall.active) {
       this.setOffFrustumVisualSleep?.(false)
       this._updateRiderFall(dt, obstacles)
       this.animator.update(dt, distance, true)
+      if (probe) chargeTownTravel(probe, travelStarted, peaceBefore)
       return
     }
-    if (this.dead) { this.updateTownPeace(dt, distance, false, false, 0, 0, true); return }
+    if (this.dead) {
+      this.updateTownPeace(dt, distance, false, false, 0, 0, true)
+      if (probe) chargeTownTravel(probe, travelStarted, peaceBefore)
+      return
+    }
     if (this.mount?.dead) this.dismountFromMount()
     if (this.mount?.flight) {
       this._updateEagleTravel(dt, nearby, obstacles, followAnchor)
       this.updateTownPeace(dt, distance, false, false, this.mount.movementSpeed, 0, inFrustum)
+      if (probe) chargeTownTravel(probe, travelStarted, peaceBefore)
       return
     }
     const previousPosition = this._tmpPreviousPosition.copy(this.group.position)
@@ -1370,6 +1385,7 @@ export class NPC {
     else this._updateFootPhysics(previousPosition, dt, obstacles)
     this._updateMovementStamina(dt)
     this.updateTownPeace(dt, distance, false, false, this.mount?.movementSpeed ?? this.visualMovementSpeed, 0, inFrustum)
+    if (probe) chargeTownTravel(probe, travelStarted, peaceBefore)
   }
 
   /** Every constructed, undisposed NPC; co-op scene snapshots read it. */

@@ -9,8 +9,9 @@ import { combatAllegiancesHostile } from '../combat/CombatFaction'
 import { applyMountImpactDamage, checkMountImpact } from '../combat/MountImpact'
 import type { ProjectileFlightBudget } from '../combat/ProjectileBallistics'
 import type { NavigationWorld } from '../navigation/NavigationWorld'
+import { setActorOtherProbe } from '../debug/actorOtherProbe'
 import { NpcSubphaseCollector, type NpcSubphaseFrame } from '../debug/NpcSubphaseProfiler'
-import { emptyPopulation, noteNpcPopulation, resetPopulation, type PopulationCounts } from '../debug/profilerAccounting'
+import { emptyPopulation, noteNpcPopulation, resetPopulation, type ActorOtherPartMs, type PopulationCounts } from '../debug/profilerAccounting'
 import type { TownDevProfiler } from '../debug/TownDevProfiler'
 import type { Player } from '../player/Player'
 import type { HpBar } from '../ui/HpBar'
@@ -170,6 +171,8 @@ export class TownMissionCombat {
   /** Allocated on the first profiled frame, never per frame, and unused while the profiler is off. */
   private actorPhaseCollector: NpcSubphaseCollector | null = null
   private readonly population: PopulationCounts = emptyPopulation()
+  /** Reused actorOther child accumulator. Zeroed only when the profiler span starts. */
+  private readonly actorOtherParts: ActorOtherPartMs = { townTravelMs: 0, townPeaceMs: 0, outerSkipMs: 0 }
 
   private profilerCollector(devProf: TownCombatScene['devProfiler'] | null): NpcSubphaseCollector | null {
     if (!devProf) return null
@@ -189,10 +192,23 @@ export class TownMissionCombat {
     )
   }
 
-  private publishPopulation(devProf: NonNullable<TownCombatScene['devProfiler']>, phases?: NpcSubphaseFrame, actorMs = 0): void {
+  private publishPopulation(
+    devProf: NonNullable<TownCombatScene['devProfiler']>,
+    phases?: NpcSubphaseFrame,
+    actorMs = 0,
+    parts?: ActorOtherPartMs | null,
+  ): void {
     this.population.outerRingSkip = this.population.heldStationarySkip + this.population.tieredOuterSkip
     devProf.setPopulation(this.population)
-    if (phases) devProf.addActorSubphases(actorMs, phases)
+    if (phases) devProf.addActorSubphases(actorMs, phases, parts)
+  }
+
+  /** Zero the reused accumulator. Only called when the town profiler is enabled. */
+  private beginActorOtherParts(): ActorOtherPartMs {
+    this.actorOtherParts.townTravelMs = 0
+    this.actorOtherParts.townPeaceMs = 0
+    this.actorOtherParts.outerSkipMs = 0
+    return this.actorOtherParts
   }
 
   private isActorInFrustum(position: THREE.Vector3): boolean {
@@ -343,9 +359,9 @@ export class TownMissionCombat {
     for (const mount of mounts) if (mount.dead && !mount.disposed) mount.update(dt, mount.isFlyingMount ? this.town.airspaceObstacles ?? this.town.obstacles : this.town.obstacles)
   }
 
-  private updateCorpse(actor: NPC, dt: number): void {
+  private updateCorpse(actor: NPC, dt: number, collector: NpcSubphaseCollector | null = null): void {
     actor.update(dt, this.town.player(), [], [], this.actorObstacles(actor), this.town.hp, () => {}, () => false,
-      false, actor.group.position.distanceTo(this.town.cameraPosition), null, null, this.town.navigation)
+      false, actor.group.position.distanceTo(this.town.cameraPosition), collector, null, this.town.navigation)
   }
 
   /** Also checks current positions because Player attacks precede threat assignment in a frame. */
@@ -1128,8 +1144,10 @@ export class TownMissionCombat {
     for (const actor of actors) if (!actor.dead) { this.grid.insert(actor); this.warfareGrid.insert(actor) }
     if (devProf) devProf.add('gridBuildMs', performance.now() - tGrid)
     const tActors = devProf ? performance.now() : 0
+    const otherParts = devProf ? this.beginActorOtherParts() : null
+    if (import.meta.env.DEV && otherParts) setActorOtherProbe(otherParts)
     for (const actor of actors) {
-      if (actor.dead) { this.updateCorpse(actor, dt); continue }
+      if (actor.dead) { this.updateCorpse(actor, dt, collector); continue }
       const distance = actor.combatPosition.distanceTo(this.town.cameraPosition)
       const inFrustum = this.isActorInFrustum(actor.group.position)
       if (devProf) this.noteProfiledActor(actor, distance, inFrustum)
@@ -1149,10 +1167,11 @@ export class TownMissionCombat {
         actor.updateTownPeace(dt, distance, false, false, 0, 0, inFrustum)
       }
     }
+    if (import.meta.env.DEV && otherParts) setActorOtherProbe(null)
     const prepActorMs = devProf ? performance.now() - tActors : 0
     if (devProf) {
       devProf.add('actorUpdateMs', prepActorMs)
-      this.publishPopulation(devProf, collector?.publishAndReset(), prepActorMs)
+      this.publishPopulation(devProf, collector?.publishAndReset(), prepActorMs, otherParts)
     }
     for (const mount of defense.enemyMounts) if (mount.dead || !mount.riderNpc && !mount.riderPlayer) {
       mount.setCameraDistance(mount.group.position.distanceTo(this.town.cameraPosition))
@@ -1163,6 +1182,8 @@ export class TownMissionCombat {
   }
 
   private updateDefense(dt: number, cameraYaw: number, elapsed: number): void {
+    // Drop a probe leaked by an exception in the previous actor span before mission-flow peace runs.
+    if (import.meta.env.DEV) setActorOtherProbe(null)
     const devProf = import.meta.env.DEV && this.town.devProfiler?.isEnabled() ? this.town.devProfiler : null
     const tFlow = devProf ? performance.now() : 0
     const { defense } = this.missions
@@ -1254,6 +1275,8 @@ export class TownMissionCombat {
     this.town.navigation.resumePathSearches()
     const tActors = devProf ? performance.now() : 0
     const collector = this.profilerCollector(devProf)
+    const otherParts = devProf ? this.beginActorOtherParts() : null
+    if (import.meta.env.DEV && otherParts) setActorOtherProbe(otherParts)
     if (devProf) resetPopulation(this.population)
     const isFourGateCombat = defense.active?.kind === 'commander-four-gate-defense' && Boolean(defense.combatEnabled)
     if (isFourGateCombat) this.fourGateTierParity = (this.fourGateTierParity + 1) % 12
@@ -1283,17 +1306,23 @@ export class TownMissionCombat {
       const inFrustum = this.isActorInFrustum(actor.group.position)
       if (devProf) this.noteProfiledActor(actor, distance, inFrustum)
       if (isFourGateCombat && !travelOrder) {
-        if (((this.fourGateTierParity + actorIndex) & 3) !== 0
-          && actor.canSkipHeldStationaryFrame?.(distance, inFrustum)) {
-          if (devProf) this.population.heldStationarySkip++
-          actor.stepHeldStationaryFrame?.(dt, distance, inFrustum)
-          continue
+        if (((this.fourGateTierParity + actorIndex) & 3) !== 0) {
+          const skipStarted = import.meta.env.DEV && otherParts ? performance.now() : 0
+          if (actor.canSkipHeldStationaryFrame?.(distance, inFrustum)) {
+            if (devProf) this.population.heldStationarySkip++
+            actor.stepHeldStationaryFrame?.(dt, distance, inFrustum)
+            if (import.meta.env.DEV && otherParts) otherParts.outerSkipMs += performance.now() - skipStarted
+            continue
+          }
         }
-        if (((this.fourGateTierParity + actorIndex) % 3) !== 0
-          && actor.canTierOuterSiegeStep?.(distance, inFrustum)) {
-          if (devProf) this.population.tieredOuterSkip++
-          actor.stepTieredOuterSiege?.(dt, this.actorObstacles(actor), distance, inFrustum)
-          continue
+        if (((this.fourGateTierParity + actorIndex) % 3) !== 0) {
+          const skipStarted = import.meta.env.DEV && otherParts ? performance.now() : 0
+          if (actor.canTierOuterSiegeStep?.(distance, inFrustum)) {
+            if (devProf) this.population.tieredOuterSkip++
+            actor.stepTieredOuterSiege?.(dt, this.actorObstacles(actor), distance, inFrustum)
+            if (import.meta.env.DEV && otherParts) otherParts.outerSkipMs += performance.now() - skipStarted
+            continue
+          }
         }
       }
       const hostileGrid = externalWarfare ? this.warfareGrid : actor.faction === Faction.ENEMY ? this.defenseTownGrid : this.defenseEnemyGrid
@@ -1344,11 +1373,12 @@ export class TownMissionCombat {
       }
     }
     this.activeDefenseActor = null
+    if (import.meta.env.DEV && otherParts) setActorOtherProbe(null)
     const phases = collector?.publishAndReset()
     const actorMs = devProf ? performance.now() - tActors : 0
     if (devProf) {
       devProf.add('actorUpdateMs', actorMs)
-      this.publishPopulation(devProf, phases, actorMs)
+      this.publishPopulation(devProf, phases, actorMs, otherParts)
     }
     const tCol = devProf ? performance.now() : 0
     this.resolveCombatActorCollisions(actors)

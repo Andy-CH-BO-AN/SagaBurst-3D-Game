@@ -106,9 +106,29 @@ rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/four-gate
 | `actorMovementMs` | `gridQuery` + `separation` + `obstacleAvoid` + `moveFace` + `footPhysics` + `mountPhysics` + `mountObstacleCollision` | |
 | `actorAnimationMs` | `humanoidAnim` + `mountHorseAnimation` | |
 | `actorLodVisualMs` | `mountRiderEquipment` + `mountSaddleTransform` + `mountRiderTransform` | 人物 mesh LOD |
-| `actorOtherMs` | `max(0, actorUpdateMs − 以上五段)` | |
+| `actorOtherMs` | `max(0, actorUpdateMs − 以上五段)` | 父段，下面五段再分割它 |
 
-`mountUpdate` 是上述 mount 子段的外層，不能再加一次。`deadUpdate`、外環跳過路徑、`updateTownTravel` / `updateTownPeace` 與沒有 collector 的分支留在 `actorOtherMs`。人物 `THREE.LOD.update`（`EquipmentVisualLODController.followHumanoid`）發生在 `renderer.render` 裡，沒有獨立 subphase，所以不在 `actorLodVisualMs`。四門這六段是該幀每個 `actor.update` 的實測加總。戰場 `rows[].npcSubphases` 是既有 8 幀 cohort 的全體估計（`cohortEstimate: true`），不是 `npcUpdateMs` 的餘數分割；外環跳過數只存在於四門。
+`actorOtherMs` 的子段加總等於該父段，而且不是 leaf，不能再加進 `cpuFrame`。欄位說明見 [references/four-gate-profiler-fields.md](references/four-gate-profiler-fields.md)。
+
+| JSON 子段 | 實測範圍 | 父段 |
+| --- | --- | --- |
+| `actorDeadUpdateMs` | 既有 `deadUpdate` bucket（`NPC._updateExclusiveMode` 的 DEAD：死亡淡出、死亡動畫、respawn）。不另計一次 | `actorOtherMs` |
+| `actorTownTravelMs` | profiler 打開時、actorUpdate 計時跨度裡的 `updateTownTravel`，已扣掉它內部呼叫的 `updateTownPeace` | `actorOtherMs` |
+| `actorTownPeaceMs` | 同一跨度裡的 `updateTownPeace`，含 travel 結尾那次 | `actorOtherMs` |
+| `actorOuterSkipMs` | 四門判斷為真的外環跳過：`canSkipHeldStationaryFrame` + `stepHeldStationaryFrame`，以及 `canTierOuterSiegeStep` + `stepTieredOuterSiege` | `actorOtherMs` |
+| `actorOtherRemainderMs` | `max(0, actorOtherMs − 以上四段)` | `actorOtherMs` |
+
+`mountUpdate` 是上述 mount 子段的外層，不能再加一次。人物 `THREE.LOD.update`（`EquipmentVisualLODController.followHumanoid`）發生在 `renderer.render` 裡，沒有獨立 subphase，所以不在 `actorLodVisualMs`。四門前六段是該幀每個有 collector 的 `actor.update` 的實測加總。戰場 `rows[].npcSubphases` 是既有 8 幀 cohort 的全體估計（`cohortEstimate: true`），不是 `npcUpdateMs` 的餘數分割；外環跳過數只存在於四門。`Game._loop` 的 `updateTownTravel` 屬於戰場 `npcUpdateMs`，不寫進這五段。`updatePeaceResidents` 在 actor 跨度之前，留在 `missionFlowMs`。等待敵軍的 `updateTownPeace` 在 actor 跨度之後。`updateRuntimeActor` 傳入的 collector 是 null，它的 `actor.update` 留在 `actorOtherRemainderMs`。判斷為假的外環檢查也留在餘段。
+
+`sceneGatherMs` 只包 `TownScene.collectLiveSceneNpcs` 與 `Lod2EquipmentBatcher.syncActors`（`renderScene` 在 `renderer.render` 之前的 callback）。不含 mixer、HUD（HUD 是 `hudMs`）或人物 mesh LOD。子段同樣非 leaf，加總等於父段：
+
+| JSON 子段 | 實測範圍 | 父段 |
+| --- | --- | --- |
+| `sceneGatherNpcListMs` | `collectLiveSceneNpcs` | `sceneGatherMs` |
+| `sceneGatherMatrixWorldMs` | `syncActors` 開頭的 `scene.updateMatrixWorld` / `camera.updateMatrixWorld` | `sceneGatherMs` |
+| `sceneGatherLodInstanceMs` | actor 迴圈：可見性、`enableBatchLayer`、`syncInitialCameraLOD`、LOD2 instance matrix、`collectLod1`，以及 LOD2 pool 的 count / `needsUpdate` | `sceneGatherMs` |
+| `sceneGatherLod1FlushMs` | `flushLod1`（非投射池的 `isInCameraFrustum` 與 LOD1 instance matrix） | `sceneGatherMs` |
+| `sceneGatherRemainderMs` | pool reset、cull frustum 建立、`matrixWorldAutoUpdate` 切換，以及補齊父段的空隙 | `sceneGatherMs` |
 
 人數在四門是 `counts`（min / median / max），在戰場是 `rows[].counts`，都用迴圈裡已經算好的距離與 frustum，不改判定：
 
@@ -127,6 +147,12 @@ M1 Pro、有畫面的 Chrome、1280×720、`--device-scale-factor=1`（腳本預
 
 ```sh
 rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/four-gate-benchmark.mjs --host=127.0.0.1:5173 --runs=3 --skip-preparation --device-scale-factor=1 --tag=siege --out=output/local-diagnostics/four-gate-siege.json
+```
+
+家裡用本機 Chrome 重跑時不要加 `rtk proxy`，直接用 plain `node`（Vite 在 `127.0.0.1:5173`）：
+
+```sh
+node ai_share/skills/sagaburst-performance-benchmark/scripts/four-gate-benchmark.mjs --host=127.0.0.1:5173 --runs=3 --skip-preparation --device-scale-factor=1 --tag=siege --out=output/local-diagnostics/four-gate-siege.json
 ```
 
 場景 K、before-contact（runner 自己加 `npcsubphase=1`；600 人要加長初始等待）：

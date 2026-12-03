@@ -5,7 +5,9 @@ import {
   humanoidAnimationTierFor,
   isEngagedCombatant,
   leafSegmentSum,
+  mapActorOtherChildren,
   mapActorSubphases,
+  mapSceneGatherChildren,
   noteNpcPopulation,
   emptyPopulation,
   untimedRemainder,
@@ -56,12 +58,23 @@ describe('profiler accounting', () => {
     expect(mapped.actorLodVisualMs).toBeCloseTo(0.5)
     expect(named + mapped.actorOtherMs).toBe(actorUpdateMs)
     expect(mapped.actorOtherMs).toBeCloseTo(actorUpdateMs - named)
+    const otherChildren = mapActorOtherChildren(mapped.actorOtherMs, frame.deadUpdate, {
+      townTravelMs: 1, townPeaceMs: 0.5, outerSkipMs: 0.25,
+    })
+    expect(otherChildren.actorDeadUpdateMs).toBe(3)
+    expect(otherChildren.actorDeadUpdateMs + otherChildren.actorTownTravelMs + otherChildren.actorTownPeaceMs
+      + otherChildren.actorOuterSkipMs + otherChildren.actorOtherRemainderMs).toBeCloseTo(mapped.actorOtherMs)
+    const gather = mapSceneGatherChildren(6.8, { npcListMs: 1, matrixWorldMs: 2, lodInstanceMs: 1.5, lod1FlushMs: 0.8 })
+    expect(gather.sceneGatherNpcListMs + gather.sceneGatherMatrixWorldMs + gather.sceneGatherLodInstanceMs
+      + gather.sceneGatherLod1FlushMs + gather.sceneGatherRemainderMs).toBeCloseTo(6.8)
 
     const leaf = {
       preludeMs: 1, gameplayOtherMs: 2, missionFlowMs: 0.5, gridBuildMs: 0.5, siegeMs: 0.5,
       actorUpdateMs: 10, collisionMs: 1, shotsMs: 0.5, persistMs: 0.2, presentationMs: 1,
       hudMs: 1, sceneGatherMs: 2, afterRenderMs: 0.3,
       actorAiDecisionMs: 4, frameTotalMs: 18,
+      actorDeadUpdateMs: 9, actorTownTravelMs: 9, actorOtherRemainderMs: 9,
+      sceneGatherNpcListMs: 9, sceneGatherRemainderMs: 9,
     }
     expect(leafSegmentSum(leaf)).toBeCloseTo(20.5)
     expect(untimedRemainder(42.9, 7.7, 25.5)).toBeCloseTo(9.7)
@@ -70,25 +83,44 @@ describe('profiler accounting', () => {
   it('records nothing while the town profiler is disabled', () => {
     const profiler = new TownDevProfiler()
     profiler.add('actorUpdateMs', 12)
-    profiler.addActorSubphases(12, phases({ targetAI: 12 }))
+    profiler.add('sceneGatherMs', 6)
+    profiler.addActorSubphases(12, phases({ targetAI: 12, deadUpdate: 4 }), { townTravelMs: 1, townPeaceMs: 1, outerSkipMs: 1 })
+    profiler.addSceneGatherChildren(6, { npcListMs: 1, matrixWorldMs: 1, lodInstanceMs: 1, lod1FlushMs: 1 })
     profiler.setPopulation(emptyPopulation())
     profiler.endFrame(30)
     const summary = profiler.readSummary()
     expect(summary.frameCount).toBe(0)
     expect(summary.segments.actorUpdateMs.medianMs).toBeNull()
+    expect(summary.segments.actorDeadUpdateMs.medianMs).toBeNull()
+    expect(summary.segments.actorOtherRemainderMs.medianMs).toBeNull()
+    expect(summary.segments.sceneGatherNpcListMs.medianMs).toBeNull()
+    expect(summary.segments.sceneGatherRemainderMs.medianMs).toBeNull()
     expect(profiler.readLeafSums()).toEqual([])
 
     profiler.enableAndReset()
     profiler.beginFrame()
     profiler.add('actorUpdateMs', 10)
-    profiler.addActorSubphases(10, phases({ targetAI: 4, combatLogic: 1 }))
-    profiler.endFrame(10)
+    profiler.add('sceneGatherMs', 6)
+    profiler.addActorSubphases(10, phases({ targetAI: 4, combatLogic: 1, deadUpdate: 1 }), {
+      townTravelMs: 1, townPeaceMs: 0.5, outerSkipMs: 0.5,
+    })
+    profiler.addSceneGatherChildren(6, { npcListMs: 1, matrixWorldMs: 2, lodInstanceMs: 1.5, lod1FlushMs: 0.5 })
+    profiler.endFrame(16)
     const enabled = profiler.readSummary()
     expect(enabled.frameCount).toBe(1)
     expect(enabled.segments.actorTargetSearchMs.medianMs).toBe(4)
     expect(enabled.segments.actorAiDecisionMs.medianMs).toBe(1)
     expect(enabled.segments.actorOtherMs.medianMs).toBe(5)
-    expect(profiler.readLeafSums()).toEqual([10])
+    const medianMs = (stats: { medianMs: number | null }) => stats.medianMs ?? Number.NaN
+    const actorChildren = medianMs(enabled.segments.actorDeadUpdateMs) + medianMs(enabled.segments.actorTownTravelMs)
+      + medianMs(enabled.segments.actorTownPeaceMs) + medianMs(enabled.segments.actorOuterSkipMs)
+      + medianMs(enabled.segments.actorOtherRemainderMs)
+    expect(actorChildren).toBeCloseTo(medianMs(enabled.segments.actorOtherMs))
+    const gatherChildren = medianMs(enabled.segments.sceneGatherNpcListMs) + medianMs(enabled.segments.sceneGatherMatrixWorldMs)
+      + medianMs(enabled.segments.sceneGatherLodInstanceMs) + medianMs(enabled.segments.sceneGatherLod1FlushMs)
+      + medianMs(enabled.segments.sceneGatherRemainderMs)
+    expect(gatherChildren).toBeCloseTo(medianMs(enabled.segments.sceneGatherMs))
+    expect(profiler.readLeafSums()).toEqual([16])
   })
 
   it('classifies engaged actors and animation tiers with the existing policy, and does not change info.autoReset', () => {
