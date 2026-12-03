@@ -100,6 +100,10 @@ export interface TownDevFrameRecord {
   readonly actorAttackSiegeNavMs: number
   readonly actorAttackSightMs: number
   readonly actorSwitchMeleeMs: number
+  readonly actorAttackPreMs: number
+  readonly actorAttackRangedPostMs: number
+  readonly actorAttackMeleeHitMs: number
+  readonly actorAttackObstacleDamageMs: number
   readonly actorLoopPrepMs: number
   readonly actorArmTierMs: number
   readonly actorOtherRemainderRestMs: number
@@ -189,6 +193,10 @@ export interface TownDevProfilerSummary {
     readonly actorAttackSiegeNavMs: TownSegmentStats
     readonly actorAttackSightMs: TownSegmentStats
     readonly actorSwitchMeleeMs: TownSegmentStats
+    readonly actorAttackPreMs: TownSegmentStats
+    readonly actorAttackRangedPostMs: TownSegmentStats
+    readonly actorAttackMeleeHitMs: TownSegmentStats
+    readonly actorAttackObstacleDamageMs: TownSegmentStats
     readonly actorLoopPrepMs: TownSegmentStats
     readonly actorArmTierMs: TownSegmentStats
     readonly actorOtherRemainderRestMs: TownSegmentStats
@@ -288,6 +296,10 @@ export class TownDevProfiler {
   private curAttackSiegeNav = 0
   private curAttackSight = 0
   private curSwitchMelee = 0
+  private curAttackPre = 0
+  private curAttackRangedPost = 0
+  private curAttackMeleeHit = 0
+  private curAttackObstacleDamage = 0
   private curLoopPrep = 0
   private curArmTier = 0
   private curRemainderRest = 0
@@ -374,6 +386,10 @@ export class TownDevProfiler {
     this.curAttackSiegeNav += mapped.actorAttackSiegeNavMs
     this.curAttackSight += mapped.actorAttackSightMs
     this.curSwitchMelee += mapped.actorSwitchMeleeMs
+    this.curAttackPre += mapped.actorAttackPreMs
+    this.curAttackRangedPost += mapped.actorAttackRangedPostMs
+    this.curAttackMeleeHit += mapped.actorAttackMeleeHitMs
+    this.curAttackObstacleDamage += mapped.actorAttackObstacleDamageMs
     this.curLoopPrep += mapped.actorLoopPrepMs
     this.curArmTier += mapped.actorArmTierMs
     this.curRemainderRest += mapped.actorOtherRemainderRestMs
@@ -478,6 +494,10 @@ export class TownDevProfiler {
       actorAttackSiegeNavMs: this.curAttackSiegeNav,
       actorAttackSightMs: this.curAttackSight,
       actorSwitchMeleeMs: this.curSwitchMelee,
+      actorAttackPreMs: this.curAttackPre,
+      actorAttackRangedPostMs: this.curAttackRangedPost,
+      actorAttackMeleeHitMs: this.curAttackMeleeHit,
+      actorAttackObstacleDamageMs: this.curAttackObstacleDamage,
       actorLoopPrepMs: this.curLoopPrep,
       actorArmTierMs: this.curArmTier,
       actorOtherRemainderRestMs: this.curRemainderRest,
@@ -562,6 +582,10 @@ export class TownDevProfiler {
         actorAttackSiegeNavMs: summarizeSeries(frames.map(f => f.actorAttackSiegeNavMs)),
         actorAttackSightMs: summarizeSeries(frames.map(f => f.actorAttackSightMs)),
         actorSwitchMeleeMs: summarizeSeries(frames.map(f => f.actorSwitchMeleeMs)),
+        actorAttackPreMs: summarizeSeries(frames.map(f => f.actorAttackPreMs)),
+        actorAttackRangedPostMs: summarizeSeries(frames.map(f => f.actorAttackRangedPostMs)),
+        actorAttackMeleeHitMs: summarizeSeries(frames.map(f => f.actorAttackMeleeHitMs)),
+        actorAttackObstacleDamageMs: summarizeSeries(frames.map(f => f.actorAttackObstacleDamageMs)),
         actorLoopPrepMs: summarizeSeries(frames.map(f => f.actorLoopPrepMs)),
         actorArmTierMs: summarizeSeries(frames.map(f => f.actorArmTierMs)),
         actorOtherRemainderRestMs: summarizeSeries(frames.map(f => f.actorOtherRemainderRestMs)),
@@ -666,6 +690,10 @@ export class TownDevProfiler {
     this.curAttackSiegeNav = 0
     this.curAttackSight = 0
     this.curSwitchMelee = 0
+    this.curAttackPre = 0
+    this.curAttackRangedPost = 0
+    this.curAttackMeleeHit = 0
+    this.curAttackObstacleDamage = 0
     this.curLoopPrep = 0
     this.curArmTier = 0
     this.curRemainderRest = 0
@@ -687,7 +715,7 @@ const SPIKE_SEGMENT_KEYS = [
   'frameTotalMs', 'actorUpdateMs', 'actorOtherMs', 'actorDeadUpdateMs', 'actorTownTravelMs', 'actorTownPeaceMs',
   'actorOuterSkipMs', 'actorOtherRemainderMs', 'actorOuterSkipRejectMs', 'actorRuntimeUpdateMs',
   'actorRuntimeExclusiveMs', 'actorRuntimeEquipmentMs', 'actorRuntimeTargetMs', 'actorRuntimeFormationMs',
-  'actorRuntimeStateMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs', 'actorStateRecoveryMs', 'actorStateIdleMs', 'actorStateAlertMs', 'actorStateChaseMs', 'actorStateAttackMs', 'actorChaseNavMs', 'actorHitCallbackMs', 'actorFireCallbackMs', 'actorAttackSiegeNavMs', 'actorAttackSightMs', 'actorSwitchMeleeMs', 'actorLoopPrepMs', 'actorArmTierMs', 'actorOtherRemainderRestMs',
+  'actorRuntimeStateMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs', 'actorStateRecoveryMs', 'actorStateIdleMs', 'actorStateAlertMs', 'actorStateChaseMs', 'actorStateAttackMs', 'actorChaseNavMs', 'actorHitCallbackMs', 'actorFireCallbackMs', 'actorAttackSiegeNavMs', 'actorAttackSightMs', 'actorSwitchMeleeMs', 'actorAttackPreMs', 'actorAttackRangedPostMs', 'actorAttackMeleeHitMs', 'actorAttackObstacleDamageMs', 'actorLoopPrepMs', 'actorArmTierMs', 'actorOtherRemainderRestMs',
   'sceneGatherMs', 'sceneGatherMatrixWorldMs', 'sceneGatherNpcListMs', 'sceneGatherLodInstanceMs',
   'sceneGatherLod1FlushMs', 'sceneGatherRemainderMs',
 ] as const satisfies readonly (keyof TownDevFrameRecord)[]

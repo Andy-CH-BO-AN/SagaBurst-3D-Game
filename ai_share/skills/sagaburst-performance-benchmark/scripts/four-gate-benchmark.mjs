@@ -416,6 +416,7 @@ const ACTOR_RUNTIME_CHILD_KEYS = [
 const ACTOR_STATE_CHILD_KEYS = [
   'actorRuntimeStateMs', 'actorStateRecoveryMs', 'actorStateIdleMs', 'actorStateAlertMs', 'actorStateChaseMs', 'actorStateAttackMs', 'actorChaseNavMs', 'actorHitCallbackMs', 'actorFireCallbackMs',
   'actorAttackSiegeNavMs', 'actorAttackSightMs', 'actorSwitchMeleeMs',
+  'actorAttackPreMs', 'actorAttackRangedPostMs', 'actorAttackMeleeHitMs', 'actorAttackObstacleDamageMs',
 ]
 const SCENE_GATHER_CHILD_KEYS = [
   'sceneGatherMs', 'sceneGatherNpcListMs', 'sceneGatherMatrixWorldMs', 'sceneGatherLodInstanceMs', 'sceneGatherLod1FlushMs', 'sceneGatherRemainderMs',
@@ -442,7 +443,7 @@ function printChildSummary(label, segments) {
     console.log(`${label} spike frames from run ${spikes.run} (top ${spikes.frames.length} by actorOtherRemainderMs)`)
     for (const spike of spikes.frames) {
       console.log(`  #${spike.rank} frame ${spike.frameIndex} cpu ${formatMs(spike.cpuFrameMs)} render ${formatMs(spike.renderMs)} remainder ${formatMs(spike.actorOtherRemainderMs)} npc ${spike.counts?.npcTotal ?? 'null'} outerSkip ${spike.counts?.outerRingSkip ?? 'null'}`)
-      const names = ['actorOuterSkipRejectMs', 'actorRuntimeUpdateMs', 'actorRuntimeExclusiveMs', 'actorRuntimeEquipmentMs', 'actorRuntimeTargetMs', 'actorRuntimeFormationMs', 'actorRuntimeStateMs', 'actorStateRecoveryMs', 'actorStateIdleMs', 'actorStateAlertMs', 'actorStateChaseMs', 'actorStateAttackMs', 'actorChaseNavMs', 'actorHitCallbackMs', 'actorFireCallbackMs', 'actorAttackSiegeNavMs', 'actorAttackSightMs', 'actorSwitchMeleeMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs', 'actorLoopPrepMs', 'actorArmTierMs', 'actorOtherRemainderRestMs']
+      const names = ['actorOuterSkipRejectMs', 'actorRuntimeUpdateMs', 'actorRuntimeExclusiveMs', 'actorRuntimeEquipmentMs', 'actorRuntimeTargetMs', 'actorRuntimeFormationMs', 'actorRuntimeStateMs', 'actorStateRecoveryMs', 'actorStateIdleMs', 'actorStateAlertMs', 'actorStateChaseMs', 'actorStateAttackMs', 'actorChaseNavMs', 'actorHitCallbackMs', 'actorFireCallbackMs', 'actorAttackSiegeNavMs', 'actorAttackSightMs', 'actorSwitchMeleeMs', 'actorAttackPreMs', 'actorAttackRangedPostMs', 'actorAttackMeleeHitMs', 'actorAttackObstacleDamageMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs', 'actorLoopPrepMs', 'actorArmTierMs', 'actorOtherRemainderRestMs']
       for (const name of names) console.log(`    ${name} ${formatMs(spike.segments?.[name])}`)
     }
   }

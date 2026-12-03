@@ -79,7 +79,8 @@ export function chargeRuntimeState(probe: ActorRuntimePartMs, branch: ActorRunti
 /** Nested span inside a state branch (its own start mark), minus collector time inside it. */
 export function chargeRuntimeSpan(
   probe: ActorRuntimePartMs,
-  key: 'chaseNavMs' | 'hitCallbackMs' | 'fireCallbackMs' | 'attackSiegeNavMs' | 'attackSightMs' | 'switchMeleeMs',
+  key: 'chaseNavMs' | 'hitCallbackMs' | 'fireCallbackMs' | 'attackSiegeNavMs' | 'attackSightMs' | 'switchMeleeMs'
+    | 'attackPreMs' | 'attackRangedPostMs' | 'attackMeleeHitMs' | 'attackObstacleDamageMs',
   startMs: number,
   startCoveredMs: number,
   collector: NpcSubphaseCollector | null,
