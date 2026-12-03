@@ -158,7 +158,7 @@ rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/four-gate
 - `engaged` / `notEngaged`：未死亡，且 `currentState === ATTACK` 或 `hasLiveCombatTarget`。死亡算未交戰。
 - `outerRingSkip` = `heldStationarySkip` + `tieredOuterSkip`：只計數走進 `canSkipHeldStationaryFrame` → `stepHeldStationaryFrame` 或 `canTierOuterSiegeStep` → `stepTieredOuterSiege` 的呼叫。條件與這兩個函式本體不改。戰場沒有這條路徑，JSON 不含這三鍵。
 - `lod0` / `lod1` / `lod2`：既有 `currentLod`。
-- `animEveryFrame` / `animFar12Hz` / `animVeryFar6Hz` / `animOffFrustum2Hz` / `animVisualSleep`：`humanoidPoseInterval(distance, inFrustum)` 的既有回傳值。坐騎 mixer 的 `mountAnimationInterval` 是另一套門檻，不計入這裡。
+- `animEveryFrame` / `animFar12Hz` / `animVeryFar6Hz` / `animOffFrustum2Hz` / `animVisualSleep`：`humanoidPoseInterval(distance, inFrustum)` 的既有回傳值。鍵名沿用舊頻率以便比較舊 JSON；目前 `animFar12Hz` 對應 8 Hz、`animVeryFar6Hz` 對應 4 Hz（坐騎遠距 10 Hz）。DEV 網址 `farPoseScale=0.6667` 可還原舊節奏、`hiddenMatrixSkip=0` 可還原隱藏子樹矩陣更新，搭配 `four-gate-benchmark.mjs --query=` 做配對 A/B。坐騎 mixer 的 `mountAnimationInterval` 是另一套門檻，不計入這裡。
 
 `render`（四門與 `rows[].render`）在 profiler 打開時讀 `renderer.info`，不改 `autoReset`。Three 先跑 `shadowMap.render`，再在 `autoReset === true` 時 `info.reset()`，然後才畫 main pass，所以函式返回後 `info.render` 只剩 main pass。陰影 draw 是在 `shadowMap.render` 裡取的前後差。`mainCalls` / `mainTriangles` / `mainLines` / `mainPoints` 是 main pass。`programs` 是已編譯 program cache 的長度，不是本幀切換次數；`programSwitches` 固定 `null`，因為不包 `WebGLState.setProgram`。`geometries` / `textures` 是 `info.memory`。`shadowCpuMs` 是 `shadowMap.render` 的 CPU 時間。`shadowCastingLights` 是 enabled 呼叫收到的 light 陣列長度。`shadowMapRenders` 是 enabled 的 `shadowMap.render` 次數，不是 cascade viewport 數。viewport 級的 pass 數在 Three 閉包裡，沒有便宜的讀法，因此不記。`skinnedMeshes` 是 `{total, visible, sampledAt: 'after-window'}`，在取樣窗複製完之後才 traverse，不進每幀成本。
 
