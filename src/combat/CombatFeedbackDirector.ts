@@ -1,0 +1,166 @@
+/**
+ * CombatFeedbackDirector.ts
+ * One presentation owner per scene for settled combat events: impact particles,
+ * tiered damage numbers and words, the hit marker and hurt flash, positional
+ * shield / cry sounds, the player's swing whoosh, the low-HP heartbeat and the
+ * dynamic music state. Game and TownScene each build one and feed it every event once.
+ *
+ * Like CombatFeelDirector it only reads events; damage, HP and attribution are settled.
+ */
+import * as THREE from 'three'
+import type { CombatEvent } from './CombatAttribution'
+import type { CombatAction } from '../world/CharacterCombatAnimator'
+import type { CombatSoundscape } from '../audio/CombatSoundscape'
+import type { DamageNumbers } from '../ui/DamageNumbers'
+import { HitImpactEffects } from '../rendering/HitImpactEffects'
+import { SoundManager } from '../audio/SoundManager'
+import { CHARACTER_LOD_DISTANCES } from '../world/CharacterLODPolicy'
+import { CombatHitFeedbackUI } from '../ui/CombatHitFeedbackUI'
+import {
+  cryFor, impactDetailForLod, impactsFor, isDynamicMusicEnabled, LOW_HP_HEARTBEAT_RATIO, musicIntensityFor, playerFeedbackFor,
+} from './CombatFeedback'
+import { PLAYER_ACTOR_ID } from '../camera/CombatFeel'
+
+/** Chest height above the feet where body hits land, on foot and mounted. */
+const CHEST_HEIGHT = 1.25
+const MOUNTED_CHEST_HEIGHT = 2.1
+
+export interface CombatFeedbackSceneHooks {
+  /** Feet position of an actor or target id, written into `out`; false when unknown. */
+  locate(id: string, out: THREE.Vector3): boolean
+  /** Whether the located body is mounted (lifts the impact point). */
+  isMounted?(id: string): boolean
+  /** Current render LOD of an NPC or mount target; undefined falls back to camera distance. */
+  lodOf?(id: string): number | undefined
+  damageNumbers: DamageNumbers
+  /** SoundManager's soundscape, or null where audio is unavailable. */
+  soundscape(): CombatSoundscape | null
+}
+
+export interface CombatFeedbackFrame {
+  camera: THREE.Camera
+  /** Camera facing as atan2(dx, dz). */
+  viewHeading: number
+  playerHpRatio: number
+  playerDead: boolean
+  playerAction: CombatAction
+  /** Living hostiles within MUSIC_ENEMY_RADIUS of the player. */
+  nearbyHostiles: number
+  /** False in menus, spectating or while the scene is paused. */
+  playing: boolean
+}
+
+const SWING_ACTIONS: ReadonlySet<CombatAction> = new Set(['daggerSlash', 'swordSlash', 'axeAttack1H', 'axeAttack2H', 'greatswordSlash', 'lanceThrust', 'mountedLance', 'punchCombo', 'punchRight'])
+const HEAVY_SWINGS: ReadonlySet<CombatAction> = new Set(['axeAttack2H', 'greatswordSlash', 'mountedLance'])
+
+export class CombatFeedbackDirector {
+  readonly effects: HitImpactEffects
+  readonly ui = new CombatHitFeedbackUI()
+  private readonly targetPos = new THREE.Vector3()
+  private readonly sourcePos = new THREE.Vector3()
+  private readonly point = new THREE.Vector3()
+  private readonly away = new THREE.Vector3()
+  private readonly cameraPos = new THREE.Vector3()
+  private lastCamera: THREE.Camera | null = null
+  private lastAction: CombatAction = 'idle'
+  private secondsSincePlayerCombat = Infinity
+  private disposed = false
+
+  constructor(scene: THREE.Scene, private readonly hooks: CombatFeedbackSceneHooks) {
+    this.effects = new HitImpactEffects(scene)
+  }
+
+  readonly handle = (event: CombatEvent): void => {
+    if (this.disposed) return
+    const playerSide = event.source.actorId === PLAYER_ACTOR_ID || event.target.targetId === PLAYER_ACTOR_ID
+    if (playerSide) this.secondsSincePlayerCombat = 0
+    const targetId = event.target.targetId
+    const haveTarget = this.hooks.locate(targetId, this.targetPos)
+    const haveSource = this.hooks.locate(event.source.actorId, this.sourcePos)
+
+    const feedback = playerFeedbackFor(event)
+    if (feedback) {
+      if (feedback.marker) this.ui.showMarker(feedback.marker)
+      if (feedback.numberStyle && event.type === 'damage_applied') this.hooks.damageNumbers.prepareStyle(event.appliedDamage, feedback.numberStyle)
+      if (feedback.label && haveTarget) {
+        const variant = feedback.marker === 'kill' ? (event.type === 'structure_destroyed' ? 'destroyed' : 'kill') : 'blocked'
+        this.hooks.damageNumbers.spawnLabel(feedback.label, this.targetPos, variant)
+      }
+      if (feedback.hurt) {
+        const from = feedback.hurt.fromActorId
+        const yaw = from && haveSource && haveTarget
+          ? Math.atan2(this.sourcePos.x - this.targetPos.x, this.sourcePos.z - this.targetPos.z)
+          : undefined
+        this.ui.showHurt(feedback.hurt.strength, yaw)
+      }
+    }
+
+    if (!haveTarget) return
+    // Detail follows the target's LOD: LOD2 bodies are small and coarse, so far fights are neither drawn nor heard.
+    const lod = targetId === PLAYER_ACTOR_ID ? 0 : this.hooks.lodOf?.(targetId) ?? this.distanceLod()
+    const detail = impactDetailForLod(lod)
+    if (detail === 'none') return
+
+    // Particles fly from the attacker through the target.
+    if (haveSource) this.away.set(this.targetPos.x - this.sourcePos.x, 0, this.targetPos.z - this.sourcePos.z)
+    else this.away.set(0, 0, 0)
+    if (this.away.lengthSq() > 1e-6) this.away.normalize()
+    const chest = this.hooks.isMounted?.(targetId) ? MOUNTED_CHEST_HEIGHT : CHEST_HEIGHT
+    for (const impact of impactsFor(event)) {
+      if (impact.atFeet) this.point.copy(this.targetPos)
+      else this.point.copy(this.targetPos).addScaledVector(this.away, -0.3).setY(this.targetPos.y + chest)
+      this.effects.spawn(impact.kind, this.point, this.targetPos.y, this.away, impact.strength, detail === 'reduced')
+    }
+
+    const sound = this.hooks.soundscape()
+    if (!sound || !SoundManager.isAudibleAtLod(lod)) return
+    if (event.type === 'hit_blocked') sound.playShieldBlock(this.targetPos.x, this.targetPos.z, event.blockedImpact / 60)
+    const cry = cryFor(event)
+    // The player does not hear their own pain cry; a hurt flash already tells them.
+    if (cry && targetId !== PLAYER_ACTOR_ID) sound.playCry(cry.cry, cry.faction, this.targetPos.x, this.targetPos.z)
+  }
+
+  /** Structures, training dummies and unknown targets use the character LOD distances from the camera. */
+  private distanceLod(): number {
+    if (!this.lastCamera) return 0
+    const distance = this.cameraPos.setFromMatrixPosition(this.lastCamera.matrixWorld).distanceTo(this.targetPos)
+    return distance < CHARACTER_LOD_DISTANCES[1] ? 0 : distance < CHARACTER_LOD_DISTANCES[2] ? 1 : 2
+  }
+
+  update(dt: number, frame: CombatFeedbackFrame): void {
+    if (this.disposed) return
+    this.lastCamera = frame.camera
+    this.secondsSincePlayerCombat += dt
+    this.effects.update(dt)
+    const lowHealth = frame.playing && !frame.playerDead && frame.playerHpRatio > 0 && frame.playerHpRatio < LOW_HP_HEARTBEAT_RATIO
+    this.ui.update(dt, frame.viewHeading, lowHealth)
+
+    const sound = this.hooks.soundscape()
+    if (!sound) return
+    this.cameraPos.setFromMatrixPosition(frame.camera.matrixWorld)
+    sound.setListener(this.cameraPos.x, this.cameraPos.z, frame.viewHeading)
+    if (frame.playerAction !== this.lastAction && SWING_ACTIONS.has(frame.playerAction) && frame.playing) {
+      sound.playWhoosh(HEAVY_SWINGS.has(frame.playerAction))
+    }
+    this.lastAction = frame.playerAction
+    sound.setHeartbeat(lowHealth)
+    sound.setMusicEnabled(frame.playing && isDynamicMusicEnabled())
+    sound.setMusicIntensity(frame.playerDead ? 'calm' : musicIntensityFor(frame.nearbyHostiles, this.secondsSincePlayerCombat))
+    sound.update()
+  }
+
+  /** Scene reset: drop particles and screen overlays. */
+  clear(): void {
+    this.effects.clear()
+    this.ui.clear()
+    this.secondsSincePlayerCombat = Infinity
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.effects.dispose()
+    this.ui.dispose()
+    this.hooks.soundscape()?.stop()
+  }
+}

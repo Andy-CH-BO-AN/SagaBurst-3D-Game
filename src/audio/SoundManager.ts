@@ -5,6 +5,7 @@ import type { CombatEvent } from '../combat/CombatAttribution'
  */
 
 import { publicAssetUrl } from '../assets/publicAssetUrl'
+import { CombatSoundscape } from './CombatSoundscape'
 
 export type AudioFaction = 'roman' | 'viking'
 export type CareerMissionVoiceCue = 'missionAccepted' | 'follow' | 'return' | 'dismiss' | 'townDefense'
@@ -138,6 +139,9 @@ export class SoundManager {
   private careerSpeechTail: Promise<void> = Promise.resolve()
   private finishCareerSpeech: (() => void) | null = null
   private finishTownAlarm: (() => void) | null = null
+
+  /** Synthesized whoosh, shield thud, cries, heartbeat and dynamic music on this context. */
+  readonly combatSoundscape = new CombatSoundscape(() => this.ctx)
 
   constructor() {
     void this.preload()

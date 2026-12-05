@@ -785,9 +785,39 @@
         pointer-events: none;
         user-select: none;
         transform: translate(-50%, -50%);
-        transition: opacity 0.5s ease-out, transform 0.5s ease-out;
         white-space: nowrap;
       }
+      .damage-number--heavy { font-size: 25px; color: #ffb02e; }
+      .damage-number--charge { font-size: 30px; color: #ff7a1a; letter-spacing: 0.02em; text-shadow: 0 0 6px #5a1800, 0 2px 4px #000; }
+      .damage-number--self { font-size: 18px; color: #ff4a3d; }
+      .damage-label { font-size: 17px; letter-spacing: 0.12em; }
+      .damage-label--kill { color: #ff3b2f; font-size: 21px; }
+      .damage-label--blocked { color: #d9e4f2; }
+      .damage-label--destroyed { color: #ffb02e; }
+
+      /* Combat hit feedback: hit marker, hurt vignette and attacker direction */
+      .combat-hit-feedback { position: absolute; inset: 0; pointer-events: none; }
+      .combat-hurt-vignette {
+        position: absolute; inset: 0; opacity: 0;
+        background: radial-gradient(ellipse at center, rgba(120,0,0,0) 55%, rgba(150,0,0,0.55) 82%, rgba(110,0,0,0.85) 100%);
+      }
+      .combat-hurt-arc {
+        position: absolute; top: 50%; left: 50%; width: 300px; height: 300px; opacity: 0;
+        border-radius: 50%; border: 6px solid transparent; border-top-color: rgba(255,40,30,0.85);
+        filter: drop-shadow(0 0 6px rgba(255,0,0,0.6)); transform: translate(-50%, -50%);
+      }
+      .combat-hit-marker { position: absolute; top: 50%; left: 50%; width: 0; height: 0; opacity: 0; --spread: 6px; }
+      .combat-hit-marker i {
+        position: absolute; width: 9px; height: 2px; background: #fff; border-radius: 1px;
+        box-shadow: 0 0 2px rgba(0,0,0,0.9);
+      }
+      .combat-hit-marker i:nth-child(1) { transform: rotate(45deg) translate(var(--spread), 0); transform-origin: 0 50%; }
+      .combat-hit-marker i:nth-child(2) { transform: rotate(135deg) translate(var(--spread), 0); transform-origin: 0 50%; }
+      .combat-hit-marker i:nth-child(3) { transform: rotate(225deg) translate(var(--spread), 0); transform-origin: 0 50%; }
+      .combat-hit-marker i:nth-child(4) { transform: rotate(315deg) translate(var(--spread), 0); transform-origin: 0 50%; }
+      .combat-hit-marker[data-kind="heavy"] i { background: #ffcf5a; width: 11px; }
+      .combat-hit-marker[data-kind="kill"] i { background: #ff3b2f; width: 13px; height: 3px; }
+      .combat-hit-marker[data-kind="blocked"] i { background: #9fb4cc; }
 
       /* ── Quiver & Bow Charge HUD ── */
       #combat-equipment-hud {

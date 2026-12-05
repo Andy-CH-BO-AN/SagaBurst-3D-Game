@@ -6,6 +6,7 @@ import { axeCarryWeight, axeRecoveryWeight, setSwordMountedAttachment } from './
 import type { EquipmentPoseState } from './CharacterEquipmentPose'
 import { OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE } from './CharacterLODPolicy'
 import type { WeaponData } from '../rpg/WeaponDatabase'
+import { HitStopClock } from '../combat/HitStop'
 
 export type CombatAction =
   | 'idle'
@@ -86,6 +87,8 @@ export class CharacterCombatAnimator {
   private ownership: 'clip' | 'procedural' = 'procedural'
   private elapsed = 0
   private actionTimeScale = 1
+  /** Impact freeze: held time is replayed right after, so the action still ends on time. */
+  private readonly hitStop = new HitStopClock()
   private canceledAxePose = 0
   private canceledAxePoseRate = 1
   private canceledAxeVisual: unknown
@@ -138,6 +141,9 @@ export class CharacterCombatAnimator {
   }
   get currentOwnership(): 'clip' | 'procedural' { return this.ownership }
   get busy(): boolean { return this.action !== 'idle' && this.action !== 'bowAim' }
+
+  /** Freezes this character's animation clock on impact; see HitStopClock. */
+  holdForImpact(seconds: number): void { this.hitStop.freeze(seconds) }
   private readonly ownsAxeContact: boolean
   private readonly axeHandMatrix = new THREE.Matrix4()
   private readonly axeHandFrame = { center: new THREE.Vector3(), rotation: new THREE.Quaternion() }
@@ -298,6 +304,7 @@ export class CharacterCombatAnimator {
 
   start(action: Exclude<CombatAction, 'idle' | 'bowAim'>, timeScale = 1): boolean {
     if (this.busy || (this.shieldGuardEnabled && (action === 'bowRelease' || action === 'greatswordSlash' || action === 'axeAttack2H'))) return false
+    this.hitStop.clear()
     this.clearCanceledAxePose()
     this.action = action
     this.actionTimeScale = timeScale
@@ -358,6 +365,7 @@ export class CharacterCombatAnimator {
     this.events.fists.length = 0
 
     if (!Number.isFinite(dt) || dt < 0) return this.events
+    dt = this.hitStop.advance(dt)
     this.cameraDistance = cameraDistance
     const actionDt = dt * this.actionTimeScale
     const mounted = this.locomotion === 'mounted'
@@ -456,6 +464,7 @@ export class CharacterCombatAnimator {
       this.actionTimeScale = 1
       setSwordMountedAttachment(this.meleePivot, this.locomotion === 'mounted', this.locomotion === 'mounted' ? 1 : 0, this.usesTwoHandedAxeCarry, this.action, axeCarryWeight(this.action, this.poseTime(this.elapsed)))
       this.events.actionCompleted = true
+      this.hitStop.clear()
       this.punchTiming = undefined
       this.rig.animation?.setEquipmentState?.({ punchClip: false })
       if (returnToLocomotion) {
