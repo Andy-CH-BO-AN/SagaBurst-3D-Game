@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { PlayerHeroId } from '../world/HeroAssetCatalog'
 import { isCombatFeelEnabled, setCombatFeelEnabled } from '../camera/CombatFeel'
+import { isBloodMistEnabled, isDynamicMusicEnabled, setBloodMistEnabled, setDynamicMusicEnabled } from '../combat/CombatFeedback'
 import './training-ground.css'
 
 export class TrainingGroundUI {
@@ -37,6 +38,8 @@ export class TrainingGroundUI {
           <p>切換角色會安全返回起點；遊俠可使用一般近戰、遠程與盾牌裝備。</p>
           <button type="button" data-training="resume">繼續訓練</button>
           <button type="button" data-training="feel" aria-pressed="true"></button>
+          <button type="button" data-training="blood" aria-pressed="true"></button>
+          <button type="button" data-training="music" aria-pressed="true"></button>
           <button type="button" data-training="pause-refill">Refill · 補給</button>
           <button type="button" data-training="pause-reset">Reset Training · 重置</button>
           <button type="button" data-training="pause-exit">返回主選單</button>
@@ -50,14 +53,19 @@ export class TrainingGroundUI {
     bind('reset', () => actions.onReset()); bind('pause-reset', () => actions.onReset())
     bind('exit', () => actions.onExit()); bind('pause-exit', () => actions.onExit())
     bind('resume', () => this.resume())
-    const feel = this.root.querySelector<HTMLButtonElement>('[data-training="feel"]')!
-    const showFeel = () => {
-      const on = isCombatFeelEnabled()
-      feel.textContent = `打擊感：${on ? '開' : '關'} · 命中停頓、鏡頭震動、加速視角`
-      feel.ariaPressed = String(on)
+    const toggle = (id: string, label: string, isOn: () => boolean, set: (value: boolean) => void) => {
+      const button = this.root.querySelector<HTMLButtonElement>(`[data-training="${id}"]`)!
+      const show = () => {
+        const on = isOn()
+        button.textContent = label.replace('%', on ? '開' : '關')
+        button.ariaPressed = String(on)
+      }
+      show()
+      bind(id, () => { set(!isOn()); show() })
     }
-    showFeel()
-    bind('feel', () => { setCombatFeelEnabled(!isCombatFeelEnabled()); showFeel() })
+    toggle('feel', '打擊感：% · 命中停頓、鏡頭震動、加速視角', isCombatFeelEnabled, setCombatFeelEnabled)
+    toggle('blood', '血霧：% · 關閉時身體命中改為火花', isBloodMistEnabled, setBloodMistEnabled)
+    toggle('music', '動態配樂：% · 平靜／緊張／交戰', isDynamicMusicEnabled, setDynamicMusicEnabled)
     this.root.querySelector('select')!.addEventListener('change', event => {
       const id = (event.target as HTMLSelectElement).value
       actions.onCharacter(id === 'maki-archer-t4' ? id : undefined)

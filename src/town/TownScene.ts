@@ -101,7 +101,11 @@ import { traceFistStrike, unarmedDamage } from '../combat/UnarmedCombat'
 import { XONGKORO } from '../movement/XongkoroConfig'
 import { NavigationWorld } from '../navigation/NavigationWorld'
 import { DEFAULT_PLAYER_MAX_HP, Player, PLAYER_ARROW_CAPACITY } from '../player/Player'
-import { standingPlayerY } from '../player/PlayerFootBody'
+import { PLAYER_FOOT_OFFSET, standingPlayerY } from '../player/PlayerFootBody'
+import { CombatFeelDirector, PLAYER_ACTOR_ID } from '../camera/CombatFeel'
+import { CombatFeedbackDirector } from '../combat/CombatFeedbackDirector'
+import { isPlayerHostileNpc } from '../world/HostileNpcGrid'
+import { MUSIC_ENEMY_RADIUS } from '../combat/CombatFeedback'
 import { PlayerInput } from '../player/PlayerInput'
 import { WeaponWheel } from '../player/WeaponWheel'
 import { bindWindowResize, configureSceneRenderer, GAMEPLAY_SCENE_MAX_PIXEL_RATIO } from '../rendering/SceneRenderer'
@@ -325,6 +329,15 @@ export class TownScene {
   private result: TownResult | null = null
   chargeSpeakerId: string | null = null
   private readonly damageNumbers = new DamageNumbers()
+  /** Presentation only: hit-stop and shake for the player's own exchanges. */
+  private combatFeel?: CombatFeelDirector
+  /** Presentation only: impact particles, tiered numbers, hit marker, hurt flash, combat audio and music. */
+  private combatFeedback?: CombatFeedbackDirector
+  private readonly feedbackNpcs = new Map<string, NPC>()
+  private feedbackNpcsFresh = false
+  private readonly feedbackObjects = new Map<string, THREE.Object3D | null>()
+  private feedbackHostiles = 0
+  private feedbackHostileTimer = 0
   private readonly ambient = new TownAmbientDialogue()
   private civilianLife = new TownCivilianLife()
   private readonly ambientLabel = document.createElement('div')
@@ -592,6 +605,17 @@ export class TownScene {
     this.player.group.rotation.y = townEntry.yaw
     this.player.faceDirection(Math.sin(townEntry.yaw), Math.cos(townEntry.yaw))
     this.orbit = new ThirdPersonCamera(this.camera, this.player)
+    this.combatFeel = new CombatFeelDirector({
+      addTrauma: amount => { if (!this.spectator) this.orbit.addTrauma(amount) },
+      holdActor: (actorId, seconds) => this.holdActorForImpact(actorId, seconds),
+      nudgeTarget: () => {},
+    })
+    this.combatFeedback ??= new CombatFeedbackDirector(this.scene, {
+      locate: (id, out) => this.locateForFeedback(id, out),
+      isMounted: id => id === PLAYER_ACTOR_ID ? this.player.isMounted : this.feedbackNpc(id)?.isMounted ?? false,
+      damageNumbers: this.damageNumbers,
+      soundscape: () => sound?.combatSoundscape ?? null,
+    })
     // DEV-only QA handle (browser verification of buildings, entrances and damage); stripped from production.
     if (import.meta.env.DEV) {
       const scene = this
@@ -1710,6 +1734,9 @@ export class TownScene {
 
   /** Damage events own offensive progression; manual shield absorption owns Blocking only. */
   private awardCareerDamageXp(event: CombatEvent, lod = 0, priority = event.source.actorType === 'player'): void {
+    // Single entry for every Town combat event (routed NPC events and the player's direct hits).
+    this.combatFeel?.handle(event)
+    this.combatFeedback?.handle(event)
     playAppliedPunchHit(event, sound, lod, priority)
     const weapon = event.type === 'damage_applied' && event.weaponId
       ? WEAPONS[event.weaponId] : this.inventory.activeMelee
@@ -2430,6 +2457,76 @@ export class TownScene {
         npc => npc.hasLiveCombatTarget || npc.inCombat && !['follow', 'formation'].includes(npc.tacticalOrder))
       && !this.shots.some(shot => !shot.training && (shot.player || actors.some(actor => actor.combatantId === shot.sourceRef?.actorId)))
   }
+  private feedbackNpc(id: string): NPC | undefined {
+    if (!this.feedbackNpcsFresh) {
+      this.feedbackNpcs.clear()
+      for (const npc of this.collectLiveSceneNpcs()) this.feedbackNpcs.set(npc.combatantId, npc)
+      this.feedbackNpcsFresh = true
+    }
+    return this.feedbackNpcs.get(id)
+  }
+
+  private holdActorForImpact(actorId: string, seconds: number): void {
+    if (actorId === PLAYER_ACTOR_ID) {
+      this.player.holdForImpact(seconds)
+      return
+    }
+    // Co-op: the host's NPC clocks are authoritative and the guest only mirrors them.
+    if (this.coopHost || this.coopGuest) return
+    const npc = this.feedbackNpc(actorId)
+    if (npc && !this.duel?.isParkedResident(npc)) npc.holdForImpact(seconds)
+  }
+
+  /** Feet position of a combat actor or target for presentation; ids follow CombatAttribution. */
+  private locateForFeedback(id: string, out: THREE.Vector3): boolean {
+    if (id === PLAYER_ACTOR_ID) {
+      const mount = this.player.isMounted ? this.player.currentMount : null
+      if (mount && !mount.isFlyingMount) out.copy(mount.group.position)
+      else out.copy(this.player.position).setY(this.player.position.y - PLAYER_FOOT_OFFSET)
+      return true
+    }
+    const uuid = id.startsWith('mount:') ? id.slice(6) : id.startsWith('structure:') ? id.slice(10) : null
+    if (uuid) {
+      let root = this.feedbackObjects.get(uuid)
+      if (root === undefined) {
+        root = this.mounts.find(mount => mount.group.uuid === uuid)?.group ?? this.scene.getObjectByProperty('uuid', uuid) ?? null
+        this.feedbackObjects.set(uuid, root)
+      }
+      if (!root?.parent) return false
+      root.getWorldPosition(out)
+      return true
+    }
+    const npc = this.feedbackNpc(id)
+    if (!npc) return false
+    out.copy(npc.combatPosition)
+    return true
+  }
+
+  private updateCombatFeedback(dt: number): void {
+    this.feedbackNpcsFresh = false
+    const feedback = this.combatFeedback
+    if (!feedback) return
+    this.feedbackHostileTimer -= dt
+    if (this.feedbackHostileTimer <= 0) {
+      this.feedbackHostileTimer = 0.5
+      const origin = this.player.combatPosition
+      let hostiles = 0
+      for (const npc of this.collectLiveSceneNpcs()) {
+        if (!npc.dead && isPlayerHostileNpc(npc) && npc.combatPosition.distanceToSquared(origin) < MUSIC_ENEMY_RADIUS * MUSIC_ENEMY_RADIUS) hostiles++
+      }
+      this.feedbackHostiles = hostiles
+    }
+    feedback.update(dt, {
+      camera: this.camera,
+      viewHeading: this.orbit.cameraYaw + Math.PI,
+      playerHpRatio: this.player.hpRatio,
+      playerDead: this.player.dead,
+      playerAction: this.player.combatAnimationAction,
+      nearbyHostiles: this.feedbackHostiles,
+      playing: !this.spectator && !this.player.spectatorOnly,
+    })
+  }
+
   private emitCombatEvent(event: CombatEvent, lod = 0, priority = event.source.actorType === 'player'): void {
     // Co-op: the guest's own four-gate record, for the merit it earns by the same rules.
     if (this.profile.activeMission?.kind === 'commander-four-gate-defense') this.coopHost?.recordCombatEvent(event)
@@ -4987,6 +5084,7 @@ export class TownScene {
     }
     this.updateMountHud()
     this.damageNumbers.update(dt, this.camera)
+    this.updateCombatFeedback(dt)
     this.updateAmbient()
     this.quiver.setArrowCount(this.player.arrowCount)
     document.getElementById('quiver-hud')!.style.display = this.inventory.rangedEnabled ? '' : 'none'
@@ -5074,7 +5172,7 @@ export class TownScene {
     const quiverHud = document.getElementById('quiver-hud')
     if (quiverHud) quiverHud.style.display = ''
     this.temporaryMounts.cleanup()
-    this.disposed = true; cancelAnimationFrame(this.raf); this.listeners.abort(); this.input?.dispose(); this.panel?.remove(); this.equipment?.close(); this.careerHud.dispose(); this.fourGateHud?.dispose(); this.fourGateHud = undefined; this.hint?.remove(); this.pointerPrompt?.remove(); this.careerMounts?.dispose(); this.mission?.dispose(); this.defense?.dispose(); this.duel?.dispose(); this.player?.dispose(); document.getElementById('mount-hud')?.classList.remove('visible'); document.getElementById('enemy-hud')?.classList.remove('visible'); this.ambientLabel?.remove(); this.damageNumbers.update(100, this.camera); this.residents.forEach(r => r.npc.dispose()); this.mounts.forEach(m => m.dispose()); this.shots.forEach(s => s.arrow.destroy()); ProjectileInstanceBatch.dispose(this.scene); this.lod2EquipmentBatcher.dispose(); this.world.dispose(); this.renderer.dispose(); this.renderer.domElement.remove()
+    this.disposed = true; cancelAnimationFrame(this.raf); this.listeners.abort(); this.input?.dispose(); this.panel?.remove(); this.equipment?.close(); this.careerHud.dispose(); this.fourGateHud?.dispose(); this.fourGateHud = undefined; this.hint?.remove(); this.pointerPrompt?.remove(); this.careerMounts?.dispose(); this.mission?.dispose(); this.defense?.dispose(); this.duel?.dispose(); this.player?.dispose(); document.getElementById('mount-hud')?.classList.remove('visible'); document.getElementById('enemy-hud')?.classList.remove('visible'); this.ambientLabel?.remove(); this.damageNumbers.update(100, this.camera); this.combatFeedback?.dispose(); this.combatFeedback = undefined; this.residents.forEach(r => r.npc.dispose()); this.mounts.forEach(m => m.dispose()); this.shots.forEach(s => s.arrow.destroy()); ProjectileInstanceBatch.dispose(this.scene); this.lod2EquipmentBatcher.dispose(); this.world.dispose(); this.renderer.dispose(); this.renderer.domElement.remove()
     if (!preservePointerLock) document.exitPointerLock?.()
   }
 
