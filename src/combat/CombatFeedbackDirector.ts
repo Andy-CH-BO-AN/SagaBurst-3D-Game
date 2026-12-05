@@ -13,11 +13,14 @@ import type { CombatAction } from '../world/CharacterCombatAnimator'
 import type { CombatSoundscape } from '../audio/CombatSoundscape'
 import type { DamageNumbers } from '../ui/DamageNumbers'
 import { HitImpactEffects } from '../rendering/HitImpactEffects'
+import { EmbeddedArrows, embedAnchorFor, embedRootFor, type EmbedTarget, type EmbeddedProjectileKind } from '../rendering/EmbeddedArrows'
+import { ArrowProjectile, PROJECTILE_TIP_LOCAL_Z } from '../world/ArrowProjectile'
+import type { CombatContact } from './ShieldBlocking'
 import { SoundManager } from '../audio/SoundManager'
 import { CHARACTER_LOD_DISTANCES } from '../world/CharacterLODPolicy'
 import { CombatHitFeedbackUI } from '../ui/CombatHitFeedbackUI'
 import {
-  cryFor, impactDetailForLod, impactsFor, isDynamicMusicEnabled, LOW_HP_HEARTBEAT_RATIO, musicIntensityFor, playerFeedbackFor,
+  cryFor, impactDetailForLod, impactsFor, structureImpactsFor, isDynamicMusicEnabled, LOW_HP_HEARTBEAT_RATIO, musicIntensityFor, playerFeedbackFor,
 } from './CombatFeedback'
 import { PLAYER_ACTOR_ID } from '../camera/CombatFeel'
 
@@ -55,6 +58,7 @@ const HEAVY_SWINGS: ReadonlySet<CombatAction> = new Set(['axeAttack2H', 'greatsw
 
 export class CombatFeedbackDirector {
   readonly effects: HitImpactEffects
+  readonly embedded: EmbeddedArrows
   readonly ui = new CombatHitFeedbackUI()
   private readonly targetPos = new THREE.Vector3()
   private readonly sourcePos = new THREE.Vector3()
@@ -68,6 +72,23 @@ export class CombatFeedbackDirector {
 
   constructor(scene: THREE.Scene, private readonly hooks: CombatFeedbackSceneHooks) {
     this.effects = new HitImpactEffects(scene)
+    this.embedded = new EmbeddedArrows(scene, ArrowProjectile.getSharedVisuals().parts, PROJECTILE_TIP_LOCAL_Z)
+  }
+
+  /**
+   * A projectile struck a shield, body or mount: leave it stuck there. Called by the scene's
+   * projectile loop with the contact it resolved; LOD2 targets get none.
+   */
+  embedProjectile(
+    projectile: { readonly kind: EmbeddedProjectileKind; readonly mesh: THREE.Object3D },
+    target: EmbedTarget & { readonly currentLod?: number },
+    contact: Pick<CombatContact, 'kind' | 'mount'>,
+    point: THREE.Vector3,
+  ): void {
+    if (this.disposed) return
+    const lod = contact.kind === 'mount' && contact.mount ? contact.mount.currentLod : target.currentLod ?? 0
+    if (impactDetailForLod(lod) === 'none') return
+    this.embedded.embed(projectile.kind, embedAnchorFor(target, contact, point), embedRootFor(target, contact), point, projectile.mesh.quaternion, contact.kind === 'shield')
   }
 
   readonly handle = (event: CombatEvent): void => {
@@ -120,10 +141,25 @@ export class CombatFeedbackDirector {
     if (cry && targetId !== PLAYER_ACTOR_ID) sound.playCry(cry.cry, cry.faction, this.targetPos.x, this.targetPos.z)
   }
 
+  /**
+   * A structure hit whose event does not reach `handle` (Town buildings struck during an assault
+   * report straight to the defense record). `point` is the contact; `base` the structure's ground point.
+   */
+  structureImpact(point: THREE.Vector3, base: THREE.Vector3, appliedDamage: number, destroyed: boolean): void {
+    if (this.disposed) return
+    const detail = impactDetailForLod(this.distanceLod(point))
+    if (detail === 'none') return
+    this.away.set(0, 0, 0)
+    for (const impact of structureImpactsFor(appliedDamage, destroyed)) {
+      this.point.copy(impact.atFeet ? base : point)
+      this.effects.spawn(impact.kind, this.point, base.y, this.away, impact.strength, detail === 'reduced')
+    }
+  }
+
   /** Structures, training dummies and unknown targets use the character LOD distances from the camera. */
-  private distanceLod(): number {
+  private distanceLod(at: THREE.Vector3 = this.targetPos): number {
     if (!this.lastCamera) return 0
-    const distance = this.cameraPos.setFromMatrixPosition(this.lastCamera.matrixWorld).distanceTo(this.targetPos)
+    const distance = this.cameraPos.setFromMatrixPosition(this.lastCamera.matrixWorld).distanceTo(at)
     return distance < CHARACTER_LOD_DISTANCES[1] ? 0 : distance < CHARACTER_LOD_DISTANCES[2] ? 1 : 2
   }
 
@@ -132,6 +168,7 @@ export class CombatFeedbackDirector {
     this.lastCamera = frame.camera
     this.secondsSincePlayerCombat += dt
     this.effects.update(dt)
+    this.embedded.update(dt)
     const lowHealth = frame.playing && !frame.playerDead && frame.playerHpRatio > 0 && frame.playerHpRatio < LOW_HP_HEARTBEAT_RATIO
     this.ui.update(dt, frame.viewHeading, lowHealth)
 
@@ -152,6 +189,7 @@ export class CombatFeedbackDirector {
   /** Scene reset: drop particles and screen overlays. */
   clear(): void {
     this.effects.clear()
+    this.embedded.clear()
     this.ui.clear()
     this.secondsSincePlayerCombat = Infinity
   }
@@ -160,6 +198,7 @@ export class CombatFeedbackDirector {
     if (this.disposed) return
     this.disposed = true
     this.effects.dispose()
+    this.embedded.dispose()
     this.ui.dispose()
     this.hooks.soundscape()?.stop()
   }

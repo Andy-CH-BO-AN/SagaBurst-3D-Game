@@ -141,6 +141,8 @@ export class ShieldCollider {
   private bands: readonly THREE.Box3[] | undefined
   constructor(private readonly pivot: THREE.Object3D, private readonly state: ShieldState,
     private readonly visibilityAllowed: () => boolean = () => true) {}
+  /** The shield's pivot: what a projectile stuck in this shield rides. */
+  get anchor(): THREE.Object3D { return this.pivot }
   setModel(id: string | null): void {
     const factionBands = factionShieldBands.get(id ?? '')
     if (factionBands) {

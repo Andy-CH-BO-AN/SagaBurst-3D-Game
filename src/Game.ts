@@ -96,7 +96,7 @@ import { installShadowCasterCulling, setLod1ShadowProxyEnabled } from './renderi
 import { damageMount, damageNpc, damageObstacle, damagePlayer, damageReceiver } from './combat/DamageRouter'
 import { resolveMountImpacts } from './combat/MountImpact'
 import { calculatePlayerMeleeDamage } from './combat/PlayerMeleeDamage'
-import { SHIELD_CONFIG } from './combat/ShieldBlocking'
+import { SHIELD_CONFIG, type CombatContact } from './combat/ShieldBlocking'
 import { CombatTrajectoryDebugger } from './debug/CombatTrajectoryDebugger'
 import { commanderValidationHero } from './debug/CommanderValidation'
 import type { GameplayBowQAPanel } from './debug/GameplayBowQAPanel'
@@ -174,6 +174,7 @@ import { MUSIC_ENEMY_RADIUS } from './combat/CombatFeedback'
 import { PLAYER_FOOT_OFFSET } from './player/PlayerFootBody'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from './coop/CoopMission'
 import { announceCoopTownReturn, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, showCoopGuestEnd, type CoopPlayerSource } from './coop/CoopLaunch'
+import { appendCombatPresentationToggles } from './ui/CombatPresentationToggles'
 
 const NO_PROJECTILE_RECEIVERS: readonly DamageReceiver[] = []
 
@@ -976,6 +977,10 @@ export class Game {
     if (visualKind === 'arrow') this.soundManager.playBowRelease(npc.currentLod, false, this._activeLoopCameraDistance)
     return undefined
   }
+  private readonly _onLoopArrowActorContact = (
+    arrow: ArrowProjectile, target: Player | NPC | Mount | DamageReceiver, contact: CombatContact, point: THREE.Vector3,
+  ): void => { this.combatFeedback?.embedProjectile(arrow, target, contact, point) }
+
   private readonly _onLoopArrowHitTarget = (
     damage: number,
     hitPos: THREE.Vector3,
@@ -4708,6 +4713,7 @@ export class Game {
     addButton('繼續遊戲', () => this._closeCareerPauseMenu())
     addButton('存檔 (S)', () => this._saveCareerMissionManually())
     addButton('返回主選單（不存檔）', () => this._returnToMainMenuWithoutSave())
+    appendCombatPresentationToggles(panel, 'town-button')
     document.body.append(panel)
     this.careerPausePanel = panel
   }
@@ -5854,6 +5860,7 @@ export class Game {
         this.mounts,
         this.trainingGround?.dummies,
         this.projectileTargets,
+        this._onLoopArrowActorContact,
       )
 
       if (!arrow.isAlive) {

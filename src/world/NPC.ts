@@ -798,6 +798,8 @@ export class NPC {
   get dead(): boolean { return this.state === AIState.DEAD }
   /** Completion comes from the death update, never normal visibility or visual LOD. */
   get deathPresentationComplete(): boolean { return this.dead && this.deathFade.completed }
+  /** Upper torso bone: a projectile stuck in the body rides it, including the death fall. */
+  get torsoAnchor(): THREE.Object3D | undefined { return this.rig.upperChest ?? this.rig.spine ?? this.rig.pelvis }
 
   /** Native travel can use CHASE animation/state without an enemy. Service callers need actual targets. */
   get hasLiveCombatTarget(): boolean {
