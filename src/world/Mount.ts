@@ -32,7 +32,7 @@ import { FallingRider } from '../movement/FallingRider'
 import { EagleAttack } from '../combat/EagleAttack'
 import type { CombatContact, PhysicalCombatTarget } from '../combat/ShieldBlocking'
 import type { CombatDamageContext } from '../combat/CombatAttribution'
-import { corpsesRetained, skipHiddenCorpseMatrices, skipMatrixWorldWhenHidden } from './DeathFade'
+import { corpsesRetained, freezeSettledSkeletons, skipHiddenCorpseMatrices, skipMatrixWorldWhenHidden } from './DeathFade'
 import { OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE } from './CharacterLODPolicy'
 
 let mountAimGeometry: THREE.BoxGeometry | undefined
@@ -282,6 +282,8 @@ export class Mount {
     if (this.groundVisualRoot) {
       skipHiddenCorpseMatrices(this.groundVisualRoot, () => this.offFrustumVisualSleep)
     }
+    // A settled corpse no longer animates, so its skeleton is computed once and then left alone.
+    freezeSettledSkeletons(this.group, () => this.deathPresentationComplete)
 
     this.aimCollider = new THREE.Mesh(mountAimGeometry ??= new THREE.BoxGeometry(1.1, 1.65, 2.4),
       mountAimMaterial ??= new THREE.MeshBasicMaterial())
