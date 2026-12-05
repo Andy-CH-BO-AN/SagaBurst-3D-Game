@@ -12,10 +12,12 @@ import type { CombatEvent } from './CombatAttribution'
 import type { CombatAction } from '../world/CharacterCombatAnimator'
 import type { CombatSoundscape } from '../audio/CombatSoundscape'
 import type { DamageNumbers } from '../ui/DamageNumbers'
-import { HitImpactEffects, IMPACT_EFFECT_MAX_DISTANCE } from '../rendering/HitImpactEffects'
+import { HitImpactEffects } from '../rendering/HitImpactEffects'
+import { SoundManager } from '../audio/SoundManager'
+import { CHARACTER_LOD_DISTANCES } from '../world/CharacterLODPolicy'
 import { CombatHitFeedbackUI } from '../ui/CombatHitFeedbackUI'
 import {
-  cryFor, impactsFor, isDynamicMusicEnabled, LOW_HP_HEARTBEAT_RATIO, musicIntensityFor, playerFeedbackFor,
+  cryFor, impactDetailForLod, impactsFor, isDynamicMusicEnabled, LOW_HP_HEARTBEAT_RATIO, musicIntensityFor, playerFeedbackFor,
 } from './CombatFeedback'
 import { PLAYER_ACTOR_ID } from '../camera/CombatFeel'
 
@@ -28,6 +30,8 @@ export interface CombatFeedbackSceneHooks {
   locate(id: string, out: THREE.Vector3): boolean
   /** Whether the located body is mounted (lifts the impact point). */
   isMounted?(id: string): boolean
+  /** Current render LOD of an NPC or mount target; undefined falls back to camera distance. */
+  lodOf?(id: string): number | undefined
   damageNumbers: DamageNumbers
   /** SoundManager's soundscape, or null where audio is unavailable. */
   soundscape(): CombatSoundscape | null
@@ -92,11 +96,10 @@ export class CombatFeedbackDirector {
     }
 
     if (!haveTarget) return
-    // Far fights are neither drawn nor heard.
-    if (this.lastCamera) {
-      this.cameraPos.setFromMatrixPosition(this.lastCamera.matrixWorld)
-      if (this.cameraPos.distanceTo(this.targetPos) > IMPACT_EFFECT_MAX_DISTANCE) return
-    }
+    // Detail follows the target's LOD: LOD2 bodies are small and coarse, so far fights are neither drawn nor heard.
+    const lod = targetId === PLAYER_ACTOR_ID ? 0 : this.hooks.lodOf?.(targetId) ?? this.distanceLod()
+    const detail = impactDetailForLod(lod)
+    if (detail === 'none') return
 
     // Particles fly from the attacker through the target.
     if (haveSource) this.away.set(this.targetPos.x - this.sourcePos.x, 0, this.targetPos.z - this.sourcePos.z)
@@ -106,15 +109,22 @@ export class CombatFeedbackDirector {
     for (const impact of impactsFor(event)) {
       if (impact.atFeet) this.point.copy(this.targetPos)
       else this.point.copy(this.targetPos).addScaledVector(this.away, -0.3).setY(this.targetPos.y + chest)
-      this.effects.spawn(impact.kind, this.point, this.targetPos.y, this.away, impact.strength)
+      this.effects.spawn(impact.kind, this.point, this.targetPos.y, this.away, impact.strength, detail === 'reduced')
     }
 
     const sound = this.hooks.soundscape()
-    if (!sound) return
+    if (!sound || !SoundManager.isAudibleAtLod(lod)) return
     if (event.type === 'hit_blocked') sound.playShieldBlock(this.targetPos.x, this.targetPos.z, event.blockedImpact / 60)
     const cry = cryFor(event)
     // The player does not hear their own pain cry; a hurt flash already tells them.
     if (cry && targetId !== PLAYER_ACTOR_ID) sound.playCry(cry.cry, cry.faction, this.targetPos.x, this.targetPos.z)
+  }
+
+  /** Structures, training dummies and unknown targets use the character LOD distances from the camera. */
+  private distanceLod(): number {
+    if (!this.lastCamera) return 0
+    const distance = this.cameraPos.setFromMatrixPosition(this.lastCamera.matrixWorld).distanceTo(this.targetPos)
+    return distance < CHARACTER_LOD_DISTANCES[1] ? 0 : distance < CHARACTER_LOD_DISTANCES[2] ? 1 : 2
   }
 
   update(dt: number, frame: CombatFeedbackFrame): void {

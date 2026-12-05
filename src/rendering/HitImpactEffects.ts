@@ -16,8 +16,6 @@ import type { ImpactKind } from '../combat/CombatFeedback'
 const GRAVITY = 9.8
 const ADDITIVE_CAPACITY = 640
 const ALPHA_CAPACITY = 640
-/** Impacts farther than this from the camera are not drawn at all. */
-export const IMPACT_EFFECT_MAX_DISTANCE = 55
 
 const enum Fade { Linear, Flash, Dust }
 
@@ -255,6 +253,8 @@ export class HitImpactEffects {
   private readonly glow = new ParticleLayer(ADDITIVE_CAPACITY, true)
   private readonly matter = new ParticleLayer(ALPHA_CAPACITY, false)
   private readonly dir = new THREE.Vector3()
+  /** Particle-count scale for the impact being spawned: 1 at LOD0, 0.5 at LOD1. */
+  private density = 1
 
   constructor(scene: THREE.Scene) {
     scene.add(this.matter.mesh, this.glow.mesh)
@@ -265,9 +265,11 @@ export class HitImpactEffects {
   /**
    * One impact. `point` is the hit point; `floorY` the ground under it; `away` a horizontal
    * direction from attacker to target (particles mostly fly that way), or zero for radial.
+   * `reduced` (LOD1 targets) halves the counts and drops the flash halo and blood mist.
    */
-  spawn(kind: ImpactKind, point: THREE.Vector3, floorY: number, away: THREE.Vector3, strength: number): void {
+  spawn(kind: ImpactKind, point: THREE.Vector3, floorY: number, away: THREE.Vector3, strength: number, reduced = false): void {
     const s = Math.min(1, Math.max(0.1, strength))
+    this.density = reduced ? 0.5 : 1
     switch (kind) {
       case 'spark': return this.sparks(point, floorY, away, s)
       case 'blood': return this.blood(point, floorY, away, s)
@@ -283,11 +285,11 @@ export class HitImpactEffects {
   }
 
   private sparks(p: THREE.Vector3, floorY: number, away: THREE.Vector3, s: number): void {
-    // Core flash: a white pop and a warm halo (hit-spark light pop, r 7 / 22).
-    this.glow.emit(p.x, p.y, p.z, 0, 0, 0, FLASH_COLOR, 1, 0.09, 0.28 + 0.2 * s, 0.4 + 0.25 * s, 0, 0, -Infinity, 0, 0, Fade.Flash)
-    this.glow.emit(p.x, p.y, p.z, 0, 0, 0, SPARK_COLORS[3], 0.45, 0.14, 0.7 + 0.5 * s, 0.9 + 0.6 * s, 0, 0, -Infinity, 0, 0, Fade.Flash)
+    // Core flash: a white pop and a warm halo (hit-spark light pop, r 7 / 22); full detail only.
+    if (this.density === 1) this.glow.emit(p.x, p.y, p.z, 0, 0, 0, FLASH_COLOR, 1, 0.09, 0.28 + 0.2 * s, 0.4 + 0.25 * s, 0, 0, -Infinity, 0, 0, Fade.Flash)
+    if (this.density === 1) this.glow.emit(p.x, p.y, p.z, 0, 0, 0, SPARK_COLORS[3], 0.45, 0.14, 0.7 + 0.5 * s, 0.9 + 0.6 * s, 0, 0, -Infinity, 0, 0, Fade.Flash)
     // Spark bodies are opaque warm streaks (pixelfx draws them on its colour layer, not the light layer).
-    const count = Math.round(6 + 10 * s)
+    const count = Math.round((6 + 10 * s) * this.density)
     for (let n = 0; n < count; n++) {
       const d = this.spray(away, 1.1, 0.55)
       const speed = rand(2.5, 5.4) * (0.7 + 0.5 * s)
@@ -297,14 +299,14 @@ export class HitImpactEffects {
   }
 
   private blood(p: THREE.Vector3, floorY: number, away: THREE.Vector3, s: number): void {
-    const drops = Math.round(6 + 12 * s)
+    const drops = Math.round((6 + 12 * s) * this.density)
     for (let n = 0; n < drops; n++) {
       const d = this.spray(away, 0.9, 0.5)
       const speed = rand(1.4, 3.8) * (0.7 + 0.5 * s)
       this.matter.emit(p.x, p.y, p.z, d.x * speed, d.y * speed, d.z * speed, pick(BLOOD_COLORS), 1, rand(0.35, 0.6), 0.1, 0.06,
         GRAVITY, 0.8, floorY, 0, 0.03, Fade.Linear)
     }
-    const mist = Math.round(2 + 3 * s)
+    const mist = this.density === 1 ? Math.round(2 + 3 * s) : 0
     for (let n = 0; n < mist; n++) {
       const d = this.spray(away, 0.6, 0.2)
       const speed = rand(0.4, 1.1)
@@ -314,7 +316,7 @@ export class HitImpactEffects {
   }
 
   private dust(p: THREE.Vector3, floorY: number, s: number): void {
-    const count = Math.round(5 + 9 * s)
+    const count = Math.round((5 + 9 * s) * this.density)
     for (let n = 0; n < count; n++) {
       const a = (n / count) * Math.PI * 2 + rand(-0.3, 0.3)
       const speed = rand(0.8, 2.2) * (0.6 + 0.6 * s)
@@ -324,7 +326,7 @@ export class HitImpactEffects {
   }
 
   private chips(p: THREE.Vector3, floorY: number, away: THREE.Vector3, s: number): void {
-    const count = Math.round(5 + 9 * s)
+    const count = Math.round((5 + 9 * s) * this.density)
     for (let n = 0; n < count; n++) {
       const d = this.spray(away, 1, 0.7)
       const speed = rand(1.0, 2.6) * (0.7 + 0.5 * s)
