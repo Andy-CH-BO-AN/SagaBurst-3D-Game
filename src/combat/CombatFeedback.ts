@@ -79,10 +79,16 @@ export function impactsFor(event: CombatEvent, blood = isBloodMistEnabled()): Im
       // The body hits the ground; mounts throw a bigger cloud.
       return [{ kind: 'dust', strength: event.target.targetType === 'mount' ? 1 : 0.55, atFeet: true }]
     case 'structure_damaged':
-      return event.appliedDamage > 0 ? [{ kind: 'chips', strength: 0.4 + 0.6 * clamp01(event.appliedDamage / 120), atFeet: false }] : []
+      return structureImpactsFor(event.appliedDamage, false)
     case 'structure_destroyed':
-      return [{ kind: 'chips', strength: 1, atFeet: false }, { kind: 'dust', strength: 1, atFeet: true }]
+      return structureImpactsFor(1, true)
   }
+}
+
+/** Wood and stone chips for a structure hit; a destroyed structure also throws a dust cloud. */
+export function structureImpactsFor(appliedDamage: number, destroyed: boolean): ImpactSpec[] {
+  if (destroyed) return [{ kind: 'chips', strength: 1, atFeet: false }, { kind: 'dust', strength: 1, atFeet: true }]
+  return appliedDamage > 0 ? [{ kind: 'chips', strength: 0.4 + 0.6 * clamp01(appliedDamage / 120), atFeet: false }] : []
 }
 
 // ── Local player's own read: damage number tier, hit marker, hurt flash ──

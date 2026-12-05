@@ -20,6 +20,7 @@ import { applyEquipmentAttachment } from './EquipmentAttachmentContract'
 import * as THREE from 'three'
 import { ShieldState, ShieldCollider, WeaponSweep } from '../combat/ShieldBlocking'
 import { DeathFadeController, skipHiddenCorpseMatrices, skipMatrixWorldWhenHidden } from './DeathFade'
+import { HeldItemDrop } from './HeldItemDrop'
 import { SKIP_HIDDEN_MATRIX_SUBTREES } from './RenderExperiments'
 import { OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE } from './CharacterLODPolicy'
 import type { Player } from '../player/Player'
@@ -613,7 +614,11 @@ export class NPC {
   public pendingLanceChargeSpeed = 0
 
   private respawnTimer = 0
-  private readonly deathFade = new DeathFadeController()
+  private readonly deathFade = new DeathFadeController(true)
+  /** A corpse's weapon, shield and bow lie on the ground instead of in its hands. */
+  private readonly heldDrop = new HeldItemDrop()
+  /** Empty frame in the shield pivot that arrows stuck in the shield ride. */
+  private readonly shieldModelFrame = new THREE.Group()
   public respawnEnabled = true
   public readonly aimCollider: THREE.Mesh
   public readonly onDeathCallbacks: Array<(npc: NPC) => void> = []
@@ -798,6 +803,22 @@ export class NPC {
   get dead(): boolean { return this.state === AIState.DEAD }
   /** Completion comes from the death update, never normal visibility or visual LOD. */
   get deathPresentationComplete(): boolean { return this.dead && this.deathFade.completed }
+  /** Presentation-only node for directional stagger and the death turn; the gameplay root never rotates. */
+  get reactionVisual(): THREE.Object3D { return this.characterVisualGroup }
+  /** A lean reads on a standing body that is not mid-swing (the lean must not move a live weapon tip). */
+  get canStagger(): boolean {
+    return !this.dead && !this.isMounted && !this.pendingFall.active && this.currentLod < 2 && !this.animator.meleeHitActive
+  }
+  /** World heading (atan2(dx, dz)) the death clip carries the head toward; undefined when it barely moves sideways. */
+  deathFallHeading(): number | undefined {
+    const head = this.rig.head
+    if (!head || !this.rig.animation?.deathFallOffset?.(head, this._tmpDeathFall)) return undefined
+    const { x, z } = this._tmpDeathFall
+    return Math.hypot(x, z) < 0.25 ? undefined : Math.atan2(x, z)
+  }
+  private readonly _tmpDeathFall = new THREE.Vector3()
+  /** Upper torso bone: a projectile stuck in the body rides it, including the death fall. */
+  get torsoAnchor(): THREE.Object3D | undefined { return this.rig.upperChest ?? this.rig.spine ?? this.rig.pelvis }
 
   /** Native travel can use CHASE animation/state without an enemy. Service callers need actual targets. */
   get hasLiveCombatTarget(): boolean {
@@ -1082,8 +1103,9 @@ export class NPC {
     this._rebuildActiveRangedVisual()
 
     this.shieldPivot = new THREE.Group()
+    this.shieldModelFrame.name = 'shield-model-frame'
     this.shieldCollider = new ShieldCollider(this.shieldPivot, this.shield,
-      () => this.hasActiveShield)
+      () => this.hasActiveShield, this.shieldModelFrame)
     this.rig.left.handSocket.add(this.shieldPivot)
     this.shieldPivot.position.set(0, 0.124, 0.019)
     this.shieldPivot.rotation.set(-1.42, Math.PI, -0.12)
@@ -1301,6 +1323,7 @@ export class NPC {
     }
     if (this.dead) {
       this.setOffFrustumVisualSleep?.(false)
+      this.heldDrop.update(dt)
       if (!this.deathFade.update(this.group, dt)) this.animator.update(dt, distance, true)
       if (probe) chargeTownPeace(probe, peaceStarted)
       return false
@@ -1428,6 +1451,7 @@ export class NPC {
     if (this.pendingFall.active) this.pendingFall.clear()
     if (frame.dead) {
       if (!this.dead) this._applyDamage(Infinity, true)
+      this.heldDrop.update(dt)
       if (!this.deathFade.update(this.group, dt)) this.animator.update(dt, cameraDistance)
       this.coopLastAction = 'idle'
       return
@@ -1578,6 +1602,8 @@ export class NPC {
     while (this.shieldPivot.children.length > 0) {
       this.shieldPivot.remove(this.shieldPivot.children[0])
     }
+    // Moves with the shield model, also when a corpse drops it.
+    this.shieldPivot.add(this.shieldModelFrame)
     if (this.shieldId) {
       WeaponMeshFactory.buildShield(this.shieldId, this.shieldPivot)
       polishWeaponMaterials(this.shieldPivot)
@@ -2173,9 +2199,12 @@ export class NPC {
       this.state = AIState.DEAD
       this.deathFade.start(this.group)
       this.animator.cancel()
-      this.animator.setEquipment(this.isUsingLance, this.hasActiveShield, undefined, false)
+      // The corpse lets go of everything it held (see heldDrop below), so no grip or guard pose.
+      this.animator.setEquipment(false, false, undefined, false)
       this.rig.animation?.setEquipmentState?.({ mounted: false })
       this.rig.animation?.play('death', { fadeSeconds: 0.12, loop: false })
+      this.heldDrop.drop(this.group, [this.swordPivot, this.shieldPivot, this.bowPivot],
+        this.rig.pelvis && this.torsoAnchor ? [this.rig.pelvis, this.torsoAnchor] : undefined)
       this.respawnTimer = RESPAWN_TIME
       this.alertSprite.visible = false
       for (const cb of this.onDeathCallbacks) cb(this)
@@ -3595,6 +3624,7 @@ export class NPC {
     if (this.state === AIState.DEAD) {
       this.setOffFrustumVisualSleep?.(false)
       if (import.meta.env.DEV && _collector) { var _tDead = performance.now() }
+      this.heldDrop.update(dt)
       const hidden = this.deathFade.update(this.group, dt)
       if (!hidden) this.animator.update(dt, cameraDistance, inFrustum)
       if (this.respawnEnabled) {
@@ -5536,6 +5566,9 @@ export class NPC {
     this.meleeApproachLimit = Infinity
     this.meleeApproachTarget = null
     this.deathFade.reset(this.group)
+    this.heldDrop.restore()
+    // A death turn or lean only ever rotated the visual group; stand it back on the gameplay heading.
+    this.characterVisualGroup.rotation.set(0, 0, 0)
     this.formationTarget = null
     this._clearObstacleDetour()
     this._clearSiegeFallback()

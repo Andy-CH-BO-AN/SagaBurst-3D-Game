@@ -1,4 +1,5 @@
 import './battle-setup.css'
+import { appendCombatPresentationToggles } from './CombatPresentationToggles'
 
 export interface MainMenuActions {
   onCustomBattle: () => void
@@ -53,7 +54,10 @@ export class MainMenuUI {
           <small>兩台電腦連同一個 WiFi，一起出戰生涯任務</small>
         </button>
       </div>
+
+      <div class="main-menu-settings" role="group" aria-label="戰鬥表現設定"></div>
     `
+    appendCombatPresentationToggles(container.querySelector<HTMLElement>('.main-menu-settings')!, 'main-menu-setting')
     parent.appendChild(container)
     this.container = container
 

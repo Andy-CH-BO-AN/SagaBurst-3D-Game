@@ -698,6 +698,8 @@ export class Player {
     this.damageHud = hpBar
     this.currentHp = Math.max(0, this.currentHp - amount)
     hpBar.setFill(this.hpRatio)
+    // Same additive upper-body recoil NPCs use: it never cancels the player's swing, draw or block.
+    if (this.currentHp > 0 && amount > 0) this.rig.animation?.playHitReaction?.()
 
     if (this.currentHp <= 0) {
       this.isDead = true
@@ -720,6 +722,9 @@ export class Player {
     }
     return this.hitEventPending || this.animator.meleeHitActive
   }
+
+  /** Upper torso bone: a projectile stuck in the body rides it, including the death fall. */
+  get torsoAnchor(): THREE.Object3D | undefined { return this.rig.upperChest ?? this.rig.spine ?? this.rig.pelvis }
 
   /** Presentation hit-stop on this body's animation clock; total action time is unchanged. */
   holdForImpact(seconds: number): void { this.animator?.holdForImpact(seconds) }
