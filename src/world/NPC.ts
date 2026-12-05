@@ -798,6 +798,20 @@ export class NPC {
   get dead(): boolean { return this.state === AIState.DEAD }
   /** Completion comes from the death update, never normal visibility or visual LOD. */
   get deathPresentationComplete(): boolean { return this.dead && this.deathFade.completed }
+  /** Presentation-only node for directional stagger and the death turn; the gameplay root never rotates. */
+  get reactionVisual(): THREE.Object3D { return this.characterVisualGroup }
+  /** A lean reads on a standing body that is not mid-swing (the lean must not move a live weapon tip). */
+  get canStagger(): boolean {
+    return !this.dead && !this.isMounted && !this.pendingFall.active && this.currentLod < 2 && !this.animator.meleeHitActive
+  }
+  /** World heading (atan2(dx, dz)) the death clip carries the head toward; undefined when it barely moves sideways. */
+  deathFallHeading(): number | undefined {
+    const head = this.rig.head
+    if (!head || !this.rig.animation?.deathFallOffset?.(head, this._tmpDeathFall)) return undefined
+    const { x, z } = this._tmpDeathFall
+    return Math.hypot(x, z) < 0.25 ? undefined : Math.atan2(x, z)
+  }
+  private readonly _tmpDeathFall = new THREE.Vector3()
   /** Upper torso bone: a projectile stuck in the body rides it, including the death fall. */
   get torsoAnchor(): THREE.Object3D | undefined { return this.rig.upperChest ?? this.rig.spine ?? this.rig.pelvis }
 
@@ -5538,6 +5552,8 @@ export class NPC {
     this.meleeApproachLimit = Infinity
     this.meleeApproachTarget = null
     this.deathFade.reset(this.group)
+    // A death turn or lean only ever rotated the visual group; stand it back on the gameplay heading.
+    this.characterVisualGroup.rotation.set(0, 0, 0)
     this.formationTarget = null
     this._clearObstacleDetour()
     this._clearSiegeFallback()

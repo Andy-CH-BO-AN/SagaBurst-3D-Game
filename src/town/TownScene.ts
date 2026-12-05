@@ -620,6 +620,7 @@ export class TownScene {
       lodOf: id => id.startsWith('mount:') ? this.mounts.find(mount => `mount:${mount.group.uuid}` === id)?.currentLod : this.feedbackNpc(id)?.currentLod,
       damageNumbers: this.damageNumbers,
       soundscape: () => sound?.combatSoundscape ?? null,
+      reactiveBody: id => this.feedbackNpc(id),
     })
     // DEV-only QA handle (browser verification of buildings, entrances and damage); stripped from production.
     if (import.meta.env.DEV) {

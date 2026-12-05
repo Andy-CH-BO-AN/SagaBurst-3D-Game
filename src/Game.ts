@@ -1781,6 +1781,7 @@ export class Game {
       lodOf: id => id.startsWith('mount:') ? this.mounts.find(mount => `mount:${mount.group.uuid}` === id)?.currentLod : this._feedbackNpc(id)?.currentLod,
       damageNumbers: this.damageNumbers,
       soundscape: () => this.soundManager?.combatSoundscape ?? null,
+      reactiveBody: id => this._feedbackNpc(id),
     })
     this.combatEvents.subscribe(this.combatFeedback.handle)
 

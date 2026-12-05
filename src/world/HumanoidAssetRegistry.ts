@@ -410,6 +410,28 @@ export function createProjectAnimationClips(): THREE.AnimationClip[] {
   ]
 }
 
+const fallMatrix = new THREE.Matrix4()
+const fallLocal = new THREE.Matrix4()
+const fallPosition = new THREE.Vector3()
+const fallDelta = new THREE.Vector3()
+const fallStart = new THREE.Vector3()
+const fallQuaternion = new THREE.Quaternion()
+const fallDeltaQuaternion = new THREE.Quaternion()
+const deathTracks = new WeakMap<THREE.AnimationClip, Map<string, THREE.KeyframeTrack>>()
+/** `bone.property` → track, for the transform tracks of one clip. */
+function deathChainTracks(clip: THREE.AnimationClip): Map<string, THREE.KeyframeTrack> {
+  let tracks = deathTracks.get(clip)
+  if (!tracks) {
+    tracks = new Map()
+    for (const track of clip.tracks) {
+      const parsed = THREE.PropertyBinding.parseTrackName(track.name)
+      tracks.set(`${parsed.nodeName}.${parsed.propertyName}`, track)
+    }
+    deathTracks.set(clip, tracks)
+  }
+  return tracks
+}
+
 let projectAnimationClips: THREE.AnimationClip[] | undefined
 function sharedProjectAnimationClips(): THREE.AnimationClip[] {
   return projectAnimationClips ??= createProjectAnimationClips()
@@ -655,6 +677,48 @@ export class MixerController implements HumanoidAnimationController {
     if (this.current === 'death') return
     this.catchUpInactive()
     for (const action of this.hitReactions) action.reset().setLoop(THREE.LoopOnce, 1).setEffectiveWeight(.65).play()
+  }
+
+  /**
+   * Where the death clip carries the head, as a world-space offset from start to end. Evaluates
+   * only the root→head chain from the clip's first and last keys (additive clips on the current
+   * pose); bones the clip does not animate keep their current local pose.
+   */
+  deathFallOffset(head: THREE.Object3D, out: THREE.Vector3): boolean {
+    const clip = this.actions.get('death')?.[0]?.getClip()
+    const root = this.mixers[0]?.getRoot() as THREE.Object3D | undefined
+    if (!clip || !root) return false
+    const chain: THREE.Object3D[] = []
+    let node: THREE.Object3D | null = head
+    while (node && node !== root) { chain.unshift(node); node = node.parent }
+    if (node !== root) return false
+    const tracks = deathChainTracks(clip)
+    const additive = clip.blendMode === THREE.AdditiveAnimationBlendMode
+    const evaluate = (last: boolean, target: THREE.Vector3): THREE.Vector3 => {
+      fallMatrix.identity()
+      for (const bone of chain) {
+        fallPosition.copy(bone.position); fallQuaternion.copy(bone.quaternion)
+        const position = tracks.get(`${bone.name}.position`)
+        const quaternion = tracks.get(`${bone.name}.quaternion`)
+        if (position) {
+          const at = last ? position.values.length - 3 : 0
+          fallDelta.fromArray(position.values, at)
+          if (additive) fallPosition.add(fallDelta); else fallPosition.copy(fallDelta)
+        }
+        if (quaternion) {
+          const at = last ? quaternion.values.length - 4 : 0
+          const v = quaternion.values
+          fallDeltaQuaternion.set(v[at], v[at + 1], v[at + 2], v[at + 3])
+          if (additive) fallQuaternion.multiply(fallDeltaQuaternion); else fallQuaternion.copy(fallDeltaQuaternion)
+        }
+        fallMatrix.multiply(fallLocal.compose(fallPosition, fallQuaternion, bone.scale))
+      }
+      return target.setFromMatrixPosition(fallMatrix)
+    }
+    evaluate(true, out).sub(evaluate(false, fallStart))
+    root.updateWorldMatrix(true, false)
+    out.transformDirection(root.matrixWorld)
+    return Number.isFinite(out.x + out.y + out.z)
   }
 
   constructor(private readonly mixers: THREE.AnimationMixer[], clipsPerLevel: THREE.AnimationClip[][], rawClipsPerLevel = clipsPerLevel, bindings: HumanoidAnimationBinding[] = [], relaxedLeftThumbForward: boolean | 'including-lance' = false) {

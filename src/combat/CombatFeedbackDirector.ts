@@ -13,6 +13,7 @@ import type { CombatAction } from '../world/CharacterCombatAnimator'
 import type { CombatSoundscape } from '../audio/CombatSoundscape'
 import type { DamageNumbers } from '../ui/DamageNumbers'
 import { HitImpactEffects } from '../rendering/HitImpactEffects'
+import { BodyReactions, deathTurnYaw, staggerLean } from './BodyReactions'
 import { EmbeddedArrows, embedAnchorFor, embedRootFor, type EmbedTarget, type EmbeddedProjectileKind } from '../rendering/EmbeddedArrows'
 import { ArrowProjectile, PROJECTILE_TIP_LOCAL_Z } from '../world/ArrowProjectile'
 import type { CombatContact } from './ShieldBlocking'
@@ -38,6 +39,14 @@ export interface CombatFeedbackSceneHooks {
   damageNumbers: DamageNumbers
   /** SoundManager's soundscape, or null where audio is unavailable. */
   soundscape(): CombatSoundscape | null
+  /** A humanoid that leans from blows and turns its death fall away from the killer. */
+  reactiveBody?(id: string): ReactiveBody | undefined
+}
+
+export interface ReactiveBody {
+  readonly reactionVisual: THREE.Object3D
+  readonly canStagger: boolean
+  deathFallHeading(): number | undefined
 }
 
 export interface CombatFeedbackFrame {
@@ -59,6 +68,7 @@ const HEAVY_SWINGS: ReadonlySet<CombatAction> = new Set(['axeAttack2H', 'greatsw
 export class CombatFeedbackDirector {
   readonly effects: HitImpactEffects
   readonly embedded: EmbeddedArrows
+  readonly bodies = new BodyReactions()
   readonly ui = new CombatHitFeedbackUI()
   private readonly targetPos = new THREE.Vector3()
   private readonly sourcePos = new THREE.Vector3()
@@ -73,6 +83,22 @@ export class CombatFeedbackDirector {
   constructor(scene: THREE.Scene, private readonly hooks: CombatFeedbackSceneHooks) {
     this.effects = new HitImpactEffects(scene)
     this.embedded = new EmbeddedArrows(scene, ArrowProjectile.getSharedVisuals().parts, PROJECTILE_TIP_LOCAL_Z)
+  }
+
+  /** Directional lean on a body hit; at death, turn the fall away from the killer. Reads targetPos / sourcePos. */
+  private reactBody(event: CombatEvent): void {
+    if (event.type !== 'damage_applied' && event.type !== 'actor_killed') return
+    if (event.type === 'damage_applied' && (event.appliedDamage <= 0 || event.method === 'fall' || event.contactKind === 'shield' || event.contactKind === 'mount')) return
+    const body = this.hooks.reactiveBody?.(event.target.targetId)
+    if (!body) return
+    if (event.type === 'actor_killed') {
+      const fall = body.deathFallHeading()
+      if (fall !== undefined) this.bodies.turn(body.reactionVisual, deathTurnYaw(fall, this.sourcePos, this.targetPos))
+      return
+    }
+    if (!body.canStagger) return
+    this.bodies.stagger(body.reactionVisual, this.targetPos.x - this.sourcePos.x, this.targetPos.z - this.sourcePos.z,
+      staggerLean(event.appliedDamage), () => body.canStagger)
   }
 
   /**
@@ -117,6 +143,7 @@ export class CombatFeedbackDirector {
     }
 
     if (!haveTarget) return
+    if (haveSource) this.reactBody(event)
     // Detail follows the target's LOD: LOD2 bodies are small and coarse, so far fights are neither drawn nor heard.
     const lod = targetId === PLAYER_ACTOR_ID ? 0 : this.hooks.lodOf?.(targetId) ?? this.distanceLod()
     const detail = impactDetailForLod(lod)
@@ -169,6 +196,7 @@ export class CombatFeedbackDirector {
     this.secondsSincePlayerCombat += dt
     this.effects.update(dt)
     this.embedded.update(dt)
+    this.bodies.update(dt)
     const lowHealth = frame.playing && !frame.playerDead && frame.playerHpRatio > 0 && frame.playerHpRatio < LOW_HP_HEARTBEAT_RATIO
     this.ui.update(dt, frame.viewHeading, lowHealth)
 
@@ -190,6 +218,7 @@ export class CombatFeedbackDirector {
   clear(): void {
     this.effects.clear()
     this.embedded.clear()
+    this.bodies.clear()
     this.ui.clear()
     this.secondsSincePlayerCombat = Infinity
   }
@@ -199,6 +228,7 @@ export class CombatFeedbackDirector {
     this.disposed = true
     this.effects.dispose()
     this.embedded.dispose()
+    this.bodies.clear()
     this.ui.dispose()
     this.hooks.soundscape()?.stop()
   }
