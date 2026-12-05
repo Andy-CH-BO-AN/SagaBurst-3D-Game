@@ -24,6 +24,8 @@ const TARGET_REACH = 4
 
 type IndexedTarget = PhysicalCombatTarget & {
   combatRadius?: number
+  /** Dead bodies are never candidates: retained corpses stay on the field but out of every query. */
+  readonly dead?: boolean
   _ptiOwner?: unknown
   _ptiStamp?: number
   _ptiOrdinal?: number
@@ -66,6 +68,9 @@ export class ProjectileTargetIndex<T extends IndexedTarget> {
   /** Re-samples one target's cell after a hit may have moved it. Unknown targets fall back to a rebuild. */
   updateTarget(target: T): void {
     if (this.dirty) return
+    // A target the hit killed stays at its sampled cell; every query already rejects the dead,
+    // and the next reset drops it without forcing a rebuild for each kill.
+    if (target.dead) return
     // One object listed in several groups owns several cells; only a rebuild can move all of them.
     if (this.hasDuplicates) { this.dirty = true; return }
     const ordinal = target._ptiOwner === this && target._ptiStamp === this.rebuildStamp ? target._ptiOrdinal : undefined
@@ -128,6 +133,7 @@ export class ProjectileTargetIndex<T extends IndexedTarget> {
     this.cellKeys.length = 0
     let maxReach = TARGET_REACH
     for (const group of this.groups) for (const target of group) {
+      if (target.dead) continue
       const ordinal = ordered.length
       ordered.push(target)
       if (target._ptiOwner === this && target._ptiStamp === stamp) this.hasDuplicates = true

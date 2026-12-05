@@ -613,7 +613,7 @@ export class NPC {
   public pendingLanceChargeSpeed = 0
 
   private respawnTimer = 0
-  private readonly deathFade = new DeathFadeController()
+  private readonly deathFade = new DeathFadeController(true)
   public respawnEnabled = true
   public readonly aimCollider: THREE.Mesh
   public readonly onDeathCallbacks: Array<(npc: NPC) => void> = []

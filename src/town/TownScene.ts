@@ -214,6 +214,7 @@ import { measureGpuRender } from '../debug/HeroBenchmarkRenderMetrics'
 import { countSkinnedMeshes, RenderSubmitProbe } from '../debug/RenderSubmitProbe'
 import { setDevCareerSaveTelemetrySink, TownDevProfiler } from '../debug/TownDevProfiler'
 import { appendCombatPresentationToggles } from '../ui/CombatPresentationToggles'
+import { retainCorpsesWhile } from '../world/DeathFade'
 
 let sound: SoundManager
 interface Shot { arrow: ArrowProjectile; readonly training: boolean; readonly player: boolean; readonly source?: NPC; readonly sourceRef?: CombatActorRef; age: number; maxLifetimeSeconds?: number }
@@ -614,6 +615,8 @@ export class TownScene {
       holdActor: (actorId, seconds) => this.holdActorForImpact(actorId, seconds),
       nudgeTarget: () => {},
     })
+    // Mission dead stay on the field while the mission runs; ambient town deaths still clear after the death clip.
+    this.releaseCorpseRetention ??= retainCorpsesWhile(() => !this.disposed && this.hasActiveCareerMission())
     this.combatFeedback ??= new CombatFeedbackDirector(this.scene, {
       locate: (id, out) => this.locateForFeedback(id, out),
       isMounted: id => id === PLAYER_ACTOR_ID ? this.player.isMounted : this.feedbackNpc(id)?.isMounted ?? false,
@@ -1740,6 +1743,7 @@ export class TownScene {
   }
 
   private releaseDefensePresentation?: () => void
+  private releaseCorpseRetention?: () => void
   /**
    * Hit feel and feedback see each event once: routed events arrive here through
    * awardCareerDamageXp, and mission actors bound straight to the defense stream (four-gate
@@ -5197,7 +5201,7 @@ export class TownScene {
     const quiverHud = document.getElementById('quiver-hud')
     if (quiverHud) quiverHud.style.display = ''
     this.temporaryMounts.cleanup()
-    this.disposed = true; cancelAnimationFrame(this.raf); this.listeners.abort(); this.input?.dispose(); this.panel?.remove(); this.equipment?.close(); this.careerHud.dispose(); this.fourGateHud?.dispose(); this.fourGateHud = undefined; this.hint?.remove(); this.pointerPrompt?.remove(); this.careerMounts?.dispose(); this.mission?.dispose(); this.defense?.dispose(); this.duel?.dispose(); this.player?.dispose(); document.getElementById('mount-hud')?.classList.remove('visible'); document.getElementById('enemy-hud')?.classList.remove('visible'); this.ambientLabel?.remove(); this.damageNumbers.update(100, this.camera); this.combatFeedback?.dispose(); this.combatFeedback = undefined; this.releaseDefensePresentation?.(); this.residents.forEach(r => r.npc.dispose()); this.mounts.forEach(m => m.dispose()); this.shots.forEach(s => s.arrow.destroy()); ProjectileInstanceBatch.dispose(this.scene); this.lod2EquipmentBatcher.dispose(); this.world.dispose(); this.renderer.dispose(); this.renderer.domElement.remove()
+    this.disposed = true; cancelAnimationFrame(this.raf); this.listeners.abort(); this.input?.dispose(); this.panel?.remove(); this.equipment?.close(); this.careerHud.dispose(); this.fourGateHud?.dispose(); this.fourGateHud = undefined; this.hint?.remove(); this.pointerPrompt?.remove(); this.careerMounts?.dispose(); this.mission?.dispose(); this.defense?.dispose(); this.duel?.dispose(); this.player?.dispose(); document.getElementById('mount-hud')?.classList.remove('visible'); document.getElementById('enemy-hud')?.classList.remove('visible'); this.ambientLabel?.remove(); this.damageNumbers.update(100, this.camera); this.combatFeedback?.dispose(); this.combatFeedback = undefined; this.releaseDefensePresentation?.(); this.releaseCorpseRetention?.(); this.residents.forEach(r => r.npc.dispose()); this.mounts.forEach(m => m.dispose()); this.shots.forEach(s => s.arrow.destroy()); ProjectileInstanceBatch.dispose(this.scene); this.lod2EquipmentBatcher.dispose(); this.world.dispose(); this.renderer.dispose(); this.renderer.domElement.remove()
     if (!preservePointerLock) document.exitPointerLock?.()
   }
 

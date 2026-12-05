@@ -175,6 +175,7 @@ import { PLAYER_FOOT_OFFSET } from './player/PlayerFootBody'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from './coop/CoopMission'
 import { announceCoopTownReturn, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, showCoopGuestEnd, type CoopPlayerSource } from './coop/CoopLaunch'
 import { appendCombatPresentationToggles } from './ui/CombatPresentationToggles'
+import { retainCorpsesWhile } from './world/DeathFade'
 
 const NO_PROJECTILE_RECEIVERS: readonly DamageReceiver[] = []
 
@@ -749,6 +750,7 @@ export class Game {
   private readonly careerVeteranActorMounts = new Map<string, Mount | null>()
   private damageNumbers!: DamageNumbers
   private combatFeedback: CombatFeedbackDirector | null = null
+  private releaseCorpseRetention: (() => void) | null = null
   private readonly _feedbackNpcs = new Map<string, NPC>()
   private _feedbackNpcsFresh = false
   private readonly _feedbackStructures = new Map<string, THREE.Object3D | null>()
@@ -1784,6 +1786,8 @@ export class Game {
       reactiveBody: id => this._feedbackNpc(id),
     })
     this.combatEvents.subscribe(this.combatFeedback.handle)
+    // A battle keeps its dead on the field until the scene ends; settled corpses no longer animate.
+    this.releaseCorpseRetention = retainCorpsesWhile(() => true)
 
     // ── RPG Systems & Inventory ──
     this.staminaBar       = new StaminaBar()
@@ -2220,6 +2224,7 @@ export class Game {
     if (this.obstacles.length > 0) setObstaclePathQuerySource(this.obstacles, false)
     this._aimTargetRegistry.clear(); this.damageNumbers.clear(); this.weaponWheelUI.dispose()
     this.combatFeedback?.dispose(); this.combatFeedback = null
+    this.releaseCorpseRetention?.(); this.releaseCorpseRetention = null
     this.soundManager.updateHorseGallopLoops([])
     for (const timer of [this.hintTimer, this.notifyTimer, this.enemyHudTimer, this.deathBannerTimer]) if (timer !== null) clearTimeout(timer)
     this.renderer.dispose(); this.renderer.forceContextLoss()
@@ -2320,6 +2325,7 @@ export class Game {
     this._aimTargetRegistry.clear()
     this.damageNumbers.clear()
     this.combatFeedback?.dispose(); this.combatFeedback = null
+    this.releaseCorpseRetention?.(); this.releaseCorpseRetention = null
     this.weaponWheelUI.dispose()
     this.soundManager.updateHorseGallopLoops([])
     for (const timer of [this.hintTimer, this.notifyTimer, this.enemyHudTimer, this.deathBannerTimer]) if (timer !== null) clearTimeout(timer)
