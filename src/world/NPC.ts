@@ -2156,7 +2156,8 @@ export class NPC {
     if (this.state === AIState.DEAD) return false
 
     this.currentHp = Math.max(0, this.currentHp - (environmental ? amount : applyHeroIncomingDamage(amount, this.combatProfileId)))
-    if (this.currentHp > 0 && amount > 0 && this.faction === Faction.BANDIT) this.rig.animation?.playHitReaction?.()
+    // Every faction flinches; the additive upper-body recoil never cancels an attack or its hit clock.
+    if (this.currentHp > 0 && amount > 0) this.rig.animation?.playHitReaction?.()
     if (this.state === AIState.IDLE && !this.encounterOrigin) {
       this.state = AIState.ALERT
       this.alertTimer = 0.4
