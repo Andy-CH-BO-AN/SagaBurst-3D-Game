@@ -613,6 +613,7 @@ export class TownScene {
     this.combatFeedback ??= new CombatFeedbackDirector(this.scene, {
       locate: (id, out) => this.locateForFeedback(id, out),
       isMounted: id => id === PLAYER_ACTOR_ID ? this.player.isMounted : this.feedbackNpc(id)?.isMounted ?? false,
+      lodOf: id => id.startsWith('mount:') ? this.mounts.find(mount => `mount:${mount.group.uuid}` === id)?.currentLod : this.feedbackNpc(id)?.currentLod,
       damageNumbers: this.damageNumbers,
       soundscape: () => sound?.combatSoundscape ?? null,
     })

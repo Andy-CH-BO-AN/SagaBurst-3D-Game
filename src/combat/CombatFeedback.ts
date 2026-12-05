@@ -55,6 +55,12 @@ export interface ImpactSpec {
 
 const clamp01 = (value: number): number => Math.min(1, Math.max(0, value))
 
+/** Impact detail follows the target's character LOD: full at LOD0, trimmed at LOD1, none at LOD2. */
+export type ImpactDetail = 'full' | 'reduced' | 'none'
+export function impactDetailForLod(lod: number): ImpactDetail {
+  return lod <= 0 ? 'full' : lod === 1 ? 'reduced' : 'none'
+}
+
 /** Up to two layered impacts per event (e.g. a lance charge throws blood and dust). */
 export function impactsFor(event: CombatEvent, blood = isBloodMistEnabled()): ImpactSpec[] {
   switch (event.type) {
