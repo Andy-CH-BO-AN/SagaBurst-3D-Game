@@ -35,6 +35,32 @@ export function skipHiddenCorpseMatrices(root: THREE.Object3D, asleep: () => boo
 }
 
 /**
+ * While `settled()` holds, every skeleton under `root` computes its bone matrices once (the
+ * first render after the corpse settles, or after its root is moved) and then skips
+ * `Skeleton.update()` and the bone-texture upload. Skeletons that already cache their
+ * update keep doing so while the actor lives. Call after the visuals are attached.
+ */
+export function freezeSettledSkeletons(root: THREE.Object3D, settled: () => boolean): void {
+  const seen = new Set<THREE.Skeleton>()
+  root.traverse(object => {
+    const skeleton = (object as THREE.SkinnedMesh).isSkinnedMesh ? (object as THREE.SkinnedMesh).skeleton : undefined
+    if (!skeleton || seen.has(skeleton)) return
+    seen.add(skeleton)
+    const update = skeleton.update
+    const posedAt = new THREE.Matrix4()
+    let posed = false
+    skeleton.update = function (this: THREE.Skeleton): void {
+      if (settled()) {
+        if (posed && posedAt.equals(root.matrixWorld)) return
+        posedAt.copy(root.matrixWorld)
+        posed = true
+      } else posed = false
+      update.call(this)
+    }
+  })
+}
+
+/**
  * Skips world-matrix recursion into a hidden subtree while flagging
  * `matrixWorldNeedsUpdate = true` so showing it again recomputes fresh matrices.
  */
@@ -64,7 +90,8 @@ export function retainCorpsesWhile(retain: () => boolean): () => void {
   return () => { if (corpseRetention === policy) corpseRetention = null }
 }
 
-function corpsesRetained(): boolean {
+/** Whether the active scene currently keeps settled corpses (NPC and mount) on the field. */
+export function corpsesRetained(): boolean {
   return corpseRetention?.retain() ?? false
 }
 

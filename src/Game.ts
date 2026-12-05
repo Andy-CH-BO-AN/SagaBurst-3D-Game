@@ -5464,7 +5464,8 @@ export class Game {
     }
 
     for (const mount of this.mounts) {
-      if (mount === controlledMount || mount.isFlyingMount) continue
+      // Dead mounts, like dead NPCs, leave the body pass; a retained corpse is scenery only.
+      if (mount === controlledMount || mount.isFlyingMount || mount.dead) continue
       const isCharging = mount.movementSpeed > COMBAT_BALANCE.mountImpact.minSpeed
       bodies.push({
         position: mount.group.position,

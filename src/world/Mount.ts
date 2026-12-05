@@ -32,7 +32,7 @@ import { FallingRider } from '../movement/FallingRider'
 import { EagleAttack } from '../combat/EagleAttack'
 import type { CombatContact, PhysicalCombatTarget } from '../combat/ShieldBlocking'
 import type { CombatDamageContext } from '../combat/CombatAttribution'
-import { skipHiddenCorpseMatrices, skipMatrixWorldWhenHidden } from './DeathFade'
+import { corpsesRetained, freezeSettledSkeletons, skipHiddenCorpseMatrices, skipMatrixWorldWhenHidden } from './DeathFade'
 import { OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE } from './CharacterLODPolicy'
 
 let mountAimGeometry: THREE.BoxGeometry | undefined
@@ -122,6 +122,17 @@ export function mountTypeFromId(value: string | null | undefined): MountType {
 /** Only a mount with a rider speed exception (the armored horse) changes speed with its rider; see MountStats. */
 function speedWithRider(type: MountType, current: number, riderHeroAssetId: string | null | undefined): number {
   return type in MOUNT_RIDER_SPEED_EXCEPTIONS ? mountGroundSpeed(type as GroundMountKind, riderHeroAssetId) : current
+}
+
+/** Longer than any mount death clip; clamped clips simply hold their last frame. */
+const CORPSE_SETTLE_SECONDS = 10
+
+function hideMountCorpse(mount: Pick<Mount, 'group' | 'eagleVisual'>): void {
+  mount.group.visible = false
+  // Three.js traverses invisible children for scene matrix updates too.
+  // The Mount remains in its owner's roster for settlement/checkpoints;
+  // only the completed, hidden visual subtree sleeps outside the scene.
+  mount.eagleVisual?.root.removeFromParent()
 }
 
 export class Mount {
@@ -271,6 +282,8 @@ export class Mount {
     if (this.groundVisualRoot) {
       skipHiddenCorpseMatrices(this.groundVisualRoot, () => this.offFrustumVisualSleep)
     }
+    // A settled corpse no longer animates, so its skeleton is computed once and then left alone.
+    freezeSettledSkeletons(this.group, () => this.deathPresentationComplete)
 
     this.aimCollider = new THREE.Mesh(mountAimGeometry ??= new THREE.BoxGeometry(1.1, 1.65, 2.4),
       mountAimMaterial ??= new THREE.MeshBasicMaterial())
@@ -809,8 +822,12 @@ export class Mount {
     if (this.disposed) return
     this.collisionObstacles = obstacles
     if (this.state === MountState.DEAD) {
+      if (this.deathPresentationComplete) {
+        // A settled corpse is frozen in its last pose; it only vanishes once the scene stops retaining corpses.
+        if (this.group.visible && !corpsesRetained()) hideMountCorpse(this)
+        return
+      }
       if (this.eagleVisual) {
-        if (this.deathPresentationComplete) return
         this.eagleVisual.update(dt, { flying: false, sprinting: false, attackWeight: 0, dead: true })
         if (this.eagleCorpseFall.active) {
           if (this.eagleCorpseFall.update(this.group.position, dt, obstacles, this.playableWorldBound) !== null && this.flight) {
@@ -827,11 +844,15 @@ export class Mount {
       else this.group.rotation.z = THREE.MathUtils.lerp(this.group.rotation.z, Math.PI / 2, dt * 8)
       this.deathTimer -= dt
       if (this.deathTimer <= 0) {
-        this.group.visible = false
-        // Three.js traverses invisible children for scene matrix updates too.
-        // The Mount remains in its owner's roster for settlement/checkpoints;
-        // only the completed, hidden visual subtree sleeps outside the scene.
-        this.eagleVisual?.root.removeFromParent()
+        if (!corpsesRetained()) hideMountCorpse(this)
+        else {
+          // Finish the clamped death clip so the retained corpse freezes fully fallen, whatever cadence it ran at.
+          if (this.horseVisual) this.horseVisual.update(CORPSE_SETTLE_SECONDS, 0, true)
+          else if (this.catVisual ?? this.snowLeopardVisual) (this.catVisual ?? this.snowLeopardVisual)!.update(CORPSE_SETTLE_SECONDS, 0, true)
+          else if (this.corgiVisual) this.corgiVisual.update(CORPSE_SETTLE_SECONDS)
+          else if (!this.eagleVisual) this.group.rotation.z = Math.PI / 2
+          this.saddleLocalDirty = true
+        }
       }
       return
     }

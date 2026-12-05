@@ -4,6 +4,7 @@ import { MountArmor } from '../../src/combat/MountArmor'
 import { FallingRider } from '../../src/movement/FallingRider'
 import { Mount, MountState, MountType } from '../../src/world/Mount'
 import { getTerrainHeight } from '../../src/world/Terrain'
+import { retainCorpsesWhile } from '../../src/world/DeathFade'
 
 interface PresentationPort {
   state: MountState
@@ -109,5 +110,27 @@ describe('mount death presentation lifetime', () => {
     expect(h.port.deathPresentationComplete).toBe(true)
     expect(h.attached()).toBe(false)
     expect(armorReset).toHaveBeenCalledOnce()
+  })
+  it('keeps a settled mount corpse drawn while the scene retains corpses and hides it once retention ends', () => {
+    const h = presentation()
+    h.port.flight.phase = 'grounded'
+    let retained = true
+    const release = retainCorpsesWhile(() => retained)
+    try {
+      Mount.prototype.update.call(h.mount, 3, [])
+      expect(h.port.deathPresentationComplete).toBe(true)
+      expect(h.port.group.visible).toBe(true)
+      expect(h.attached()).toBe(true)
+      // Frozen: a settled corpse no longer animates.
+      h.events.length = 0
+      Mount.prototype.update.call(h.mount, 60, [])
+      expect(h.events).toEqual([])
+      expect(h.port.group.visible).toBe(true)
+
+      retained = false
+      Mount.prototype.update.call(h.mount, 1 / 60, [])
+      expect(h.port.group.visible).toBe(false)
+      expect(h.attached()).toBe(false)
+    } finally { release() }
   })
 })
