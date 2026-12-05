@@ -64,7 +64,8 @@ export function retainCorpsesWhile(retain: () => boolean): () => void {
   return () => { if (corpseRetention === policy) corpseRetention = null }
 }
 
-function corpsesRetained(): boolean {
+/** Whether the active scene currently keeps settled corpses (NPC and mount) on the field. */
+export function corpsesRetained(): boolean {
   return corpseRetention?.retain() ?? false
 }
 

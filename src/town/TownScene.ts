@@ -615,8 +615,9 @@ export class TownScene {
       holdActor: (actorId, seconds) => this.holdActorForImpact(actorId, seconds),
       nudgeTarget: () => {},
     })
-    // Mission dead stay on the field while the mission runs; ambient town deaths still clear after the death clip.
-    this.releaseCorpseRetention ??= retainCorpsesWhile(() => !this.disposed && this.hasActiveCareerMission())
+    // Town dead, peaceful or on a mission, stay on the field until a refit/restore revives them
+    // (NPC.respawn / Mount.restoreForTown show the living actor again and clear the corpse).
+    this.releaseCorpseRetention ??= retainCorpsesWhile(() => !this.disposed)
     this.combatFeedback ??= new CombatFeedbackDirector(this.scene, {
       locate: (id, out) => this.locateForFeedback(id, out),
       isMounted: id => id === PLAYER_ACTOR_ID ? this.player.isMounted : this.feedbackNpc(id)?.isMounted ?? false,
