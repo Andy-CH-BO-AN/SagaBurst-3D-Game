@@ -398,6 +398,7 @@ export function createProjectAnimationClips(): THREE.AnimationClip[] {
     // state/cross-fade compatibility without applying the same leg rotations a
     // second time on top of that pose.
     additiveClip('mounted', 1.5, []),
+    // Template only: a rig with the standard bones plays withFallbackDeath's absolute fall instead.
     additiveClip('death', 1, [
       // Pitch the body forward into a prone fall. A Z-axis roll produces a
       // side-plank pose because the humanoid's local +Z is forward.
@@ -534,6 +535,117 @@ function firstSkinnedMesh(root: THREE.Object3D): THREE.SkinnedMesh {
   })
   if (!result) throw new Error('Humanoid GLB contains no SkinnedMesh')
   return result
+}
+
+/** Relaxed arm: hanging this far out from the body (radians), elbow and wrist straight. */
+const FALLBACK_DEATH_ARM_SPREAD = 0.3
+/** Pelvis height above the ground once the body lies flat on its back. */
+const FALLBACK_DEATH_PELVIS_HEIGHT = 0.12
+/** Foot (ankle) bones sit about this high above the soles. */
+const FALLBACK_DEATH_SOLE = 0.15
+/** Per rig, keyed by its bind data: SkeletonUtils clones of one asset share `boneInverses`. */
+const fallbackDeathClips = new WeakMap<readonly THREE.Matrix4[], THREE.AnimationClip | null>()
+
+function skeletonsOf(root: THREE.Object3D): THREE.Skeleton[] {
+  const skeletons: THREE.Skeleton[] = []
+  root.traverse(object => { if ((object as THREE.SkinnedMesh).isSkinnedMesh) skeletons.push((object as THREE.SkinnedMesh).skeleton) })
+  return skeletons
+}
+
+/** Bind (rest) pose of every skinned bone, in the skin's bind space, by name. */
+function bindPose(skeletons: readonly THREE.Skeleton[]): Map<string, THREE.Matrix4> {
+  const pose = new Map<string, THREE.Matrix4>()
+  for (const skeleton of skeletons) skeleton.bones.forEach((bone, index) => {
+    if (!pose.has(bone.name)) pose.set(bone.name, skeleton.boneInverses[index].clone().invert())
+  })
+  return pose
+}
+
+/**
+ * The built-in death clip is additive: it pitches the hips about their local X and lowers
+ * them. On a rig whose hips are not axis-aligned that rolls the body onto its side, and on
+ * top of whatever pose was playing it leaves a T-pose, or the idle's carry with the hands
+ * through the ground. This builds the same fall as an absolute clip for one rig, from its
+ * bind pose: straight and symmetric, arms hanging along the body, hands open, tipping
+ * about the body's own left-right axis onto its back. Cached per rig; undefined when the
+ * rig lacks the bones.
+ */
+function fallbackDeathClip(death: THREE.AnimationClip, root: THREE.Object3D): THREE.AnimationClip | undefined {
+  const skeletons = skeletonsOf(root)
+  const key = skeletons[0]?.boneInverses
+  if (!key) return undefined
+  const cached = fallbackDeathClips.get(key)
+  if (cached !== undefined) return cached ?? undefined
+  const clip = buildFallbackDeath(death, root, bindPose(skeletons))
+  fallbackDeathClips.set(key, clip ?? null)
+  return clip
+}
+
+function buildFallbackDeath(death: THREE.AnimationClip, root: THREE.Object3D, bind: Map<string, THREE.Matrix4>): THREE.AnimationClip | undefined {
+  const named = ['hips', 'neck', 'upper_arm_l', 'upper_arm_r', 'foot_l'] as const
+  if (!named.every(name => bind.has(name))) return undefined
+  const position = (name: string) => new THREE.Vector3().setFromMatrixPosition(bind.get(name)!)
+  const hips = position('hips')
+  const up = position('neck').sub(hips).normalize()
+  const left = position('upper_arm_l').sub(position('upper_arm_r'))
+  left.addScaledVector(up, -left.dot(up)).normalize()
+  if (!Number.isFinite(up.x + left.x)) return undefined
+  const tracks: THREE.KeyframeTrack[] = []
+  const times = [0, 0.25, 0.6, death.duration]
+  const tip = [0, 0.2, 1.1, Math.PI / 2 - 0.03]
+  const settle = [0, 0.25, 0.75, 1]
+  const drop = Math.max(0, hips.clone().sub(position('foot_l')).dot(up) + FALLBACK_DEATH_SOLE - FALLBACK_DEATH_PELVIS_HEIGHT)
+  const local = new THREE.Matrix4(), translation = new THREE.Vector3(), rotation = new THREE.Quaternion(), scale = new THREE.Vector3()
+  root.traverse(object => {
+    const own = bind.get(object.name)
+    if (!own || !(object as THREE.Bone).isBone) return
+    let world = own
+    const arm = /^upper_arm_([lr])$/.exec(object.name)
+    if (arm && bind.has(`lower_arm_${arm[1]}`)) {
+      // Hang the arm: from its T direction to down the body, a little out to its side,
+      // then roll it about itself so the palms (down in the T) lie flat on the ground
+      // once the body is on its back, instead of standing on edge.
+      const shoulder = position(object.name)
+      const along = position(`lower_arm_${arm[1]}`).sub(shoulder).normalize()
+      const hang = along.clone().addScaledVector(up, -along.dot(up)).normalize().multiplyScalar(Math.sin(FALLBACK_DEATH_ARM_SPREAD))
+        .addScaledVector(up, -Math.cos(FALLBACK_DEATH_ARM_SPREAD)).normalize()
+      const turn = new THREE.Quaternion().setFromUnitVectors(along, hang)
+      const palm = up.clone().negate().applyQuaternion(turn)
+      const back = new THREE.Vector3().crossVectors(up, left)
+      palm.addScaledVector(hang, -palm.dot(hang)).normalize()
+      back.addScaledVector(hang, -back.dot(hang)).normalize()
+      if (Number.isFinite(palm.x + back.x)) turn.premultiply(new THREE.Quaternion().setFromUnitVectors(palm, back))
+      world = new THREE.Matrix4().makeTranslation(shoulder.x, shoulder.y, shoulder.z)
+        .multiply(new THREE.Matrix4().makeRotationFromQuaternion(turn))
+        .multiply(new THREE.Matrix4().makeTranslation(-shoulder.x, -shoulder.y, -shoulder.z)).multiply(own)
+    }
+    // As Skeleton.pose(): relative to a parent bone's bind, or as is under a non-bone parent.
+    const parent = (object.parent as THREE.Bone | null)?.isBone ? bind.get(object.parent!.name) : undefined
+    local.copy(world)
+    if (parent) local.premultiply(new THREE.Matrix4().copy(parent).invert())
+    local.decompose(translation, rotation, scale)
+    if (parent || object.name !== 'hips') {
+      tracks.push(new THREE.QuaternionKeyframeTrack(`${object.name}.quaternion`, [0], rotation.toArray()))
+      return
+    }
+    // The hips carry the fall: back about the body's left axis (+angle tips it forward), and down.
+    const quaternions = tip.flatMap(angle => new THREE.Quaternion().setFromAxisAngle(left, -angle).multiply(rotation).toArray())
+    const positions = settle.flatMap(f => translation.clone().addScaledVector(up, -drop * f).toArray())
+    tracks.push(new THREE.QuaternionKeyframeTrack('hips.quaternion', times, quaternions))
+    tracks.push(new THREE.VectorKeyframeTrack('hips.position', times, positions))
+  })
+  return new THREE.AnimationClip('death', death.duration, tracks)
+}
+
+/** Each level's clips with an additive built-in death replaced by its absolute fall for that level's rig. */
+function withFallbackDeath(mixers: readonly THREE.AnimationMixer[], clipsPerLevel: THREE.AnimationClip[][]): THREE.AnimationClip[][] {
+  return clipsPerLevel.map((clips, index) => {
+    const death = clips.find(clip => clip.name === 'death')
+    const root = mixers[index]?.getRoot() as THREE.Object3D | undefined
+    if (death?.blendMode !== THREE.AdditiveAnimationBlendMode || !root) return clips
+    const fall = fallbackDeathClip(death, root)
+    return fall ? clips.map(clip => clip === death ? fall : clip) : clips
+  })
 }
 
 const hitOverlayClips = new WeakMap<THREE.AnimationClip, THREE.AnimationClip>()
@@ -722,6 +834,9 @@ export class MixerController implements HumanoidAnimationController {
   }
 
   constructor(private readonly mixers: THREE.AnimationMixer[], clipsPerLevel: THREE.AnimationClip[][], rawClipsPerLevel = clipsPerLevel, bindings: HumanoidAnimationBinding[] = [], relaxedLeftThumbForward: boolean | 'including-lance' = false) {
+    const sameRaw = rawClipsPerLevel === clipsPerLevel
+    clipsPerLevel = withFallbackDeath(mixers, clipsPerLevel)
+    rawClipsPerLevel = sameRaw ? clipsPerLevel : withFallbackDeath(mixers, rawClipsPerLevel)
     this.inertialAxe = bindings.some(binding => binding.clip === 'axeAttack2H' && binding.attackTransition === 'inertial')
     this.inertialTransitions = this.inertialAxe ? mixers.map((mixer, index) => {
       const nodes = new Set<THREE.Object3D>()

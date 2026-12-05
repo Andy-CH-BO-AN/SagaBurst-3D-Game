@@ -4,8 +4,8 @@
  * a short lean away from the blow on a hit, and a turn at death so the authored
  * death clip falls away from the killer. Weapons ride hand bones, so they follow.
  *
- * Every asset's death clip falls its own way (some backward, the built-in fallback
- * forward); the body measures its clip and this module only turns it.
+ * Every asset's death clip falls its own way; the body measures its clip and this
+ * module only turns it.
  */
 import * as THREE from 'three'
 
