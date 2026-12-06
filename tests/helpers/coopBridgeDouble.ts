@@ -1,4 +1,4 @@
-import { CoopSession, DEFAULT_COOP_PORT, type CoopBridge, type CoopFrame, type CoopLinkState, type CoopMessage } from '../../src/coop/CoopLink'
+import { CoopSession, DEFAULT_COOP_PORT, encodeCoopFrame, type CoopBridge, type CoopFrame, type CoopLinkState, type CoopMessage } from '../../src/coop/CoopLink'
 
 /** A frame this page sent: its hub route ('all' guests, or one seat) and payload. */
 export interface SentCoopFrame { to: number | 'all'; message?: CoopMessage; bytes?: Uint8Array }
@@ -34,6 +34,8 @@ export function coopBridgeDouble(role: 'host' | 'guest') {
     messages: (type?: string) => sent.filter(frame => frame.message && (!type || frame.message.t === type)),
     /** A message from another page, relayed by the hub with the sender's seat. */
     receive: (from: number, message: Record<string, unknown>) => deliver(`${from}${JSON.stringify(message)}`),
+    /** A binary frame from another page, relayed by the hub with the sender's seat. */
+    receiveBinary: (from: number, bytes: Uint8Array) => deliver(encodeCoopFrame(bytes, from)),
     hub: (event: Record<string, unknown>) => deliver(`h${JSON.stringify({ t: 'hub', ...event })}`),
   }
 }

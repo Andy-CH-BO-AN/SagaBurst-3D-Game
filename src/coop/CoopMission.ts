@@ -12,9 +12,19 @@
  * forwarded to the host, and its HP comes back from the host.
  */
 import * as THREE from 'three'
-import { createNpcCombatActorRef, type CombatDamageContext, type CombatEventSink } from '../combat/CombatAttribution'
+import {
+  createNpcCombatActorRef,
+  createPlayerCombatActorRef,
+  type CombatAttackSource,
+  type CombatDamageContext,
+  type CombatDamageMethod,
+  type CombatEvent,
+  type CombatEventSink,
+} from '../combat/CombatAttribution'
 import { damageMount, damageNpc, damageObstacle, setDamageInterceptor, type DamageResult } from '../combat/DamageRouter'
-import type { DamageableObstacle, DamageableObstacleHitResult } from '../world/DamageableObstacle'
+import { resolveStructureAttackerFaction, type DamageableObstacle, type DamageableObstacleHitResult } from '../world/DamageableObstacle'
+import { MAX_SKILL_LEVEL } from '../rpg/SkillManager'
+import { isSkillProgressionTarget } from '../rpg/CombatSkillProgression'
 import type { CharacterTier } from '../combat/CharacterIdentity'
 import type { UnitTier } from '../battle/UnitPresetCatalog'
 import { Faction } from '../combat/CombatFaction'
@@ -45,7 +55,6 @@ import { CoopSiegeMirror, coopSiegeStructures, coopSiegeWire, parseCoopSiegeWire
 import type { MobileSiegeRamp } from '../campaign/MobileSiegeRamp'
 import type { MobileSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import type { PrisonBattleId } from '../career/CareerPrisonBreak'
-import type { CombatEvent } from '../combat/CombatAttribution'
 import {
   ACTOR_DEAD, ACTOR_HIDDEN, ACTOR_MELEE_STOWED, ACTOR_RANGED, ACTOR_SHIELD_STOWED, ACTOR_SHIELD, ACTOR_SPRINT, COOP_NO_ID, COOP_SNAPSHOT_HZ, CoopIdRegistry, MOUNT_AIRBORNE, MOUNT_DEAD, MOUNT_HIDDEN,
   angleDelta, decodeSnapshot, encodeSnapshot, type CoopActorFrame, type CoopMountFrame,
@@ -122,8 +131,49 @@ interface CoopGuestState {
   look: CoopLook
   /** The guest player's own max HP (career rank, skills); its proxy uses it. */
   maxHp: number
+  /** The guest player's own Blocking level (1..50). */
+  blockingLevel?: number
+  /** The guest player's own Armor Break level (1..50). */
+  armorBreakLevel?: number
   /** The scene horse the guest took as its own mount (Town stable), by the scene's key. */
   borrowed?: string
+}
+
+type CoopSkillXpEvent =
+  | { kind: 'damage'; method: CombatDamageMethod; weaponId?: string; attackSource?: CombatAttackSource; appliedDamage: number; targetType: 'npc' | 'mount' }
+  | { kind: 'armorBreak'; blockedImpact: number; targetType: 'npc' | 'mount' }
+  | { kind: 'blocking'; blockedImpact: number }
+
+/** Host: extract the direct combat skill XP event earned by a single guest's own proxy (excluding its squad). */
+export function coopSkillXpFromEvent(event: CombatEvent, proxyId: string): CoopSkillXpEvent | null {
+  if (event.type === 'damage_applied') {
+    if (event.source.actorId !== proxyId || (event.target.targetType !== 'npc' && event.target.targetType !== 'mount')
+      || event.appliedDamage <= 0 || event.target.allegiance === event.source.allegiance) return null
+    return {
+      kind: 'damage', method: event.method, appliedDamage: event.appliedDamage, targetType: event.target.targetType,
+      ...(event.weaponId ? { weaponId: event.weaponId } : {}),
+      ...(event.attackSource ? { attackSource: event.attackSource } : {}),
+    }
+  }
+  if (event.type === 'hit_blocked' && event.blockedImpact > 0) {
+    if (event.source.actorId === proxyId && (event.target.targetType === 'npc' || event.target.targetType === 'mount')) {
+      return { kind: 'armorBreak', blockedImpact: event.blockedImpact, targetType: event.target.targetType }
+    }
+    if (event.target.targetId === proxyId && event.source.allegiance !== Faction.PLAYER) {
+      return { kind: 'blocking', blockedImpact: event.blockedImpact }
+    }
+  }
+  return null
+}
+
+const COOP_MAX_SINGLE_HIT_DAMAGE = 1500
+const COOP_MAX_MELEE_DISTANCE = 12
+const COOP_SELF_DAMAGE_HOLD_MS = 350
+
+function clampCoopSkillLevel(value: unknown): number {
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return 0
+  return Math.min(MAX_SKILL_LEVEL, Math.floor(n))
 }
 
 interface SpawnActor {
@@ -377,7 +427,12 @@ export class CoopHostMission {
 
   /** Host scenes route every combat event here (Game's stream, the arena's emit). */
   recordCombatEvent(event: CombatEvent): void {
-    for (const slot of this.slots.values()) recordCoopGuestEvent(slot.stats, event, slot.actorIds)
+    for (const slot of this.slots.values()) {
+      recordCoopGuestEvent(slot.stats, event, slot.actorIds)
+      if (!slot.ready || !this.link.isPeer(slot.seat) || !slot.proxy) continue
+      const xpEvent = coopSkillXpFromEvent(event, slot.proxy.combatantId)
+      if (xpEvent) this.link.send({ t: 'skillXp', e: xpEvent }, slot.seat)
+    }
   }
 
   /** The host's result was just saved: send the guests' records now rather than on the next poll. */
@@ -502,13 +557,23 @@ export class CoopHostMission {
     const key = lookKey(state.look)
     if ((!slot.proxy || key !== slot.lookKey) && !this.lookReady(state.look, key)) return
     if (!slot.proxy || key !== slot.lookKey) {
-      const hp = slot.proxy?.hp
+      const prev = slot.proxy ? {
+        hp: slot.proxy.hp,
+        maxHp: slot.proxy.maxHp,
+        dead: slot.proxy.dead,
+        shieldDurability: slot.proxy.shield.captureDurability(),
+      } : null
       this.removeProxy(slot, false)
       const npc = NPC.fromNetworkDescriptor(this.port.scene, lookDescriptor(state.look, guestName(slot.seat), state.x, state.z), this.port.combatEmit)
       npc.coopPuppet = true
       npc.coopRemoteCommand = true
       npc.group.position.set(state.x, state.y, state.z)
-      if (hp !== undefined && hp < npc.maxHp) npc.takeFallDamage(npc.maxHp - hp)
+      if (prev) {
+        npc.restoreCoopHealth(prev.hp, Number(state.maxHp) > 0 ? Number(state.maxHp) : prev.maxHp, prev.dead)
+        npc.shield.restoreDurability(prev.shieldDurability)
+      } else {
+        npc.applyCoopMaxHp(Number(state.maxHp))
+      }
       slot.proxy = npc
       slot.actorIds.add(npc.combatantId)
       // Followers keep following their guest across a re-created proxy.
@@ -518,8 +583,10 @@ export class CoopHostMission {
       slot.lookKey = key
       this.port.npcs.push(npc)
       this.port.registerNpc(npc)
+    } else {
+      slot.proxy.applyCoopMaxHp(Number(state.maxHp))
     }
-    slot.proxy?.applyCoopMaxHp(Number(state.maxHp))
+    if (slot.proxy) slot.proxy.coopBlockingLevel = clampCoopSkillLevel(state.blockingLevel)
     const wanted = state.mount
     if (wanted && (!slot.proxyMount || slot.proxyMount.type !== wanted.type || slot.proxyMount.disposed)) {
       this.removeProxyMount(slot)
@@ -807,12 +874,13 @@ export class CoopHostMission {
   private applyGuestHit(slot: CoopGuestSlot, message: CoopMessage): void {
     const proxy = slot.proxy
     const damage = Number(message.damage)
-    if (!proxy || proxy.dead || !Number.isFinite(damage) || damage <= 0 || damage > 5000) return
+    if (!proxy || proxy.dead || !Number.isFinite(damage) || damage <= 0 || damage > COOP_MAX_SINGLE_HIT_DAMAGE) return
     const id = Number(message.id)
     const contactKind = message.contact === 'shield' || message.contact === 'mount' ? message.contact : 'body'
     const method = message.method === 'projectile' || message.method === 'mount-impact' ? message.method : 'melee'
     const context: CombatDamageContext = {
-      source: createNpcCombatActorRef(proxy), method, emit: this.port.combatEmit,
+      source: { ...createNpcCombatActorRef(proxy), armorBreakLevel: clampCoopSkillLevel(slot.state?.armorBreakLevel) },
+      method, emit: this.port.combatEmit,
       weaponId: typeof message.weaponId === 'string' ? message.weaponId : undefined,
       contact: { kind: contactKind, time: 0 },
       ...(message.attackSource === 'unarmed' ? { attackSource: 'unarmed' as const } : {}),
@@ -821,18 +889,20 @@ export class CoopHostMission {
       const structure = typeof message.key === 'string' ? this.structures().get(message.key) : undefined
       if (!structure || structure.destroyed) return
       if (this.port.applyGuestStructureHit) this.port.applyGuestStructureHit(structure, damage, context, proxy)
-      else if (structure.isDamageableBy(proxy.characterFaction)) damageObstacle(structure, damage, context)
+      else if (structure.isDamageableBy(resolveStructureAttackerFaction(proxy.faction, this.port.player.characterFaction))) damageObstacle(structure, damage, context)
       return
     }
     if (message.kind === 'mount') {
       const mount = slot.sentMounts.get(id)
       if (!mount || mount.dead || this.port.acceptsGuestHit?.(mount) === false) return
+      if (method === 'melee' && proxy.combatPosition.distanceTo(mount.group.position) > COOP_MAX_MELEE_DISTANCE) return
       if (this.port.applyGuestHit) this.port.applyGuestHit(mount, damage, context, proxy)
       else damageMount(mount, damage, context)
       return
     }
     const npc = slot.sentNpcs.get(id)?.npc
     if (!npc || npc.dead || this.port.acceptsGuestHit?.(npc) === false) return
+    if (method === 'melee' && proxy.combatPosition.distanceTo(npc.combatPosition) > COOP_MAX_MELEE_DISTANCE) return
     if (contactKind === 'mount' && npc.mount) context.contact = { kind: 'mount', time: 0, mount: npc.mount }
     if (this.port.applyGuestHit) this.port.applyGuestHit(npc, damage, context, proxy)
     else damageNpc(npc, damage, context)
@@ -865,6 +935,8 @@ export class CoopGuestMission {
   private lastPos = new THREE.Vector3()
   private speed = 0
   private hostHp: number | null = null
+  private pendingSelfDamageUntil = 0
+  private pendingSelfDamageHp = Infinity
   private ended = false
   /** Mirrors of the guest's own squad; the guest's command menu works on this live list. */
   readonly ownSquad: NPC[] = []
@@ -900,6 +972,7 @@ export class CoopGuestMission {
       }),
       link.on('structures', message => this.applyStructures(message.hp)),
       link.on('siege', message => this.applySiege(message.siege)),
+      link.on('skillXp', message => this.applySkillXp(message.e)),
       link.onBinary(bytes => this.applySnapshot(bytes)),
       link.onChange(() => { if (!link.peerConnected) this.end('與主機的連線已中斷') }),
     )
@@ -1119,12 +1192,53 @@ export class CoopGuestMission {
     const player = this.port.player
     if (this.hostHp === null || player.dead) return
     const hp = Math.min(player.maxHp, this.hostHp)
+    if (hp <= this.pendingSelfDamageHp + 0.5) {
+      this.pendingSelfDamageUntil = 0
+      this.pendingSelfDamageHp = Infinity
+    }
     if (hp < player.hp - 0.05) {
       // Exact host HP: fall damage skips local hero reductions, the host already applied them.
       player.takeFallDamage(player.hp - Math.max(0, hp), this.port.hpBar)
     } else if (hp > player.hp + 0.05) {
+      if (performance.now() < this.pendingSelfDamageUntil) return
       player.setHp(hp)
       this.port.hpBar.setFill(player.hpRatio)
+    }
+  }
+
+  private applySkillXp(value: unknown): void {
+    if (!value || typeof value !== 'object') return
+    const raw = value as Record<string, unknown>
+    const player = this.port.player
+    if (player.dead || player.spectatorOnly) return
+    if (raw.kind === 'blocking') {
+      const blockedImpact = Number(raw.blockedImpact)
+      if (Number.isFinite(blockedImpact) && blockedImpact > 0) player.onShieldBlock?.(blockedImpact)
+      return
+    }
+    const targetType = raw.targetType
+    if ((targetType !== 'npc' && targetType !== 'mount') || !isSkillProgressionTarget(targetType)) return
+    const target = { targetId: 'coop-target', targetType, name: 'Target', allegiance: Faction.ENEMY } as const
+    if (raw.kind === 'armorBreak') {
+      const blockedImpact = Number(raw.blockedImpact)
+      if (!Number.isFinite(blockedImpact) || blockedImpact <= 0) return
+      this.port.combatEmit({ type: 'hit_blocked', source: createPlayerCombatActorRef(player), target, method: 'melee', blockedImpact })
+      return
+    }
+    if (raw.kind === 'damage') {
+      const appliedDamage = Number(raw.appliedDamage)
+      if (!Number.isFinite(appliedDamage) || appliedDamage <= 0) return
+      const method: CombatDamageMethod = raw.method === 'projectile' || raw.method === 'mount-impact' ? raw.method : 'melee'
+      this.port.combatEmit({
+        type: 'damage_applied',
+        source: createPlayerCombatActorRef(player),
+        target,
+        method,
+        ...(typeof raw.weaponId === 'string' ? { weaponId: raw.weaponId } : {}),
+        ...(raw.attackSource === 'unarmed' || raw.attackSource === 'xongkoro' ? { attackSource: raw.attackSource } : {}),
+        requestedDamage: appliedDamage,
+        appliedDamage,
+      })
     }
   }
 
@@ -1144,6 +1258,8 @@ export class CoopGuestMission {
       mount: ownMount && !ownMount.disposed && !this.isMirrorMount(ownMount) ? mountState(ownMount) : null,
       look: playerLook(this.port),
       maxHp: player.maxHp,
+      blockingLevel: player.blockingLevel,
+      armorBreakLevel: player.armorBreakLevel,
       ...(this.port.borrowedMountKey?.() ? { borrowed: this.port.borrowedMountKey()! } : {}),
     }
     this.link.send({ t: 'guest', s: state })
@@ -1213,6 +1329,8 @@ export class CoopGuestMission {
   /** Only the guest's own environment hurts it locally; everything else comes from host HP. */
   private localPlayerDamage(damage: number, context?: CombatDamageContext): DamageResult | undefined {
     if (context?.method === 'fall') {
+      this.pendingSelfDamageUntil = performance.now() + COOP_SELF_DAMAGE_HOLD_MS
+      this.pendingSelfDamageHp = Math.max(0, this.port.player.hp - damage)
       this.link.send({ t: 'selfDamage', damage })
       return undefined
     }

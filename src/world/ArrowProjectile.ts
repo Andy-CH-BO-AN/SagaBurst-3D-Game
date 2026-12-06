@@ -17,7 +17,8 @@ import type {
   CombatEventSink,
 } from '../combat/CombatAttribution'
 import { proceduralMaterial } from './ProceduralMaterials'
-import type { DamageableObstacle } from './DamageableObstacle'
+import type { CharacterFaction } from './CharacterVisuals'
+import { resolveStructureAttackerFaction, type DamageableObstacle } from './DamageableObstacle'
 import type { CombatContact } from '../combat/ShieldBlocking'
 import { ProjectileInstanceBatch, type ProjectileInstancePart, type ProjectileInstanceSource } from './ProjectileInstanceBatch'
 
@@ -370,6 +371,7 @@ export class ArrowProjectile implements ProjectileInstanceSource {
     targetIndex?: ProjectileTargetIndex<Player | NPC | Mount | DamageReceiver>,
     /** Presentation: the actor contact this shot ended on, before its damage is applied. */
     onActorContact?: (arrow: ArrowProjectile, target: ProjectileTarget, contact: CombatContact, point: THREE.Vector3) => void,
+    playerSideCulture: CharacterFaction = player.characterFaction,
   ): void {
     if (!this.advanceFlight(dt)) return
 
@@ -426,7 +428,7 @@ export class ArrowProjectile implements ProjectileInstanceSource {
           && !damageable.destroyed
           && (
             !this.isPlayerFired && this.attribution?.source.ownership !== 'player-personal'
-            || damageable.isDamageableBy(this.attribution?.source.characterFaction ?? player.characterFaction)
+            || damageable.isDamageableBy(resolveStructureAttackerFaction(this.shooterFaction, playerSideCulture))
           )
         if (canDamageObstacle) {
           const result = damageObstacle(damageable, this.damage, this._damageContext())

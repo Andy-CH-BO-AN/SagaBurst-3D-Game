@@ -148,7 +148,8 @@ import { BlackCatVisual, FELINE_MOUNT_VARIANTS, type FelineMountVariant } from '
 import { createCaltropBarrier } from './world/CaltropBarrier'
 import { CombatRenderWarmup } from './world/CombatRenderWarmup'
 import { CorgiVisual } from './world/CorgiVisual'
-import { DamageableObstacle } from './world/DamageableObstacle'
+import { DamageableObstacle, resolveStructureAttackerFaction } from './world/DamageableObstacle'
+import type { CharacterFaction } from './world/CharacterVisuals'
 import { MobileSiegeRamp } from './campaign/MobileSiegeRamp'
 import { EntityCollisionBroadPhase } from './world/EntityCollisionBroadPhase'
 import { createCampfireVisual } from './world/EnvironmentVisuals'
@@ -379,7 +380,7 @@ export class Game {
       siegeRamps: () => this.campaignSiegeAssault?.ramps ?? [],
       siegeGates: () => new Map(this.previewCampaignGate ? [['outpost', this.previewCampaignGate]] : []),
       applyGuestStructureHit: (target, damage, context) => {
-        if (this._commanderOutpostCombatLocked() || !target.isDamageableBy(context.source.characterFaction)) return
+        if (this._commanderOutpostCombatLocked() || !target.isDamageableBy(resolveStructureAttackerFaction(context.source.allegiance, this.playerSideStructureFaction))) return
         damageObstacle(target, damage, context)
       },
       siegeMirror: {
@@ -777,6 +778,8 @@ export class Game {
   private previewCampaignGate: CampaignGateController | null = null
   /** Breakable scene structures in build order; co-op host and guest key them by index. */
   private coopStructureObstacles: readonly DamageableObstacle[] = []
+  /** Cultural faction of the scene's player/host side, used for structure damage ownership. */
+  private playerSideStructureFaction: CharacterFaction = 'roman'
   private previewCampaignBreachController: CampaignBreachController | null = null
   private readonly navigationWorld = new NavigationWorld()
   private readonly chaseTargetCoordinator = new ChaseTargetCoordinator()
@@ -1370,6 +1373,7 @@ export class Game {
             ? 'roman'
             : 'viking')
     const isRoman = playerFaction === 'roman'
+    this.playerSideStructureFaction = playerFaction
     this.input = new PlayerInput()
     // Co-op guest: the host's save builds the mission; the guest's own save builds its character.
     this.coopPlayerSource = isCoopGuestLaunch() ? coopGuestPlayerSource(this.careerProfile) : null
@@ -4230,6 +4234,7 @@ export class Game {
       sessionStorage.removeItem('sagaburst_campaign_config_v2')
       sessionStorage.removeItem('sagaburst_battle_config_v2')
       sessionStorage.setItem(TOWN_ENTRY_KEY, '1')
+      if (this.coopHost) { this.coopHost.dispose(false); this.coopHost = undefined }
       window.location.href = window.location.pathname
       return
     }
@@ -5163,7 +5168,7 @@ export class Game {
       if (
         !damageable
         || damageable.destroyed
-        || !damageable.isDamageableBy(this.player.characterFaction)
+        || !damageable.isDamageableBy(this.playerSideStructureFaction)
       ) {
         continue
       }
@@ -5869,6 +5874,7 @@ export class Game {
         this.trainingGround?.dummies,
         this.projectileTargets,
         this._onLoopArrowActorContact,
+        this.playerSideStructureFaction,
       )
 
       if (!arrow.isAlive) {

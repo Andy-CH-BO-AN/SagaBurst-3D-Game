@@ -69,7 +69,7 @@ export function decodeCoopFrame(frame: CoopFrame): { from: number | 'hub'; paylo
 export interface CoopBridge {
   status(): Promise<CoopLinkState>
   host(port?: number): Promise<CoopLinkState>
-  join(address: string, port?: number): Promise<CoopLinkState>
+  join(address: string, port?: number, secure?: boolean): Promise<CoopLinkState>
   leave(): Promise<void>
   send(data: CoopFrame): void
   onMessage(listener: (data: CoopFrame) => void): () => void
@@ -77,6 +77,11 @@ export interface CoopBridge {
 }
 
 const BROWSER_LINK_KEY = 'sagaburst_coop_link'
+
+function isLoopbackHost(host: string): boolean {
+  const lower = host.toLowerCase()
+  return lower === 'localhost' || lower === '127.0.0.1' || lower === '::1'
+}
 
 /** Browser fallback: same contract as the Electron bridge, direct WebSocket. */
 class BrowserCoopBridge implements CoopBridge {
@@ -95,17 +100,17 @@ class BrowserCoopBridge implements CoopBridge {
   async status(): Promise<CoopLinkState> {
     if (this.state.role || !this.storage) return this.state
     try {
-      const saved = JSON.parse(this.storage.getItem(BROWSER_LINK_KEY) ?? 'null') as { role?: CoopRole; address?: string; port?: number; key?: string } | null
+      const saved = JSON.parse(this.storage.getItem(BROWSER_LINK_KEY) ?? 'null') as { role?: CoopRole; address?: string; port?: number; key?: string; secure?: boolean } | null
       if (saved && (saved.role === 'host' || saved.role === 'guest') && typeof saved.address === 'string') {
         if (typeof saved.key === 'string' && /^[a-z0-9]{1,64}$/.test(saved.key)) this.seatKey = saved.key
-        return this.open(saved.role, saved.address, saved.port ?? DEFAULT_COOP_PORT)
+        return this.open(saved.role, saved.address, saved.port ?? DEFAULT_COOP_PORT, saved.secure === true)
       }
     } catch { /* stale link data is ignored */ }
     return this.state
   }
 
-  host(port = DEFAULT_COOP_PORT): Promise<CoopLinkState> { return this.open('host', window.location.hostname || 'localhost', port) }
-  join(address: string, port = DEFAULT_COOP_PORT): Promise<CoopLinkState> { return this.open('guest', address.trim(), port) }
+  host(port = DEFAULT_COOP_PORT): Promise<CoopLinkState> { return this.open('host', window.location.hostname || 'localhost', port, window.location?.protocol === 'https:') }
+  join(address: string, port = DEFAULT_COOP_PORT, secure = false): Promise<CoopLinkState> { return this.open('guest', address.trim(), port, secure) }
 
   async leave(): Promise<void> {
     this.storage?.removeItem(BROWSER_LINK_KEY)
@@ -145,15 +150,19 @@ class BrowserCoopBridge implements CoopBridge {
     if (old) { old.onopen = old.onclose = old.onerror = old.onmessage = null; old.close() }
   }
 
-  private open(role: CoopRole, address: string, port: number): Promise<CoopLinkState> {
+  private open(role: CoopRole, address: string, port: number, secure = false): Promise<CoopLinkState> {
     this.closeSocket()
-    this.storage?.setItem(BROWSER_LINK_KEY, JSON.stringify({ role, address, port, key: this.seatKey }))
+    this.storage?.setItem(BROWSER_LINK_KEY, JSON.stringify({ role, address, port, key: this.seatKey, ...(secure ? { secure: true } : {}) }))
     this.setState({ role, status: 'connecting', address, port, error: null })
     this.settlePendingOpen()
+    if (!secure && typeof window !== 'undefined' && window.location?.protocol === 'https:' && !isLoopbackHost(address)) {
+      this.setState({ status: 'closed', error: '目前網頁為 HTTPS，瀏覽器會阻擋明文 ws:// 區網連線；請改用桌面版、本機 HTTP 或輸入 wss:// 位址。' })
+      return Promise.resolve(this.state)
+    }
     return new Promise(resolve => {
       this.settleOpen = () => resolve(this.state)
       let socket: WebSocket
-      try { socket = new WebSocket(`ws://${address}:${port}/?role=${role}&v=${COOP_HUB_VERSION}&key=${this.seatKey}`) }
+      try { socket = new WebSocket(`${secure ? 'wss' : 'ws'}://${address}:${port}/?role=${role}&v=${COOP_HUB_VERSION}&key=${this.seatKey}`) }
       catch (error) { this.setState({ status: 'closed', error: String(error) }); resolve(this.state); return }
       socket.binaryType = 'arraybuffer'
       this.socket = socket
@@ -179,8 +188,10 @@ class BrowserCoopBridge implements CoopBridge {
  * `ws://192.168.1.20:47820/`, `http://host:5173` or `[fe80::1]:47820`. A port that is
  * not the hub's own (e.g. the web page's 5173) is ignored. Null when nothing usable remains.
  */
-export function parseCoopAddress(input: string, defaultPort = DEFAULT_COOP_PORT): { host: string; port: number } | null {
-  let text = input.trim().replace(/^[a-z]+:\/\//i, '').replace(/[/?#].*$/, '')
+export function parseCoopAddress(input: string, defaultPort = DEFAULT_COOP_PORT): { host: string; port: number; secure?: boolean } | null {
+  const trimmed = input.trim()
+  const secure = /^(wss|https):\/\//i.test(trimmed)
+  let text = trimmed.replace(/^[a-z]+:\/\//i, '').replace(/[/?#].*$/, '')
   let port = defaultPort
   const bracketed = /^\[([0-9a-f:.]+)\](?::(\d+))?$/i.exec(text)
   if (bracketed) {
@@ -193,7 +204,7 @@ export function parseCoopAddress(input: string, defaultPort = DEFAULT_COOP_PORT)
   // The web page's own port is a common paste; the hub always listens on its own port.
   if (port === 5173 || port === 4173) port = defaultPort
   if (!text || !/^[A-Za-z0-9.:-]+$/.test(text) || !Number.isInteger(port) || port < 1 || port > 65535) return null
-  return { host: text, port }
+  return { host: text, port, ...(secure ? { secure: true } : {}) }
 }
 
 export interface CoopMessage { t: string; [key: string]: unknown }
@@ -250,7 +261,7 @@ export class CoopSession {
   private attempt = 0
 
   async host(port?: number): Promise<CoopLinkState> { const n = ++this.attempt; return this.settle(n, await this.bridge.host(port)) }
-  async join(address: string, port?: number): Promise<CoopLinkState> { const n = ++this.attempt; return this.settle(n, await this.bridge.join(address, port)) }
+  async join(address: string, port?: number, secure?: boolean): Promise<CoopLinkState> { const n = ++this.attempt; return this.settle(n, await this.bridge.join(address, port, secure)) }
   async leave(): Promise<void> { this.attempt++; await this.bridge.leave(); this.clearPeers(); this.changed() }
 
   private settle(attempt: number, state: CoopLinkState): CoopLinkState {

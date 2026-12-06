@@ -138,7 +138,7 @@ import { Lod2EquipmentBatcher, type Lod2SyncTiming } from '../world/Lod2Equipmen
 import { ProjectileInstanceBatch } from '../world/ProjectileInstanceBatch'
 import { BlackCatVisual } from '../world/BlackCatVisual'
 import { CorgiVisual } from '../world/CorgiVisual'
-import type { DamageableObstacle } from '../world/DamageableObstacle'
+import { resolveStructureAttackerFaction, type DamageableObstacle } from '../world/DamageableObstacle'
 import { eagleLandingFootprint } from '../world/EagleLanding'
 import { isEagleLandingClearOfMounts } from '../world/EagleLandingOccupants'
 import { EagleLandingQueue } from '../world/EagleLandingQueue'
@@ -205,7 +205,7 @@ import { TownWorld } from './TownWorld'
 import { coopSession } from '../coop/CoopLink'
 import { announceCoopScene, coopGuestCharacterAssets, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
 import { commitCoopRaceAward, parseCoopRaceAward } from '../coop/CoopRaceAward'
-import { commitCoopTownResult, parseCoopTownResult } from '../coop/CoopTownResult'
+import { formatCoopTownResultNotice, parseCoopTownResult } from '../coop/CoopTownResult'
 import type { CombatDamageContext } from '../combat/CombatAttribution'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from '../coop/CoopMission'
 import { coopSiegePlacement } from '../coop/CoopSiegeMirror'
@@ -217,6 +217,7 @@ import { appendCombatPresentationToggles } from '../ui/CombatPresentationToggles
 import { retainCorpsesWhile } from '../world/DeathFade'
 
 let sound: SoundManager
+const COOP_GUEST_SERVICE_IDS = ['merchant', 'hr-officer', 'captain', 'commander', 'ranger', 'cat', 'eagle-trainer'] as const
 interface Shot { arrow: ArrowProjectile; readonly training: boolean; readonly player: boolean; readonly source?: NPC; readonly sourceRef?: CombatActorRef; age: number; maxLifetimeSeconds?: number }
 const NAMES: Record<string, string> = { captain: '騎兵隊長', commander: '指揮官', deployment: '士官長', merchant: '武器店主', ranger: '遊俠 Shadow Warden', cat: '黑貓店主', civilian: '平民 Civilian', 'hr-officer': '人力資源官 HR Officer', 'eagle-trainer': 'xongkoro 遊俠場主' }
 
@@ -297,6 +298,10 @@ export class TownScene {
   private coopOwnSave = false
   /** Guest: its own arrows in the host's Town; hits are forwarded like its melee. */
   private readonly coopGuestArrows: ArrowProjectile[] = []
+  /** Purely visual co-op arrows (host/partner shots on guest, guest shots on host). */
+  private readonly coopVisualArrows: ArrowProjectile[] = []
+  /** Host-authoritative Town services currently available to connected guests. */
+  private coopHostServices = new Set<string>()
   private coopGuestRaceText = ''
   private readonly coopUnsubscribe: Array<() => void> = []
   private readonly stamina = new StaminaBar()
@@ -1147,7 +1152,7 @@ export class TownScene {
       // The host reads every live actor in its Town; the guest only holds its mirrors.
       get npcs() { return guest ? town.coopGuestNpcs : NPC.live.collect(npc => inScene(npc.group), hostNpcs) },
       get mounts() { return guest ? town.coopGuestMounts : Mount.live.collect(mount => !mount.disposed && inScene(mount.group), hostMounts) },
-      arrows: [], projectiles: false, selfUpdatesPuppets: true, guestSquad: false,
+      arrows: this.coopVisualArrows, projectiles: true, selfUpdatesPuppets: true, guestSquad: false,
       // Host: the four-gate defense, once the host's own claim is saved, by the host's saved result.
       ...(guest ? {} : { missionSettlement: () => {
         const active = town.profile.activeMission
@@ -1176,7 +1181,7 @@ export class TownScene {
         addAirspace: obstacles => this.world.siegeAirspace?.add(obstacles),
         removeAirspace: obstacles => this.world.siegeAirspace?.remove(obstacles),
       },
-      combatEmit: () => {},
+      combatEmit: event => this.emitCombatEvent(event),
       get ownMount() { return town.coopBorrowedMount ?? town.careerMounts?.activeMount ?? null },
       borrowedMountKey: () => {
         const index = town.coopBorrowedMount ? town.stableHorses.indexOf(town.coopBorrowedMount) : -1
@@ -1216,7 +1221,8 @@ export class TownScene {
       const index = stableIndex(this.coopHost.borrowedMountOf(seat))
       if (index >= 0 && lent[index] === undefined) lent[index] = seat
     }
-    coopSession().send({ t: 'townState', hostile: this.event.hostile, lent })
+    coopSession().send({ t: 'townState', hostile: this.event.hostile, lent,
+      services: COOP_GUEST_SERVICE_IDS.filter(id => this.serviceAvailable(id)) })
     const session = this.race?.session
     if (!session) return
     for (const seat of coopSession().peers) {
@@ -1269,12 +1275,8 @@ export class TownScene {
       link.on('townResult', message => {
         const outcome = parseCoopTownResult(message.outcome)
         if (!outcome) return
-        // The shared hostile Town ends for this player too, in its own save.
-        const applied = commitCoopTownResult(outcome)
-        this.reloadCoopGuestProfile()
-        this.coopGuestRaceText = 'error' in applied ? applied.error
-          : applied.defected ? '城鎮已被擊敗：你也一同叛變，以新兵身分轉投對方陣營（已存入你自己的生涯存檔）。'
-          : `你們被城鎮擊敗：扣除 ${applied.penalty} 可用軍功（已存入你自己的生涯存檔）。`
+        // Option A: never overwrite or force-defect the guest's own single-player save on host Town hostility.
+        this.coopGuestRaceText = formatCoopTownResultNotice(outcome)
       }),
       link.on('raceStatus', message => this.showCoopRaceStatus(message)),
       // The guest bridge already wrote the award into this player's save; services keep building on it.
@@ -1282,6 +1284,8 @@ export class TownScene {
 
       link.on('townState', message => {
         this.coopHostHostile = message.hostile === true
+        this.coopHostServices = new Set(Array.isArray(message.services)
+          ? message.services.filter((id): id is string => typeof id === 'string') : [])
         if (this.coopHostHostile && this.panel && !this.result) this.closePanel()
         // Horses other guests took stay theirs; the one this page rides is its own.
         this.coopTakenHorses.clear()
@@ -1318,6 +1322,7 @@ export class TownScene {
     this.careerMounts.update(dt)
     this.coopGuest!.updateWorld(dt)
     this.updateCoopGuestCombat(dt)
+    this.updateCoopVisualArrows(dt)
     if (this.coopGuestRaceText) renderTownHint(this.hint, this.coopGuestRaceText)
   }
 
@@ -1421,7 +1426,7 @@ export class TownScene {
     const mounts = this.coopGuestMounts.filter(mount => !mount.dead && mount.group.visible && mount !== player.currentMount)
     for (let i = this.coopGuestArrows.length - 1; i >= 0; i--) {
       const arrow = this.coopGuestArrows[i]
-      arrow.update(dt, player, targets, this.world.obstacles, () => {}, () => damagePlayer(player, 0, this.hp, null), undefined, false, mounts)
+      arrow.update(dt, player, targets, this.world.obstacles, () => {}, () => damagePlayer(player, 0, this.hp, null), undefined, false, mounts, [], undefined, undefined, this.world.faction)
       if (!arrow.isAlive) this.coopGuestArrows.splice(i, 1)
     }
     if (player.dead) { player.consumeFistStrikes(); return }
@@ -1475,14 +1480,14 @@ export class TownScene {
     const ray = new THREE.Ray(from, direction.multiplyScalar(1 / length)), box = new THREE.Box3(), point = new THREE.Vector3()
     for (const obstacle of this.world.obstacles) {
       const target = obstacle.damageable
-      if (!target || target.destroyed || !structures.has(target) || !target.isDamageableBy(this.player.characterFaction)) continue
+      if (!target || target.destroyed || !structures.has(target) || !target.isDamageableBy(this.world.faction)) continue
       if (ray.intersectBox(box.copy(obstacle.box).expandByScalar(.45), point) && point.distanceTo(from) <= length) return { target, point: point.clone() }
     }
     return null
   }
 
   private openCoopGuestMenu(): void {
-    const panel = this.openPanel('合作模式', '你正在主機的城鎮裡。城鎮服務、指揮與任務都由主機操作。')
+    const panel = this.openPanel('合作模式', '你正在主機的城鎮裡。任務接取與部隊指揮由主機操作；城鎮和平時你可以使用自己的商店、馬廄、HR 與晉升服務。')
     const resume = panel.querySelector('button')
     if (resume) resume.textContent = '繼續'
     this.button(panel, '離開房間', () => { void leaveCoopGuestRoom() })
@@ -2553,8 +2558,7 @@ export class TownScene {
   }
 
   private emitCombatEvent(event: CombatEvent, lod = 0, priority = event.source.actorType === 'player'): void {
-    // Co-op: the guest's own four-gate record, for the merit it earns by the same rules.
-    if (this.profile.activeMission?.kind === 'commander-four-gate-defense') this.coopHost?.recordCombatEvent(event)
+    this.coopHost?.recordCombatEvent(event)
     routeTownCombatEvent(event, {
       duel: this.duel, retirementFinale: this.retirementFinale, captainPatrol: this.captainPatrol, defense: this.defense, mission: this.mission,
       refitSafety: this.squadRefitSafety ??= new SquadRefitSafety(),
@@ -3489,9 +3493,9 @@ export class TownScene {
       : isT4ClassId(target) ? (npcRole === 'captain' ? applyT4Class(this.profile, target) : null)
       : npcRole === 'commander' ? applyCareerClass(this.profile, target) : null
     const authorized = () => (target !== undefined ? stage() !== null : canAppointCareerRank(this.profile, npcRole))
-      && this.residents.some(resident => resident.spec.id === npcRole && resident.spec.role === npcRole && !resident.npc.dead)
+      && (Boolean(this.coopGuest) || this.residents.some(resident => resident.spec.id === npcRole && resident.spec.role === npcRole && !resident.npc.dead))
       && this.serviceAvailable(npcRole)
-      && !this.player.dead && !this.player.isFalling && !this.player.currentMount?.isAirborne && !this.event.hostile
+      && !this.player.dead && !this.player.isFalling && !this.player.currentMount?.isAirborne && (this.coopGuest ? !this.coopHostHostile : !this.event.hostile)
     if (this.promotionAttempt || this.disposed || !authorized()) return false
     const next = stage()
     if (!next) return false
@@ -3715,8 +3719,8 @@ export class TownScene {
     } finally { this.commanderReturnPending = false }
   }
   private serviceAvailable(id: string): boolean {
-    // Co-op guest: shop, mounts, HR and promotion on its own save; missions come from the host.
-    if (this.coopGuest && (id === 'deployment' || this.coopHostHostile || !this.coopOwnSave)) return false
+    // Co-op guest: host owns Town peace and resident availability; guest owns its Career save for services.
+    if (this.coopGuest) return id !== 'deployment' && !this.coopHostHostile && this.coopOwnSave && this.coopHostServices.has(id)
     if (this.sceneContext.missionOnlyResidents || !areOrdinaryTownServicesPeaceful(this.profile, this.event.hostile)) return false
     if (id === 'merchant' && this.civilianCommand?.returningActorIds.includes(id)) return false
     if (id === 'commander' && !this.residents.some(resident => resident.spec.id === id)) return false
@@ -4091,8 +4095,17 @@ export class TownScene {
       this.shots.push({ arrow: ArrowProjectile.acquire(this.scene, origin, direction, speed, damage, shooterFaction, player, kind, undefined, lifecycle), training, player, source, maxLifetimeSeconds: lifecycle?.maxLifetimeSeconds ?? 5, sourceRef: source ? createNpcCombatActorRef(source) : createPlayerCombatActorRef(this.player), age: 0 })
     })
     if (!accepted) return false
+    if (!training) this.coopHost?.onProjectile(origin, direction, speed, kind, player ? Faction.PLAYER : source?.faction ?? Faction.ENEMY)
     if (!training && kind === 'arrow') sound?.playBowRelease(player ? 0 : source?.currentLod ?? 0, player, player ? 0 : origin.distanceTo(this.player.combatPosition))
     return true
+  }
+
+  private updateCoopVisualArrows(dt: number): void {
+    for (let i = this.coopVisualArrows.length - 1; i >= 0; i--) {
+      const arrow = this.coopVisualArrows[i]
+      arrow.update(dt, this.player, [], this.world.obstacles, () => {}, () => damagePlayer(this.player, 0, this.hp, null), undefined, true)
+      if (!arrow.isAlive) this.coopVisualArrows.splice(i, 1)
+    }
   }
   /** Physical participants never become mission objective, checkpoint or contribution rosters. */
   private runtimeCombatActors(): readonly NPC[] {
@@ -4267,8 +4280,7 @@ export class TownScene {
     source?: NPC, sourceRef?: CombatActorRef, method: CombatDamageMethod = 'melee'): void {
     // Native Ranger/civilian visuals can use the opposite culture; their army
     // allegiance, rather than their appearance, owns friendly structure protection.
-    const sourceFaction = source && (source.faction === Faction.ENEMY || source.faction === Faction.BANDIT)
-      ? this.profile.faction === 'roman' ? 'viking' : 'roman' : this.profile.faction
+    const sourceFaction = resolveStructureAttackerFaction(source ? source.faction : Faction.PLAYER, this.world.faction)
     if (this.profile.activeMission?.kind !== 'commander-four-gate-defense' || this.fourGateCombatHeld
       || target.destroyed || !target.isDamageableBy(sourceFaction)) return
     const result = damageObstacle(target, amount, {
@@ -4884,7 +4896,7 @@ export class TownScene {
       mount.setInFrustum?.(this.isPointInFrustum(mount.group.position, 6))
       if (mount.dead || !mount.riderNpc && !mount.riderPlayer) mount.update(dt, this.world.obstacles)
     }
-    this.resolveBodies(); this.updateShots(dt)
+    this.resolveBodies(); this.updateShots(dt); this.updateCoopVisualArrows(dt)
     if (this.retirementFinale?.active) {
       this.retirementFinale.afterCombat(this.player.combatPosition, this.player.dead)
       if (this.disposed) return
@@ -5203,7 +5215,7 @@ export class TownScene {
     const quiverHud = document.getElementById('quiver-hud')
     if (quiverHud) quiverHud.style.display = ''
     this.temporaryMounts.cleanup()
-    this.disposed = true; cancelAnimationFrame(this.raf); this.listeners.abort(); this.input?.dispose(); this.panel?.remove(); this.equipment?.close(); this.careerHud.dispose(); this.fourGateHud?.dispose(); this.fourGateHud = undefined; this.hint?.remove(); this.pointerPrompt?.remove(); this.careerMounts?.dispose(); this.mission?.dispose(); this.defense?.dispose(); this.duel?.dispose(); this.player?.dispose(); document.getElementById('mount-hud')?.classList.remove('visible'); document.getElementById('enemy-hud')?.classList.remove('visible'); this.ambientLabel?.remove(); this.damageNumbers.update(100, this.camera); this.combatFeedback?.dispose(); this.combatFeedback = undefined; this.releaseDefensePresentation?.(); this.releaseCorpseRetention?.(); this.residents.forEach(r => r.npc.dispose()); this.mounts.forEach(m => m.dispose()); this.shots.forEach(s => s.arrow.destroy()); ProjectileInstanceBatch.dispose(this.scene); this.lod2EquipmentBatcher.dispose(); this.world.dispose(); this.renderer.dispose(); this.renderer.domElement.remove()
+    this.disposed = true; cancelAnimationFrame(this.raf); this.listeners.abort(); this.input?.dispose(); this.panel?.remove(); this.equipment?.close(); this.careerHud.dispose(); this.fourGateHud?.dispose(); this.fourGateHud = undefined; this.hint?.remove(); this.pointerPrompt?.remove(); this.careerMounts?.dispose(); this.mission?.dispose(); this.defense?.dispose(); this.duel?.dispose(); this.player?.dispose(); document.getElementById('mount-hud')?.classList.remove('visible'); document.getElementById('enemy-hud')?.classList.remove('visible'); this.ambientLabel?.remove(); this.damageNumbers.update(100, this.camera); this.combatFeedback?.dispose(); this.combatFeedback = undefined; this.releaseDefensePresentation?.(); this.releaseCorpseRetention?.(); this.residents.forEach(r => r.npc.dispose()); this.mounts.forEach(m => m.dispose()); this.shots.forEach(s => s.arrow.destroy()); this.coopGuestArrows.forEach(a => a.destroy()); this.coopVisualArrows.forEach(a => a.destroy()); ProjectileInstanceBatch.dispose(this.scene); this.lod2EquipmentBatcher.dispose(); this.world.dispose(); this.renderer.dispose(); this.renderer.domElement.remove()
     if (!preservePointerLock) document.exitPointerLock?.()
   }
 

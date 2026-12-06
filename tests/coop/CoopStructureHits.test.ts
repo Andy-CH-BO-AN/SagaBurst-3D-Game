@@ -5,7 +5,7 @@ import { CoopGuestMission, type CoopGamePort } from '../../src/coop/CoopMission'
 import { damageObstacle } from '../../src/combat/DamageRouter'
 import { Faction } from '../../src/combat/CombatFaction'
 import type { CombatActorRef } from '../../src/combat/CombatAttribution'
-import { DamageableObstacle } from '../../src/world/DamageableObstacle'
+import { DamageableObstacle, resolveStructureAttackerFaction } from '../../src/world/DamageableObstacle'
 
 const guestPlayer: CombatActorRef = { actorId: 'player', actorType: 'player', allegiance: Faction.PLAYER, characterFaction: 'viking' }
 const mirroredNpc: CombatActorRef = { actorId: 'npc:7', actorType: 'npc', allegiance: Faction.ENEMY, characterFaction: 'roman' }
@@ -32,5 +32,21 @@ describe('Co-op guest structure hits', () => {
       host({ t: 'structures', hp: [['obstacle:3', 0]] })
       expect(gate.destroyed).toBe(true)
     } finally { guest.dispose() }
+  })
+
+  it('evaluates structure damageability by combat allegiance against host culture rather than guest visual faction', () => {
+    const root = { visible: true, parent: null, removeFromParent() {} } as unknown as Object3D
+    const romanGate = new DamageableObstacle({ kind: 'gate', maxHp: 520, root, ownerFaction: 'roman' })
+    const vikingSiegeRamp = new DamageableObstacle({ kind: 'siege_ramp', maxHp: 3000, root, ownerFaction: 'viking' })
+
+    // Roman host + Viking guest (Faction.PLAYER): guest can damage enemy Viking siege ramp, never host Roman gate.
+    const guestAttacker = resolveStructureAttackerFaction(Faction.PLAYER, 'roman')
+    expect(romanGate.isDamageableBy(guestAttacker)).toBe(false)
+    expect(vikingSiegeRamp.isDamageableBy(guestAttacker)).toBe(true)
+
+    // Enemy unit in Roman host scene damages Roman gate, not its own Viking siege ramp.
+    const enemyAttacker = resolveStructureAttackerFaction(Faction.ENEMY, 'roman')
+    expect(romanGate.isDamageableBy(enemyAttacker)).toBe(true)
+    expect(vikingSiegeRamp.isDamageableBy(enemyAttacker)).toBe(false)
   })
 })

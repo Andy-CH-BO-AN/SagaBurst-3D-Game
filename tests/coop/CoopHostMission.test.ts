@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three'
-import { CoopHostMission, type CoopGamePort } from '../../src/coop/CoopMission'
-import { decodeSnapshot } from '../../src/coop/CoopProtocol'
+import { CoopGuestMission, CoopHostMission, coopSkillXpFromEvent, type CoopGamePort } from '../../src/coop/CoopMission'
+import { decodeSnapshot, encodeSnapshot } from '../../src/coop/CoopProtocol'
+import { Faction } from '../../src/combat/CombatFaction'
+import type { CombatEvent } from '../../src/combat/CombatAttribution'
+import { damageNpc, damagePlayer } from '../../src/combat/DamageRouter'
+import { ShieldState } from '../../src/combat/ShieldBlocking'
 import { connectedCoopSession } from '../helpers/coopBridgeDouble'
 
 /** An empty battlefield: only the host Player fields the snapshot and avatar read, and the mission result. */
@@ -35,5 +39,109 @@ describe('Co-op host mission seats', () => {
       expect(decodeSnapshot(snapshots[0].bytes!)?.guestHp).toBe(-1)
       expect(sent.some(frame => frame.to === 3 || frame.to === 'all')).toBe(false)
     } finally { host.dispose(false) }
+  })
+
+  it('extracts direct proxy skill XP (damage, armorBreak, blocking) while excluding guest squad and structures', () => {
+    const proxyId = 'npc:guest-1'
+    const dmg: CombatEvent = {
+      type: 'damage_applied',
+      source: { actorId: proxyId, actorType: 'npc', allegiance: Faction.PLAYER, characterFaction: 'roman' },
+      target: { targetId: 'npc:enemy-1', targetType: 'npc', name: 'Raider', allegiance: Faction.ENEMY },
+      method: 'melee', weaponId: 'sword_t2', requestedDamage: 40, appliedDamage: 32,
+    }
+    expect(coopSkillXpFromEvent(dmg, proxyId)).toEqual({
+      kind: 'damage', method: 'melee', weaponId: 'sword_t2', appliedDamage: 32, targetType: 'npc',
+    })
+
+    const squadDmg: CombatEvent = { ...dmg, source: { ...dmg.source, actorId: 'npc:guest-squad-1' } }
+    expect(coopSkillXpFromEvent(squadDmg, proxyId)).toBeNull()
+
+    const structureDmg: CombatEvent = {
+      ...dmg,
+      target: { targetId: 'structure:gate', targetType: 'structure', name: 'Gate', structureKind: 'gate' },
+    }
+    expect(coopSkillXpFromEvent(structureDmg, proxyId)).toBeNull()
+
+    const armorBreak: CombatEvent = {
+      type: 'hit_blocked',
+      source: { actorId: proxyId, actorType: 'npc', allegiance: Faction.PLAYER, characterFaction: 'roman' },
+      target: { targetId: 'npc:enemy-1', targetType: 'npc', name: 'Raider', allegiance: Faction.ENEMY },
+      method: 'melee', weaponId: 'axe_t2', blockedImpact: 12,
+    }
+    expect(coopSkillXpFromEvent(armorBreak, proxyId)).toEqual({ kind: 'armorBreak', blockedImpact: 12, targetType: 'npc' })
+
+    const blocking: CombatEvent = {
+      type: 'hit_blocked',
+      source: { actorId: 'npc:enemy-1', actorType: 'npc', allegiance: Faction.ENEMY, characterFaction: 'viking' },
+      target: { targetId: proxyId, targetType: 'npc', name: '隊友 1', allegiance: Faction.PLAYER },
+      method: 'melee', blockedImpact: 15,
+    }
+    expect(coopSkillXpFromEvent(blocking, proxyId)).toEqual({ kind: 'blocking', blockedImpact: 15 })
+  })
+
+  it('forwards host skillXp to guest combatEmit/onShieldBlock and suppresses fall HP bounce from stale snapshots', async () => {
+    const { session, sent, receive, receiveBinary } = await connectedCoopSession('guest', [0])
+    const emitted: CombatEvent[] = []
+    let blockedSum = 0
+    const player = {
+      position: new Vector3(0, 1, 0), facingYaw: 0, combatAnimationAction: 'idle', bowDrawRatio: 0,
+      isMounted: false, currentMount: null, isAiming: false, dead: false, spectatorOnly: false,
+      characterFaction: 'roman', heroAssetId: null, characterTier: 1,
+      hp: 100, maxHp: 100, get hpRatio() { return this.hp / this.maxHp },
+      blockingLevel: 12, armorBreakLevel: 8,
+      shield: { shieldRaised: false },
+      setHp(v: number) { this.hp = v },
+      takeFallDamage(amount: number) { this.hp = Math.max(0, this.hp - amount); return true },
+      onShieldBlock(impact: number) { blockedSum += impact },
+    }
+    const port = {
+      player, npcs: [], mounts: [], camera: { position: new Vector3() }, ownMount: null,
+      hpBar: { setFill() {} },
+      combatEmit: (e: CombatEvent) => emitted.push(e),
+      equippedWeapons: () => ({ melee: 'sword_t1', ranged: null, shield: 'shield_t1' }),
+      weaponsDrawn: () => ({ melee: true, shield: true }),
+    } as unknown as CoopGamePort
+    const guest = new CoopGuestMission(port, () => {}, session)
+    try {
+      receive(0, { t: 'skillXp', e: { kind: 'damage', method: 'melee', weaponId: 'sword_t1', appliedDamage: 25, targetType: 'npc' } })
+      receive(0, { t: 'skillXp', e: { kind: 'armorBreak', blockedImpact: 10, targetType: 'npc' } })
+      receive(0, { t: 'skillXp', e: { kind: 'blocking', blockedImpact: 14 } })
+      expect(emitted).toHaveLength(2)
+      expect(emitted[0]).toMatchObject({ type: 'damage_applied', appliedDamage: 25, source: { actorType: 'player' } })
+      expect(emitted[1]).toMatchObject({ type: 'hit_blocked', blockedImpact: 10, source: { actorType: 'player' } })
+      expect(blockedSum).toBe(14)
+
+      // Fall self-damage suppresses stale higher guestHp snapshot from bouncing HP back up.
+      damagePlayer(player as never, 30, port.hpBar, null, {
+        source: { actorId: 'player', actorType: 'player', allegiance: Faction.PLAYER, characterFaction: 'roman' },
+        method: 'fall',
+      })
+      expect(sent.some(frame => frame.message?.t === 'selfDamage' && frame.message.damage === 30)).toBe(true)
+      player.hp = 70
+      receiveBinary(0, encodeSnapshot({ time: 1, guestHp: 100, guestMaxHp: 100, actors: [], mounts: [] }))
+      guest.updateWorld(0.016)
+      expect(player.hp).toBe(70)
+    } finally { guest.dispose() }
+  })
+
+  it('applies coopBlockingLevel and armorBreakLevel in DamageRouter shield absorption', () => {
+    const shield = new ShieldState()
+    shield.equip('commander_shield_t5')
+    let hp = 200
+    const proxy = {
+      combatantId: 'npc:proxy-1', name: '隊友 1', faction: Faction.PLAYER, characterFaction: 'roman' as const,
+      dead: false, get hp() { return hp }, maxHp: 200, get hpRatio() { return hp / 200 },
+      coopBlockingLevel: 50, // 50% overflow reduction
+      shield,
+      takeDamage(amount: number) { hp = Math.max(0, hp - amount); return true },
+      takeFallDamage(amount: number) { hp = Math.max(0, hp - amount); return true },
+    }
+    const res = damageNpc(proxy as never, 100, {
+      source: { actorId: 'npc:enemy', actorType: 'npc', allegiance: Faction.ENEMY, characterFaction: 'viking', armorBreakLevel: 20 },
+      method: 'melee', weaponId: 'sword_t1', contact: { kind: 'shield', time: 0 },
+    })
+    // Full block (impact 12 <= shield 96), armorBreak 20 => 20% penetration => 20; coopBlockingLevel 50 => 50% reduction => 10.
+    expect(res.blockedImpact).toBeGreaterThan(0)
+    expect(res.appliedDamage).toBe(10)
   })
 })

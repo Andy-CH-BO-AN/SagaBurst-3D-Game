@@ -64,7 +64,7 @@ export function showCoopLobby(onBack: () => void, onEnterCareer: () => void, onG
   const desktop = Boolean((window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop)
   card.append(
     el('h1', { textContent: '區網合作 CO-OP' }),
-    el('p', { className: 'coop-muted', textContent: '最多四台電腦（主機加 3 位隊友）連同一個 WiFi／區網。所有隊友都會跟著主機進入同一個城鎮、戰場或競技場：城鎮裡可以一起走動、各自借馬；競技場單挑最多變成 4v1；賽馬所有玩家與指揮官同場，最快的人才有獎勵。主機照自己的階級指揮任務部隊與私兵；隊友只能指揮自己的 HR 私兵（隊友會帶自己存檔裡的私兵參戰）。除了隊友贏得的賽馬獎勵，合作模式不會寫入隊友的存檔。' }),
+    el('p', { className: 'coop-muted', textContent: '最多四台電腦（主機加 3 位隊友）連同一個 WiFi／區網。所有隊友都會跟著主機進入同一個城鎮、戰場或競技場：城鎮裡可以一起走動、各自借馬；競技場單挑最多變成 4v1；賽馬所有玩家與指揮官同場，最快的人才有獎勵。主機照自己的階級指揮任務部隊與私兵；隊友只能指揮自己的 HR 私兵（隊友會帶自己存檔裡的私兵參戰）。賽馬獎勵、任務軍功、戰鬥技能經驗，以及你在和平城鎮自行使用的商店／馬廄／HR／晉升服務會存入你自己的存檔；主機的任務進度與城鎮敵對／叛變結果不會改寫你的存檔。' }),
     el('div', { className: 'coop-row' }, hostButton),
     el('div', { className: 'coop-row' }, address, joinButton),
     status, error,
@@ -92,7 +92,7 @@ export function showCoopLobby(onBack: () => void, onEnterCareer: () => void, onG
   const join = (): void => {
     const target = parseCoopAddress(address.value)
     if (!target) { error.textContent = '主機位址格式不正確，請輸入主機的 IP，例如 192.168.1.20'; error.hidden = false; return }
-    void link.join(target.host, target.port)
+    void link.join(target.host, target.port, target.secure)
   }
   joinButton.onclick = join
   address.onkeydown = event => { if (event.key === 'Enter') join() }
