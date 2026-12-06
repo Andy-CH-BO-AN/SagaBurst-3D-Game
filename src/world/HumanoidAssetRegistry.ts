@@ -1615,15 +1615,6 @@ export class HumanoidAssetRegistry {
         skeleton = firstSkinnedMesh(level).skeleton
       }
     })
-    // THREE.LOD switches levels inside renderer.render, after the scene's matrix walk. A level that
-    // was skipped while hidden would draw one frame at its stale matrices; refresh it on the switch.
-    const selectLevel = lod.update.bind(lod)
-    lod.update = camera => {
-      const before = lod.getCurrentLevel()
-      selectLevel(camera)
-      const after = lod.getCurrentLevel()
-      if (after !== before) lod.levels[after]?.object.updateMatrixWorld(true)
-    }
     root.add(lod)
     if (!primaryScene || !skeleton) throw new Error(`Failed to clone ${config.faction} humanoid`)
     const animation = new MixerController(mixers, clipsPerLevel, rawClipsPerLevel, template.manifest.animations?.embedded, template.manifest.relaxedLeftThumbForward)
@@ -1688,18 +1679,24 @@ export class HumanoidAssetRegistry {
     hideBoneOnlySubtrees(root)
     const skeletonCache = installCachedSkeletonUpdate(root)
     animation.onSkeletonDirty = () => skeletonCache.markDirty()
-    // Renderer updates LOD after movement/world matrices. Sync the newly chosen
-    // level here so even a switch between throttled ticks renders the right pose.
+    // THREE.LOD switches levels inside renderer.render, after the scene's matrix walk. Sync the
+    // newly chosen level here so even a switch between throttled ticks renders the right pose.
+    // A level skipped while hidden (skipMatrixWorldWhenHidden) still holds the matrices of the
+    // last frame it was drawn, and the skeleton cache only refreshes bone-only subtrees and their
+    // ancestors; a bone carrying a mesh with no bone-only child below it (the bandit's hand_r
+    // holding its authored hammer) would keep its old world position and drag the skin there.
+    // Re-walk the shown level after its pose catch-up so the skeleton is rebuilt from it.
     let lastLodLevel = lod.getCurrentLevel()
     lod.update = (camera) => {
       THREE.LOD.prototype.update.call(lod, camera)
       const level = lod.getCurrentLevel()
-      if (level !== lastLodLevel) {
+      const switched = level !== lastLodLevel
+      if (switched) {
         lastLodLevel = level
-        if (sharedLodPose && level > 0) lod.levels[level]?.object.updateMatrixWorld(true)
         skeletonCache.markDirty()
       }
       animation.setVisibleLOD(level)
+      if (switched) lod.levels[level]?.object.updateMatrixWorld(true)
     }
     return {
       root,

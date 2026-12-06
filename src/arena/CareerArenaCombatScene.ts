@@ -50,6 +50,7 @@ import { SkillManager, syncPlayerSkillCombatLevels } from '../rpg/SkillManager'
 import { WEAPONS } from '../rpg/WeaponDatabase'
 import { TownEquipment } from '../town/TownEquipment'
 import { ArenaEquipmentMenu } from './ArenaEquipmentMenu'
+import { ArenaCombatPresentation } from './ArenaCombatPresentation'
 import { ArenaTrialHUD } from '../ui/ArenaTrialHUD'
 import { ArenaOpeningHUD } from '../ui/ArenaOpeningHUD'
 import { CombatTargetHud } from '../ui/CombatTargetHud'
@@ -137,6 +138,8 @@ export class CareerArenaCombatScene {
   private player!: Player
   private orbit!: ThirdPersonCamera
   private spectator?: SpectatorCameraController
+  /** Hit feel and feedback (particles, numbers, hit marker, sounds, music) fed from `events`. */
+  private presentation?: ArenaCombatPresentation
   private inventory!: InventoryManager
   private equipment?: ArenaEquipmentMenu
   /** The player's own ground mount; squad trials are mountable like the solo duel, while the prison break stays on foot. */
@@ -321,6 +324,13 @@ export class CareerArenaCombatScene {
     this.orbit.setYaw(spawn.yaw + Math.PI)
     if (this.prison && this.player.dead) this.orbit.update(this.input, 0, this.arena.obstacles)
     this.tracker = new BattleStatsTracker(this.events, false, undefined, mission.playerStats)
+    this.presentation = new ArenaCombatPresentation({
+      scene: this.scene, camera: this.camera, damageNumbers: this.damageNumbers, sound: this.sound,
+      player: () => this.player, cameraYaw: () => this.orbit.cameraYaw,
+      addTrauma: amount => { if (!this.spectator) this.orbit.addTrauma(amount) },
+      playing: () => this.started && !this.panelOpen && !this.pauseMenuOpen && !this.spectator,
+    })
+    this.events.subscribe(this.presentation.handle)
     if (this.inventory instanceof TownEquipment) this.inventory.prepareForCombat()
     if (!this.prison && !settled) {
       this.careerMounts = new CareerMountController(this.scene, () => this.player, () => this.playerProfile, next => this.commitPlayerProfile(next),
@@ -486,7 +496,7 @@ export class CareerArenaCombatScene {
     if (this.equipment?.visible || this.pauseMenuOpen) { this.input.clear(); return }
     if (this.settlementPending || this.pickupRetry) {
       if (this.encounter) { this.encounter.clearPickupFocus(); this.input.consumeKeyE() }
-      this.arena.update(dt); this.damageNumbers.update(dt, this.camera); return
+      this.arena.update(dt); this.damageNumbers.update(dt, this.camera); this.presentation?.update(dt); return
     }
     this.opening.pauseIfUnlocked()
     // In ?nolock input is normally active even without pointer lock; the opening still owns it.
@@ -542,6 +552,7 @@ export class CareerArenaCombatScene {
     this.previousPlayerPosition.copy(this.player.position)
     this.updateMarkers()
     this.damageNumbers.update(dt, this.camera)
+    this.presentation?.update(dt)
     this.weaponWheelUI.update(this.inventory, !this.panelOpen && !this.player.dead)
     this.hp.setFill(this.player.hpRatio)
     this.encounter?.updateHud()
@@ -809,6 +820,7 @@ export class CareerArenaCombatScene {
       if (hit) {
         if (hit.kind === 'actor') {
           const { target, contact } = hit
+          this.presentation?.feedback.embedProjectile(shot.arrow, target, contact, hit.point)
           if (contact.kind === 'mount' && contact.mount && shot.source) this.hitMount(contact.mount, shot.arrow.damage, 'projectile', shot.source, contact)
           else if (target instanceof Player && shot.source) this.damagePlayerFrom(shot.source, shot.arrow.damage, 'projectile', contact)
           else if (target instanceof NPC && shot.player) this.hitEnemy(target, shot.arrow.damage, 'projectile', contact)
@@ -1126,6 +1138,7 @@ export class CareerArenaCombatScene {
     this.bodies = []
     this.markerMaterials.friendly.dispose(); this.markerMaterials.enemy.dispose()
     this.tracker?.dispose()
+    this.presentation?.dispose(); this.presentation = undefined
     this.player?.dispose()
     for (const shot of this.shots) shot.arrow.destroy()
     this.shots.length = 0
@@ -1239,6 +1252,7 @@ export class CareerArenaCombatScene {
     this.encounter?.updateHud()
     this.syncCoopMarkers(this.coopGuestNpcs.map(npc => [npc, guest.targets.includes(npc) ? 'enemy' : 'friendly'] as const))
     this.damageNumbers.update(dt, this.camera)
+    this.presentation?.update(dt)
     this.weaponWheelUI.update(this.inventory, !this.player.dead)
     this.hp.setFill(this.player.hpRatio)
   }
