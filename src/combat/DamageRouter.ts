@@ -82,7 +82,8 @@ function shieldDamage(target: NPC | Player, damage: number, context?: CombatDama
   if (target.dead || context?.contact?.kind !== 'shield'
     || (context.method !== 'melee' && context.method !== 'projectile') || !target.shield?.active) return { damage, blockedImpact: 0 }
   const player = 'blockingLevel' in target ? target : null
-  const result = target.shield.absorb(damage, context.method === 'projectile' || (context.attackSource ?? context.contact?.attackSource) === 'xongkoro' ? 1 : weaponShieldImpact(context.weaponId, context.source.isMounted), player?.blockingLevel ?? 0,
+  const blockingLevel = player ? player.blockingLevel : ((target as NPC).coopBlockingLevel ?? 0)
+  const result = target.shield.absorb(damage, context.method === 'projectile' || (context.attackSource ?? context.contact?.attackSource) === 'xongkoro' ? 1 : weaponShieldImpact(context.weaponId, context.source.isMounted), blockingLevel,
     armorBreakPenetration(context.source.armorBreakLevel))
   emitHitBlocked(context, player ? createPlayerCombatTargetRef(player) : createNpcCombatTargetRef(target as NPC), result.blockedImpact)
   target.shieldCollider?.refreshVisibility()

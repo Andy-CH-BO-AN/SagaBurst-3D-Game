@@ -45,29 +45,50 @@ function pickGuestSeat(taken, preferred) {
   return null
 }
 
-function startHub(port = DEFAULT_COOP_PORT, log = () => {}) {
+function startHub(port = DEFAULT_COOP_PORT, log = () => {}, { heartbeatMs = 10000 } = {}) {
   return new Promise((resolve, reject) => {
     const server = new WebSocketServer({ port, host: '0.0.0.0', maxPayload: 16 * 1024 * 1024 })
     let host = null
+    let hostKey = null
     const guests = new Map()
     /** A guest page's reconnect key -> the seat it last held, so a reloading page keeps its seat. */
     const seatByKey = new Map()
     const open = socket => socket && socket.readyState === socket.OPEN
     const notify = (socket, event) => { if (open(socket)) socket.send(`h${JSON.stringify({ t: 'hub', ...event })}`) }
     const guestSeats = () => [...guests.keys()].sort((a, b) => a - b)
+    const heartbeat = heartbeatMs > 0 ? setInterval(() => {
+      for (const client of server.clients) {
+        if (client.isAlive === false) { client.terminate(); continue }
+        client.isAlive = false
+        if (open(client)) client.ping()
+      }
+    }, heartbeatMs) : null
+    heartbeat?.unref?.()
 
     server.on('connection', (socket, request) => {
+      socket.isAlive = true
+      socket.on('pong', () => { socket.isAlive = true })
       const params = new URL(request.url ?? '/', 'ws://hub').searchParams
       const role = params.get('role')
       if (role !== 'host' && role !== 'guest') { socket.close(COOP_CLOSE_ROLE, 'role'); return }
       if (Number(params.get('v')) !== COOP_HUB_VERSION) { socket.close(COOP_CLOSE_VERSION, 'version'); return }
       let seat
+      const key = (params.get('key') ?? '').slice(0, 64)
       if (role === 'host') {
-        if (host) { socket.close(COOP_CLOSE_FULL, 'occupied'); return }
+        if (host) {
+          if (key && key === hostKey) {
+            const stale = host
+            host = null
+            hostKey = null
+            stale.terminate()
+          } else {
+            socket.close(COOP_CLOSE_FULL, 'occupied'); return
+          }
+        }
         seat = COOP_HOST_SEAT
         host = socket
+        hostKey = key || null
       } else {
-        const key = (params.get('key') ?? '').slice(0, 64)
         seat = pickGuestSeat(new Set(guests.keys()), key ? seatByKey.get(key) : undefined)
         if (seat === null) { socket.close(COOP_CLOSE_FULL, 'full'); return }
         if (key) seatByKey.set(key, seat)
@@ -104,6 +125,7 @@ function startHub(port = DEFAULT_COOP_PORT, log = () => {}) {
         if (role === 'host') {
           if (host !== socket) return
           host = null
+          hostKey = null
           for (const guest of guests.values()) notify(guest, { event: 'peer-left', seat })
         } else {
           if (guests.get(seat) !== socket) return
@@ -116,6 +138,7 @@ function startHub(port = DEFAULT_COOP_PORT, log = () => {}) {
     server.once('listening', () => resolve({
       port: server.address().port,
       close: () => new Promise(done => {
+        if (heartbeat) clearInterval(heartbeat)
         for (const client of server.clients) client.terminate()
         server.close(() => done())
       }),

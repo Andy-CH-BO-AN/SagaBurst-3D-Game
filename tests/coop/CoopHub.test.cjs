@@ -62,3 +62,31 @@ test('routes host frames to one guest or every guest and stamps guest frames wit
   assert.equal(fromGuest.text, `2{"t":"hit"}`)
   assert.deepEqual(b.peers, [0])
 }))
+
+test('allows a reconnecting host with the same key to reclaim seat 0 while refusing different host keys', () => withHub(async (port, open) => {
+  const first = open('host', { key: 'hostkey1' })
+  await first.welcome()
+  assert.equal(await open('host', { key: 'otherkey' }).closed, COOP_CLOSE_FULL)
+
+  const replacement = open('host', { key: 'hostkey1' })
+  const welcome = await replacement.welcome()
+  assert.equal(welcome.seat, 0)
+  await first.closed
+}))
+
+test('terminates silent sockets via heartbeat when pong stops', async () => {
+  const hub = await startHub(0, () => {}, { heartbeatMs: 20 })
+  try {
+    const sock = new WebSocket(`ws://127.0.0.1:${hub.port}/?role=host&v=${COOP_HUB_VERSION}&key=hb`)
+    const closed = new Promise(resolve => sock.once('close', resolve))
+    await new Promise((resolve, reject) => {
+      sock.once('open', resolve)
+      sock.once('error', reject)
+    })
+    // Suppress automatic ws pong reply so the server sees an unresponsive client.
+    sock._sender.pong = () => {}
+    await closed
+  } finally {
+    await hub.close()
+  }
+})

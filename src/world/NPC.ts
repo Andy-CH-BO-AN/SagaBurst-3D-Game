@@ -1380,6 +1380,8 @@ export class NPC {
   coopPuppet = false
   /** Co-op host: the guest commands this actor (its proxy and its own squad); the host's command menu never does. */
   coopRemoteCommand = false
+  /** Co-op proxy: the guest player's own Blocking skill level, used by DamageRouter shield mitigation. */
+  coopBlockingLevel?: number
   private coopLastAction: CombatAction = 'idle'
 
   static fromNetworkDescriptor(scene: THREE.Scene, d: NpcNetworkDescriptor, combatEventSink?: CombatEventSink): NPC {
@@ -1394,6 +1396,24 @@ export class NPC {
     const ratio = this.currentHp / this._maxHp
     this._maxHp = maxHp
     this.currentHp = Math.max(1, Math.round(maxHp * ratio))
+  }
+
+  /** Co-op proxy rebuild: restore exact HP, maxHP and death state without ratio-scaling into a free heal. */
+  restoreCoopHealth(hp: number, maxHp: number, dead: boolean): void {
+    if (Number.isFinite(maxHp) && maxHp > 0) this._maxHp = maxHp
+    if (dead) {
+      this.currentHp = 0
+      this.state = AIState.DEAD
+      this.formationTarget = null
+      this._clearObstacleDetour()
+      this._clearSiegeFallback()
+      this.dismountFromMount()
+      this.deathFade.start(this.group)
+      this.animator.cancel()
+      this.alertSprite.visible = false
+      return
+    }
+    this.currentHp = Math.max(1, Math.min(this._maxHp, Number.isFinite(hp) ? Math.round(hp) : this._maxHp))
   }
 
   /** Planar presentation speed this frame (feet), for co-op snapshots. */

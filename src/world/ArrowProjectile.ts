@@ -17,7 +17,8 @@ import type {
   CombatEventSink,
 } from '../combat/CombatAttribution'
 import { proceduralMaterial } from './ProceduralMaterials'
-import type { DamageableObstacle } from './DamageableObstacle'
+import type { CharacterFaction } from './CharacterVisuals'
+import { resolveStructureAttackerFaction, type DamageableObstacle } from './DamageableObstacle'
 import { ProjectileInstanceBatch, type ProjectileInstancePart, type ProjectileInstanceSource } from './ProjectileInstanceBatch'
 
 const ARROW_LOCAL_FORWARD = new THREE.Vector3(0, 0, -1)
@@ -364,6 +365,7 @@ export class ArrowProjectile implements ProjectileInstanceSource {
     receivers: readonly DamageReceiver[] = [],
     /** Same player/npcs/mounts/receivers groups, indexed once per frame by the caller. */
     targetIndex?: ProjectileTargetIndex<Player | NPC | Mount | DamageReceiver>,
+    playerSideCulture: CharacterFaction = player.characterFaction,
   ): void {
     if (!this.advanceFlight(dt)) return
 
@@ -419,7 +421,7 @@ export class ArrowProjectile implements ProjectileInstanceSource {
           && !damageable.destroyed
           && (
             !this.isPlayerFired && this.attribution?.source.ownership !== 'player-personal'
-            || damageable.isDamageableBy(this.attribution?.source.characterFaction ?? player.characterFaction)
+            || damageable.isDamageableBy(resolveStructureAttackerFaction(this.shooterFaction, playerSideCulture))
           )
         if (canDamageObstacle) {
           const result = damageObstacle(damageable, this.damage, this._damageContext())

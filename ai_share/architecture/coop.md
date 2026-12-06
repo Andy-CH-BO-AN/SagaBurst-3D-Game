@@ -38,7 +38,7 @@
 - 主機的 `TownScene.start` 建立 `CoopHostMission` 並宣告 `town`；客機以 `startCoopGuest` 移出本機 actor、顯示主機鏡像。主機快照經 `NPC.live`／`Mount.live`（`LiveActorRegistry`，弱參照）收集所有 actor，不需各控制器回報；隱藏狀態以 `ACTOR_HIDDEN`／`MOUNT_HIDDEN` 同步。
 - 客機在城鎮不能接任務、使用 Tab／Q 或指揮。可騎自己或本頁的馬（`keepCoopBorrowedMount`）；借馬廄馬時以 `stable:<index>` 回報，主機 `syncCoopLentHorse` 把每位客機借走的馬移出場景，歸還後放回；`townState.lent` 告知各客機哪些馬已被其他隊友借走，那些馬不能再借（同一匹以低座位優先）。
 - 主機開選單時，隊友在線且無結果、賽馬或退休終局，`coopWorldKeepsRunning` 讓城鎮照常模擬、只暫停主機操作；結算與返城仍等選單關閉。
-- 城鎮敵對（同進退）：客機命中由 `coopGuestHitsTown` 依主機出手的同一分流處理——敵方 NPC／坐騎走 `hitFieldNpc`／`hitBattlefieldMount`，居民與城鎮動物走 `prepareDamage` → 傷害 → `activateHostility` → `persistCasualties`，所以任一方打居民都觸發全鎮追擊。`combatAllegiancesHostile` 把傀儡視為玩家方；`TownMissionCombat` 把所有活傀儡（`coopPartners`）加入名冊、grid 與敵方對手清單，命中經 `damageCoopPartner`（帶被打的傀儡）。`coopTeamDown`：所有玩家都倒下才 `player_defeated`。主機結算後送 `townResult`，客機以 `commitCoopTownResult` 寫入自己存檔（主機事件 id 為收據），客機自己未結的事件不變。
+- 城鎮敵對（同進退）：客機命中由 `coopGuestHitsTown` 依主機出手的同一分流處理——敵方 NPC／坐騎走 `hitFieldNpc`／`hitBattlefieldMount`，居民與城鎮動物走 `prepareDamage` → 傷害 → `activateHostility` → `persistCasualties`，所以任一方打居民都觸發全鎮追擊。`combatAllegiancesHostile` 把傀儡視為玩家方；`TownMissionCombat` 把所有活傀儡（`coopPartners`）加入名冊、grid 與敵方對手清單，命中經 `damageCoopPartner`（帶被打的傀儡）。`coopTeamDown`：所有玩家都倒下才 `player_defeated`。主機結算後送 `townResult`，客機僅以 `formatCoopTownResultNotice` 顯示結果通知，不寫入或強制叛變客機自己的單人存檔。
 - 客機服務：`TownScene` 的 `store`／`profile` 換成客機自己的，商店、坐騎、HR、晉升、Tab 裝備照原規則，但改走 `commitCoopGuestProfile`——**只寫角色與技能，不寫城鎮世界**（指揮隊、巡邏、巨鷹駐軍、私兵部署、任務）。接任務、教學、劇情與退役對客機關閉；敵對時服務暫停（`townState`）；找服務 NPC 用主機鏡像位置（`servicePoint`）。沒有生涯存檔的客機不開放服務。
 
 ## 客機軍功（各算各的）
