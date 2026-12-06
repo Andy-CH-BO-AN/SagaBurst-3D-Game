@@ -1,4 +1,5 @@
 import type { TownActorSpec } from '../town/TownRules'
+import { personalSquadMemberName } from '../career/PersonalSquadNames'
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import type { MountType } from '../world/Mount'
 import { UNIT_PRESETS, type UnitPresetId } from '../battle/UnitPresetCatalog'
@@ -69,13 +70,14 @@ export function townUnitDisplayNames(roster: readonly { spec: TownActorSpec; mou
 }
 
 /** Permanent member order is supplied by the roster, never inferred from its UUID. */
-export function personalUnitDisplayName(member: CareerPersonalSquadMember, _faction: CharacterFaction, index?: number): string {
+export function personalUnitDisplayName(member: CareerPersonalSquadMember, _faction: CharacterFaction, _index?: number): string {
   const faction = member.characterFaction
   const identity = resolveCharacterIdentity({ characterFaction: faction, characterTier: member.characterTier,
     heroArchetype: member.heroArchetype, visualAssetId: member.visualAssetId })
   const hero = identity.heroArchetype === 'ranger' ? '遊俠・' : identity.heroArchetype && member.visualAssetId ? `${HERO_CLASS_NAMES[identity.combatProfileId!].zh}・`
     : identity.heroArchetype === 'captain' ? '隊長・' : identity.heroArchetype === 'commander' ? '指揮官・' : ''
-  return `私兵・${FACTIONS[faction]}${hero}${PERSONAL_ROLE_NAMES[member.recruitmentRole]}${index === undefined ? '' : ` ${number(index + 1)}`}${tierSuffix(identity.characterTier)}`
+  // The derived name replaces the roster ordinal; it is the same in the roster and on the field.
+  return `${personalSquadMemberName(member.id, faction)}・私兵・${FACTIONS[faction]}${hero}${PERSONAL_ROLE_NAMES[member.recruitmentRole]}${tierSuffix(identity.characterTier)}`
 }
 
 export interface CombatUnitDisplayInfo {

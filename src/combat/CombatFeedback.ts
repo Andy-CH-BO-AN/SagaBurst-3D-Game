@@ -113,6 +113,7 @@ export function playerFeedbackFor(event: CombatEvent, playerId = PLAYER_ACTOR_ID
   const byPlayer = event.source.actorId === playerId
   const toPlayer = event.target.targetId === playerId
   if (toPlayer) {
+    if (event.type === 'hit_blocked' && event.parried) return { marker: 'blocked', label: '完美格擋' }
     // A fall is credited to whoever unhorsed the player, but the hurt has no direction to point at.
     if (event.type !== 'damage_applied' || event.appliedDamage <= 0) return null
     const directional = !byPlayer && event.method !== 'fall'
@@ -128,10 +129,11 @@ export function playerFeedbackFor(event: CombatEvent, playerId = PLAYER_ACTOR_ID
       const charge = event.method === 'mount-impact' || event.attackSource === 'xongkoro'
         || (event.method === 'melee' && event.source.isMounted === true && event.appliedDamage >= HEAVY_HIT_DAMAGE)
       const heavy = event.appliedDamage >= HEAVY_HIT_DAMAGE
+      if (event.headshot) return { marker: 'heavy', numberStyle: 'heavy', label: '爆頭' }
       return { marker: heavy || charge ? 'heavy' : 'hit', numberStyle: charge ? 'charge' : heavy ? 'heavy' : 'normal' }
     }
     case 'hit_blocked':
-      return { marker: 'blocked', label: '格擋' }
+      return { marker: 'blocked', label: event.parried ? '被格開' : '格擋' }
     case 'actor_killed':
       return event.target.targetType === 'training' ? null : { marker: 'kill', label: '擊殺' }
     case 'structure_damaged':

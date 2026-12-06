@@ -402,7 +402,8 @@ export class CareerDuelArenaScene {
       this.raf = requestAnimationFrame(frame)
       const dt = Math.min(0.05, Math.max(0, (time - this.last) / 1000))
       this.last = time
-      this.update(dt)
+      // Final-blow slow motion stays offline: co-op peers share real time.
+      this.update(this.coopHost || this.coopGuest ? dt : this.presentation?.feedback.simulationDt(dt) ?? dt)
       this.renderer.render(this.scene, this.camera)
     }
     this.raf = requestAnimationFrame(frame)

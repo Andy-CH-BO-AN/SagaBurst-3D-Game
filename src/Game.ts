@@ -162,7 +162,7 @@ import { preloadMakiRangerBow } from './world/MakiRangerEquipment'
 import { DEFAULT_MOUNT_TYPE, felineVariantFromMountId, Mount, MountState, MountType, mountTypeFromId, mountTypeFromSave } from './world/Mount'
 import { AIState, AIType, Faction, NPC, NPC_NEIGHBOR_QUERY_RADIUS } from './world/NPC'
 import { createBridgePreviewSpawnPlan, createRiverCrossingBattlefield, getRiverCrossingTreeClearances, RIVER_CROSSING_LAYOUT, settleRiverCrossingDrowning } from './world/RiverCrossingBattlefield'
-import { createSky, getDirectionalShadowMapSize, resolveShadowMapSize, setDirectionalShadowMapSize } from './world/Sky'
+import { createSky, getDirectionalShadowMapSize, resolveShadowMapSize, setDirectionalShadowMapSize, SKY_PRESETS, skyPresetForKey, type SkyPreset } from './world/Sky'
 import { SnowLeopardVisual } from './world/SnowLeopardVisual'
 import { SpatialGrid } from './world/SpatialGrid'
 import { createTerrain, EntityCollisionBody, getScenePlayableWorldBound, getTerrainHeight, ObstacleData, resetTerrainScenePolicy, resolveObstacleCollision, setObstaclePathQuerySource, TERRAIN_TREE_POSITIONS } from './world/Terrain'
@@ -1257,7 +1257,12 @@ export class Game {
       obstacleMeshes = [townWorld.terrainMesh, townWorld.fortifications.root]
       damageableObstacles = []
     } else {
-      createSky(this.scene, resolveShadowMapSize(startupQuery), previewOutpostFaction === 'viking' || isSnowBattle)
+      // A mission keeps its sky across reloads; DEV `?sky=dusk` pins one for review.
+      const skyQuery = import.meta.env.DEV ? startupQuery.get('sky') : null
+      const skyKey = this.fieldMissionId ?? this.captainEagleMissionId ?? campaignConfig?.careerMissionId
+      const skyPreset: SkyPreset = SKY_PRESETS.includes(skyQuery as SkyPreset) ? skyQuery as SkyPreset
+        : this.isTrainingGround ? 'day' : skyKey ? skyPresetForKey(skyKey) : SKY_PRESETS[Math.floor(Math.random() * SKY_PRESETS.length)]
+      createSky(this.scene, resolveShadowMapSize(startupQuery), previewOutpostFaction === 'viking' || isSnowBattle, skyPreset)
       const terrain = createTerrain(this.scene, {
         fortifiedCampFaction: isSnowBattle ? 'viking' : previewOutpostFaction,
         riverCrossing: isBridgeBattle,
@@ -1788,6 +1793,7 @@ export class Game {
       damageNumbers: this.damageNumbers,
       soundscape: () => this.soundManager?.combatSoundscape ?? null,
       reactiveBody: id => this._feedbackNpc(id),
+      parryablePlayer: () => this.player,
     })
     this.combatEvents.subscribe(this.combatFeedback.handle)
     // A battle keeps its dead on the field until the scene ends; settled corpses no longer animate.
@@ -5572,7 +5578,9 @@ export class Game {
       resetPopulation(this._population)
     }
     let t0 = 0
-    const dt = Math.min(this.clock.getDelta(), 0.05)
+    const realDt = Math.min(this.clock.getDelta(), 0.05)
+    // Final-blow slow motion stays offline: co-op peers share real time.
+    const dt = this.coopHost || this.coopGuest ? realDt : this.combatFeedback?.simulationDt(realDt) ?? realDt
     this._updateCareerTutorial(dt)
 
     if (this.trainingUI?.paused || this.careerPausePanel || this.isTrainingGround && this.equipmentUI.visible) {

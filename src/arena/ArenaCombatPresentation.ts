@@ -52,6 +52,7 @@ export class ArenaCombatPresentation {
       damageNumbers: host.damageNumbers,
       soundscape: () => host.sound.combatSoundscape ?? null,
       reactiveBody: id => this.npc(id),
+      parryablePlayer: () => host.player(),
     })
   }
 

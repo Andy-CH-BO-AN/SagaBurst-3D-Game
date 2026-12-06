@@ -23,7 +23,9 @@ import { CombatHitFeedbackUI } from '../ui/CombatHitFeedbackUI'
 import {
   cryFor, impactDetailForLod, impactsFor, structureImpactsFor, isDynamicMusicEnabled, LOW_HP_HEARTBEAT_RATIO, musicIntensityFor, playerFeedbackFor,
 } from './CombatFeedback'
-import { PLAYER_ACTOR_ID } from '../camera/CombatFeel'
+import { PLAYER_ACTOR_ID, isCombatFeelEnabled } from '../camera/CombatFeel'
+import { PARRY_STUN_SECONDS } from './ReactiveGuard'
+import { FinalBlowSlowMotion } from '../camera/FinalBlowSlowMotion'
 
 /** Chest height above the feet where body hits land, on foot and mounted. */
 const CHEST_HEIGHT = 1.25
@@ -41,9 +43,14 @@ export interface CombatFeedbackSceneHooks {
   soundscape(): CombatSoundscape | null
   /** A humanoid that leans from blows and turns its death fall away from the killer. */
   reactiveBody?(id: string): ReactiveBody | undefined
+  /** The local player, whose swing a perfect parry can break. */
+  parryablePlayer?(): ParryStunnable | undefined
 }
 
-export interface ReactiveBody {
+/** An attacker whose swing a perfect parry breaks. */
+export interface ParryStunnable { applyParryStun(seconds: number): void }
+
+export interface ReactiveBody extends Partial<ParryStunnable> {
   readonly reactionVisual: THREE.Object3D
   readonly canStagger: boolean
   deathFallHeading(): number | undefined
@@ -78,11 +85,32 @@ export class CombatFeedbackDirector {
   private lastCamera: THREE.Camera | null = null
   private lastAction: CombatAction = 'idle'
   private secondsSincePlayerCombat = Infinity
+  private lastNearbyHostiles = Infinity
   private disposed = false
+  /** Slow-motion beat on the kill that clears the fight around the player. */
+  readonly finalBlow = new FinalBlowSlowMotion()
+
+  /** Real frame step → simulation step for an offline scene loop. */
+  simulationDt(realDt: number): number { return this.finalBlow.advance(realDt) }
 
   constructor(scene: THREE.Scene, private readonly hooks: CombatFeedbackSceneHooks) {
     this.effects = new HitImpactEffects(scene)
     this.embedded = new EmbeddedArrows(scene, ArrowProjectile.getSharedVisuals().parts, PROJECTILE_TIP_LOCAL_Z)
+  }
+
+  /**
+   * Gameplay consequence of a perfect parry, settled here because every scene already resolves
+   * actor ids for this director: the attacker's swing is cancelled and its next attack waits.
+   */
+  private breakParriedAttacker(event: Extract<CombatEvent, { type: 'hit_blocked' }>, haveTarget: boolean, haveSource: boolean): void {
+    const sourceId = event.source.actorId
+    if (sourceId === PLAYER_ACTOR_ID) { this.hooks.parryablePlayer?.()?.applyParryStun(PARRY_STUN_SECONDS); return }
+    const body = this.hooks.reactiveBody?.(sourceId)
+    body?.applyParryStun?.(PARRY_STUN_SECONDS)
+    // The attacker reels back from the shield it struck.
+    if (body?.canStagger && haveTarget && haveSource) {
+      this.bodies.stagger(body.reactionVisual, this.sourcePos.x - this.targetPos.x, this.sourcePos.z - this.targetPos.z, staggerLean(80), () => body.canStagger)
+    }
   }
 
   /** Directional lean on a body hit; at death, turn the fall away from the killer. Reads targetPos / sourcePos. */
@@ -125,12 +153,18 @@ export class CombatFeedbackDirector {
     const haveTarget = this.hooks.locate(targetId, this.targetPos)
     const haveSource = this.hooks.locate(event.source.actorId, this.sourcePos)
 
+    if (event.type === 'hit_blocked' && event.parried) this.breakParriedAttacker(event, haveTarget, haveSource)
+    // The victim was still counted last frame, so one remaining hostile means this kill cleared the fight.
+    if (event.type === 'actor_killed' && event.source.actorId === PLAYER_ACTOR_ID && event.target.targetType === 'npc'
+      && this.lastNearbyHostiles <= 1 && isCombatFeelEnabled()) this.finalBlow.trigger()
+
     const feedback = playerFeedbackFor(event)
     if (feedback) {
       if (feedback.marker) this.ui.showMarker(feedback.marker)
       if (feedback.numberStyle && event.type === 'damage_applied') this.hooks.damageNumbers.prepareStyle(event.appliedDamage, feedback.numberStyle)
       if (feedback.label && haveTarget) {
-        const variant = feedback.marker === 'kill' ? (event.type === 'structure_destroyed' ? 'destroyed' : 'kill') : 'blocked'
+        const variant = feedback.marker === 'kill' ? (event.type === 'structure_destroyed' ? 'destroyed' : 'kill')
+          : event.type === 'damage_applied' && event.headshot ? 'headshot' : 'blocked'
         this.hooks.damageNumbers.spawnLabel(feedback.label, this.targetPos, variant)
       }
       if (feedback.hurt) {
@@ -199,6 +233,7 @@ export class CombatFeedbackDirector {
     this.bodies.update(dt)
     const lowHealth = frame.playing && !frame.playerDead && frame.playerHpRatio > 0 && frame.playerHpRatio < LOW_HP_HEARTBEAT_RATIO
     this.ui.update(dt, frame.viewHeading, lowHealth)
+    this.lastNearbyHostiles = frame.playing ? frame.nearbyHostiles : Infinity
 
     const sound = this.hooks.soundscape()
     if (!sound) return
@@ -216,6 +251,7 @@ export class CombatFeedbackDirector {
 
   /** Scene reset: drop particles and screen overlays. */
   clear(): void {
+    this.finalBlow.clear()
     this.effects.clear()
     this.embedded.clear()
     this.bodies.clear()

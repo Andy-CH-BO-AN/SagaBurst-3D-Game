@@ -1,6 +1,6 @@
 import { Ray, Sphere, Vector3 } from 'three'
 import { projectileTerrainContactTime } from './ProjectileBallistics'
-import { traceCombatSegment, type CombatContact, type PhysicalCombatTarget } from './ShieldBlocking'
+import { isHeadshotContact, traceCombatSegment, type CombatContact, type PhysicalCombatTarget } from './ShieldBlocking'
 import { findBlockingProjectileObstacleAlongPath, projectileObstacleEntryFraction, queryProjectilePathObstacles, type ObstacleData } from '../world/Terrain'
 import type { DamageableObstacle } from '../world/DamageableObstacle'
 
@@ -263,7 +263,11 @@ export class ProjectileContactQuery {
       : kind === 'obstacle' && town ? this.obstacleContact.point.clone()
       : town && length === 0 ? from.clone()
       : new Vector3().lerpVectors(from, to, town ? nearest / length : nearest)
-    if (kind === 'actor') return { kind, target: actor!, contact: { ...this.best }, point }
+    if (kind === 'actor') {
+      const contact: CombatContact = { ...this.best }
+      if (contact.kind === 'body' && isHeadshotContact(actor!, point.y)) contact.headshot = true
+      return { kind, target: actor!, contact, point }
+    }
     if (kind === 'obstacle') return { kind, obstacle: obstacle!, point }
     if (kind === 'siege') return { kind, target: siege!.target, point }
     return { kind, point }

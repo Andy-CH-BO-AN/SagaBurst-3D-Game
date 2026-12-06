@@ -40,18 +40,52 @@ export function setDirectionalShadowMapSize(scene: THREE.Scene, shadowMapSize: n
   return shadowMapSize
 }
 
-export function createSky(scene: THREE.Scene, shadowMapSize = PRODUCTION_SHADOW_MAP_SIZE, snowy = false): void {
-  scene.background = new THREE.Color(snowy ? 0xaebfce : 0x87ceeb)
+/** Look of a battle's sky. Shadows, sun direction and draw cost are identical across presets. */
+export type SkyPreset = 'day' | 'dusk' | 'overcast' | 'mist'
+export const SKY_PRESETS: readonly SkyPreset[] = ['day', 'dusk', 'overcast', 'mist']
+
+interface SkyLook {
+  background: number; fog: number; fogNear: number; fogFar: number
+  ambient: number; ambientIntensity: number; sun: number; sunIntensity: number
+  hemiSky: number; hemiGround: number; hemiIntensity: number
+}
+
+const LOOKS: Record<'clear' | 'snow', Record<SkyPreset, SkyLook>> = {
+  clear: {
+    day: { background: 0x87ceeb, fog: 0xd4e8f5, fogNear: 35, fogFar: 180, ambient: 0xfff5e0, ambientIntensity: 0.52, sun: 0xfff0cc, sunIntensity: 1.8, hemiSky: 0x9bc9e2, hemiGround: 0x46513f, hemiIntensity: 0.72 },
+    dusk: { background: 0xe39a6b, fog: 0xd9a07c, fogNear: 30, fogFar: 160, ambient: 0xffd2a8, ambientIntensity: 0.46, sun: 0xffa463, sunIntensity: 1.55, hemiSky: 0xd8a07a, hemiGround: 0x3e3a35, hemiIntensity: 0.62 },
+    overcast: { background: 0x9aa6ad, fog: 0xb4bcc0, fogNear: 28, fogFar: 150, ambient: 0xe6ebee, ambientIntensity: 0.66, sun: 0xdfe6ea, sunIntensity: 1.05, hemiSky: 0xaeb8be, hemiGround: 0x4a5048, hemiIntensity: 0.8 },
+    mist: { background: 0xc3ccd1, fog: 0xc8d0d4, fogNear: 12, fogFar: 95, ambient: 0xeef2f4, ambientIntensity: 0.66, sun: 0xe8eef0, sunIntensity: 1.0, hemiSky: 0xc0cad0, hemiGround: 0x55594f, hemiIntensity: 0.8 },
+  },
+  snow: {
+    day: { background: 0xaebfce, fog: 0xdbe5ec, fogNear: 35, fogFar: 180, ambient: 0xe9f1fa, ambientIntensity: 0.52, sun: 0xeaf3ff, sunIntensity: 1.5, hemiSky: 0xc9ddeb, hemiGround: 0x8b98a4, hemiIntensity: 0.72 },
+    dusk: { background: 0xc99a8c, fog: 0xd8b8ad, fogNear: 30, fogFar: 160, ambient: 0xf4d9cc, ambientIntensity: 0.48, sun: 0xffb98c, sunIntensity: 1.35, hemiSky: 0xd2b2a8, hemiGround: 0x7d7f88, hemiIntensity: 0.66 },
+    overcast: { background: 0xa3adb5, fog: 0xc6ccd1, fogNear: 28, fogFar: 150, ambient: 0xeef1f4, ambientIntensity: 0.64, sun: 0xe4e9ee, sunIntensity: 1.0, hemiSky: 0xbac4cc, hemiGround: 0x8a929a, hemiIntensity: 0.8 },
+    mist: { background: 0xd2d9de, fog: 0xd8dee2, fogNear: 12, fogFar: 95, ambient: 0xf2f5f7, ambientIntensity: 0.64, sun: 0xeef2f5, sunIntensity: 0.95, hemiSky: 0xd0d8de, hemiGround: 0x8f969c, hemiIntensity: 0.8 },
+  },
+}
+
+/** Weighted pick from a stable key, so a resumed mission keeps its sky; clear day stays most common. */
+export function skyPresetForKey(key: string): SkyPreset {
+  let hash = 2166136261
+  for (let i = 0; i < key.length; i++) hash = Math.imul(hash ^ key.charCodeAt(i), 16777619)
+  const roll = (hash >>> 0) % 100
+  return roll < 45 ? 'day' : roll < 65 ? 'dusk' : roll < 85 ? 'overcast' : 'mist'
+}
+
+export function createSky(scene: THREE.Scene, shadowMapSize = PRODUCTION_SHADOW_MAP_SIZE, snowy = false, preset: SkyPreset = 'day'): void {
+  const look = LOOKS[snowy ? 'snow' : 'clear'][preset]
+  scene.background = new THREE.Color(look.background)
 
   // Atmospheric fog
-  scene.fog = new THREE.Fog(snowy ? 0xdbe5ec : 0xd4e8f5, 35, 180)
+  scene.fog = new THREE.Fog(look.fog, look.fogNear, look.fogFar)
 
   // Ambient light
-  const ambient = new THREE.AmbientLight(snowy ? 0xe9f1fa : 0xfff5e0, 0.52)
+  const ambient = new THREE.AmbientLight(look.ambient, look.ambientIntensity)
   scene.add(ambient)
 
   // Directional sun light
-  const sun = new THREE.DirectionalLight(snowy ? 0xeaf3ff : 0xfff0cc, snowy ? 1.5 : 1.8)
+  const sun = new THREE.DirectionalLight(look.sun, look.sunIntensity)
   sun.position.set(60, 80, 40)
   sun.castShadow = true
   sun.shadow.mapSize.width = shadowMapSize
@@ -66,6 +100,6 @@ export function createSky(scene: THREE.Scene, shadowMapSize = PRODUCTION_SHADOW_
   scene.add(sun)
 
   // Hemisphere light
-  const hemi = new THREE.HemisphereLight(snowy ? 0xc9ddeb : 0x9bc9e2, snowy ? 0x8b98a4 : 0x46513f, 0.72)
+  const hemi = new THREE.HemisphereLight(look.hemiSky, look.hemiGround, look.hemiIntensity)
   scene.add(hemi)
 }

@@ -1,3 +1,4 @@
+import { BattleHighlights, type BattleHighlightsSummary } from './BattleHighlights'
 import { squadDisplayOrder, type SquadId as OfficialSquadId, type SquadIdentity as SquadId } from '../battle/CommandTarget'
 import { emptyPersonalContribution, mergePersonalMerit, type PersonalCombatContribution } from './CommandMerit'
 import type { CombatActorRef } from './CombatAttribution'
@@ -39,6 +40,8 @@ export interface BattleStatsSnapshot {
   meritPlayer?: PlayerBattleStats
   /** Native allies have no command squad and contribute no player command merit. */
   nativeDefenders?: { startingMembers: number; survivors: number; casualties: number; damageDealt: number; damageTaken: number; kills: number }
+  /** Result-screen review only; Career claims read the counters above, never this. */
+  highlights?: BattleHighlightsSummary
 }
 
 export interface PlayerCommandMeritPolicy {
@@ -103,6 +106,7 @@ export class BattleStatsTracker {
   private readonly officialContribution: PersonalCombatContribution
   private readonly officialSquadIds = new Set<OfficialSquadId>()
   private frozen = false
+  private readonly highlights = new BattleHighlights()
 
   constructor(
     events: CombatEventStream,
@@ -227,6 +231,7 @@ export class BattleStatsTracker {
         survived: !player.dead,
       },
       squads,
+      ...(this.highlights.summary() ? { highlights: this.highlights.summary() } : {}),
       ...(this.commandMerit ? { meritPlayer: mergePersonalMerit({ ...this.playerTotals, survived: !player.dead }, this.commandContribution, this.officialContribution) } : {}),
     }
   }
@@ -237,6 +242,7 @@ export class BattleStatsTracker {
 
   private _onEvent(event: CombatEvent): void {
     if (this.frozen || !this.acceptEvent(event)) return
+    this.highlights.record(event)
     const meritEvent = this.commandMerit?.acceptsEvent?.(event) ?? true
     const commandSource = event.source.actorType !== 'player' && this.commandMerit?.acceptsSource(event.source) && meritEvent
     const officialSource = event.source.actorType !== 'player' && !commandSource

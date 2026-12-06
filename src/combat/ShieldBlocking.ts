@@ -186,13 +186,37 @@ export interface PhysicalCombatTarget {
   isMounted: boolean
   bodyBaseOffset?: number
   bodyHitNodes?: readonly THREE.Object3D[]
+  /** Skull-base bone; projectile headshots are measured from it so each body's real height counts. */
+  headHitNode?: THREE.Object3D
   shield?: ShieldState
   shieldCollider?: ShieldCollider
   mount?: Mount | null
   currentMount?: Mount | null
   mountCollider?: LocalBoxCollider
 }
-export interface CombatContact { kind: 'shield' | 'body' | 'mount'; time: number; mount?: Mount; target?: PhysicalCombatTarget; attackSource?: 'xongkoro' | 'unarmed' }
+export interface CombatContact {
+  kind: 'shield' | 'body' | 'mount'; time: number; mount?: Mount; target?: PhysicalCombatTarget; attackSource?: 'xongkoro' | 'unarmed'
+  /** Set only by projectile queries: the body contact landed in the head band. */
+  headshot?: boolean
+}
+/** Without a head bone: head band of the 1.8 m body box, measured from the standing or seated base. */
+export const HEADSHOT_MIN_HEIGHT = 1.5
+/** A contact this far below the skull-base bone (jaw) still counts as the head. */
+export const HEADSHOT_BELOW_HEAD_BONE = 0.06
+/** Skull and helmet reach this far above the skull-base bone; higher contacts are empty air. */
+export const HEADSHOT_ABOVE_HEAD_BONE = 0.32
+const headPoint = new THREE.Vector3()
+/** A head bone never shrinks the body box below this (a body knocked flat still has a torso). */
+const BODY_MIN_HEIGHT = 0.4
+export function isHeadshotContact(target: PhysicalCombatTarget, pointY: number): boolean {
+  if (target.mountCollider || (target.mount ?? target.currentMount)?.isFlyingMount) return false
+  const head = target.headHitNode
+  if (!head) return pointY - target.group.position.y - (target.bodyBaseOffset ?? 0) >= HEADSHOT_MIN_HEIGHT
+  // Once per landed shot: the posed bone, so a tall Viking, a short Roman and a seated rider each use their own head.
+  head.updateWorldMatrix(true, false)
+  const headY = headPoint.setFromMatrixPosition(head.matrixWorld).y
+  return pointY >= headY - HEADSHOT_BELOW_HEAD_BONE && pointY <= headY + HEADSHOT_ABOVE_HEAD_BONE
+}
 const bodyBox = new THREE.Box3()
 const bodyInverse = new THREE.Matrix4()
 const bodyFrom = new THREE.Vector3()
@@ -200,12 +224,21 @@ const bodyTo = new THREE.Vector3()
 // Shared synchronous scratch: sampled once per target query, not once per blade point.
 const limbCenters = Array.from({ length: 6 }, () => new THREE.Vector3())
 let limbCount = 0
+const chainNodes: THREE.Object3D[] = []
+/** World Y of the prepared target's skull-base bone; NaN when it has none. */
+let preparedHeadY = NaN
 let preparedMount: Mount | null = null
 function prepareTarget(target: PhysicalCombatTarget): void {
   limbCount = Math.min(limbCenters.length, target.bodyHitNodes?.length ?? 0)
-  // Same matrices as one getWorldPosition per limb; the limbs' shared ancestors are refreshed once.
-  if (limbCount > 0) refreshWorldChains(target.bodyHitNodes!, limbCount)
+  const head = target.headHitNode
+  let chainCount = 0
+  for (let i = 0; i < limbCount; i++) chainNodes[chainCount++] = target.bodyHitNodes![i]
+  if (head) chainNodes[chainCount++] = head
+  // Same matrices as one getWorldPosition per node; the shared ancestors are refreshed once.
+  if (chainCount > 0) refreshWorldChains(chainNodes, chainCount)
+  for (let i = 0; i < chainCount; i++) chainNodes[i] = undefined!
   for (let i = 0; i < limbCount; i++) limbCenters[i].setFromMatrixPosition(target.bodyHitNodes![i].matrixWorld)
+  preparedHeadY = head ? head.matrixWorld.elements[13] : NaN
   target.shieldCollider?.prepare()
   preparedMount = target.mountCollider ? target as Mount
     : target.isMounted ? target.mount ?? target.currentMount ?? null : null
@@ -235,8 +268,11 @@ function bodyTime(target: PhysicalCombatTarget, from: THREE.Vector3, to: THREE.V
     bodyBox.max.set(.3, (target.bodyBaseOffset ?? 0) + 1.8, .3)
     time = segmentBoxTime(bodyFrom.copy(from).applyMatrix4(bodyInverse), bodyTo.copy(to).applyMatrix4(bodyInverse), bodyBox)
   } else {
+    // The box ends at the skull top, so a 2 m hero's head is hittable and a seated rider's box
+    // does not reach a metre of empty air above it. Bodies without a head bone keep 1.8 m.
+    const top = Number.isFinite(preparedHeadY) ? Math.max(base + BODY_MIN_HEIGHT, preparedHeadY + HEADSHOT_ABOVE_HEAD_BONE) : base + 1.8
     bodyBox.min.set(p.x - .3, base + .06, p.z - .3)
-    bodyBox.max.set(p.x + .3, base + 1.8, p.z + .3)
+    bodyBox.max.set(p.x + .3, top, p.z + .3)
     time = segmentBoxTime(from, to, bodyBox)
   }
   // Small bone-following primitives include outstretched arms/hands and moving feet.
@@ -253,6 +289,7 @@ export function traceCombatSegment(target: PhysicalCombatTarget, from: THREE.Vec
   out.mount = out.kind === 'mount' ? preparedMount ?? undefined : undefined
   out.target = target
   out.attackSource = undefined
+  out.headshot = undefined
   return Number.isFinite(out.time)
 }
 

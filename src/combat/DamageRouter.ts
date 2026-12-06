@@ -9,6 +9,7 @@ import type { Player } from '../player/Player'
 import type { HpBar } from '../ui/HpBar'
 import { weaponShieldImpact } from './ShieldBlocking'
 import { armorBreakPenetration } from '../rpg/SkillManager'
+import { aiParryChance } from './ReactiveGuard'
 import type { DamageReceiver } from './DamageReceiver'
 import type {
   DamageableObstacle,
@@ -85,13 +86,25 @@ function shieldDamage(target: NPC | Player, damage: number, context?: CombatDama
   const blockingLevel = player ? player.blockingLevel : ((target as NPC).coopBlockingLevel ?? 0)
   const result = target.shield.absorb(damage, context.method === 'projectile' || (context.attackSource ?? context.contact?.attackSource) === 'xongkoro' ? 1 : weaponShieldImpact(context.weaponId, context.source.isMounted), blockingLevel,
     armorBreakPenetration(context.source.armorBreakLevel))
-  emitHitBlocked(context, player ? createPlayerCombatTargetRef(player) : createNpcCombatTargetRef(target as NPC), result.blockedImpact)
+  const parried = isPerfectParry(target, context, result.blockedImpact)
+  emitHitBlocked(context, player ? createPlayerCombatTargetRef(player) : createNpcCombatTargetRef(target as NPC), result.blockedImpact, parried)
   target.shieldCollider?.refreshVisibility()
   const hostile = context.hostileToTarget ?? context.source.allegiance === 'ENEMY'
   if (player && !player.spectatorOnly && hostile && context.source.actorType !== 'player' && result.blockedImpact > 0) {
     player.onShieldBlock?.(result.blockedImpact)
   }
   return { damage: result.damage, blockedImpact: result.blockedImpact }
+}
+
+/**
+ * A melee block becomes a perfect parry when the player raised the shield inside the timing window,
+ * or by a tier roll for an AI bearer. Mounted charges and the eagle cannot be parried.
+ */
+export function isPerfectParry(target: NPC | Player, context: CombatDamageContext, blockedImpact: number, roll: () => number = Math.random): boolean {
+  if (blockedImpact <= 0 || context.method !== 'melee' || context.source.isMounted) return false
+  if ((context.attackSource ?? context.contact?.attackSource) === 'xongkoro') return false
+  if ('perfectParryWindowOpen' in target) return target.perfectParryWindowOpen
+  return roll() < aiParryChance(target.tier)
 }
 
 function routedMount(attached: Mount | null, context?: CombatDamageContext): Mount | undefined {
@@ -126,11 +139,15 @@ export function damageMount(mount: Mount, damage: number, context?: CombatDamage
 }
 
 /** Physical contact controls melee/projectiles; mount-impact explicitly targets a living mount. */
+/** Projectile hits in the head band deal this multiple. */
+export const HEADSHOT_DAMAGE_MULTIPLIER = 2
+
 export function damageNpc(
   npc: NPC,
   damage: number,
   context?: CombatDamageContext,
 ): DamageResult {
+  if (context?.method === 'projectile' && context.contact?.headshot) damage *= HEADSHOT_DAMAGE_MULTIPLIER
   const intercepted = damageInterceptor?.npc?.(npc, damage, context)
   if (intercepted) return intercepted
   const requestedDamage = damage
@@ -177,6 +194,7 @@ export function damagePlayer(
   _equippedShieldId: string | null,
   context?: CombatDamageContext,
 ): DamageResult {
+  if (context?.method === 'projectile' && context.contact?.headshot) damage *= HEADSHOT_DAMAGE_MULTIPLIER
   const intercepted = damageInterceptor?.player?.(player, damage, context)
   if (intercepted) return intercepted
   const requestedDamage = damage

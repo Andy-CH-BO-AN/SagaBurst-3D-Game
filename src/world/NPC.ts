@@ -140,6 +140,7 @@ export enum AIState {
 
 export { Faction } from '../combat/CombatFaction'
 import { Faction } from '../combat/CombatFaction'
+import { ReactiveGuard, guardChance, guardThreatFrom } from '../combat/ReactiveGuard'
 
 // Re-exported for the existing `NPC` import API; the enum is owned by NpcAIType.ts.
 export { AIType } from './NpcAIType'
@@ -568,6 +569,7 @@ export class NPC {
   combatMountGrid: SpatialGrid<Mount> | null = null
   private readonly combatMountCandidates: Mount[] = []
   bodyHitNodes: THREE.Object3D[] = []
+  headHitNode?: THREE.Object3D
   private readonly sweepGrip = new THREE.Vector3()
   private rangedTargetHeightOffset = 0
   private selectedShieldId: string | null = null
@@ -805,6 +807,25 @@ export class NPC {
   get deathPresentationComplete(): boolean { return this.dead && this.deathFade.completed }
   /** Presentation-only node for directional stagger and the death turn; the gameplay root never rotates. */
   get reactionVisual(): THREE.Object3D { return this.characterVisualGroup }
+  /** Shield raised on the AI's own reading of its target, outside a Defend order. Battle-local. */
+  private readonly reactiveGuard = new ReactiveGuard()
+  /** Mid-swing with a melee weapon: a nearby shield bearer may guard against it. */
+  get meleeSwinging(): boolean { return !this.dead && !this.hasActiveRangedWeapon && this.animator.busy }
+  /** Drawing or loosing a bow / javelin at its current target. */
+  get rangedAttacking(): boolean { return !this.dead && this.hasActiveRangedWeapon && this.state === AIState.ATTACK }
+  /** A shot aimed at this soldier lands in about `etaSeconds`; it may raise its shield in time. */
+  warnIncomingProjectile(etaSeconds: number): void {
+    if (this.dead || !this.shield.active || this.isMounted) return
+    this.reactiveGuard.warnProjectile(etaSeconds, guardChance(this.tier))
+  }
+  /** A perfect parry broke this attacker's swing: drop the attack and wait before the next one. */
+  applyParryStun(seconds: number): void {
+    if (this.dead) return
+    if (!this.hasActiveRangedWeapon && this.animator.busy) this.animator.cancel()
+    this.attackHitProcessed = true
+    this.reactiveGuard.drop()
+    this.attackTimer = Math.max(this.attackTimer, seconds)
+  }
   /** A lean reads on a standing body that is not mid-swing (the lean must not move a live weapon tip). */
   get canStagger(): boolean {
     return !this.dead && !this.isMounted && !this.pendingFall.active && this.currentLod < 2 && !this.animator.meleeHitActive
@@ -1077,6 +1098,7 @@ export class NPC {
     this.headMesh = visual.headMesh as THREE.Mesh
     this.rig = visual.rig
     this.bodyHitNodes = [this.rig.left.elbow, this.rig.left.wrist, this.rig.right.elbow, this.rig.right.wrist, this.rig.leftLeg.ankle, this.rig.rightLeg.ankle]
+    this.headHitNode = this.rig.head
     if (faction === Faction.BANDIT) {
       this.banditHammerTip = this.bodyMesh.getObjectByName('hammer_tip')
       this.banditHammerGrip = this.bodyMesh.getObjectByName('hammer_grip')
@@ -1826,6 +1848,7 @@ export class NPC {
     this.headMesh = visual.headMesh as THREE.Mesh
     this.rig = visual.rig
     this.bodyHitNodes = [this.rig.left.elbow, this.rig.left.wrist, this.rig.right.elbow, this.rig.right.wrist, this.rig.leftLeg.ankle, this.rig.rightLeg.ankle]
+    this.headHitNode = this.rig.head
     this._characterTier = tier
     this._maxHp = resolveOrdinaryNpcHp({ faction: this.characterFaction, tier }, this.maxHp)
     this.currentHp = Math.min(this.maxHp, Math.max(0, ratio * this.maxHp))
@@ -3342,7 +3365,7 @@ export class NPC {
     const recoveringPilum = this.animator.currentAction === 'pilumThrow'
     if (rt) markRuntime(rt, _collector)
     this.rebuildShield()
-    this.shield.shieldRaised = this.shield.active && this.tacticalOrder === 'defend'
+    this.shield.shieldRaised = this.shield.active && (this.tacticalOrder === 'defend' || this.reactiveGuard.raised)
     this.shieldCollider.refreshVisibility()
     this.animator.setEquipment(this.isUsingLance, this.shield.active, this.mount?.type as MountedPoseKind | undefined, true)
     this.animator.setShieldRaised(this.shield.shieldRaised)
@@ -3495,6 +3518,14 @@ export class NPC {
       if (targetInfo && this.holdsRampartPosition && !this.hasActiveRangedWeapon
         && !this._isRampartMeleeThreat(targetInfo.position, targetInfo.isPlayer ? playerBodyBaseOffset : 0)) targetInfo = null
       const meleeTarget = targetInfo?.isPlayer ? player : targetInfo?.npc ?? null
+      // Read the target's weapon: guard against a drawn bow or a swing in reach. Takes effect next frame.
+      const canGuard = this.shield.active && !this.isMounted && !this.animator.busy && !this.hasActiveRangedWeapon
+      this.reactiveGuard.update(dt, canGuard && targetInfo ? guardThreatFrom({
+        distance: this.combatPosition.distanceTo(targetInfo.position),
+        ranged: targetInfo.isPlayer ? player.isAiming : Boolean(targetInfo.npc?.hasActiveRangedWeapon),
+        aiming: targetInfo.isPlayer ? player.isAiming : Boolean(targetInfo.npc?.rangedAttacking),
+        swinging: targetInfo.isPlayer ? player.swinging : Boolean(targetInfo.npc?.meleeSwinging),
+      }) : 'none', guardChance(this.tier), canGuard)
       if (meleeTarget && this.combatTargetAllowed?.(meleeTarget) === 'defend') {
         defensiveTargetOrder = this.tacticalOrder
         this.tacticalOrder = 'defend'
@@ -4423,6 +4454,7 @@ export class NPC {
         // imperfect imported bow-pose contacts. The actual ballistic aim,
         // range and line-of-sight checks still own legitimate fire validity.
         const accepted = onFireArrow(origin, dir, isBow ? 'arrow' : 'pilum')
+        if (accepted !== false) targetInfo?.npc?.warnIncomingProjectile(origin.distanceTo(aimPoint) / this.rangedProjectileSpeed)
         this.arrows = projectileAmmoAfterLaunch(this.arrows, accepted)
         this.bowVisual?.hideArrow()
         this.attackTimer = 0
