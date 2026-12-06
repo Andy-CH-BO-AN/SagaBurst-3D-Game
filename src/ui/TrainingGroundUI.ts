@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { PlayerHeroId } from '../world/HeroAssetCatalog'
+import { bindCombatPresentationToggle, COMBAT_PRESENTATION_TOGGLES } from './CombatPresentationToggles'
 import './training-ground.css'
 
 export class TrainingGroundUI {
@@ -35,6 +36,9 @@ export class TrainingGroundUI {
           <label>練習角色 <select aria-label="練習角色"><option value="">一般戰士 · 所有一般武器</option><option value="maki-archer-t4">T4 遊俠 · 一般武器切換</option></select></label>
           <p>切換角色會安全返回起點；遊俠可使用一般近戰、遠程與盾牌裝備。</p>
           <button type="button" data-training="resume">繼續訓練</button>
+          <button type="button" data-training="feel" aria-pressed="true"></button>
+          <button type="button" data-training="blood" aria-pressed="true"></button>
+          <button type="button" data-training="music" aria-pressed="true"></button>
           <button type="button" data-training="pause-refill">Refill · 補給</button>
           <button type="button" data-training="pause-reset">Reset Training · 重置</button>
           <button type="button" data-training="pause-exit">返回主選單</button>
@@ -48,6 +52,9 @@ export class TrainingGroundUI {
     bind('reset', () => actions.onReset()); bind('pause-reset', () => actions.onReset())
     bind('exit', () => actions.onExit()); bind('pause-exit', () => actions.onExit())
     bind('resume', () => this.resume())
+    for (const toggle of COMBAT_PRESENTATION_TOGGLES) {
+      bindCombatPresentationToggle(this.root.querySelector<HTMLButtonElement>(`[data-training="${toggle.id}"]`)!, toggle, this.listeners.signal)
+    }
     this.root.querySelector('select')!.addEventListener('change', event => {
       const id = (event.target as HTMLSelectElement).value
       actions.onCharacter(id === 'maki-archer-t4' ? id : undefined)

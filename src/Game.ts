@@ -96,7 +96,7 @@ import { installShadowCasterCulling, setLod1ShadowProxyEnabled } from './renderi
 import { damageMount, damageNpc, damageObstacle, damagePlayer, damageReceiver } from './combat/DamageRouter'
 import { resolveMountImpacts } from './combat/MountImpact'
 import { calculatePlayerMeleeDamage } from './combat/PlayerMeleeDamage'
-import { SHIELD_CONFIG } from './combat/ShieldBlocking'
+import { SHIELD_CONFIG, type CombatContact } from './combat/ShieldBlocking'
 import { CombatTrajectoryDebugger } from './debug/CombatTrajectoryDebugger'
 import { commanderValidationHero } from './debug/CommanderValidation'
 import type { GameplayBowQAPanel } from './debug/GameplayBowQAPanel'
@@ -168,8 +168,14 @@ import { createTerrain, EntityCollisionBody, getScenePlayableWorldBound, getTerr
 import { WeaponPickup } from './world/WeaponPickup'
 import { XongkoroVisual } from './world/XongkoroVisual'
 import { coopSession } from './coop/CoopLink'
+import { CombatFeelDirector, PLAYER_ACTOR_ID } from './camera/CombatFeel'
+import { CombatFeedbackDirector } from './combat/CombatFeedbackDirector'
+import { MUSIC_ENEMY_RADIUS } from './combat/CombatFeedback'
+import { PLAYER_FOOT_OFFSET } from './player/PlayerFootBody'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from './coop/CoopMission'
 import { announceCoopTownReturn, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, showCoopGuestEnd, type CoopPlayerSource } from './coop/CoopLaunch'
+import { appendCombatPresentationToggles } from './ui/CombatPresentationToggles'
+import { retainCorpsesWhile } from './world/DeathFade'
 
 const NO_PROJECTILE_RECEIVERS: readonly DamageReceiver[] = []
 
@@ -743,6 +749,13 @@ export class Game {
   }
   private readonly careerVeteranActorMounts = new Map<string, Mount | null>()
   private damageNumbers!: DamageNumbers
+  private combatFeedback: CombatFeedbackDirector | null = null
+  private releaseCorpseRetention: (() => void) | null = null
+  private readonly _feedbackNpcs = new Map<string, NPC>()
+  private _feedbackNpcsFresh = false
+  private readonly _feedbackStructures = new Map<string, THREE.Object3D | null>()
+  private _feedbackHostiles = 0
+  private _feedbackHostileTimer = 0
   private arrows: ArrowProjectile[] = []
   private readonly projectileTargets = new ProjectileTargetIndex<Player | NPC | Mount | DamageReceiver>()
   private readonly projectilePlayerGroup: Player[] = []
@@ -966,6 +979,10 @@ export class Game {
     if (visualKind === 'arrow') this.soundManager.playBowRelease(npc.currentLod, false, this._activeLoopCameraDistance)
     return undefined
   }
+  private readonly _onLoopArrowActorContact = (
+    arrow: ArrowProjectile, target: Player | NPC | Mount | DamageReceiver, contact: CombatContact, point: THREE.Vector3,
+  ): void => { this.combatFeedback?.embedProjectile(arrow, target, contact, point) }
+
   private readonly _onLoopArrowHitTarget = (
     damage: number,
     hitPos: THREE.Vector3,
@@ -1134,6 +1151,16 @@ export class Game {
             && (event.target.targetType === 'npc' ? event.target.targetId : event.target.ownerActorId)?.startsWith(`${outpostMission.id}:`) === true,
         ) : undefined,
     )
+
+    // Presentation only: settled combat events add camera shake and brief hit-stop holds.
+    this.combatEvents.subscribe(new CombatFeelDirector({
+      addTrauma: amount => { if (this.controlMode === 'player') this.thirdPersonCamera?.addTrauma(amount) },
+      holdActor: (actorId, seconds) => this._holdActorForImpact(actorId, seconds),
+      nudgeTarget: (target, strength) => {
+        if (target.targetType !== 'training') return
+        this.trainingGround?.dummies.find(dummy => dummy.damageTarget.targetId === target.targetId)?.nudge(this.player.position, strength)
+      },
+    }).handle)
 
     this.initialization = this.initialize(battleConfig, campaignConfig, progress).catch(error => {
       this.compass?.dispose()
@@ -1749,6 +1776,18 @@ export class Game {
     }
     
     this.damageNumbers = new DamageNumbers()
+    // Presentation only: impact particles, tiered numbers, hit marker, hurt flash, combat audio and music.
+    this.combatFeedback = new CombatFeedbackDirector(this.scene, {
+      locate: (id, out) => this._locateForFeedback(id, out),
+      isMounted: id => id === PLAYER_ACTOR_ID ? this.player.isMounted : this._feedbackNpc(id)?.isMounted ?? false,
+      lodOf: id => id.startsWith('mount:') ? this.mounts.find(mount => `mount:${mount.group.uuid}` === id)?.currentLod : this._feedbackNpc(id)?.currentLod,
+      damageNumbers: this.damageNumbers,
+      soundscape: () => this.soundManager?.combatSoundscape ?? null,
+      reactiveBody: id => this._feedbackNpc(id),
+    })
+    this.combatEvents.subscribe(this.combatFeedback.handle)
+    // A battle keeps its dead on the field until the scene ends; settled corpses no longer animate.
+    this.releaseCorpseRetention = retainCorpsesWhile(() => true)
 
     // ── RPG Systems & Inventory ──
     this.staminaBar       = new StaminaBar()
@@ -2184,6 +2223,8 @@ export class Game {
     this.lod2EquipmentBatcher = null
     if (this.obstacles.length > 0) setObstaclePathQuerySource(this.obstacles, false)
     this._aimTargetRegistry.clear(); this.damageNumbers.clear(); this.weaponWheelUI.dispose()
+    this.combatFeedback?.dispose(); this.combatFeedback = null
+    this.releaseCorpseRetention?.(); this.releaseCorpseRetention = null
     this.soundManager.updateHorseGallopLoops([])
     for (const timer of [this.hintTimer, this.notifyTimer, this.enemyHudTimer, this.deathBannerTimer]) if (timer !== null) clearTimeout(timer)
     this.renderer.dispose(); this.renderer.forceContextLoss()
@@ -2230,6 +2271,7 @@ export class Game {
     this.trainingUI?.setDamage(null)
     this.trainingUI?.updateLabels(this.camera)
     this.damageNumbers.clear()
+    this.combatFeedback?.clear()
     this.enemyHud.classList.remove('visible')
     this.mountHud.classList.remove('visible')
     this.deathBanner?.classList.remove('visible')
@@ -2282,6 +2324,8 @@ export class Game {
     this.lod2EquipmentBatcher = null
     this._aimTargetRegistry.clear()
     this.damageNumbers.clear()
+    this.combatFeedback?.dispose(); this.combatFeedback = null
+    this.releaseCorpseRetention?.(); this.releaseCorpseRetention = null
     this.weaponWheelUI.dispose()
     this.soundManager.updateHorseGallopLoops([])
     for (const timer of [this.hintTimer, this.notifyTimer, this.enemyHudTimer, this.deathBannerTimer]) if (timer !== null) clearTimeout(timer)
@@ -4676,6 +4720,7 @@ export class Game {
     addButton('繼續遊戲', () => this._closeCareerPauseMenu())
     addButton('存檔 (S)', () => this._saveCareerMissionManually())
     addButton('返回主選單（不存檔）', () => this._returnToMainMenuWithoutSave())
+    appendCombatPresentationToggles(panel, 'town-button')
     document.body.append(panel)
     this.careerPausePanel = panel
   }
@@ -5153,6 +5198,84 @@ export class Game {
       .filter(npc => !npc.dead && isPlayerHostileNpc(npc))
   }
 
+  private _feedbackNpc(id: string): NPC | undefined {
+    if (!this._feedbackNpcsFresh) {
+      this._feedbackNpcs.clear()
+      for (const npc of this.npcs) this._feedbackNpcs.set(npc.combatantId, npc)
+      this._feedbackNpcsFresh = true
+    }
+    return this._feedbackNpcs.get(id)
+  }
+
+  /** Feet position of a combat actor or target for presentation; ids follow CombatAttribution. */
+  private _locateForFeedback(id: string, out: THREE.Vector3): boolean {
+    if (id === PLAYER_ACTOR_ID) {
+      const mount = this.player.isMounted ? this.player.currentMount : null
+      if (mount && !mount.isFlyingMount) out.copy(mount.group.position)
+      else out.copy(this.player.position).setY(this.player.position.y - PLAYER_FOOT_OFFSET)
+      return true
+    }
+    if (id.startsWith('mount:')) {
+      const uuid = id.slice(6)
+      const mount = this.mounts.find(candidate => candidate.group.uuid === uuid)
+      if (!mount) return false
+      out.copy(mount.group.position)
+      return true
+    }
+    if (id.startsWith('training:')) {
+      const dummy = this.trainingGround?.dummies.find(candidate => candidate.damageTarget.targetId === id)
+      if (!dummy) return false
+      out.copy(dummy.group.position)
+      return true
+    }
+    if (id.startsWith('structure:')) {
+      const uuid = id.slice(10)
+      let root = this._feedbackStructures.get(uuid)
+      if (root === undefined) {
+        root = this.scene.getObjectByProperty('uuid', uuid) ?? null
+        this._feedbackStructures.set(uuid, root)
+      }
+      if (!root) return false
+      root.getWorldPosition(out)
+      return true
+    }
+    const npc = this._feedbackNpc(id)
+    if (!npc) return false
+    out.copy(npc.combatPosition)
+    return true
+  }
+
+  private _updateCombatFeedback(dt: number): void {
+    const feedback = this.combatFeedback
+    this._feedbackNpcsFresh = false
+    if (!feedback) return
+    this._feedbackHostileTimer -= dt
+    if (this._feedbackHostileTimer <= 0) {
+      this._feedbackHostileTimer = 0.5
+      this._feedbackHostiles = this.npcGrid.getNearbyInto(this.player.combatPosition, MUSIC_ENEMY_RADIUS, this._nearbyNpcBuffer)
+        .reduce((count, npc) => count + (!npc.dead && isPlayerHostileNpc(npc) ? 1 : 0), 0)
+    }
+    feedback.update(dt, {
+      camera: this.camera,
+      viewHeading: this.thirdPersonCamera ? this.thirdPersonCamera.cameraYaw + Math.PI : 0,
+      playerHpRatio: this.player.hpRatio,
+      playerDead: this.player.dead,
+      playerAction: this.player.combatAnimationAction,
+      nearbyHostiles: this._feedbackHostiles,
+      playing: this.controlMode === 'player' && !this.player.spectatorOnly,
+    })
+  }
+
+  private _holdActorForImpact(actorId: string, seconds: number): void {
+    if (actorId === PLAYER_ACTOR_ID) {
+      this.player.holdForImpact(seconds)
+      return
+    }
+    // In co-op the host's NPC clocks are authoritative and the guest only mirrors them.
+    if (this.coopHost || this.coopGuest) return
+    this.npcs.find(npc => npc.combatantId === actorId)?.holdForImpact(seconds)
+  }
+
   // ── Melee Combat Hit Detection (Player Sword -> Enemies / Damageable Obstacles) ──
   private _checkPlayerMeleeHits(): void {
     if (this._commanderOutpostCombatLocked()) return
@@ -5341,7 +5464,8 @@ export class Game {
     }
 
     for (const mount of this.mounts) {
-      if (mount === controlledMount || mount.isFlyingMount) continue
+      // Dead mounts, like dead NPCs, leave the body pass; a retained corpse is scenery only.
+      if (mount === controlledMount || mount.isFlyingMount || mount.dead) continue
       const isCharging = mount.movementSpeed > COMBAT_BALANCE.mountImpact.minSpeed
       bodies.push({
         position: mount.group.position,
@@ -5744,6 +5868,7 @@ export class Game {
         this.mounts,
         this.trainingGround?.dummies,
         this.projectileTargets,
+        this._onLoopArrowActorContact,
       )
 
       if (!arrow.isAlive) {
@@ -5756,7 +5881,9 @@ export class Game {
     // Update Floating Damage numbers
     this._updateMountHud()
     this.damageNumbers.update(dt, this.camera)
+    this._updateCombatFeedback(dt)
     this.trainingUI?.updateLabels(this.camera)
+    if (this.trainingGround) for (const dummy of this.trainingGround.dummies) dummy.updateWobble(dt)
 
     this.coopHost?.update(dt)
     this.combatTrajectoryDebugger?.update(this.player, this.npcs, this.arrows, this._debugAimPoint)

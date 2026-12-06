@@ -2667,6 +2667,25 @@
   font: 12px/1.6 'Segoe UI', sans-serif;
 }
 .main-menu-card.campaign { border-top: 3px solid #d4af37; }
+.main-menu-settings {
+  width: min(1180px, 100%);
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+.main-menu-setting {
+  padding: 8px 14px;
+  background: rgba(20, 16, 13, .9);
+  border: 1px solid #4a3e31;
+  border-radius: 6px;
+  color: #b9ab95;
+  font: 13px/1.4 'Segoe UI', sans-serif;
+  cursor: pointer;
+}
+.main-menu-setting:hover { border-color: #d4af37; color: #f0d39c; }
+.main-menu-setting[aria-pressed="false"] { color: #7d7266; }
 .main-menu-card.reference { border-top: 3px solid #8d724a; }
 .campaign-faction-card.roman { border-top: 3px solid #e74c3c; }
 .campaign-faction-card.viking { border-top: 3px solid #3498db; }

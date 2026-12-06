@@ -46,7 +46,7 @@
 
 ## 死亡與犯罪
 
-- NPC 死亡經 `NPC.updateTownPeace`／`updateTownTravel` 的既有 presentation 後隱藏整個 root，不自行復活；面板暫停活人戰鬥時，`TownMissionCombat.updateDefeatedActors` 仍更新已死亡 NPC 與 mount，避免屍體永久留在場上。
+- NPC 死亡經 `NPC.updateTownPeace`／`updateTownTravel` 的既有 presentation 後隱藏整個 root（城鎮一律保留屍體，直到整補／復原讓行動者復活才消失，見屍體保留契約），不自行復活；面板暫停活人戰鬥時，`TownMissionCombat.updateDefeatedActors` 仍更新已死亡 NPC 與 mount，避免屍體永久留在場上。
 - 隱藏後由 `skipHiddenCorpseMatrices` 略過每幀 world-matrix 走訪；明確的 `updateWorldMatrix`／`getWorldPosition` 仍更新自己的鏈，重新顯示後下一幀恢復。
 - visual faction 與 `CombatFaction` 分開；城鎮平時不敵視 Player。首次有效犯罪**先保存** hostile event，保存失敗就不施加第一擊；只在死亡／建物摧毀時保存終止狀態。自由遭遇與官方任務不等同城鎮犯罪。
 
