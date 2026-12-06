@@ -9,7 +9,7 @@ import { BattleStatsTracker } from '../../src/combat/BattleStatsTracker'
 import { CombatEventStream, type CombatDamageContext } from '../../src/combat/CombatAttribution'
 import { damageNpc, damageObstacle, damagePlayer } from '../../src/combat/DamageRouter'
 import { MountArmor } from '../../src/combat/MountArmor'
-import { isHeadshotContact, ShieldCollider, ShieldState, WeaponSweep } from '../../src/combat/ShieldBlocking'
+import { isHeadshotContact, traceCombatSegment, ShieldCollider, ShieldState, WeaponSweep } from '../../src/combat/ShieldBlocking'
 import { punchEventsBetween, type FistStrike } from '../../src/combat/UnarmedCombat'
 import { Player } from '../../src/player/Player'
 import { SkillManager } from '../../src/rpg/SkillManager'
@@ -272,7 +272,7 @@ describe('Combat attribution foundation', () => {
   it('measures headshots from each body\'s own head bone, so a short soldier and a seated rider are not judged by one height', () => {
     const body = (headY: number) => {
       const position = new THREE.Vector3()
-      const head = { updateWorldMatrix() {}, matrixWorld: new THREE.Matrix4().makeTranslation(0, headY, 0) } as unknown as THREE.Object3D
+      const head = { parent: null, updateWorldMatrix() {}, matrixWorld: new THREE.Matrix4().makeTranslation(0, headY, 0) } as unknown as THREE.Object3D
       return { group: { position } as THREE.Object3D, combatPosition: position, isMounted: false, headHitNode: head }
     }
     const short = body(1.5), rider = body(0.6)
@@ -281,6 +281,12 @@ describe('Combat attribution foundation', () => {
     // Above a seated rider's skull is empty air, not a head.
     expect(isHeadshotContact(rider, 0.7)).toBe(true)
     expect(isHeadshotContact(rider, 1.6)).toBe(false)
+    // The body box ends at the skull top: a 2 m hero's head is hit, the air over a rider is not.
+    const hero = body(1.8), contact = { kind: 'body', time: 0 } as const
+    const shotAt = (y: number) => [new THREE.Vector3(-2, y, 0), new THREE.Vector3(2, y, 0)] as const
+    expect(traceCombatSegment(hero, ...shotAt(1.95), { ...contact })).toBe(true)
+    expect(traceCombatSegment(rider, ...shotAt(1.2), { ...contact })).toBe(false)
+    expect(traceCombatSegment(rider, ...shotAt(0.5), { ...contact })).toBe(true)
   })
 
   it('protects the player mount from NPC projectiles without protecting a rider body hit', () => {
