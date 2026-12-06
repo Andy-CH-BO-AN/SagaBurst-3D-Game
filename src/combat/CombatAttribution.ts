@@ -51,6 +51,8 @@ export interface CombatDamageContext {
 export interface DamageAppliedEvent {
   contactKind?: import('./ShieldBlocking').CombatContact['kind']
   attackSource?: CombatAttackSource
+  /** A projectile body hit in the head band; its damage already includes the multiplier. */
+  headshot?: true
   type: 'damage_applied'
   source: CombatActorRef
   target: CombatTargetRef
@@ -68,6 +70,8 @@ export interface HitBlockedEvent {
   method: CombatDamageMethod
   weaponId?: string
   blockedImpact: number
+  /** The block was a perfect parry: the attacker's swing is broken. */
+  parried?: true
 }
 
 export interface ActorKilledEvent {
@@ -234,6 +238,7 @@ export function emitDamageApplied(
   context.emit({
     type: 'damage_applied',
     ...(context.contact ? { contactKind: context.contact.kind } : {}),
+    ...(context.contact?.headshot && context.method === 'projectile' ? { headshot: true as const } : {}),
     ...((context.attackSource ?? context.contact?.attackSource) ? { attackSource: context.attackSource ?? context.contact?.attackSource } : {}),
     source: context.source,
     target,
@@ -244,10 +249,10 @@ export function emitDamageApplied(
   })
 }
 
-export function emitHitBlocked(context: CombatDamageContext | undefined, target: CombatTargetRef, blockedImpact: number): void {
+export function emitHitBlocked(context: CombatDamageContext | undefined, target: CombatTargetRef, blockedImpact: number, parried = false): void {
   if (!context?.emit || blockedImpact <= 0) return
   context.emit({ type: 'hit_blocked', source: context.source, target, method: context.method,
-    weaponId: context.weaponId, blockedImpact })
+    weaponId: context.weaponId, blockedImpact, ...(parried ? { parried: true as const } : {}) })
 }
 
 export function emitActorKilled(

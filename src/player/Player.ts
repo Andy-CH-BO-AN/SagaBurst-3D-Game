@@ -1,4 +1,5 @@
 import { getOrdinarySoldierHp, resolveOrdinarySoldierTier, type OrdinarySoldierTier, type SoldierFaction } from '../combat/OrdinarySoldierProfile'
+import { ParryTimer } from '../combat/ReactiveGuard'
 import { Faction } from '../combat/CombatFaction'
 import { applyEquipmentAttachment } from '../world/EquipmentAttachmentContract'
 import { VIKING_PLAYER_SPAWN } from '../battle/BattleSpawner'
@@ -509,6 +510,18 @@ export class Player {
     }
   }
 
+  /** Shield raise timing for the perfect parry; battle-local. */
+  readonly parryTimer = new ParryTimer()
+  private parryStunTimer = 0
+  /** The shield went up just before this melee block. */
+  get perfectParryWindowOpen(): boolean { return this.parryTimer.windowOpen }
+  /** A perfect parry broke the player's swing: cancel it and lock attacks briefly. */
+  applyParryStun(seconds: number): void {
+    if (this.dead) return
+    if (this.isSwinging) this._cancelEquipmentAction()
+    this.parryStunTimer = Math.max(this.parryStunTimer, seconds)
+  }
+
   private _cancelEquipmentAction(): void {
     this.pendingFistStrikes.length = 0
     this.animator?.cancel()
@@ -535,6 +548,7 @@ export class Player {
     if (
       wantsBowAim ||
       this.aiming ||
+      this.parryStunTimer > 0 ||
       this.animator.busy || (!equippedMelee && this.shield.shieldRaised)
     ) {
       return false
@@ -964,6 +978,8 @@ export class Player {
     const equippedShield = inventoryManager?.shieldEnabled === false ? null : inventoryManager?.equippedShield ?? null
     this.rebuildShield(equippedShield ? equippedShield.id : null)
     this.shield.shieldRaised = this.shield.active && rightMouseDown
+    this.parryTimer.update(dt, this.shield.shieldRaised)
+    this.parryStunTimer = Math.max(0, this.parryStunTimer - dt)
     this.shieldCollider.refreshVisibility()
 
     const maxChargeTime = equippedRanged ? equippedRanged.speedOrCharge : MAX_BOW_CHARGE_TIME

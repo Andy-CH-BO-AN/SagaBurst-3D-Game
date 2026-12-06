@@ -192,7 +192,18 @@ export interface PhysicalCombatTarget {
   currentMount?: Mount | null
   mountCollider?: LocalBoxCollider
 }
-export interface CombatContact { kind: 'shield' | 'body' | 'mount'; time: number; mount?: Mount; target?: PhysicalCombatTarget; attackSource?: 'xongkoro' | 'unarmed' }
+export interface CombatContact {
+  kind: 'shield' | 'body' | 'mount'; time: number; mount?: Mount; target?: PhysicalCombatTarget; attackSource?: 'xongkoro' | 'unarmed'
+  /** Set only by projectile queries: the body contact landed in the head band. */
+  headshot?: boolean
+}
+/** Head band of the 1.8 m body box, measured from the standing or seated base. */
+export const HEADSHOT_MIN_HEIGHT = 1.5
+/** Body contact at `pointY` lies in the head band; flying riders have no upright frame to measure. */
+export function isHeadshotContact(target: PhysicalCombatTarget, pointY: number): boolean {
+  if (target.mountCollider || (target.mount ?? target.currentMount)?.isFlyingMount) return false
+  return pointY - target.group.position.y - (target.bodyBaseOffset ?? 0) >= HEADSHOT_MIN_HEIGHT
+}
 const bodyBox = new THREE.Box3()
 const bodyInverse = new THREE.Matrix4()
 const bodyFrom = new THREE.Vector3()
@@ -253,6 +264,7 @@ export function traceCombatSegment(target: PhysicalCombatTarget, from: THREE.Vec
   out.mount = out.kind === 'mount' ? preparedMount ?? undefined : undefined
   out.target = target
   out.attackSource = undefined
+  out.headshot = undefined
   return Number.isFinite(out.time)
 }
 

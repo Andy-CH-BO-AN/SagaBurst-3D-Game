@@ -4,7 +4,7 @@ import romanLegacy from '../assets/retirement/roman_legacy.webp?url'
 import vikingEscaped from '../assets/retirement/viking_escaped.webp?url'
 import vikingFallen from '../assets/retirement/viking_fallen.webp?url'
 import vikingLegacy from '../assets/retirement/viking_legacy.webp?url'
-import type { CareerProfile } from '../career/CareerProfile'
+import { CAREER_RANK_LABELS, type CareerProfile } from '../career/CareerProfile'
 import { commanderRetirementEligibility } from '../career/CareerRetirement'
 import './retirement-ending.css'
 
@@ -90,6 +90,12 @@ export function retirementEndingView(profile: CareerProfile) {
   const metric = (value: number | undefined): string => typeof value === 'number' && Number.isFinite(value) && value >= 0
     ? Math.round(value).toLocaleString('zh-TW') : '—'
   const seconds = state.combatElapsedSeconds
+  const life = profile.lifetimeStats
+  const winRate = life.battles > 0 ? `${Math.round(life.victories / life.battles * 100)}%` : '—'
+  const duelTiers = [profile.unarmedDuelHighestDefeatedTier, ...Object.values(profile.duelHighestDefeatedTierByPreset ?? {})]
+    .flatMap(tier => typeof tier === 'number' && Number.isFinite(tier) ? [tier as number] : [])
+  const raceTimes = Object.values(profile.raceBestSeconds ?? {}).filter((time): time is number => typeof time === 'number' && Number.isFinite(time) && time > 0)
+  const bestRace = raceTimes.length ? Math.min(...raceTimes) : undefined
   return {
     ...ENDINGS[variant], variant,
     faction: profile.faction === 'viking' ? '維京' : '羅馬',
@@ -104,6 +110,24 @@ export function retirementEndingView(profile: CareerProfile) {
       ['私人部隊承受傷害', metric(battle?.personal?.damageTaken)],
       ['最後一戰持續時間', typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0
         ? `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}` : '—'],
+    ],
+    /** Whole-career review, read from the durable profile only. */
+    career: [
+      ['最終軍階', CAREER_RANK_LABELS[profile.rank] ?? '—'],
+      ['累計軍功', metric(profile.totalMerit)],
+      ['參戰場次', metric(life.battles)],
+      ['勝場（勝率）', `${metric(life.victories)}（${winRate}）`],
+      ['生涯擊殺', metric(life.kills)],
+      ['生涯造成傷害', metric(life.damage)],
+      ['建築傷害', metric(life.structureDamage)],
+      ['攻破城門', metric(life.breaches)],
+      ['戰場倒下', metric(life.deaths)],
+      ['完成任務', metric(profile.careerMissionCompletions ?? 0)],
+      ['前哨關卡', metric(profile.completedOutpostStages?.length ?? 0)],
+      ['單挑最高擊敗', duelTiers.length ? `T${Math.max(...duelTiers)}` : '—'],
+      ['賽馬最佳', bestRace === undefined ? '—' : `${Math.floor(bestRace / 60)}:${(bestRace % 60).toFixed(1).padStart(4, '0')}`],
+      ['私人部隊', metric(profile.personalSquad?.members.length ?? 0)],
+      ['擁有英雄', metric(profile.ownedHeroes.length)],
     ],
   }
 }
@@ -170,6 +194,15 @@ export function showCommanderRetirementEnding(profile: CareerProfile, actions: {
     cell.append(make('dt', '', label), make('dd', '', value)); grid.append(cell)
   }
   stats.append(caption, statsTitle, grid)
+  const career = make('section', 'retirement-stats retirement-career')
+  career.setAttribute('aria-labelledby', 'retirement-career-title')
+  const careerTitle = make('h2', '', '生涯回顧'); careerTitle.id = 'retirement-career-title'
+  const careerGrid = make('dl', 'retirement-stat-grid')
+  for (const [label, value] of ending.career) {
+    const cell = make('div', 'retirement-stat')
+    cell.append(make('dt', '', label), make('dd', '', value)); careerGrid.append(cell)
+  }
+  career.append(careerTitle, careerGrid)
   const story = make('details', 'retirement-story')
   story.append(make('summary', '', '閱讀完整故事'), make('p', '', ending.body))
   const controls = make('nav', 'retirement-controls'); controls.setAttribute('aria-label', '結局操作')
@@ -197,7 +230,7 @@ export function showCommanderRetirementEnding(profile: CareerProfile, actions: {
       event.preventDefault(); (document.activeElement === cancel ? confirm : cancel).focus()
     }
   }
-  content.append(stats, story, controls)
+  content.append(stats, career, story, controls)
   screen.append(hero, content, confirmation); document.body.append(screen)
   title.focus({ preventScroll: true })
   return dispose

@@ -27,6 +27,7 @@
 .retirement-stat { border-left: 1px solid #c9a26444; padding-left: 16px; }
 .retirement-stat dt { color: #c3bbac; font-size: 12px; letter-spacing: .04em; }
 .retirement-stat dd { margin: 4px 0 0; color: var(--ending-gold); font: 500 clamp(24px, 2.8vw, 36px)/1.3 Georgia, serif; font-variant-numeric: tabular-nums; }
+.retirement-career { margin-top: 24px; }
 .retirement-story { margin-top: 24px; border-bottom: 1px solid #ddbd7733; padding: 0 0 24px; }
 .retirement-story summary { cursor: pointer; color: #dbc496; letter-spacing: .08em; padding: 8px 0; }
 .retirement-story p { white-space: pre-line; max-width: 760px; color: #c7c3ba; }

@@ -5,6 +5,18 @@ function whole(value: number): string {
   return Math.round(value).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 }
 
+function renderHighlights(snapshot: BattleStatsSnapshot): string {
+  const h = snapshot.highlights
+  if (!h) return ''
+  const items = [
+    h.bestKillStreak >= 2 ? `<div><small>最高連殺</small><b>${h.bestKillStreak}</b></div>` : '',
+    h.heaviestHit > 0 ? `<div><small>最重一擊</small><b>${whole(h.heaviestHit)}</b></div>` : '',
+    h.headshots > 0 ? `<div><small>爆頭</small><b>${h.headshots}</b></div>` : '',
+    h.perfectParries > 0 ? `<div><small>完美格擋</small><b>${h.perfectParries}</b></div>` : '',
+  ].join('')
+  return items ? `<div class="battle-stats-player-title">精彩時刻 <small>HIGHLIGHTS</small></div><div class="battle-stats-player-grid">${items}</div>` : ''
+}
+
 export function renderBattleStats(
   snapshot: BattleStatsSnapshot | undefined,
   showSquads: boolean,
@@ -40,6 +52,7 @@ export function renderBattleStats(
         <div><small>破門</small><b>${player.gateBreaches}</b></div>
         <div><small>存活</small><b>${player.survived ? '✓' : '✕'}</b></div>
       </div>
+      ${renderHighlights(snapshot)}
       ${snapshot.meritPlayer ? `<div class="battle-stats-player-title">玩家與授權部隊軍功貢獻 · 傷害 ${whole(snapshot.meritPlayer.damageDealt)} · 擊殺 ${snapshot.meritPlayer.kills} · 建物 ${whole(snapshot.meritPlayer.structureDamage)} · 破門 ${snapshot.meritPlayer.gateBreaches}</div>` : ''}
       ${snapshot.nativeDefenders ? `<div class="battle-stats-player-title">城鎮獨立守軍 · 傷害 ${whole(snapshot.nativeDefenders.damageDealt)} · 擊殺 ${snapshot.nativeDefenders.kills} · 存活 ${snapshot.nativeDefenders.survivors}/${snapshot.nativeDefenders.startingMembers}</div>` : ''}
       ${squadRows ? `

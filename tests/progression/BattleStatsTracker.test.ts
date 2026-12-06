@@ -88,7 +88,8 @@ describe('BattleStatsTracker', () => {
       { ...policy, initialContribution: tracker.commandCheckpoint(),
         official: { ...policy.official, initialContribution: tracker.officialCommandCheckpoint() } })
     onTestFinished(() => resumed.dispose())
-    expect(resumed.snapshot(actors, player)).toEqual(snapshot)
+    // Highlights are battle-local review only and are not part of the resumable checkpoint.
+    expect(resumed.snapshot(actors, player)).toEqual({ ...snapshot, highlights: undefined })
     tracker.freeze()
     events.emit({ type: 'actor_killed', source: official, target: npcTarget('late-enemy'), method: 'projectile' })
     expect(tracker.officialCommandCheckpoint()).toEqual({ ...emptyPersonalContribution(), damageDealt: 7, kills: 1, damageTaken: 4 })

@@ -630,6 +630,7 @@ export class TownScene {
       damageNumbers: this.damageNumbers,
       soundscape: () => sound?.combatSoundscape ?? null,
       reactiveBody: id => this.feedbackNpc(id),
+      parryablePlayer: () => this.player,
     })
     // DEV-only QA handle (browser verification of buildings, entrances and damage); stripped from production.
     if (import.meta.env.DEV) {
@@ -4972,7 +4973,9 @@ export class TownScene {
     }
     this.updatePointerPrompt()
     this.raceClockDt = Math.max(0, (time - this.last) / 1000)
-    const dt = Math.min(.05, this.raceClockDt); this.last = time
+    const realDt = Math.min(.05, this.raceClockDt); this.last = time
+    // Final-blow slow motion stays offline: co-op peers share real time.
+    const dt = this.coopHost || this.coopGuest ? realDt : this.combatFeedback?.simulationDt(realDt) ?? realDt
     // Keep the collapse playing even when death immediately opens a result panel.
     if (this.player.dead) this.player.update(dt, this.input, this.orbit.cameraYaw, this.orbit.getAimPoint(new THREE.Vector3()), this.player.currentMount?.isFlyingMount ? this.world.airspaceObstacles : this.world.obstacles, this.stamina, this.quiver, sound, this.inventory, this.skills.getRangedMultiplier())
     const preparationElapsed = this.preparationClock.advance(time,
