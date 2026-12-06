@@ -951,7 +951,7 @@ export class Player {
 
     if (this.isDead) {
       const hidden = this.deathFade.update(this.group, dt)
-      if (!hidden) this.animator?.update(dt)
+      if (!hidden || this.rig.animation?.isDeathSettled?.() === false) this.animator?.update(dt)
       return
     }
     this.hitEventPending = false

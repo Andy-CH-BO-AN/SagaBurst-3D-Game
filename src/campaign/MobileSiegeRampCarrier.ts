@@ -13,7 +13,7 @@ export type MobileSiegeRampSnapshot<Id extends MobileSiegeRampId = SiegeRampId> 
 
 /** The crew surface the carrier reads and writes; NPC satisfies it. */
 export interface SiegeRampCrewActor extends PlatformOccupant {
-  readonly group: { rotation: { y: number } }
+  readonly group: { rotation: { y: number }; readonly visible?: boolean }
   readonly combatPosition: THREE.Vector3
   readonly isMounted: boolean
   readonly pendingFall: Pick<FallingRider, 'begin'>

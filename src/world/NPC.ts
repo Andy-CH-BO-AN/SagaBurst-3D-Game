@@ -804,7 +804,9 @@ export class NPC {
   get currentState(): AIState { return this.state }
   get dead(): boolean { return this.state === AIState.DEAD }
   /** Completion comes from the death update, never normal visibility or visual LOD. */
-  get deathPresentationComplete(): boolean { return this.dead && this.deathFade.completed }
+  get deathPresentationComplete(): boolean {
+    return this.dead && this.deathFade.completed && (this.rig.animation?.isDeathSettled?.() ?? true)
+  }
   /** Presentation-only node for directional stagger and the death turn; the gameplay root never rotates. */
   get reactionVisual(): THREE.Object3D { return this.characterVisualGroup }
   /** Shield raised on the AI's own reading of its target, outside a Defend order. Battle-local. */
@@ -1299,7 +1301,7 @@ export class NPC {
     this.townHostile = false
     this.duelHostile = false
     this.respawnEnabled = false
-    this.animator.cancel()
+    if (!this.dead) this.animator.cancel()
     if (this.townCategory === 'civilian') this.disarmTownCivilian()
   }
   beginExternalThreat(): void {
@@ -1346,7 +1348,7 @@ export class NPC {
     if (this.dead) {
       this.setOffFrustumVisualSleep?.(false)
       this.heldDrop.update(dt)
-      if (!this.deathFade.update(this.group, dt)) this.animator.update(dt, distance, true)
+      if (!this.deathFade.update(this.group, dt) || this.rig.animation?.isDeathSettled?.() === false) this.animator.update(dt, distance, true)
       if (probe) chargeTownPeace(probe, peaceStarted)
       return false
     }
@@ -1474,6 +1476,9 @@ export class NPC {
       this.dismountFromMount()
       this.deathFade.start(this.group)
       this.animator.cancel()
+      this.animator.setEquipment(false, false, undefined, false)
+      this.rig.animation?.setEquipmentState?.({ mounted: false })
+      this.rig.animation?.play('death', { fadeSeconds: 0.12, loop: false })
       this.alertSprite.visible = false
       return
     }
@@ -1494,7 +1499,7 @@ export class NPC {
     if (frame.dead) {
       if (!this.dead) this._applyDamage(Infinity, true)
       this.heldDrop.update(dt)
-      if (!this.deathFade.update(this.group, dt)) this.animator.update(dt, cameraDistance)
+      if (!this.deathFade.update(this.group, dt) || this.rig.animation?.isDeathSettled?.() === false) this.animator.update(dt, cameraDistance)
       this.coopLastAction = 'idle'
       return
     }
@@ -1617,7 +1622,7 @@ export class NPC {
     this.mount = null
     if (!this.rig.equipmentGripFrames) applyCharacterMountedPose(this.rig, false)
     this.rig.animation?.setEquipmentState?.({ mounted: false })
-    this.animator.setLocomotion(0, false)
+    if (!this.dead) this.animator.setLocomotion(0, false)
     this.rig.animation?.update(0)
     this._alignExternalVisualToMount(false)
     this.group.position.copy(mountPosition)
@@ -1632,7 +1637,7 @@ export class NPC {
     this.builtShieldId = this.shieldId
     this.shield.equip(this.shieldId)
     this.shieldCollider.setModel(this.shieldId)
-    this.animator?.cancel()
+    if (!this.dead) this.animator?.cancel()
     if (this.bowVisual) {
       this.bowArrowReleased = false
       this.attackTimer = 0
@@ -3677,7 +3682,7 @@ export class NPC {
       if (import.meta.env.DEV && _collector) { var _tDead = performance.now() }
       this.heldDrop.update(dt)
       const hidden = this.deathFade.update(this.group, dt)
-      if (!hidden) this.animator.update(dt, cameraDistance, inFrustum)
+      if (!hidden || this.rig.animation?.isDeathSettled?.() === false) this.animator.update(dt, cameraDistance, inFrustum)
       if (this.respawnEnabled) {
         this.respawnTimer -= dt
         if (this.respawnTimer <= 0) {

@@ -88,8 +88,11 @@ export function evacuateAbandonedRamp<Id extends MobileSiegeRampId>(
   npc.siegeEvacuation = new THREE.Vector3(x, getTerrainHeight(x, z), z)
 }
 
-export function fallFromDestroyedRamp<Id extends MobileSiegeRampId>(npc: NPC, ramp: MobileSiegeRamp<Id>): void {
-  if (npc.dead || npc.isMounted) return
+export function fallFromDestroyedRamp<Id extends MobileSiegeRampId>(
+  npc: Pick<NPC, 'dead' | 'isMounted' | 'position' | 'siegeEvacuation'> & { readonly group: { readonly visible: boolean }; readonly pendingFall: Pick<NPC['pendingFall'], 'begin'> },
+  ramp: Pick<MobileSiegeRamp<Id>, 'surface' | 'bridgeSurface'>,
+): void {
+  if (npc.isMounted || (npc.dead && !npc.group.visible)) return
   const y = getWalkRampHeight(ramp.surface, npc.position.x, npc.position.z) ?? getWalkRampHeight(ramp.bridgeSurface, npc.position.x, npc.position.z)
   if (y !== null && Math.abs(npc.position.y - y) < .8) { npc.siegeEvacuation = null; npc.pendingFall.begin(npc.position, new THREE.Vector3()) }
 }

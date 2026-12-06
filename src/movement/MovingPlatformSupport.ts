@@ -3,6 +3,7 @@ import * as THREE from 'three'
 export interface PlatformOccupant {
   readonly combatantId: string
   readonly dead: boolean
+  readonly group?: { readonly visible?: boolean }
   readonly position: THREE.Vector3
 }
 
@@ -24,13 +25,13 @@ export class MovingPlatformSupport<T extends PlatformOccupant> {
   moveTo(position: THREE.Vector3): void {
     this.delta.copy(position).sub(this.position)
     for (const [id, actor] of this.occupants) {
-      if (actor.dead) { this.occupants.delete(id); continue }
+      if (actor.dead && actor.group?.visible === false) { this.occupants.delete(id); continue }
       actor.position.add(this.delta)
     }
     this.position.copy(position)
   }
   release(callback: (actor: T) => void): void {
-    for (const actor of this.occupants.values()) if (!actor.dead) callback(actor)
+    for (const actor of this.occupants.values()) if (!(actor.dead && actor.group?.visible === false)) callback(actor)
     this.occupants.clear()
   }
   get size(): number { return this.occupants.size }

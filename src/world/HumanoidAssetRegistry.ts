@@ -805,8 +805,9 @@ export class MixerController implements HumanoidAnimationController {
     this.inertialTransitions[index]?.restore()
     this.mixers[index].update(dt)
     this.inertialTransitions[index]?.advance(dt)
-    this.inertialTransitions[index]?.apply()
     this.pendingMixerDt[index] = 0
+    if (this.mixers.length > 1) (this.mixers[index].getRoot() as THREE.Object3D | undefined)?.updateMatrixWorld(true)
+    this.inertialTransitions[index]?.apply()
   }
   private catchUpInactive(): void {
     for (let index = 1; index < this.mixers.length; index++) this.catchUp(index)
@@ -1146,13 +1147,22 @@ export class MixerController implements HumanoidAnimationController {
     this.finishPose(true)
   }
 
+  isDeathSettled(): boolean {
+    if (this.current !== 'death') return true
+    if (this.transitionRemaining > 0 || this.inertialTransitions.some(transition => transition.active)) return false
+    const bindings = this.poseLayersEnabled ? this.actions : this.rawActions
+    const deathActions = bindings.get('death') ?? []
+    return deathActions.length === 0 || deathActions.every(action => action.paused || action.time >= action.getClip().duration - 1e-6)
+  }
+
   update(dt: number, cameraDistance = 0, inFrustum = true): void {
     if (!Number.isFinite(dt) || dt < 0) { this.flushDeferredSeek(); return }
     const enteredFrustum = !this.wasInFrustum && inFrustum
     this.wasInFrustum = inFrustum
     if (dt === 0) { this.flushDeferredSeek(); this.restoreEquipment(); this.finishPose(); return }
     this.seekPending += dt
-    const interval = enteredFrustum ? 0 : humanoidPoseInterval(cameraDistance, inFrustum)
+    const settlingDeath = this.current === 'death' && !this.isDeathSettled()
+    const interval = enteredFrustum || settlingDeath ? 0 : humanoidPoseInterval(cameraDistance, inFrustum)
     const step = this.farCadence.advance(dt, interval)
     if (step === null) { this.flushDeferredSeek(); return }
     // Returning near must consume the pending far time once, too.
@@ -1161,7 +1171,7 @@ export class MixerController implements HumanoidAnimationController {
     this.deferredSeek = false
     this.restoreEquipment()
     for (let index = 0; index < this.mixers.length; index++) {
-      if (this.needsLevel(index)) {
+      if (settlingDeath || this.needsLevel(index)) {
         const elapsed = this.pendingMixerDt[index] + dt
         this.inertialTransitions[index]?.restore()
         this.mixers[index].update(elapsed)
@@ -1169,7 +1179,7 @@ export class MixerController implements HumanoidAnimationController {
         this.pendingMixerDt[index] = 0
       } else this.pendingMixerDt[index] += dt
     }
-    this.finishPose()
+    this.finishPose(settlingDeath)
     this.transitionRemaining = Math.max(0, this.transitionRemaining - dt)
   }
 
