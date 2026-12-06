@@ -12,7 +12,7 @@
 - 真實盾牌吸收另發送 `hit_blocked`，只供接觸冷卻等 consumer 使用；**不偽造 HP 傷害，也不加入傷害或擊殺軍功**。
 - 破甲（Armor Break）：攻擊者等級隨 `createPlayerCombatActorRef` 帶在 `CombatActorRef.armorBreakLevel`（NPC 不帶）。`ShieldState.absorb` 依此提高穿透份額（有上限），穿透部分成為 HP 傷害；盾牌與馬甲耐久**仍完整扣除**。玩家來源、目標為 NPC 或坐騎的 `hit_blocked` 是破甲 XP 的唯一來源（按被擋 Impact 與 `SHIELD_CONFIG.xpPerBlockedImpact` 計算）；各場景同步 Player 戰鬥等級一律用 `syncPlayerSkillCombatLevels`。
 - 戰績是單場資料；`BattleStatsView` 共用呈現個人與編隊結果。Defense Campaign **不累計進攻建物指標**；生涯結算獨立消費有效結果。
-- 爆頭：只由投射物查詢（`ProjectileContactQuery`）判定，命中身體且高於站立／騎乘基準 `HEADSHOT_MIN_HEIGHT` 時在 contact 標 `headshot`；`damageNpc` 在攔截器之前套倍率，事件帶 `headshot`。玩家受到的箭不套爆頭倍率。
+- 爆頭：只由投射物查詢（`ProjectileContactQuery`）判定，命中身體且落在該角色頭骨（`headHitNode`，即 rig head）下 `HEADSHOT_BELOW_HEAD_BONE`、上 `HEADSHOT_ABOVE_HEAD_BONE` 之間時在 contact 標 `headshot`，因此各陣營身高與騎乘坐姿各自生效；沒有頭骨的目標退回 `HEADSHOT_MIN_HEIGHT` 固定高度；`damageNpc` 與 `damagePlayer` 都在攔截器之前套倍率（合作模式轉送的是加倍後的傷害），事件帶 `headshot`。
 - 臨場舉盾（`ReactiveGuard`）：AI 依目標的武器與動作（拉弓瞄準、近距離揮砍）及 NPC 射手放箭時通知的到達時間，按 tier 擲骰舉盾；自己出手、騎乘或持遠程武器時立即放下。只改舉盾姿勢，擋箭仍以盾牌碰撞體的實際接觸為準；不存檔。
 - 完美格擋：`DamageRouter.isPerfectParry` 判定近戰盾擋——玩家須在舉盾後 `PLAYER_PARRY_WINDOW_SECONDS` 內擋下，AI 按 tier 擲骰；騎乘來源與巨鷹不可被格開。結果放在 `hit_blocked.parried`，由各場景的 `CombatFeedbackDirector` 經 `reactiveBody`／`parryablePlayer` 讓攻擊者中斷並暫停出手。
 - `BattleStatsSnapshot.highlights`（爆頭、完美格擋、最重一擊、最高連殺）只供結算畫面；不進 checkpoint、不參與軍功，續戰後從零開始。

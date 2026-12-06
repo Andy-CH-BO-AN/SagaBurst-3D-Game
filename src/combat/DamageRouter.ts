@@ -194,6 +194,7 @@ export function damagePlayer(
   _equippedShieldId: string | null,
   context?: CombatDamageContext,
 ): DamageResult {
+  if (context?.method === 'projectile' && context.contact?.headshot) damage *= HEADSHOT_DAMAGE_MULTIPLIER
   const intercepted = damageInterceptor?.player?.(player, damage, context)
   if (intercepted) return intercepted
   const requestedDamage = damage

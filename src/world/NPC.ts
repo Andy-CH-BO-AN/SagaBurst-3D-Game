@@ -569,6 +569,7 @@ export class NPC {
   combatMountGrid: SpatialGrid<Mount> | null = null
   private readonly combatMountCandidates: Mount[] = []
   bodyHitNodes: THREE.Object3D[] = []
+  headHitNode?: THREE.Object3D
   private readonly sweepGrip = new THREE.Vector3()
   private rangedTargetHeightOffset = 0
   private selectedShieldId: string | null = null
@@ -1097,6 +1098,7 @@ export class NPC {
     this.headMesh = visual.headMesh as THREE.Mesh
     this.rig = visual.rig
     this.bodyHitNodes = [this.rig.left.elbow, this.rig.left.wrist, this.rig.right.elbow, this.rig.right.wrist, this.rig.leftLeg.ankle, this.rig.rightLeg.ankle]
+    this.headHitNode = this.rig.head
     if (faction === Faction.BANDIT) {
       this.banditHammerTip = this.bodyMesh.getObjectByName('hammer_tip')
       this.banditHammerGrip = this.bodyMesh.getObjectByName('hammer_grip')
@@ -1846,6 +1848,7 @@ export class NPC {
     this.headMesh = visual.headMesh as THREE.Mesh
     this.rig = visual.rig
     this.bodyHitNodes = [this.rig.left.elbow, this.rig.left.wrist, this.rig.right.elbow, this.rig.right.wrist, this.rig.leftLeg.ankle, this.rig.rightLeg.ankle]
+    this.headHitNode = this.rig.head
     this._characterTier = tier
     this._maxHp = resolveOrdinaryNpcHp({ faction: this.characterFaction, tier }, this.maxHp)
     this.currentHp = Math.min(this.maxHp, Math.max(0, ratio * this.maxHp))

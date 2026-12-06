@@ -186,6 +186,8 @@ export interface PhysicalCombatTarget {
   isMounted: boolean
   bodyBaseOffset?: number
   bodyHitNodes?: readonly THREE.Object3D[]
+  /** Skull-base bone; projectile headshots are measured from it so each body's real height counts. */
+  headHitNode?: THREE.Object3D
   shield?: ShieldState
   shieldCollider?: ShieldCollider
   mount?: Mount | null
@@ -197,12 +199,21 @@ export interface CombatContact {
   /** Set only by projectile queries: the body contact landed in the head band. */
   headshot?: boolean
 }
-/** Head band of the 1.8 m body box, measured from the standing or seated base. */
+/** Without a head bone: head band of the 1.8 m body box, measured from the standing or seated base. */
 export const HEADSHOT_MIN_HEIGHT = 1.5
-/** Body contact at `pointY` lies in the head band; flying riders have no upright frame to measure. */
+/** A contact this far below the skull-base bone (jaw) still counts as the head. */
+export const HEADSHOT_BELOW_HEAD_BONE = 0.06
+/** Skull and helmet reach this far above the skull-base bone; higher contacts are empty air. */
+export const HEADSHOT_ABOVE_HEAD_BONE = 0.32
+const headPoint = new THREE.Vector3()
 export function isHeadshotContact(target: PhysicalCombatTarget, pointY: number): boolean {
   if (target.mountCollider || (target.mount ?? target.currentMount)?.isFlyingMount) return false
-  return pointY - target.group.position.y - (target.bodyBaseOffset ?? 0) >= HEADSHOT_MIN_HEIGHT
+  const head = target.headHitNode
+  if (!head) return pointY - target.group.position.y - (target.bodyBaseOffset ?? 0) >= HEADSHOT_MIN_HEIGHT
+  // Once per landed shot: the posed bone, so a tall Viking, a short Roman and a seated rider each use their own head.
+  head.updateWorldMatrix(true, false)
+  const headY = headPoint.setFromMatrixPosition(head.matrixWorld).y
+  return pointY >= headY - HEADSHOT_BELOW_HEAD_BONE && pointY <= headY + HEADSHOT_ABOVE_HEAD_BONE
 }
 const bodyBox = new THREE.Box3()
 const bodyInverse = new THREE.Matrix4()

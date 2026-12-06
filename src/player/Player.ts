@@ -124,6 +124,7 @@ export class Player {
   private readonly sweepGrip = new THREE.Vector3()
   readonly bodyBaseOffset = -PLAYER_HALF_HEIGHT
   bodyHitNodes: THREE.Object3D[] = []
+  headHitNode?: THREE.Object3D
   blockingLevel = 1
   armorBreakLevel = 1
   onShieldBlock?: (impact: number) => void
@@ -402,6 +403,7 @@ export class Player {
     this.characterVisualGroup.rotation.y = 0
     this.rig = parts.rig
     this.bodyHitNodes = [this.rig.left.elbow, this.rig.left.wrist, this.rig.right.elbow, this.rig.right.wrist, this.rig.leftLeg.ankle, this.rig.rightLeg.ankle]
+    this.headHitNode = this.rig.head
     this.externalPelvisHeight = 0
     if (HumanoidAssetRegistry.ready && this.rig.pelvis) {
       this.characterVisualGroup.updateWorldMatrix(true, true)

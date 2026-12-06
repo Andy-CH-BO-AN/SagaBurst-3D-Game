@@ -9,7 +9,7 @@ import { BattleStatsTracker } from '../../src/combat/BattleStatsTracker'
 import { CombatEventStream, type CombatDamageContext } from '../../src/combat/CombatAttribution'
 import { damageNpc, damageObstacle, damagePlayer } from '../../src/combat/DamageRouter'
 import { MountArmor } from '../../src/combat/MountArmor'
-import { ShieldCollider, ShieldState, WeaponSweep } from '../../src/combat/ShieldBlocking'
+import { isHeadshotContact, ShieldCollider, ShieldState, WeaponSweep } from '../../src/combat/ShieldBlocking'
 import { punchEventsBetween, type FistStrike } from '../../src/combat/UnarmedCombat'
 import { Player } from '../../src/player/Player'
 import { SkillManager } from '../../src/rpg/SkillManager'
@@ -269,6 +269,20 @@ describe('Combat attribution foundation', () => {
     })
   })
 
+  it('measures headshots from each body\'s own head bone, so a short soldier and a seated rider are not judged by one height', () => {
+    const body = (headY: number) => {
+      const position = new THREE.Vector3()
+      const head = { updateWorldMatrix() {}, matrixWorld: new THREE.Matrix4().makeTranslation(0, headY, 0) } as unknown as THREE.Object3D
+      return { group: { position } as THREE.Object3D, combatPosition: position, isMounted: false, headHitNode: head }
+    }
+    const short = body(1.5), rider = body(0.6)
+    expect(isHeadshotContact(short, 1.62)).toBe(true)
+    expect(isHeadshotContact(short, 1.35)).toBe(false)
+    // Above a seated rider's skull is empty air, not a head.
+    expect(isHeadshotContact(rider, 0.7)).toBe(true)
+    expect(isHeadshotContact(rider, 1.6)).toBe(false)
+  })
+
   it('protects the player mount from NPC projectiles without protecting a rider body hit', () => {
     const { stream } = eventHarness(), player = mockPlayer(), armor = new MountArmor('SNOW_LEOPARD')
     const mount = { armor, currentHp: 500, maxHp: 500, dead: false,
@@ -280,6 +294,8 @@ describe('Combat attribution foundation', () => {
     expect(damagePlayer(player, 90, { setFill: vi.fn() }, null, context)).toMatchObject({ appliedDamage: 0, blockedImpact: 1, isMountHit: true })
     expect(armor.remaining).toBe(49)
     expect(damagePlayer(player, 90, { setFill: vi.fn() }, null, { ...context, contact: { kind: 'body', time: 0 } })).toMatchObject({ appliedDamage: 90, blockedImpact: 0, isMountHit: false })
+    // A head-band arrow doubles on the player exactly as on an NPC.
+    expect(damagePlayer(player, 40, { setFill: vi.fn() }, null, { ...context, contact: { kind: 'body', time: 0, headshot: true } })).toMatchObject({ appliedDamage: 80, isMountHit: false })
     expect(armor.remaining).toBe(49)
     expect(mount.currentHp).toBe(500)
   })
