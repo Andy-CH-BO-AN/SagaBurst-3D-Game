@@ -543,6 +543,9 @@ const FALLBACK_DEATH_ARM_SPREAD = 0.3
 const FALLBACK_DEATH_PELVIS_HEIGHT = 0.12
 /** Foot (ankle) bones sit about this high above the soles. */
 const FALLBACK_DEATH_SOLE = 0.15
+/** Where the lowest point of a generated fall rests: a little into the ground, so no gap shows. */
+const FALLBACK_DEATH_GROUND_CONTACT = -0.02
+/** Foot (ankle) bones sit about this high above the soles. */
 /** Per rig, keyed by its bind data: SkeletonUtils clones of one asset share `boneInverses`. */
 const fallbackDeathClips = new WeakMap<readonly THREE.Matrix4[], THREE.AnimationClip | null>()
 
@@ -647,7 +650,67 @@ function buildFallbackDeath(death: THREE.AnimationClip, root: THREE.Object3D, bi
     tracks.push(new THREE.QuaternionKeyframeTrack('hips.quaternion', times, quaternions))
     tracks.push(new THREE.VectorKeyframeTrack('hips.position', times, positions))
   })
-  return new THREE.AnimationClip('death', death.duration, tracks)
+  const clip = new THREE.AnimationClip('death', death.duration, tracks)
+  groundFallbackDeath(clip, root, settle)
+  return clip
+}
+
+/**
+ * The fall above is shaped from bind data alone; armour, cloaks, a leaning spine or high ankles
+ * can leave the body lying in the air or sunk into the ground. Pose the rig in the clip's last
+ * frame, find the lowest skinned vertex above the actor's ground (y = 0 in `root`), and move the
+ * hips track straight down or up so it rests there, through the hips' actual parent transform.
+ * Falls back to the pelvis height when the rig has no skinned mesh. The rig is put back afterwards.
+ */
+function groundFallbackDeath(clip: THREE.AnimationClip, root: THREE.Object3D, settle: readonly number[]): void {
+  const hips = root.getObjectByName('hips')
+  const track = clip.tracks.find(candidate => candidate.name === 'hips.position')
+  if (!hips?.parent || !track) return
+  const saved: [THREE.Object3D, THREE.Vector3, THREE.Quaternion][] = []
+  for (const candidate of clip.tracks) {
+    const [name, property] = candidate.name.split('.')
+    const node = root.getObjectByName(name)
+    if (!node || (property !== 'quaternion' && property !== 'position')) continue
+    saved.push([node, node.position.clone(), node.quaternion.clone()])
+    const values = candidate.values, last = values.length
+    if (property === 'quaternion') node.quaternion.set(values[last - 4], values[last - 3], values[last - 2], values[last - 1])
+    else node.position.set(values[last - 3], values[last - 2], values[last - 1])
+  }
+  root.updateWorldMatrix(true, true)
+  const inRoot = new THREE.Matrix4().copy(root.matrixWorld).invert()
+  const lowest = lowestSkinnedPoint(root, inRoot)
+  const shift = new THREE.Vector3(0, lowest === undefined
+    ? FALLBACK_DEATH_PELVIS_HEIGHT - new THREE.Vector3().setFromMatrixPosition(hips.matrixWorld).applyMatrix4(inRoot).y
+    : FALLBACK_DEATH_GROUND_CONTACT - lowest, 0)
+    .applyMatrix3(new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().copy(hips.parent.matrixWorld).invert().multiply(root.matrixWorld)))
+  for (const [node, position, quaternion] of saved.reverse()) { node.position.copy(position); node.quaternion.copy(quaternion) }
+  root.updateWorldMatrix(true, true)
+  root.traverse(object => { if ((object as THREE.SkinnedMesh).isSkinnedMesh) (object as THREE.SkinnedMesh).skeleton.update() })
+  if (!Number.isFinite(shift.x + shift.y + shift.z)) return
+  for (let key = 0; key < settle.length; key++) {
+    track.values[key * 3] += shift.x * settle[key]
+    track.values[key * 3 + 1] += shift.y * settle[key]
+    track.values[key * 3 + 2] += shift.z * settle[key]
+  }
+}
+
+/** Lowest y, in `root`'s frame, of the skinned vertices under `root` in their current pose. */
+function lowestSkinnedPoint(root: THREE.Object3D, inRoot: THREE.Matrix4): number | undefined {
+  let lowest: number | undefined
+  const vertex = new THREE.Vector3(), toRoot = new THREE.Matrix4()
+  root.traverse(object => {
+    const mesh = object as THREE.SkinnedMesh
+    const positions = mesh.isSkinnedMesh ? mesh.geometry.getAttribute('position') : undefined
+    if (!positions || !mesh.geometry.getAttribute('skinIndex')) return
+    mesh.skeleton.update()
+    toRoot.multiplyMatrices(inRoot, mesh.matrixWorld)
+    for (let index = 0; index < positions.count; index++) {
+      vertex.fromBufferAttribute(positions, index)
+      mesh.applyBoneTransform(index, vertex).applyMatrix4(toRoot)
+      if (lowest === undefined || vertex.y < lowest) lowest = vertex.y
+    }
+  })
+  return lowest
 }
 
 /** Each level's clips with an additive built-in death replaced by its absolute fall for that level's rig. */
