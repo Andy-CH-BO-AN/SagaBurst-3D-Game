@@ -5,6 +5,19 @@ import { LOD2_BATCHED_SOURCE_LAYER } from './Lod2EquipmentBatcher'
 
 const MESH_ON_BEFORE_RENDER = ThreeObject3D.prototype.onBeforeRender
 
+/**
+ * A hidden detail skipped its world-matrix pass (skipMatrixWorldWhenHidden). Living actors
+ * re-walk it next frame, but a settled corpse never walks its subtree again, so a detail shown
+ * on the corpse (dropped weapons, a helmet) would draw at the pose it last had while alive.
+ * Refresh it from its parent the moment it is shown.
+ */
+function showForLevel(object: Object3D, visible: boolean): void {
+  if (visible && !object.visible) {
+    object.visible = true
+    object.updateWorldMatrix(false, true)
+  } else object.visible = visible
+}
+
 export type EquipmentVisualLOD = 0 | 1 | 2
 export type EquipmentKind = 'sword' | 'shield' | 'bow' | 'lance' | 'pilum'
 export type EquipmentShadowPolicy = -1 | 0 | 1
@@ -181,8 +194,8 @@ export class EquipmentVisualLODController {
     if (level === this.level) return
     this.level = level
     for (const { details, lod2Only, shadows } of this.entries.values()) {
-      for (const { object, lastLOD } of details) object.visible = level <= lastLOD
-      for (const object of lod2Only) object.visible = level === 2
+      for (const { object, lastLOD } of details) showForLevel(object, level <= lastLOD)
+      for (const object of lod2Only) showForLevel(object, level === 2)
       for (const { mesh, lastShadowLOD, originalCastShadow } of shadows) {
         mesh.castShadow = level !== 2 && level <= lastShadowLOD && originalCastShadow
       }
