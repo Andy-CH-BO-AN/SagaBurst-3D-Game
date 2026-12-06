@@ -84,6 +84,7 @@ export interface HumanoidAnimationController {
   has(state: HumanoidAnimationState): boolean
   getDuration(state: HumanoidAnimationState): number | undefined
   sampleInitialPose?(): void
+  isDeathSettled?(): boolean
   update(dt: number, cameraDistance?: number, inFrustum?: boolean): void
   stop(): void
 }

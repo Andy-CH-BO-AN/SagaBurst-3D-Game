@@ -8,7 +8,7 @@ import { siegeRampDeckHeightAt, SIEGE_RAMP } from '../../src/campaign/MobileSieg
 import { MobileSiegeRamp } from '../../src/campaign/MobileSiegeRamp'
 import { MobileSiegeRampController, type MobileSiegeRampState } from '../../src/campaign/MobileSiegeRampController'
 import { bodyAhead, createCrewDouble, createSiegeCarrier, crewAssignment, rampPlacement, type CrewDouble } from '../helpers/siegeRampCarrierHarness'
-import { evacuateAbandonedRamp } from '../../src/campaign/SiegeConvoy'
+import { evacuateAbandonedRamp, fallFromDestroyedRamp } from '../../src/campaign/SiegeConvoy'
 import type { SiegeRampAssignment } from '../../src/campaign/MobileSiegeRampPolicy'
 import { allocateTownSiegeCrews, createTownSiegeCrewSlots } from '../../src/career/TownFourGateSiegePolicy'
 import { getTerrainHeight, type ObstacleData } from '../../src/world/Terrain'
@@ -419,6 +419,40 @@ describe('shared siege crew and vehicle lifecycle', () => {
     expect(damageable.destroyed).toBe(true); expect(render.hides).toBe(1); expect(shared).toEqual([neighbor])
     carrier.mirror({ state: 'PUSHING', distance: 5, dockingProgress: 0, hp: 400 })
     expect(carrier.position.z).toBe(25); expect(states).toEqual(['DESTROYED'])
+  })
+
+  it('keeps visible corpses supported on a moving deck and drops retained corpses when destroyed', () => {
+    const assignment = crewAssignment('siege-ramp-left')
+    const placement = rampPlacement({ id: assignment.id, start: new Vector3(0, 8, 26), travel: 40, length: 20, dirZ: 1 })
+    const { carrier, damageable } = createSiegeCarrier({ placement, assignment })
+    const crew = [...assignment.pusherIds, ...assignment.assaultIds].map((id, i) =>
+      createCrewDouble(id, i % 2 ? 1 : -1, i < 4 ? getTerrainHeight(0, 0) : 8, i < 4 ? 0 : 24))
+    for (const npc of crew) carrier.register(npc)
+    const retainedPassenger = crew[4]
+    const hiddenPassenger = crew[5]
+    retainedPassenger.dead = true
+    hiddenPassenger.dead = true
+    hiddenPassenger.group.visible = false
+    const startZ = retainedPassenger.position.z
+    carrier.update(.5, [], [])
+    expect(retainedPassenger.position.z).toBeGreaterThan(startZ)
+    expect(hiddenPassenger.position.z).toBe(startZ)
+
+    damageable.takeDamage(DAMAGEABLE_OBSTACLE_HP.siege_ramp)
+    expect(retainedPassenger.falls).toHaveLength(1)
+    expect(hiddenPassenger.falls).toHaveLength(0)
+
+    const onWalkway = createCrewDouble('walkway-corpse', 0, carrier.surface.startY, carrier.surface.startZ)
+    onWalkway.dead = true
+    onWalkway.siegeEvacuation = new Vector3(0, 0, -5)
+    const hiddenWalkway = createCrewDouble('hidden-corpse', 0, carrier.surface.startY, carrier.surface.startZ)
+    hiddenWalkway.dead = true
+    hiddenWalkway.group.visible = false
+    fallFromDestroyedRamp(onWalkway, carrier as unknown as MobileSiegeRamp)
+    fallFromDestroyedRamp(hiddenWalkway, carrier as unknown as MobileSiegeRamp)
+    expect(onWalkway.falls).toHaveLength(1)
+    expect(onWalkway.siegeEvacuation).toBeNull()
+    expect(hiddenWalkway.falls).toHaveLength(0)
   })
 
 })

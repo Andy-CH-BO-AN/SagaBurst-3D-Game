@@ -336,6 +336,7 @@ export class CharacterCombatAnimator {
   }
 
   cancel(): void {
+    this.hitStop.clear()
     const poseElapsed = this.poseTime(this.elapsed)
     if (!this.hasCanceledAxePose && this.usesContinuousAxeCarry && this.meleePivot.userData.authoredAxeSocket
       && this.meleePivot.userData.axeVisual && poseElapsed >= .42 && poseElapsed < .48 && this.actionTimeScale > 0) {
