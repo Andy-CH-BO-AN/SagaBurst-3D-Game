@@ -64,6 +64,8 @@ export function ballisticTrajectorySegments(speed: number, flightTime: number): 
  * candidates in finally, including when a live obstacle accessor throws.
  * `end` must be computed with the caller's actual sampling arithmetic.
  */
+const pathTrack = { x0: 0, z0: 0, x1: 0, z1: 0, pad: 2e-6 }
+
 export function collectBallisticPathObstacles(
   origin: THREE.Vector3, end: THREE.Vector3, velocityY: number, flightTime: number,
   obstacles: readonly ObstacleData[], bounds: THREE.Box3, candidates: ObstacleData[],
@@ -82,7 +84,10 @@ export function collectBallisticPathObstacles(
   // Match the segment trace's world-space tolerance for transform rounding.
   bounds.expandByScalar(1e-6)
   // Registered stable sources (Town) prefilter through a grid; the exact test below is unchanged.
-  const source = queryProjectilePathObstacles(obstacles, bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z) ?? obstacles
+  // Gravity only bends the arc vertically, so its X/Z ground track is the straight origin→end
+  // segment; static boxes off that track cannot meet any chord.
+  pathTrack.x0 = origin.x; pathTrack.z0 = origin.z; pathTrack.x1 = end.x; pathTrack.z1 = end.z
+  const source = queryProjectilePathObstacles(obstacles, bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z, pathTrack) ?? obstacles
   for (const obstacle of source) {
     if (!obstacle.projectilePassable
       && (obstacle.projectileBounds

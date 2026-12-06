@@ -19,6 +19,7 @@ import type {
 import { proceduralMaterial } from './ProceduralMaterials'
 import type { CharacterFaction } from './CharacterVisuals'
 import { resolveStructureAttackerFaction, type DamageableObstacle } from './DamageableObstacle'
+import type { CombatContact } from '../combat/ShieldBlocking'
 import { ProjectileInstanceBatch, type ProjectileInstancePart, type ProjectileInstanceSource } from './ProjectileInstanceBatch'
 
 const ARROW_LOCAL_FORWARD = new THREE.Vector3(0, 0, -1)
@@ -137,6 +138,8 @@ export function createProjectileWarmupGroup(): THREE.Group {
 
 const ARROW_TIP_LOCAL_Z = -0.52
 const PILUM_TIP_LOCAL_Z = -1.4
+/** Tip offset along local Z from each projectile's pose origin (its shaft centre). */
+export const PROJECTILE_TIP_LOCAL_Z: Readonly<Record<ProjectileVisualKind, number>> = { arrow: ARROW_TIP_LOCAL_Z, pilum: PILUM_TIP_LOCAL_Z }
 
 /** Contact scratch state never outlives one synchronous find(), so every arrow shares one query. */
 const sharedContacts = new ProjectileContactQuery()
@@ -223,6 +226,7 @@ export class ArrowProjectile implements ProjectileInstanceSource {
   get flightId(): number { return this._flightId }
   get isAlive(): boolean { return this.alive }
   get isStuck(): boolean { return this.stuck }
+  get kind(): ProjectileVisualKind { return this.visualKind }
 
   /** The mesh is not in the scene graph, so its matrixWorld is not maintained: use the pose directly. */
   getTipPosition(target: THREE.Vector3): THREE.Vector3 {
@@ -365,6 +369,8 @@ export class ArrowProjectile implements ProjectileInstanceSource {
     receivers: readonly DamageReceiver[] = [],
     /** Same player/npcs/mounts/receivers groups, indexed once per frame by the caller. */
     targetIndex?: ProjectileTargetIndex<Player | NPC | Mount | DamageReceiver>,
+    /** Presentation: the actor contact this shot ended on, before its damage is applied. */
+    onActorContact?: (arrow: ArrowProjectile, target: ProjectileTarget, contact: CombatContact, point: THREE.Vector3) => void,
     playerSideCulture: CharacterFaction = player.characterFaction,
   ): void {
     if (!this.advanceFlight(dt)) return
@@ -382,6 +388,7 @@ export class ArrowProjectile implements ProjectileInstanceSource {
     if (hit) {
       this.mesh.position.copy(hit.point)
       if (hit.kind === 'actor') {
+        onActorContact?.(this, hit.target, hit.contact, hit.point)
         const hitNpc = hit.target instanceof NPC ? hit.target : undefined
         const hitMount = hit.target instanceof Mount ? hit.target : undefined
         const hitReceiver = isDamageReceiver(hit.target) ? hit.target : undefined

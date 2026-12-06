@@ -1,4 +1,5 @@
 import { CHARACTER_LOD_DISTANCES, FarAnimationCadence, HUMANOID_ANIMATION_THROTTLE_DISTANCE, deferFarHumanoidPose, humanoidPoseInterval } from './CharacterLODPolicy'
+import { SKIP_HIDDEN_MATRIX_SUBTREES } from './RenderExperiments'
 import type { ArticulatedFingerPoses } from './FingerContactPolicy'
 import { getOrdinarySoldierAssetId } from '../combat/OrdinarySoldierProfile'
 import { prepareSeatSupport } from './SkinnedSeatContact'
@@ -397,6 +398,7 @@ export function createProjectAnimationClips(): THREE.AnimationClip[] {
     // state/cross-fade compatibility without applying the same leg rotations a
     // second time on top of that pose.
     additiveClip('mounted', 1.5, []),
+    // Template only: a rig with the standard bones plays withFallbackDeath's absolute fall instead.
     additiveClip('death', 1, [
       // Pitch the body forward into a prone fall. A Z-axis roll produces a
       // side-plank pose because the humanoid's local +Z is forward.
@@ -407,6 +409,28 @@ export function createProjectAnimationClips(): THREE.AnimationClip[] {
       { bone: 'hips', times: [0, 0.25, 1], positions: [zero(), new THREE.Vector3(0, -0.24, 0), new THREE.Vector3(0, -0.62, 0)] },
     ]),
   ]
+}
+
+const fallMatrix = new THREE.Matrix4()
+const fallLocal = new THREE.Matrix4()
+const fallPosition = new THREE.Vector3()
+const fallDelta = new THREE.Vector3()
+const fallStart = new THREE.Vector3()
+const fallQuaternion = new THREE.Quaternion()
+const fallDeltaQuaternion = new THREE.Quaternion()
+const deathTracks = new WeakMap<THREE.AnimationClip, Map<string, THREE.KeyframeTrack>>()
+/** `bone.property` → track, for the transform tracks of one clip. */
+function deathChainTracks(clip: THREE.AnimationClip): Map<string, THREE.KeyframeTrack> {
+  let tracks = deathTracks.get(clip)
+  if (!tracks) {
+    tracks = new Map()
+    for (const track of clip.tracks) {
+      const parsed = THREE.PropertyBinding.parseTrackName(track.name)
+      tracks.set(`${parsed.nodeName}.${parsed.propertyName}`, track)
+    }
+    deathTracks.set(clip, tracks)
+  }
+  return tracks
 }
 
 let projectAnimationClips: THREE.AnimationClip[] | undefined
@@ -511,6 +535,193 @@ function firstSkinnedMesh(root: THREE.Object3D): THREE.SkinnedMesh {
   })
   if (!result) throw new Error('Humanoid GLB contains no SkinnedMesh')
   return result
+}
+
+/** Relaxed arm: hanging this far out from the body (radians), elbow and wrist straight. */
+const FALLBACK_DEATH_ARM_SPREAD = 0.3
+/** Pelvis height above the ground once the body lies flat on its back. */
+const FALLBACK_DEATH_PELVIS_HEIGHT = 0.12
+/** Foot (ankle) bones sit about this high above the soles. */
+const FALLBACK_DEATH_SOLE = 0.15
+/** Where the lowest point of a generated fall rests: a little into the ground, so no gap shows. */
+const FALLBACK_DEATH_GROUND_CONTACT = -0.02
+/** Foot (ankle) bones sit about this high above the soles. */
+/** Per rig, keyed by its bind data: SkeletonUtils clones of one asset share `boneInverses`. */
+const fallbackDeathClips = new WeakMap<readonly THREE.Matrix4[], THREE.AnimationClip | null>()
+
+function skeletonsOf(root: THREE.Object3D): THREE.Skeleton[] {
+  const skeletons: THREE.Skeleton[] = []
+  root.traverse(object => { if ((object as THREE.SkinnedMesh).isSkinnedMesh) skeletons.push((object as THREE.SkinnedMesh).skeleton) })
+  return skeletons
+}
+
+/** Bind (rest) pose of every skinned bone, in the skin's bind space, by name. */
+function bindPose(skeletons: readonly THREE.Skeleton[]): Map<string, THREE.Matrix4> {
+  const pose = new Map<string, THREE.Matrix4>()
+  for (const skeleton of skeletons) skeleton.bones.forEach((bone, index) => {
+    if (!pose.has(bone.name)) pose.set(bone.name, skeleton.boneInverses[index].clone().invert())
+  })
+  return pose
+}
+
+/**
+ * The built-in death clip is additive: it pitches the hips about their local X and lowers
+ * them. On a rig whose hips are not axis-aligned that rolls the body onto its side, and on
+ * top of whatever pose was playing it leaves a T-pose, or the idle's carry with the hands
+ * through the ground. This builds the same fall as an absolute clip for one rig, from its
+ * bind pose: straight and symmetric, arms hanging along the body, hands open, tipping
+ * about the body's own left-right axis onto its back. Cached per rig; undefined when the
+ * rig lacks the bones.
+ */
+function fallbackDeathClip(death: THREE.AnimationClip, root: THREE.Object3D): THREE.AnimationClip | undefined {
+  const skeletons = skeletonsOf(root)
+  const key = skeletons[0]?.boneInverses
+  if (!key) return undefined
+  const cached = fallbackDeathClips.get(key)
+  if (cached !== undefined) return cached ?? undefined
+  const clip = buildFallbackDeath(death, root, bindPose(skeletons))
+  fallbackDeathClips.set(key, clip ?? null)
+  return clip
+}
+
+function buildFallbackDeath(death: THREE.AnimationClip, root: THREE.Object3D, bind: Map<string, THREE.Matrix4>): THREE.AnimationClip | undefined {
+  const named = ['hips', 'neck', 'upper_arm_l', 'upper_arm_r', 'foot_l'] as const
+  if (!named.every(name => bind.has(name))) return undefined
+  const position = (name: string) => new THREE.Vector3().setFromMatrixPosition(bind.get(name)!)
+  const hips = position('hips')
+  const up = position('neck').sub(hips).normalize()
+  const left = position('upper_arm_l').sub(position('upper_arm_r'))
+  left.addScaledVector(up, -left.dot(up)).normalize()
+  if (!Number.isFinite(up.x + left.x)) return undefined
+  const tracks: THREE.KeyframeTrack[] = []
+  const times = [0, 0.25, 0.6, death.duration]
+  const tip = [0, 0.2, 1.1, Math.PI / 2 - 0.03]
+  const settle = [0, 0.25, 0.75, 1]
+  const drop = Math.max(0, hips.clone().sub(position('foot_l')).dot(up) + FALLBACK_DEATH_SOLE - FALLBACK_DEATH_PELVIS_HEIGHT)
+  const local = new THREE.Matrix4(), translation = new THREE.Vector3(), rotation = new THREE.Quaternion(), scale = new THREE.Vector3()
+  root.traverse(object => {
+    const own = bind.get(object.name)
+    if (!own || !(object as THREE.Bone).isBone) return
+    let world = own
+    const arm = /^upper_arm_([lr])$/.exec(object.name)
+    if (arm && bind.has(`lower_arm_${arm[1]}`)) {
+      // Hang the arm: from its T direction to down the body, a little out to its side,
+      // then roll it about itself so the palms (down in the T) lie flat on the ground
+      // once the body is on its back, instead of standing on edge.
+      const shoulder = position(object.name)
+      const along = position(`lower_arm_${arm[1]}`).sub(shoulder).normalize()
+      const hang = along.clone().addScaledVector(up, -along.dot(up)).normalize().multiplyScalar(Math.sin(FALLBACK_DEATH_ARM_SPREAD))
+        .addScaledVector(up, -Math.cos(FALLBACK_DEATH_ARM_SPREAD)).normalize()
+      const turn = new THREE.Quaternion().setFromUnitVectors(along, hang)
+      const palm = up.clone().negate().applyQuaternion(turn)
+      const back = new THREE.Vector3().crossVectors(up, left)
+      palm.addScaledVector(hang, -palm.dot(hang)).normalize()
+      back.addScaledVector(hang, -back.dot(hang)).normalize()
+      if (Number.isFinite(palm.x + back.x)) turn.premultiply(new THREE.Quaternion().setFromUnitVectors(palm, back))
+      world = new THREE.Matrix4().makeTranslation(shoulder.x, shoulder.y, shoulder.z)
+        .multiply(new THREE.Matrix4().makeRotationFromQuaternion(turn))
+        .multiply(new THREE.Matrix4().makeTranslation(-shoulder.x, -shoulder.y, -shoulder.z)).multiply(own)
+    }
+    // As Skeleton.pose(): relative to a parent bone's bind, or as is under a non-bone parent.
+    const parent = (object.parent as THREE.Bone | null)?.isBone ? bind.get(object.parent!.name) : undefined
+    const parentInverse = parent ? new THREE.Matrix4().copy(parent).invert() : undefined
+    if (object.name !== 'hips') {
+      local.copy(world)
+      if (parentInverse) local.premultiply(parentInverse)
+      local.decompose(translation, rotation, scale)
+      tracks.push(new THREE.QuaternionKeyframeTrack(`${object.name}.quaternion`, [0], rotation.toArray()))
+      return
+    }
+    // The hips carry the fall: back about the body's left axis (+angle tips it forward) around
+    // the hips, and down, in bind space; then into the parent bone's frame when there is one
+    // (some rigs hang the hips under a `root` bone, which would otherwise keep them standing).
+    const quaternions: number[] = [], positions: number[] = []
+    for (let key = 0; key < times.length; key++) {
+      local.makeTranslation(hips.x, hips.y, hips.z)
+        .multiply(new THREE.Matrix4().makeRotationAxis(left, -tip[key]))
+        .multiply(new THREE.Matrix4().makeTranslation(-hips.x, -hips.y, -hips.z))
+        .multiply(world)
+        .premultiply(new THREE.Matrix4().makeTranslation(up.x * -drop * settle[key], up.y * -drop * settle[key], up.z * -drop * settle[key]))
+      if (parentInverse) local.premultiply(parentInverse)
+      local.decompose(translation, rotation, scale)
+      quaternions.push(...rotation.toArray())
+      positions.push(...translation.toArray())
+    }
+    tracks.push(new THREE.QuaternionKeyframeTrack('hips.quaternion', times, quaternions))
+    tracks.push(new THREE.VectorKeyframeTrack('hips.position', times, positions))
+  })
+  const clip = new THREE.AnimationClip('death', death.duration, tracks)
+  groundFallbackDeath(clip, root, settle)
+  return clip
+}
+
+/**
+ * The fall above is shaped from bind data alone; armour, cloaks, a leaning spine or high ankles
+ * can leave the body lying in the air or sunk into the ground. Pose the rig in the clip's last
+ * frame, find the lowest skinned vertex above the actor's ground (y = 0 in `root`), and move the
+ * hips track straight down or up so it rests there, through the hips' actual parent transform.
+ * Falls back to the pelvis height when the rig has no skinned mesh. The rig is put back afterwards.
+ */
+function groundFallbackDeath(clip: THREE.AnimationClip, root: THREE.Object3D, settle: readonly number[]): void {
+  const hips = root.getObjectByName('hips')
+  const track = clip.tracks.find(candidate => candidate.name === 'hips.position')
+  if (!hips?.parent || !track) return
+  const saved: [THREE.Object3D, THREE.Vector3, THREE.Quaternion][] = []
+  for (const candidate of clip.tracks) {
+    const [name, property] = candidate.name.split('.')
+    const node = root.getObjectByName(name)
+    if (!node || (property !== 'quaternion' && property !== 'position')) continue
+    saved.push([node, node.position.clone(), node.quaternion.clone()])
+    const values = candidate.values, last = values.length
+    if (property === 'quaternion') node.quaternion.set(values[last - 4], values[last - 3], values[last - 2], values[last - 1])
+    else node.position.set(values[last - 3], values[last - 2], values[last - 1])
+  }
+  root.updateWorldMatrix(true, true)
+  const inRoot = new THREE.Matrix4().copy(root.matrixWorld).invert()
+  const lowest = lowestSkinnedPoint(root, inRoot)
+  const shift = new THREE.Vector3(0, lowest === undefined
+    ? FALLBACK_DEATH_PELVIS_HEIGHT - new THREE.Vector3().setFromMatrixPosition(hips.matrixWorld).applyMatrix4(inRoot).y
+    : FALLBACK_DEATH_GROUND_CONTACT - lowest, 0)
+    .applyMatrix3(new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().copy(hips.parent.matrixWorld).invert().multiply(root.matrixWorld)))
+  for (const [node, position, quaternion] of saved.reverse()) { node.position.copy(position); node.quaternion.copy(quaternion) }
+  root.updateWorldMatrix(true, true)
+  root.traverse(object => { if ((object as THREE.SkinnedMesh).isSkinnedMesh) (object as THREE.SkinnedMesh).skeleton.update() })
+  if (!Number.isFinite(shift.x + shift.y + shift.z)) return
+  for (let key = 0; key < settle.length; key++) {
+    track.values[key * 3] += shift.x * settle[key]
+    track.values[key * 3 + 1] += shift.y * settle[key]
+    track.values[key * 3 + 2] += shift.z * settle[key]
+  }
+}
+
+/** Lowest y, in `root`'s frame, of the skinned vertices under `root` in their current pose. */
+function lowestSkinnedPoint(root: THREE.Object3D, inRoot: THREE.Matrix4): number | undefined {
+  let lowest: number | undefined
+  const vertex = new THREE.Vector3(), toRoot = new THREE.Matrix4()
+  root.traverse(object => {
+    const mesh = object as THREE.SkinnedMesh
+    const positions = mesh.isSkinnedMesh ? mesh.geometry.getAttribute('position') : undefined
+    if (!positions || !mesh.geometry.getAttribute('skinIndex')) return
+    mesh.skeleton.update()
+    toRoot.multiplyMatrices(inRoot, mesh.matrixWorld)
+    for (let index = 0; index < positions.count; index++) {
+      vertex.fromBufferAttribute(positions, index)
+      mesh.applyBoneTransform(index, vertex).applyMatrix4(toRoot)
+      if (lowest === undefined || vertex.y < lowest) lowest = vertex.y
+    }
+  })
+  return lowest
+}
+
+/** Each level's clips with an additive built-in death replaced by its absolute fall for that level's rig. */
+function withFallbackDeath(mixers: readonly THREE.AnimationMixer[], clipsPerLevel: THREE.AnimationClip[][]): THREE.AnimationClip[][] {
+  return clipsPerLevel.map((clips, index) => {
+    const death = clips.find(clip => clip.name === 'death')
+    const root = mixers[index]?.getRoot() as THREE.Object3D | undefined
+    if (death?.blendMode !== THREE.AdditiveAnimationBlendMode || !root) return clips
+    const fall = fallbackDeathClip(death, root)
+    return fall ? clips.map(clip => clip === death ? fall : clip) : clips
+  })
 }
 
 const hitOverlayClips = new WeakMap<THREE.AnimationClip, THREE.AnimationClip>()
@@ -656,7 +867,52 @@ export class MixerController implements HumanoidAnimationController {
     for (const action of this.hitReactions) action.reset().setLoop(THREE.LoopOnce, 1).setEffectiveWeight(.65).play()
   }
 
+  /**
+   * Where the death clip carries the head, as a world-space offset from start to end. Evaluates
+   * only the root→head chain from the clip's first and last keys (additive clips on the current
+   * pose); bones the clip does not animate keep their current local pose.
+   */
+  deathFallOffset(head: THREE.Object3D, out: THREE.Vector3): boolean {
+    const clip = this.actions.get('death')?.[0]?.getClip()
+    const root = this.mixers[0]?.getRoot() as THREE.Object3D | undefined
+    if (!clip || !root) return false
+    const chain: THREE.Object3D[] = []
+    let node: THREE.Object3D | null = head
+    while (node && node !== root) { chain.unshift(node); node = node.parent }
+    if (node !== root) return false
+    const tracks = deathChainTracks(clip)
+    const additive = clip.blendMode === THREE.AdditiveAnimationBlendMode
+    const evaluate = (last: boolean, target: THREE.Vector3): THREE.Vector3 => {
+      fallMatrix.identity()
+      for (const bone of chain) {
+        fallPosition.copy(bone.position); fallQuaternion.copy(bone.quaternion)
+        const position = tracks.get(`${bone.name}.position`)
+        const quaternion = tracks.get(`${bone.name}.quaternion`)
+        if (position) {
+          const at = last ? position.values.length - 3 : 0
+          fallDelta.fromArray(position.values, at)
+          if (additive) fallPosition.add(fallDelta); else fallPosition.copy(fallDelta)
+        }
+        if (quaternion) {
+          const at = last ? quaternion.values.length - 4 : 0
+          const v = quaternion.values
+          fallDeltaQuaternion.set(v[at], v[at + 1], v[at + 2], v[at + 3])
+          if (additive) fallQuaternion.multiply(fallDeltaQuaternion); else fallQuaternion.copy(fallDeltaQuaternion)
+        }
+        fallMatrix.multiply(fallLocal.compose(fallPosition, fallQuaternion, bone.scale))
+      }
+      return target.setFromMatrixPosition(fallMatrix)
+    }
+    evaluate(true, out).sub(evaluate(false, fallStart))
+    root.updateWorldMatrix(true, false)
+    out.transformDirection(root.matrixWorld)
+    return Number.isFinite(out.x + out.y + out.z)
+  }
+
   constructor(private readonly mixers: THREE.AnimationMixer[], clipsPerLevel: THREE.AnimationClip[][], rawClipsPerLevel = clipsPerLevel, bindings: HumanoidAnimationBinding[] = [], relaxedLeftThumbForward: boolean | 'including-lance' = false) {
+    const sameRaw = rawClipsPerLevel === clipsPerLevel
+    clipsPerLevel = withFallbackDeath(mixers, clipsPerLevel)
+    rawClipsPerLevel = sameRaw ? clipsPerLevel : withFallbackDeath(mixers, rawClipsPerLevel)
     this.inertialAxe = bindings.some(binding => binding.clip === 'axeAttack2H' && binding.attackTransition === 'inertial')
     this.inertialTransitions = this.inertialAxe ? mixers.map((mixer, index) => {
       const nodes = new Set<THREE.Object3D>()
@@ -1330,7 +1586,9 @@ export class HumanoidAssetRegistry {
       // After LOD2 meshes share the primary skeleton, so merged pairs bind to it directly.
       if (index === 2 && !preserveOriginalLod2 && template.vikingCaptainLod2Consolidation) consolidateVikingCaptainLod2(level, template.vikingCaptainLod2Consolidation)
       else if (index === 2 && !preserveOriginalLod2 && template.genericLod2Consolidation) consolidateGenericLod2(level, template.genericLod2Consolidation, assetId ?? config.faction)
-      if (sharedLodPose && index > 0) skipMatrixWorldWhenHidden(level)
+      // Hidden LOD levels are never drawn. A shared-pose level has no skeleton of its own; an
+      // independent level re-walks its whole subtree (force) on the frame THREE.LOD shows it.
+      if (sharedLodPose ? index > 0 : SKIP_HIDDEN_MATRIX_SUBTREES) skipMatrixWorldWhenHidden(level)
       lod.addLevel(level, HUMANOID_LOD_DISTANCES[index])
       if (sharedLodPose && index > 0) return
       mixers.push(new THREE.AnimationMixer(level))
@@ -1421,18 +1679,24 @@ export class HumanoidAssetRegistry {
     hideBoneOnlySubtrees(root)
     const skeletonCache = installCachedSkeletonUpdate(root)
     animation.onSkeletonDirty = () => skeletonCache.markDirty()
-    // Renderer updates LOD after movement/world matrices. Sync the newly chosen
-    // level here so even a switch between throttled ticks renders the right pose.
+    // THREE.LOD switches levels inside renderer.render, after the scene's matrix walk. Sync the
+    // newly chosen level here so even a switch between throttled ticks renders the right pose.
+    // A level skipped while hidden (skipMatrixWorldWhenHidden) still holds the matrices of the
+    // last frame it was drawn, and the skeleton cache only refreshes bone-only subtrees and their
+    // ancestors; a bone carrying a mesh with no bone-only child below it (the bandit's hand_r
+    // holding its authored hammer) would keep its old world position and drag the skin there.
+    // Re-walk the shown level after its pose catch-up so the skeleton is rebuilt from it.
     let lastLodLevel = lod.getCurrentLevel()
     lod.update = (camera) => {
       THREE.LOD.prototype.update.call(lod, camera)
       const level = lod.getCurrentLevel()
-      if (level !== lastLodLevel) {
+      const switched = level !== lastLodLevel
+      if (switched) {
         lastLodLevel = level
-        if (sharedLodPose && level > 0) lod.levels[level]?.object.updateMatrixWorld(true)
         skeletonCache.markDirty()
       }
       animation.setVisibleLOD(level)
+      if (switched) lod.levels[level]?.object.updateMatrixWorld(true)
     }
     return {
       root,

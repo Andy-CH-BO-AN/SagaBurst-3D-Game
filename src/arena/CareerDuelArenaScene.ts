@@ -37,6 +37,7 @@ import { SkillManager, syncPlayerSkillCombatLevels } from '../rpg/SkillManager'
 import { defaultRangerMeleeWeaponId, T4_RANGER_BOW_RANGED_ID, WEAPONS } from '../rpg/WeaponDatabase'
 import { TownEquipment } from '../town/TownEquipment'
 import { ArenaEquipmentMenu } from './ArenaEquipmentMenu'
+import { ArenaCombatPresentation } from './ArenaCombatPresentation'
 import { townCommanderHeroAsset } from '../town/TownCommander'
 import { townCaptainProfile, type TownActorSpec } from '../town/TownRules'
 import { CareerDuelHUD } from '../ui/CareerDuelHUD'
@@ -150,6 +151,8 @@ export class CareerDuelArenaScene {
   private orbit!: ThirdPersonCamera
   private inventory!: TownEquipment
   private equipment?: ArenaEquipmentMenu
+  /** Hit feel and feedback (particles, numbers, hit marker, sounds, music) fed from the duel's event stream. */
+  private presentation?: ArenaCombatPresentation
   private careerMounts!: CareerMountController
   private duel!: CareerDuelController
   private party!: ArenaDuelParty
@@ -279,6 +282,12 @@ export class CareerDuelArenaScene {
       request => this.createClassBody(request),
       { area: new THREE.Vector3(0, 0, 0), player: spawn, opponent: this.arena.spawns.opponent, referee: venueReferee }, false)
     if (!active.result && !this.duel.startActiveMission()) throw new Error('單挑對手部署失敗')
+    this.presentation = new ArenaCombatPresentation({
+      scene: this.scene, camera: this.camera, damageNumbers: this.damageNumbers, sound: this.sound,
+      player: () => this.player, cameraYaw: () => this.orbit.cameraYaw, addTrauma: amount => this.orbit.addTrauma(amount),
+      playing: () => !this.panel && !this.pauseMenuOpen,
+    })
+    this.duel.events.subscribe(this.presentation.handle)
     // The Ranger's cat exists only for a mounted T4 archer duel; otherwise it never appears.
     const catInUse = this.duel.allMounts.includes(this.party.blackCat)
     this.party.blackCat.group.visible = catInUse
@@ -408,6 +417,7 @@ export class CareerDuelArenaScene {
       // Only presentation moves while the decided result waits for its save.
       this.arena.update(dt)
       this.damageNumbers.update(dt, this.camera)
+      this.presentation?.update(dt)
       return
     }
     this.elapsed += dt
@@ -446,6 +456,7 @@ export class CareerDuelArenaScene {
       this.settleFrame(this.duel.evaluate())
     }
     this.damageNumbers.update(dt, this.camera)
+    this.presentation?.update(dt)
     const phase = this.duel?.active && !this.panel ? this.duel.phase : null
     this.duelHud.update(phase, this.duel.countdownRemaining, this.duel.combatRemaining, this.duel.combatElapsedSeconds)
     this.weaponWheelUI.update(this.inventory, !this.panel && !this.player.dead)
@@ -629,6 +640,7 @@ export class CareerDuelArenaScene {
     this.player.fitMountedSeat()
     this.arena.update(dt)
     this.damageNumbers.update(dt, this.camera)
+    this.presentation?.update(dt)
     this.weaponWheelUI.update(this.inventory, !this.player.dead)
     this.hp.setFill(this.player.hpRatio)
     this.session.tickSkillFlush(this.elapsed, dt)
@@ -774,6 +786,7 @@ export class CareerDuelArenaScene {
       if (hit) {
         if (hit.kind === 'actor') {
           const { target, contact } = hit
+          this.presentation?.feedback.embedProjectile(shot.arrow, target, contact, hit.point)
           const partner = target instanceof NPC && this.coopPartners.includes(target) ? target : null
           if (contact.kind === 'mount' && contact.mount && !this.coopPartners.some(p => p.mount === contact.mount)) this.hitMount(contact.mount, shot.arrow.damage, 'projectile', shot.source, contact)
           else if (target instanceof Player && shot.source) this.damagePlayerFrom(shot.source, shot.arrow.damage, 'projectile', contact)
@@ -903,6 +916,7 @@ export class CareerDuelArenaScene {
     this.careerMounts?.dispose()
     for (const resident of this.party?.residents ?? []) resident.npc.dispose()
     for (const mount of this.ownedMounts) if (!mount.disposed) { mount.releaseRider(); mount.dispose() }
+    this.presentation?.dispose(); this.presentation = undefined
     this.player?.dispose()
     for (const shot of this.shots) shot.arrow.destroy()
     this.shots.length = 0

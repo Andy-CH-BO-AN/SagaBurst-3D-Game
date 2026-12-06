@@ -144,12 +144,16 @@ const assertComparable = (checks) => {
   }
 }
 
+// Reports written before --device-scale-factor existed always ran at Playwright's viewport default.
+const deviceScale = (report) => report.deviceScaleFactor ?? 1
+
 // ── Four-Gate Benchmark Comparison Mode ──
 if (baseline.tool === 'four-gate-benchmark' || candidate.tool === 'four-gate-benchmark') {
   assertComparable([
     ['tool', baseline.tool, candidate.tool],
     ['faction', baseline.faction, candidate.faction],
     ['viewport', baseline.viewport, candidate.viewport],
+    ['deviceScaleFactor', deviceScale(baseline), deviceScale(candidate)],
     ['skipPreparation', baseline.skipPreparation, candidate.skipPreparation],
     ['warmupMs', baseline.warmupMs, candidate.warmupMs],
     ['observationMs', baseline.observationMs, candidate.observationMs],
@@ -176,6 +180,8 @@ if (baseline.tool === 'four-gate-benchmark' || candidate.tool === 'four-gate-ben
     const nextWin = candidate.summary?.[windowKey]
     if (!baseWin || !nextWin) return null
     const metrics = fourGateKeys.map(([metric, key]) => ({ metric, ...delta(baseWin[key], nextWin[key]) }))
+    // Union of keys: a segment or spike list present on only one side (older JSON) gets a null delta.
+    // spikes are not segment rows; a missing spikes array is left untouched here.
     const segNames = [...new Set([...Object.keys(baseWin.segments ?? {}), ...Object.keys(nextWin.segments ?? {})])]
     const segments = segNames.map((seg) => ({
       segment: seg,
@@ -210,6 +216,7 @@ assertComparable([
   ['phase', baseline.phase, candidate.phase],
   ['renderProbe', baseline.renderProbe, candidate.renderProbe],
   ['viewport', baseline.viewport, candidate.viewport],
+  ['deviceScaleFactor', deviceScale(baseline), deviceScale(candidate)],
 ])
 
 const base = findMedian(baseline, scenario)

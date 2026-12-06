@@ -170,4 +170,23 @@ describe('shared live projectile first contact', () => {
     second.group.position.set(19.5, 41, -.1); index.updateTarget(second)
     expect(run(index)).toEqual(run({ groups }))
   })
+
+  it('never offers a dead body as a candidate, including one the current frame killed once the index is reset', () => {
+    const query = new ProjectileContactQuery(), from = new THREE.Vector3(0, 41, 0), to = new THREE.Vector3(20, 41, 0)
+    const corpse = { ...contactBody(10), dead: true }, front = { ...contactBody(15), dead: false }, back = { ...contactBody(19.5), dead: false }
+    const groups = [[corpse, front, back]]
+    const index = new ProjectileTargetIndex<typeof front>()
+    index.reset(groups)
+    const admitted = (): unknown[] => {
+      const seen: unknown[] = []
+      query.find(from, to, { world: { kind: 'battle' as const, travelledDistance: 1 }, obstacles: [], targets: index,
+        acceptsTarget: target => { seen.push(target); return true } })
+      return seen
+    }
+    expect(admitted()).toEqual([front, back])
+    // The hit kills `front`: no rebuild per kill, and the next frame's reset drops it.
+    front.dead = true; index.updateTarget(front)
+    index.reset(groups)
+    expect(admitted()).toEqual([back])
+  })
 })

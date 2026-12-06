@@ -42,6 +42,16 @@ interface Lod1BatchPool {
 const LOD1_POOL_IDLE_FRAMES = 300
 
 /**
+ * DEV profiler blocks inside syncActors. Omitted (and then dead-code eliminated)
+ * unless TownDevProfiler is recording sceneGatherMs. Not a behavior switch.
+ */
+export interface Lod2SyncTiming {
+  matrixWorldMs: number
+  lodInstanceMs: number
+  lod1FlushMs: number
+}
+
+/**
  * Batches visible NPC LOD2 (> 30m) rigid single-material equipment proxy meshes
  * across the scene into shared InstancedMesh draw calls without mutating source
  * `.visible` flags or affecting <= 30m LOD0/LOD1 visuals and shadows.
@@ -167,9 +177,13 @@ export class Lod2EquipmentBatcher {
     pool.capacity = nextCapacity
   }
 
-  syncActors(camera: THREE.Camera, actors: readonly Lod2EquipmentBatchActor[]): void {
+  syncActors(camera: THREE.Camera, actors: readonly Lod2EquipmentBatchActor[], timing?: Lod2SyncTiming | null): void {
+    const record = import.meta.env.DEV && timing ? timing : null
+    let markedAt = 0
+    if (record) markedAt = performance.now()
     if (this.scene.matrixWorldAutoUpdate) this.scene.updateMatrixWorld()
     if (camera.parent === null && camera.matrixWorldAutoUpdate) camera.updateMatrixWorld()
+    if (record) record.matrixWorldMs += performance.now() - markedAt
 
     for (const pool of this.pools.values()) {
       pool.count = 0
@@ -184,6 +198,7 @@ export class Lod2EquipmentBatcher {
     this.cullMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     this.cullFrustum.setFromProjectionMatrix(this.cullMatrix)
 
+    if (record) markedAt = performance.now()
     for (let i = 0; i < actors.length; i++) {
       const actor = actors[i]
       if (!actor.group.visible || actor.group.parent === null || actor.characterVisualGroup?.visible === false) {
@@ -221,7 +236,10 @@ export class Lod2EquipmentBatcher {
       pool.mesh.visible = pool.count > 0
       if (pool.count > 0) pool.mesh.instanceMatrix.needsUpdate = true
     }
+    if (record) record.lodInstanceMs += performance.now() - markedAt
+    if (record) markedAt = performance.now()
     this.flushLod1()
+    if (record) record.lod1FlushMs += performance.now() - markedAt
   }
 
   /** Candidates whose whole parent chain up to the actor root is visible this frame. */
@@ -289,11 +307,16 @@ export class Lod2EquipmentBatcher {
     renderer: THREE.WebGLRenderer,
     camera: THREE.Camera,
     actors: readonly Lod2EquipmentBatchActor[],
+    /** DEV profiler only. Called after syncActors and before renderer.render. */
+    beforeRender?: () => void,
+    /** DEV profiler only. syncActors writes its block times here when recording. */
+    timing?: Lod2SyncTiming | null,
   ): void {
-    this.syncActors(camera, actors)
+    this.syncActors(camera, actors, timing)
     const prevAuto = this.scene.matrixWorldAutoUpdate
     this.scene.matrixWorldAutoUpdate = false
     try {
+      if (beforeRender) beforeRender()
       renderer.render(this.scene, camera)
     } finally {
       this.scene.matrixWorldAutoUpdate = prevAuto

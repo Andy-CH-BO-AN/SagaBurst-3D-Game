@@ -28,6 +28,9 @@ renderer.render 計時（Renderer Submit，含 driver back-pressure）與 render
   --observation-ms=N    預設 20000
   --load-timeout-ms=N   預設 180000
   --skip-preparation    不量 preparation 窗口，部署完成即按 H（配對比較兩邊須一致）
+  --device-scale-factor=N  Playwright deviceScaleFactor，預設 1
+                           四門是 Town，renderer 上限為 GAMEPLAY_SCENE_MAX_PIXEL_RATIO（1.5）
+  --query=a=1&b=2       附加到遊戲網址的 DEV 參數（配對 A/B 開關，例如 farPoseScale=1.5）
   --out=PATH            輸出 JSON
 `)
   process.exit(0)
@@ -41,6 +44,11 @@ const warmupMs = Number(valueOf('warmup-ms', '3000'))
 const observationMs = Number(valueOf('observation-ms', '20000'))
 const loadTimeoutMs = Number(valueOf('load-timeout-ms', '180000'))
 const skipPreparation = process.argv.includes('--skip-preparation')
+const extraQuery = valueOf('query', '').replace(/^[?&]+/, '')
+const deviceScaleFactor = Number(valueOf('device-scale-factor', '1'))
+if (!Number.isFinite(deviceScaleFactor) || deviceScaleFactor <= 0 || deviceScaleFactor > 4) {
+  throw new Error(`--device-scale-factor 必須是 (0, 4] 的數字，收到 ${valueOf('device-scale-factor', '1')}`)
+}
 const chromePath = process.env.SAGABURST_CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const out = valueOf('out', path.join('output', 'local-diagnostics', `four-gate-${tag}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`))
 
@@ -74,12 +82,20 @@ const browser = await chromium.launch({ headless: false, executablePath: chromeP
 let context, page
 const instrument = () => {
   // Every rAF callback's synchronous duration; the game loop is one rAF chain.
+  // renderMs is the sum of renderer.render calls inside that callback (usually one).
   const frames = []
+  const submit = []
   window.__fourGateFrames = frames
+  window.__fourGateSubmit = submit
   const raf = window.requestAnimationFrame.bind(window)
   window.requestAnimationFrame = callback => raf(time => {
     const start = performance.now()
-    try { callback(time) } finally { frames.push({ at: start, cpu: performance.now() - start }) }
+    const submitFrom = submit.length
+    try { callback(time) } finally {
+      let renderMs = 0
+      for (let i = submitFrom; i < submit.length; i++) renderMs += submit[i]
+      frames.push({ at: start, cpu: performance.now() - start, renderMs })
+    }
   })
 }
 
@@ -127,11 +143,13 @@ async function measure(label) {
     const renderer = window.__townScene.scene.renderer
     if (!renderer.__fourGateWrapped) {
       const render = renderer.render.bind(renderer)
-      renderer.__fourGateSubmit = []
-      renderer.render = (...args) => { const s = performance.now(); try { return render(...args) } finally { renderer.__fourGateSubmit.push(performance.now() - s) } }
+      renderer.render = (...args) => {
+        const s = performance.now()
+        try { return render(...args) } finally { window.__fourGateSubmit.push(performance.now() - s) }
+      }
       renderer.__fourGateWrapped = true
     }
-    renderer.__fourGateSubmit.length = 0
+    window.__fourGateSubmit.length = 0
     window.__townScene?.resetProfiler?.()
     window.__fourGateGpuProbe = window.__townScene?.measureGpuRender?.() ?? null
   })
@@ -142,14 +160,21 @@ async function measure(label) {
     await page.waitForTimeout(2000)
     censusSamples.push(await census())
   }
-  const { frames, submit, gpuRaw, profiler } = await page.evaluate(() => {
+  const { frames, submit, gpuRaw, profiler, leafSums, skinnedMeshes } = await page.evaluate(() => {
     const gpuProbe = window.__fourGateGpuProbe
     window.__fourGateGpuProbe = null
+    // Copy recorded frames before the skinned-mesh traverse so that walk is not inside them.
+    const recordedFrames = window.__fourGateFrames.slice()
+    const recordedSubmit = window.__fourGateSubmit.slice()
+    const recordedLeaves = window.__townScene?.readProfilerLeafSums?.() ?? []
+    const recordedProfiler = window.__townScene?.readProfiler?.() ?? null
     return {
-      frames: window.__fourGateFrames.slice(),
-      submit: window.__townScene.scene.renderer.__fourGateSubmit.slice(),
+      frames: recordedFrames,
+      submit: recordedSubmit,
       gpuRaw: gpuProbe?.finish?.() ?? null,
-      profiler: window.__townScene?.readProfiler?.() ?? null,
+      profiler: recordedProfiler,
+      leafSums: recordedLeaves,
+      skinnedMeshes: window.__townScene?.countSkinnedMeshes?.() ?? null,
     }
   })
   const intervals = frames.slice(1).map((frame, i) => frame.at - frames[i].at)
@@ -178,6 +203,17 @@ async function measure(label) {
         unresolved: 0,
         reason: 'probe-unavailable',
       }
+  const aligned = Math.min(frames.length, leafSums.length)
+  const untimed = []
+  for (let i = 0; i < aligned; i++) untimed.push(frames[i].cpu - (frames[i].renderMs ?? 0) - leafSums[i])
+  const segments = profiler?.segments ? {
+    ...profiler.segments,
+    untimedMs: {
+      medianMs: median(untimed),
+      p95Ms: percentile(untimed, .95),
+      maxMs: untimed.length ? Math.max(...untimed) : null,
+    },
+  } : null
   const after = await census()
   const civilianMaxMoveM = before?.civilianPositions && after?.civilianPositions
     ? Math.max(0, ...before.civilianPositions.map(([x, z], i) => Math.hypot(after.civilianPositions[i][0] - x, after.civilianPositions[i][1] - z))) : null
@@ -195,18 +231,63 @@ async function measure(label) {
     gpuRenderMedianMs: gpuRender.medianMs,
     gpuRenderP95Ms: gpuRender.p95Ms,
     gpuRender,
-    segments: profiler?.segments ?? null,
+    segments,
+    counts: profiler?.counts ?? null,
+    render: profiler?.render ? {
+      ...profiler.render,
+      programSwitches: null,
+    } : null,
+    skinnedMeshes: skinnedMeshes ? {
+      ...skinnedMeshes,
+      sampledAt: 'after-window',
+    } : null,
+    accounting: {
+      alignedFrames: aligned,
+      rafFrames: frames.length,
+      profilerFrames: leafSums.length,
+      leafSegments: [
+        'preludeMs', 'gameplayOtherMs', 'missionFlowMs', 'gridBuildMs', 'siegeMs', 'actorUpdateMs',
+        'collisionMs', 'shotsMs', 'persistMs', 'presentationMs', 'hudMs', 'sceneGatherMs', 'afterRenderMs',
+      ],
+      cpuFrameMs: 'rAF callback duration. Includes simulation, HUD, scene gather, and renderer.render. Not the rAF interval and not GPU time.',
+      frameTotalMs: 'TownDevProfiler span from beginFrame to just before lod2 renderScene. Excludes scene gather, renderer.render, and scheduleSiegeOpening.',
+      renderSubmitMs: 'Median of individual renderer.render call durations. renderMs on each rAF frame is their sum and is what untimedMs subtracts.',
+      untimedMs: 'cpuFrameMs - per-frame renderer.render sum - leaf segments. Actor child segments are inside actorUpdateMs and are not added again. actorOther children partition actorOtherMs. sceneGather children partition sceneGatherMs. Neither group is a leaf.',
+      actorOtherChildren: 'actorDeadUpdateMs + actorTownTravelMs + actorTownPeaceMs + actorOuterSkipMs + actorOtherRemainderMs partition actorOtherMs. actorOuterSkipRejectMs + actorRuntimeUpdateMs + actorLoopPrepMs + actorArmTierMs + actorOtherRemainderRestMs partition actorOtherRemainderMs. actorRuntimeUpdateMs is actor.update wall time minus collector-covered subphases, for the mission loop call and updateRuntimeActor. actorRuntime* children partition it the same way by NPC.update region. actorStateRecoveryMs + actorStateIdleMs + actorStateAlertMs + actorStateChaseMs + actorStateAttackMs partition actorRuntimeStateMs by the branch taken; actorChaseNavMs is _resolveChaseNavigation inside _updateChaseState and is not added again. actorHitCallbackMs / actorFireCallbackMs are the mission-loop melee hit and fireNpc callbacks wherever NPC.update calls them. actorAttackSiegeNavMs / actorAttackSightMs are the attack-state siege re-route and ranged sight check; actorSwitchMeleeMs is every _switchToMelee. All detail only, not added again. None of these are leaves.',
+      spikes: 'Top 5 profiler frames by actorOtherRemainderMs. cpuFrameMs and renderMs are the rAF callback at the same index when the arrays line up. Older JSON omits spikes.',
+      sceneGatherChildren: 'sceneGatherNpcListMs + sceneGatherMatrixWorldMs + sceneGatherLodInstanceMs + sceneGatherLod1FlushMs + sceneGatherRemainderMs partition sceneGatherMs. They are collectLiveSceneNpcs and Lod2EquipmentBatcher.syncActors blocks. Mixer updates and HUD are not in this span. Not added to leaves.',
+      programSwitches: 'Not available from renderer.info. programs is the compiled-program cache size. Counting switches would require wrapping WebGLState.setProgram.',
+      autoReset: 'renderer.info.autoReset is left at its default. Shadow draws are snapshotted inside shadowMap.render, before Three resets info for the main pass.',
+    },
     saves: profiler?.saves ?? null,
+    spikes: (profiler?.spikes ?? []).map(spike => ({
+      ...spike,
+      cpuFrameMs: frames[spike.frameIndex]?.cpu ?? null,
+      renderMs: frames[spike.frameIndex]?.renderMs ?? null,
+    })),
     drawCalls: median(censusSamples.map(s => s?.drawCalls)),
     triangles: median(censusSamples.map(s => s?.triangles)),
     before, after,
   }
 }
 
+function readRenderSurface() {
+  return page.evaluate(() => {
+    const renderer = window.game?.renderer ?? window.__townScene?.scene?.renderer
+    const canvas = renderer?.domElement
+    return {
+      devicePixelRatio: window.devicePixelRatio,
+      rendererPixelRatio: typeof renderer?.getPixelRatio === 'function' ? renderer.getPixelRatio() : null,
+      drawingBufferWidth: canvas?.width ?? null,
+      drawingBufferHeight: canvas?.height ?? null,
+    }
+  })
+}
+
 async function runOne(run) {
   // A fresh context per run: empty storage, so no previous save boots and gets aborted.
   await context?.close()
-  context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+  context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor })
   page = await context.newPage()
   await page.addInitScript(instrument)
   const errors = []
@@ -214,11 +295,13 @@ async function runOne(run) {
   const onConsole = message => { if (message.type() === 'error' && !message.text().includes('favicon')) errors.push(message.text()) }
   page.on('pageerror', onError); page.on('console', onConsole)
   const startedAt = new Date().toISOString()
+  let renderSurface = null
   try {
     // A fresh QA save each run: the same accepted mission, full roster and camera.
-    await page.goto(`http://${host}/?careerQa=commander-v&faction=${faction}`, { waitUntil: 'load' })
+    await page.goto(`http://${host}/?careerQa=commander-v&faction=${faction}${extraQuery ? `&${extraQuery}` : ''}`, { waitUntil: 'load' })
     await waitFor(() => Boolean(window.__townScene?.scene?.defense?.deployment) && !document.getElementById('career-town-loading')
       && window.__townScene.scene.defense.phase === 'PREPARING', loadTimeoutMs, 'Town four-gate deployment')
+    renderSurface = await readRenderSurface()
     const preparation = skipPreparation ? null : await measure('preparation')
     await page.keyboard.press('KeyH')
     await waitFor(() => window.__townScene.scene.defense.phase === 'ATTACKING'
@@ -226,9 +309,9 @@ async function runOne(run) {
     const siege = await measure('siege')
     const valid = siege.before.enemiesAlive === siege.before.enemiesExpected
       && siege.before.friendlyAlive === siege.before.friendlyTotal && siege.before.civiliansAlive === siege.before.civilianTotal
-    return { run, startedAt, ok: valid && errors.length === 0, valid, errors, preparation, siege }
+    return { run, startedAt, ok: valid && errors.length === 0, valid, errors, renderSurface, preparation, siege }
   } catch (error) {
-    return { run, startedAt, ok: false, errors: [...errors, error.message] }
+    return { run, startedAt, ok: false, errors: [...errors, error.message], renderSurface }
   } finally {
     page.off('pageerror', onError); page.off('console', onConsole)
   }
@@ -264,6 +347,39 @@ const summarize = key => {
       maxMs: median(ok.map(result => result[key]?.segments?.[seg]?.maxMs)),
     }]))
   }
+  const countSource = ok[0]?.[key]?.counts
+  if (countSource) {
+    base.counts = Object.fromEntries(Object.keys(countSource).map(name => [name, {
+      min: median(ok.map(result => result[key]?.counts?.[name]?.min)),
+      median: median(ok.map(result => result[key]?.counts?.[name]?.median)),
+      max: median(ok.map(result => result[key]?.counts?.[name]?.max)),
+    }]))
+  }
+  const renderSource = ok[0]?.[key]?.render
+  if (renderSource) {
+    base.render = Object.fromEntries(Object.keys(renderSource).filter(name => name !== 'programSwitches').map(name => [name, {
+      median: median(ok.map(result => result[key]?.render?.[name]?.median)),
+      p95: median(ok.map(result => result[key]?.render?.[name]?.p95)),
+      max: median(ok.map(result => result[key]?.render?.[name]?.max)),
+    }]))
+    base.render.programSwitches = null
+  }
+  if (ok[0]?.[key]?.skinnedMeshes) {
+    base.skinnedMeshes = {
+      total: median(ok.map(result => result[key]?.skinnedMeshes?.total)),
+      visible: median(ok.map(result => result[key]?.skinnedMeshes?.visible)),
+      sampledAt: 'after-window',
+    }
+  }
+  if (ok[0]?.[key]?.accounting) base.accounting = ok[0][key].accounting
+  const spikeRuns = ok
+    .map(result => ({ run: result.run, frames: result[key]?.spikes ?? [] }))
+    .filter(entry => entry.frames.length)
+  if (spikeRuns.length) {
+    base.spikes = spikeRuns.reduce((worst, entry) => (
+      (entry.frames[0]?.actorOtherRemainderMs ?? -1) > (worst.frames[0]?.actorOtherRemainderMs ?? -1) ? entry : worst
+    ))
+  }
   if (ok[0]?.[key]?.saves) {
     base.saves = Object.fromEntries([
       'count', 'totalMsSum', 'medianTotalMs', 'maxTotalMs',
@@ -274,15 +390,68 @@ const summarize = key => {
   return base
 }
 const report = {
-  tool: 'four-gate-benchmark', tag, commit: readGitCommit(), host, faction, chromePath, viewport: '1280x720', warmupMs, observationMs,
-  instrumentation: 'DEV build; rAF callback timing + renderer.render wrapper + TownDevProfiler',
+  tool: 'four-gate-benchmark', tag, commit: readGitCommit(), host, faction, chromePath, viewport: '1280x720',
+  deviceScaleFactor,
+  renderSurface: results.find(result => result.renderSurface)?.renderSurface ?? null,
+  warmupMs, observationMs,
+  instrumentation: 'DEV build; rAF callback timing + renderer.render wrapper + TownDevProfiler. New fields record only while TownDevProfiler is enabled (resetProfiler).',
   okRuns: ok.length, totalRuns: results.length,
   skipPreparation,
+  query: extraQuery || null,
   summary: { ...(skipPreparation ? {} : { preparation: summarize('preparation') }), siege: summarize('siege') },
   population: ok[0] ? { preparation: ok[0].preparation?.before ?? null, siege: ok[0].siege.before } : null,
   results,
 }
 fs.mkdirSync(path.dirname(out), { recursive: true })
 fs.writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`)
+
+const ACTOR_OTHER_CHILD_KEYS = [
+  'actorOtherMs', 'actorDeadUpdateMs', 'actorTownTravelMs', 'actorTownPeaceMs', 'actorOuterSkipMs', 'actorOtherRemainderMs',
+  'actorOuterSkipRejectMs', 'actorRuntimeUpdateMs', 'actorLoopPrepMs', 'actorArmTierMs', 'actorOtherRemainderRestMs',
+]
+const ACTOR_RUNTIME_CHILD_KEYS = [
+  'actorRuntimeUpdateMs', 'actorRuntimeExclusiveMs', 'actorRuntimeEquipmentMs', 'actorRuntimeTargetMs',
+  'actorRuntimeFormationMs', 'actorRuntimeStateMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs',
+]
+const ACTOR_STATE_CHILD_KEYS = [
+  'actorRuntimeStateMs', 'actorStateRecoveryMs', 'actorStateIdleMs', 'actorStateAlertMs', 'actorStateChaseMs', 'actorStateAttackMs', 'actorChaseNavMs', 'actorHitCallbackMs', 'actorFireCallbackMs',
+  'actorAttackSiegeNavMs', 'actorAttackSightMs', 'actorSwitchMeleeMs',
+  'actorAttackPreMs', 'actorAttackRangedPostMs', 'actorAttackMeleeHitMs', 'actorAttackObstacleDamageMs',
+]
+const SCENE_GATHER_CHILD_KEYS = [
+  'sceneGatherMs', 'sceneGatherNpcListMs', 'sceneGatherMatrixWorldMs', 'sceneGatherLodInstanceMs', 'sceneGatherLod1FlushMs', 'sceneGatherRemainderMs',
+]
+const formatMs = (value) => value == null || !Number.isFinite(value) ? 'null' : Number(value).toFixed(2)
+function printChildSummary(label, segments) {
+  if (!segments) return
+  const line = (name) => {
+    const stats = segments[name]
+    if (!stats) return
+    const child = name !== 'actorOtherMs' && name !== 'sceneGatherMs'
+    console.log(`${child ? '  ' : ''}${name} median ${formatMs(stats.medianMs)} p95 ${formatMs(stats.p95Ms)} max ${formatMs(stats.maxMs)}`)
+  }
+  console.log(`${label} actorOther children (inside actorOtherMs, not added to leaves; median / p95 / max ms)`)
+  for (const name of ACTOR_OTHER_CHILD_KEYS) line(name)
+  console.log(`${label} sceneGather children (inside sceneGatherMs, not added to leaves; median / p95 / max ms)`)
+  for (const name of SCENE_GATHER_CHILD_KEYS) line(name)
+  console.log(`${label} runtime update children (inside actorRuntimeUpdateMs; median / p95 / max ms)`)
+  for (const name of ACTOR_RUNTIME_CHILD_KEYS) line(name)
+  console.log(`${label} state branch children (inside actorRuntimeStateMs; actorChaseNavMs is inside chase; median / p95 / max ms)`)
+  for (const name of ACTOR_STATE_CHILD_KEYS) line(name)
+  const spikes = segments && reportWindowSpikes(label)
+  if (spikes?.frames?.length) {
+    console.log(`${label} spike frames from run ${spikes.run} (top ${spikes.frames.length} by actorOtherRemainderMs)`)
+    for (const spike of spikes.frames) {
+      console.log(`  #${spike.rank} frame ${spike.frameIndex} cpu ${formatMs(spike.cpuFrameMs)} render ${formatMs(spike.renderMs)} remainder ${formatMs(spike.actorOtherRemainderMs)} npc ${spike.counts?.npcTotal ?? 'null'} outerSkip ${spike.counts?.outerRingSkip ?? 'null'}`)
+      const names = ['actorOuterSkipRejectMs', 'actorRuntimeUpdateMs', 'actorRuntimeExclusiveMs', 'actorRuntimeEquipmentMs', 'actorRuntimeTargetMs', 'actorRuntimeFormationMs', 'actorRuntimeStateMs', 'actorStateRecoveryMs', 'actorStateIdleMs', 'actorStateAlertMs', 'actorStateChaseMs', 'actorStateAttackMs', 'actorChaseNavMs', 'actorHitCallbackMs', 'actorFireCallbackMs', 'actorAttackSiegeNavMs', 'actorAttackSightMs', 'actorSwitchMeleeMs', 'actorAttackPreMs', 'actorAttackRangedPostMs', 'actorAttackMeleeHitMs', 'actorAttackObstacleDamageMs', 'actorRuntimePhysicsMs', 'actorRuntimeRemainderMs', 'actorLoopPrepMs', 'actorArmTierMs', 'actorOtherRemainderRestMs']
+      for (const name of names) console.log(`    ${name} ${formatMs(spike.segments?.[name])}`)
+    }
+  }
+}
+function reportWindowSpikes(label) {
+  return report.summary?.[label]?.spikes ?? null
+}
+printChildSummary('preparation', report.summary.preparation?.segments)
+printChildSummary('siege', report.summary.siege?.segments)
 console.log(JSON.stringify({ out, okRuns: report.okRuns, summary: report.summary, population: report.population }, null, 2))
 if (!ok.length) process.exitCode = 1

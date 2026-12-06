@@ -69,6 +69,8 @@ export interface HumanoidAnimationController {
   /** Authored fist contact times for an imported punch clip; undefined means the procedural fallback owns it. */
   getPunchTiming?(state: HumanoidAnimationState): HumanoidPunchTiming | undefined
   playHitReaction?(): void
+  /** World-space head travel over the whole death clip, from the current pose; false when unknown. */
+  deathFallOffset?(head: THREE.Object3D, out: THREE.Vector3): boolean
   setEquipmentState?(state: Partial<import('./CharacterEquipmentPose').EquipmentPoseState>): void
   setSwordHandShape?(enabled: boolean): void
   setPoseLayersEnabled?(enabled: boolean): void
