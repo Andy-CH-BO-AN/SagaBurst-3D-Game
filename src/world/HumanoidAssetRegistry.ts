@@ -621,16 +621,29 @@ function buildFallbackDeath(death: THREE.AnimationClip, root: THREE.Object3D, bi
     }
     // As Skeleton.pose(): relative to a parent bone's bind, or as is under a non-bone parent.
     const parent = (object.parent as THREE.Bone | null)?.isBone ? bind.get(object.parent!.name) : undefined
-    local.copy(world)
-    if (parent) local.premultiply(new THREE.Matrix4().copy(parent).invert())
-    local.decompose(translation, rotation, scale)
-    if (parent || object.name !== 'hips') {
+    const parentInverse = parent ? new THREE.Matrix4().copy(parent).invert() : undefined
+    if (object.name !== 'hips') {
+      local.copy(world)
+      if (parentInverse) local.premultiply(parentInverse)
+      local.decompose(translation, rotation, scale)
       tracks.push(new THREE.QuaternionKeyframeTrack(`${object.name}.quaternion`, [0], rotation.toArray()))
       return
     }
-    // The hips carry the fall: back about the body's left axis (+angle tips it forward), and down.
-    const quaternions = tip.flatMap(angle => new THREE.Quaternion().setFromAxisAngle(left, -angle).multiply(rotation).toArray())
-    const positions = settle.flatMap(f => translation.clone().addScaledVector(up, -drop * f).toArray())
+    // The hips carry the fall: back about the body's left axis (+angle tips it forward) around
+    // the hips, and down, in bind space; then into the parent bone's frame when there is one
+    // (some rigs hang the hips under a `root` bone, which would otherwise keep them standing).
+    const quaternions: number[] = [], positions: number[] = []
+    for (let key = 0; key < times.length; key++) {
+      local.makeTranslation(hips.x, hips.y, hips.z)
+        .multiply(new THREE.Matrix4().makeRotationAxis(left, -tip[key]))
+        .multiply(new THREE.Matrix4().makeTranslation(-hips.x, -hips.y, -hips.z))
+        .multiply(world)
+        .premultiply(new THREE.Matrix4().makeTranslation(up.x * -drop * settle[key], up.y * -drop * settle[key], up.z * -drop * settle[key]))
+      if (parentInverse) local.premultiply(parentInverse)
+      local.decompose(translation, rotation, scale)
+      quaternions.push(...rotation.toArray())
+      positions.push(...translation.toArray())
+    }
     tracks.push(new THREE.QuaternionKeyframeTrack('hips.quaternion', times, quaternions))
     tracks.push(new THREE.VectorKeyframeTrack('hips.position', times, positions))
   })
