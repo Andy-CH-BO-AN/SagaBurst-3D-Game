@@ -36,6 +36,8 @@ export interface CombatTargetRef {
   presetId?: UnitPresetId
   squadId?: SquadIdentity
   structureKind?: DamageableObstacleKind
+  /** Set on a horse mount target, which cries with recorded horse voices instead of the generic animal ones. */
+  mountKind?: 'horse'
 }
 
 export interface CombatDamageContext {
@@ -217,6 +219,7 @@ export function createMountCombatTargetRef(
     characterFaction: owner?.characterFaction,
     presetId: owner?.presetId,
     squadId: owner?.squadId,
+    ...(mount.isHorse ? { mountKind: 'horse' as const } : {}),
   }
 }
 

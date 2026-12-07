@@ -2,11 +2,15 @@
  * UiSounds.ts
  * Synthesized interface and mode sounds that live outside any one scene: button clicks,
  * purchase coins, result stingers (victory / defeat / draw), promotion fanfare, countdown
- * ticks with a start horn, and an arena crowd cheer. No audio files.
+ * ticks with a start horn, and an arena crowd cheer. Recorded clips (`public/audio/sfx`) replace
+ * the victory and defeat stingers, purchase coins, countdown ticks, start horn and crowd once
+ * loaded; until then, or if one fails, the synthesis plays.
  *
  * One shared AudioContext, created on the first user gesture so autoplay policy never
  * queues a burst of sounds. Every call is fail-safe: without Web Audio nothing plays.
  */
+
+import { publicAssetUrl } from '../assets/publicAssetUrl'
 
 export type Stinger = 'victory' | 'defeat' | 'draw' | 'promotion' | 'purchase'
 export type CountdownCue = 'tick' | 'final' | 'go'
@@ -46,6 +50,37 @@ let bus: GainNode | null = null
 let noise: AudioBuffer | null = null
 let installed = false
 
+type UiClip = 'victory_horns' | 'defeat_horn' | 'coins' | 'countdown_tick' | 'race_start_horn' | 'crowd_cheer'
+/** Each clip's level on the UI bus (clips are normalised to a -1 dBFS peak). */
+const CLIP_GAIN: Record<UiClip, number> = {
+  victory_horns: 0.9, defeat_horn: 0.9, coins: 0.6, countdown_tick: 0.7, race_start_horn: 0.9, crowd_cheer: 0.8,
+}
+const clips = new Map<UiClip, AudioBuffer>()
+
+function loadClips(c: AudioContext): void {
+  for (const id of Object.keys(CLIP_GAIN) as UiClip[]) {
+    void fetch(publicAssetUrl(`audio/sfx/${id}.wav`))
+      .then(response => response.ok ? response.arrayBuffer() : Promise.reject(new Error(id)))
+      .then(data => c.decodeAudioData(data))
+      .then(buffer => { clips.set(id, buffer) })
+      .catch(() => { /* synthesis stands in */ })
+  }
+}
+
+/** Plays a loaded clip; false sends the caller to its synthesized version. */
+function clip(c: AudioContext, id: UiClip, t: number, rate = 1): boolean {
+  const buffer = clips.get(id)
+  if (!buffer) return false
+  const source = c.createBufferSource()
+  source.buffer = buffer
+  source.playbackRate.value = rate
+  const level = c.createGain()
+  level.gain.value = CLIP_GAIN[id]
+  source.connect(level).connect(bus!)
+  source.start(t)
+  return true
+}
+
 function context(): AudioContext | null {
   if (!ctx || ctx.state !== 'running' || !bus) return null
   return ctx
@@ -65,6 +100,7 @@ function unlock(): void {
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
       noise = ctx.createBuffer(1, data.length, ctx.sampleRate)
       noise.copyToChannel(data, 0)
+      loadClips(ctx)
     }
     if (ctx?.state === 'suspended') void ctx.resume().catch(() => {})
   } catch {
@@ -165,6 +201,9 @@ export function playStinger(kind: Stinger): void {
   const t = c.currentTime + 0.05
   // D major / D minor in Hz.
   const D3 = 146.83, F3 = 174.61, A3 = 220, D4 = 293.66, Fs4 = 369.99, A4 = 440, D5 = 587.33
+  if (kind === 'victory' && clip(c, 'victory_horns', t)) return
+  if (kind === 'defeat' && clip(c, 'defeat_horn', t)) return
+  if (kind === 'purchase' && clip(c, 'coins', t)) return
   switch (kind) {
     case 'victory':
       // Rising horn call over war drums, resolving on a held D major chord.
@@ -212,11 +251,14 @@ export function playCountdownCue(cue: CountdownCue): void {
   if (!c) return
   const t = c.currentTime
   if (cue === 'go') {
+    if (clip(c, 'race_start_horn', t)) return
     brass(c, t, 220, 0.7, 0.32)
     brass(c, t, 330, 0.7, 0.2)
     drum(c, t, 65, 0.9)
     return
   }
+  // The last second's drum is struck higher and tighter.
+  if (clip(c, 'countdown_tick', t, cue === 'final' ? 1.35 : 1)) return
   tone(c, t, 'triangle', cue === 'final' ? 1320 : 880, 0.12, 0.3, 0.002)
 }
 
@@ -225,6 +267,7 @@ export function playCrowdCheer(): void {
   const c = context()
   if (!c) return
   const t = c.currentTime
+  if (clip(c, 'crowd_cheer', t)) return
   noiseBurst(c, t, 2.4, 'bandpass', 700, 0.7, 0.32, 0.4)
   noiseBurst(c, t + 0.1, 2.0, 'bandpass', 1800, 1.2, 0.12, 0.35)
   for (let i = 0; i < 4; i++) {

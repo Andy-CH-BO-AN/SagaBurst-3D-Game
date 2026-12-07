@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CombatActorRef, CombatEvent, CombatTargetRef } from '../../src/combat/CombatAttribution'
-import { ambienceLevelFor, ambienceWeightFor, combatCuesFor, decayAmbienceEnergy, playerFeedbackFor } from '../../src/combat/CombatFeedback'
+import { ambienceLevelFor, ambienceWeightFor, combatCuesFor, cryFor, decayAmbienceEnergy, playerFeedbackFor } from '../../src/combat/CombatFeedback'
 import { Faction } from '../../src/world/NPC'
 
 const actor = (actorId: string): CombatActorRef => ({
@@ -34,6 +34,16 @@ describe('Synthesized combat cues', () => {
     expect(combatCuesFor(mountHit('enemy:2', 3))).toEqual([])
     expect(combatCuesFor(mountHit('enemy:2', 20))).toEqual(['mountPain'])
     expect(combatCuesFor(mountHit('player', 20, true))).toEqual(['mountFall', 'kill'])
+  })
+})
+
+describe('Combat cries', () => {
+  it('cries in the victim\'s own voice, with bandits voiced as bandits whatever they wear', () => {
+    expect(cryFor(damage('player', 'enemy:1', 'melee', 20))).toEqual({ cry: 'pain', voice: 'roman' })
+    expect(cryFor(damage('player', 'enemy:1', 'melee', 3))).toBeNull()
+    const bandit = { ...target('enemy:1'), allegiance: Faction.BANDIT, characterFaction: 'viking' as const }
+    expect(cryFor({ ...damage('player', 'enemy:1', 'melee', 20), target: bandit })).toEqual({ cry: 'pain', voice: 'bandit' })
+    expect(cryFor({ type: 'actor_killed', source: actor('player'), target: bandit } as CombatEvent)).toEqual({ cry: 'death', voice: 'bandit' })
   })
 })
 
