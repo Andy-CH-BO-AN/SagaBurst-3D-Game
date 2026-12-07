@@ -2,13 +2,15 @@ import * as THREE from 'three'
 import { mountArmorImpactMax } from '../combat/MountArmor'
 import { mountStats } from '../combat/MountStats'
 import type { Player } from '../player/Player'
+import { PLAYER_FOOT_OFFSET } from '../player/PlayerFootBody'
 import { compareMounts,mountComparisonBasis,mountDetails,mountTraits,type MountComparisonBasis } from '../rpg/MountComparison'
 import type { EquipmentMountAdapter,EquipmentMountItem } from '../ui/EquipmentUI'
 import { BlackCatVisual,type FelineMountVariant } from '../world/BlackCatVisual'
 import { findEagleLandingPosition,type EagleLandingPoint } from '../world/EagleLanding'
 import { HorseAssetRegistry,horseVariantFromSave,type HorseAppearanceVariant } from '../world/HorseAssetRegistry'
 import { Mount,MountType,felineVariantFromMountId } from '../world/Mount'
-import { getScenePlayableWorldBound,getTerrainHeight,type ObstacleData } from '../world/Terrain'
+import { MOUNT_BODY_HEIGHT,MOUNT_MOVEMENT_RADIUS } from '../world/MountGroundBody'
+import { getScenePlayableWorldBound,getTerrainHeight,getWalkRampHeight,isObstacleBodyPushBlocked,WALK_SURFACE_STEP_UP,type ObstacleData } from '../world/Terrain'
 import { availableCareerItem,canAllocateCareerItemToPlayer,careerItemTotal,normalizeCareerInventory } from './CareerInventory'
 import { canonicalCareerMountId,cloneCareerProfile,getCareerPurchaseTier,ownsCareerHorse,type CareerMountId,type CareerProfile } from './CareerProfile'
 import type { RaceRider } from './CareerRaceState'
@@ -97,11 +99,61 @@ export function careerFelineVariants(profile: CareerProfile): Set<FelineMountVar
   return variants
 }
 
+/** Ground mount body used to admit a summoned mount where it can really stand. */
+function careerMountBody(position: THREE.Vector3) {
+  return { position, radius: MOUNT_MOVEMENT_RADIUS, height: MOUNT_BODY_HEIGHT, bottomOffset: 0, mountedSurfaces: true }
+}
+
+/** Support under (x, z) closest to `nearY`: terrain, a mounted walk surface, a solid floor or a box top. */
+function careerMountSupportHeight(x: number, z: number, nearY: number, obstacles: readonly ObstacleData[]): number | null {
+  let best: number | null = null
+  const consider = (y: number | null) => {
+    if (y !== null && Math.abs(y - nearY) <= WALK_SURFACE_STEP_UP && (best === null || Math.abs(y - nearY) < Math.abs(best - nearY))) best = y
+  }
+  consider(getTerrainHeight(x, z))
+  for (const obstacle of obstacles) {
+    if (obstacle.physicalPassable) continue
+    const { box, walkSurface } = obstacle
+    if (walkSurface && (walkSurface.mounted || obstacle.solidBelow !== undefined)) consider(getWalkRampHeight(walkSurface, x, z))
+    else if (obstacle.solidBelow === undefined && x >= box.min.x && x <= box.max.x && z >= box.min.z && z <= box.max.z) consider(box.max.y)
+  }
+  return best
+}
+
+/**
+ * Where a summoned ground mount appears. The rider's own spot comes first, so
+ * floors, rampart decks, watchtower platforms and ramps admit a mount when its
+ * body fits; then nearby points on the same level reachable without crossing a
+ * wall; finally the terrain around the origin, but only for a rider already at
+ * ground level so a summon never drops a rider off a wall or tower.
+ * `underRider`: the mount is summoned for the rider standing at `origin`, who
+ * already holds that spot; actors beside them are separated by body collision
+ * and do not veto it. Parking callers leave it off to keep the rider's feet clear.
+ */
 export function findSafeCareerMountPosition(
   origin: THREE.Vector3,
   obstacles: readonly ObstacleData[],
   occupied: readonly THREE.Vector3[],
+  options: { underRider?: boolean } = {},
 ): THREE.Vector3 | null {
+  const solids = obstacles as ObstacleData[]
+  const free = (point: THREE.Vector3) => !occupied.some(other => Math.hypot(other.x - point.x, other.z - point.z) < 2.1)
+  // A rider caught mid-jump still summons onto the floor beneath, not into the air.
+  const baseY = careerMountSupportHeight(origin.x, origin.z, origin.y, obstacles)
+  const base = new THREE.Vector3(origin.x, baseY ?? origin.y, origin.z)
+  if (baseY !== null && (options.underRider || free(base)) && !isObstacleBodyPushBlocked(careerMountBody(base), 0, 0, solids)) return base
+  const from = careerMountBody(base.clone())
+  for (const radius of [1.2, 2.4, 4, 5.6]) {
+    for (let index = 0; index < 8; index++) {
+      const angle = index / 8 * Math.PI * 2
+      const x = origin.x + Math.sin(angle) * radius, z = origin.z + Math.cos(angle) * radius
+      const y = careerMountSupportHeight(x, z, base.y, obstacles)
+      if (y === null) continue
+      const point = new THREE.Vector3(x, y, z)
+      if (free(point) && !isObstacleBodyPushBlocked(from, x - origin.x, z - origin.z, solids, y)) return point
+    }
+  }
+  if (baseY !== null && baseY - getTerrainHeight(origin.x, origin.z) > WALK_SURFACE_STEP_UP + .5) return null
   for (let ring = 0; ring < 3; ring++) {
     const radius = 2.4 + ring * 1.6
     for (let index = 0; index < 8; index++) {
@@ -112,12 +164,7 @@ export function findSafeCareerMountPosition(
         origin.z + Math.cos(angle) * radius,
       )
       point.y = getTerrainHeight(point.x, point.z)
-      const blocked = obstacles.some(obstacle => {
-        const expanded = obstacle.box.clone().expandByScalar(1.05)
-        return expanded.containsPoint(new THREE.Vector3(point.x, Math.max(point.y + .8, expanded.min.y), point.z))
-      })
-      if (blocked || occupied.some(other => Math.hypot(other.x - point.x, other.z - point.z) < 2.1)) continue
-      return point
+      if (free(point) && !isObstacleBodyPushBlocked(careerMountBody(point), 0, 0, solids)) return point
     }
   }
   return null
@@ -206,6 +253,13 @@ export class CareerMountController implements EquipmentMountAdapter {
     return true
   }
 
+  /** Where the rider's feet touch: a ground mount's root is at its hooves, an on-foot player stands PLAYER_FOOT_OFFSET above. */
+  private riderFeet(): THREE.Vector3 {
+    const player = this.player(), feet = player.combatPosition
+    if (!player.isMounted || !player.currentMount || player.currentMount.isFlyingMount) feet.y -= PLAYER_FOOT_OFFSET
+    return feet
+  }
+
   activate(rawId: string): boolean {
     if (this.readProfile().activeMission?.duelMode === 'unarmed') return this.fail('空手對戰期間不能召喚或切換坐騎。')
     if (this.readProfile().activeRace) return this.fail('賽馬期間不能召喚或切換坐騎。')
@@ -254,7 +308,7 @@ export class CareerMountController implements EquipmentMountAdapter {
     const heading = deployment?.yaw ?? this.player().facingYaw
     const position = id === 'xongkoro'
       ? findEagleLandingPosition(deployment ?? { ...this.player().combatPosition, yaw: heading }, this.obstacles(), eagleOccupied, getScenePlayableWorldBound(this.scene))
-      : findSafeCareerMountPosition(this.player().combatPosition, this.obstacles(), occupied)
+      : findSafeCareerMountPosition(this.riderFeet(), this.obstacles(), occupied, { underRider: true })
     if (!position) {
       if (pad && !previousPad) this.options.eaglePads?.release(PLAYER_EAGLE_PAD_OWNER)
       return this.fail('附近空間不足，請移到較空曠的位置。')
@@ -331,7 +385,7 @@ export class CareerMountController implements EquipmentMountAdapter {
       : id === 'xongkoro'
       ? findEagleLandingPosition(deployment ?? { ...this.player().combatPosition, yaw: heading }, this.obstacles(),
         [...this.occupied(), ...(this.options.eaglePads?.pads.filter(other => other.id !== pad?.id) ?? [])], getScenePlayableWorldBound(this.scene))
-      : findSafeCareerMountPosition(this.player().combatPosition, this.obstacles(), this.occupied())
+      : findSafeCareerMountPosition(this.riderFeet(), this.obstacles(), this.occupied(), { underRider: true })
     if (!position) return false
     const mount = new Mount(this.scene, careerMountType(id), position.x, position.z, position.y, careerMountAppearanceVariant(profile))
     mount.currentHp = Math.max(1, Math.min(mount.maxHp, retirement?.mount?.hp ?? this.hp.get(id) ?? mount.maxHp))
