@@ -5,7 +5,7 @@ import type { CombatEvent } from '../combat/CombatAttribution'
  */
 
 import { publicAssetUrl } from '../assets/publicAssetUrl'
-import { CombatSoundscape, SOUND_SAMPLES } from './CombatSoundscape'
+import { CombatSoundscape, SOUND_SAMPLES, createSpatialPanner } from './CombatSoundscape'
 
 export type AudioFaction = 'roman' | 'viking'
 export type CareerMissionVoiceCue = 'missionAccepted' | 'follow' | 'return' | 'dismiss' | 'townDefense'
@@ -688,10 +688,9 @@ export class SoundManager {
       source.connect(gain)
       const spatial = at ? this.combatSoundscape.spatial(at.x, at.z) : null
       gain.gain.value = volume * (spatial?.gain ?? 1)
-      if (spatial && typeof ctx.createStereoPanner === 'function') {
-        const panner = ctx.createStereoPanner()
-        panner.pan.value = spatial.pan
-        gain.connect(panner).connect(ctx.destination)
+      const panner = spatial ? createSpatialPanner(ctx, spatial) : null
+      if (panner) {
+        gain.connect(panner.node).connect(ctx.destination)
       } else {
         gain.connect(ctx.destination)
       }
