@@ -3,7 +3,7 @@
  * One presentation owner per scene for settled combat events: impact particles,
  * tiered damage numbers and words, the hit marker and hurt flash, positional
  * shield / parry / cry / mount / structure sounds, the player's headshot and kill
- * confirms, the player's swing whoosh, the low-HP heartbeat and the
+ * confirms, axe chops, the player's footsteps, the distant-battle bed, the player's swing whoosh, the low-HP heartbeat and the
  * dynamic music state. Game and TownScene each build one and feed it every event once.
  *
  * Like CombatFeelDirector it only reads events; damage, HP and attribution are settled.
@@ -12,7 +12,7 @@ import * as THREE from 'three'
 import type { CombatEvent } from './CombatAttribution'
 import type { CombatAction } from '../world/CharacterCombatAnimator'
 import type { CombatSoundscape } from '../audio/CombatSoundscape'
-import type { CombatCue } from './CombatFeedback'
+import type { CombatCue, FootstepSurface } from './CombatFeedback'
 import type { DamageNumbers } from '../ui/DamageNumbers'
 import { HitImpactEffects } from '../rendering/HitImpactEffects'
 import { BodyReactions, deathTurnYaw, staggerLean } from './BodyReactions'
@@ -23,7 +23,7 @@ import { SoundManager } from '../audio/SoundManager'
 import { CHARACTER_LOD_DISTANCES } from '../world/CharacterLODPolicy'
 import { CombatHitFeedbackUI } from '../ui/CombatHitFeedbackUI'
 import {
-  CONFIRM_CUES, combatCuesFor, cryFor, impactDetailForLod, impactsFor, structureImpactsFor, isDynamicMusicEnabled, LOW_HP_HEARTBEAT_RATIO, musicIntensityFor, playerFeedbackFor,
+  AMBIENCE_RADIUS, CONFIRM_CUES, ambienceLevelFor, ambienceWeightFor, combatCuesFor, cryFor, decayAmbienceEnergy, FOOTSTEP_SPRINT_SPEED, footstepInterval, meleeChopFor, impactDetailForLod, impactsFor, structureImpactsFor, isDynamicMusicEnabled, LOW_HP_HEARTBEAT_RATIO, musicIntensityFor, playerFeedbackFor,
 } from './CombatFeedback'
 import { PLAYER_ACTOR_ID, isCombatFeelEnabled } from '../camera/CombatFeel'
 import { PARRY_STUN_SECONDS } from './ReactiveGuard'
@@ -69,6 +69,16 @@ export interface CombatFeedbackFrame {
   nearbyHostiles: number
   /** False in menus, spectating or while the scene is paused. */
   playing: boolean
+  /** The local player's feet and the ground under them; omit where there are no footsteps. */
+  footing?: PlayerFooting
+}
+
+export interface PlayerFooting {
+  /** Feet position; the director measures ground speed from its frame-to-frame change. */
+  position: THREE.Vector3
+  /** Walking on the player's own feet: not mounted, dead or held. */
+  onFoot: boolean
+  surface: FootstepSurface
 }
 
 const SWING_ACTIONS: ReadonlySet<CombatAction> = new Set(['daggerSlash', 'swordSlash', 'axeAttack1H', 'axeAttack2H', 'greatswordSlash', 'lanceThrust', 'mountedLance', 'punchCombo', 'punchRight'])
@@ -89,6 +99,11 @@ export class CombatFeedbackDirector {
   private secondsSincePlayerCombat = Infinity
   private lastNearbyHostiles = Infinity
   private disposed = false
+  /** Decaying count of recent clashes in earshot; drives the distant-battle bed. */
+  private ambienceEnergy = 0
+  private readonly lastFeet = new THREE.Vector3()
+  private haveLastFeet = false
+  private untilNextStep = 0
   /** Slow-motion beat on the kill that clears the fight around the player. */
   readonly finalBlow = new FinalBlowSlowMotion()
 
@@ -187,6 +202,10 @@ export class CombatFeedbackDirector {
     }
 
     if (!haveTarget) return
+    const weight = ambienceWeightFor(event)
+    if (weight > 0 && this.lastCamera && this.cameraPos.setFromMatrixPosition(this.lastCamera.matrixWorld).distanceTo(this.targetPos) < AMBIENCE_RADIUS) {
+      this.ambienceEnergy += weight
+    }
     if (haveSource) this.reactBody(event)
     // Detail follows the target's LOD: LOD2 bodies are small and coarse, so far fights are neither drawn nor heard.
     const lod = targetId === PLAYER_ACTOR_ID ? 0 : this.hooks.lodOf?.(targetId) ?? this.distanceLod()
@@ -210,6 +229,7 @@ export class CombatFeedbackDirector {
     const cry = cryFor(event)
     // The player does not hear their own pain cry; a hurt flash already tells them.
     if (cry && targetId !== PLAYER_ACTOR_ID) sound.playCry(cry.cry, cry.faction, this.targetPos.x, this.targetPos.z)
+    if (meleeChopFor(event)) sound.playChop(this.targetPos.x, this.targetPos.z)
     for (const cue of cues) {
       if (!CONFIRM_CUES.has(cue)) this.playAt(sound, cue, this.targetPos, event.type === 'structure_damaged' ? event.appliedDamage : 0)
     }
@@ -276,14 +296,41 @@ export class CombatFeedbackDirector {
       sound.playWhoosh(HEAVY_SWINGS.has(frame.playerAction))
     }
     this.lastAction = frame.playerAction
+    this.ambienceEnergy = decayAmbienceEnergy(this.ambienceEnergy, dt)
+    sound.setAmbience(frame.playing ? ambienceLevelFor(this.ambienceEnergy) : 0)
+    this.stepFeet(sound, dt, frame)
     sound.setHeartbeat(lowHealth)
     sound.setMusicEnabled(frame.playing && isDynamicMusicEnabled())
     sound.setMusicIntensity(frame.playerDead ? 'calm' : musicIntensityFor(frame.nearbyHostiles, this.secondsSincePlayerCombat))
     sound.update()
   }
 
+  /** Footfalls paced by the player's ground speed; the first step lands as soon as they set off. */
+  private stepFeet(sound: CombatSoundscape, dt: number, frame: CombatFeedbackFrame): void {
+    const footing = frame.footing
+    if (!footing || !frame.playing || frame.playerDead || !footing.onFoot || dt <= 0) {
+      this.haveLastFeet = false
+      return
+    }
+    const speed = this.haveLastFeet
+      ? Math.hypot(footing.position.x - this.lastFeet.x, footing.position.z - this.lastFeet.z) / dt : 0
+    this.lastFeet.copy(footing.position)
+    this.haveLastFeet = true
+    const interval = footstepInterval(speed)
+    if (interval === null) {
+      this.untilNextStep = 0
+      return
+    }
+    this.untilNextStep -= dt
+    if (this.untilNextStep > 0) return
+    this.untilNextStep = interval
+    sound.playFootstep(footing.surface, Math.min(1, speed / FOOTSTEP_SPRINT_SPEED))
+  }
+
   /** Scene reset: drop particles and screen overlays. */
   clear(): void {
+    this.ambienceEnergy = 0
+    this.haveLastFeet = false
     this.finalBlow.clear()
     this.effects.clear()
     this.embedded.clear()

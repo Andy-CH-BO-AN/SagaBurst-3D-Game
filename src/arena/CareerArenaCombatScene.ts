@@ -329,6 +329,7 @@ export class CareerArenaCombatScene {
       player: () => this.player, cameraYaw: () => this.orbit.cameraYaw,
       addTrauma: amount => { if (!this.spectator) this.orbit.addTrauma(amount) },
       playing: () => this.started && !this.panelOpen && !this.pauseMenuOpen && !this.spectator,
+      footingGround: this.prison ? 'stone' : this.arenaId === 'roman-colosseum' ? 'sand' : 'wood',
     })
     this.events.subscribe(this.presentation.handle)
     if (this.inventory instanceof TownEquipment) this.inventory.prepareForCombat()
@@ -744,9 +745,9 @@ export class CareerArenaCombatScene {
     if (method === 'mount-impact' && this.player.currentMount && !result.isMountHit) {
       applyMountImpactKnockback(this.player.currentMount, target, { obstacles: this.arena.obstacles, worldBound: 108 })
     }
-    if (method === 'projectile') this.sound.playProjectileImpact(target.currentLod, true)
-    else if (method === 'mount-impact') this.sound.playHorseImpact(target.currentLod, true)
-    else if (contact?.attackSource !== 'unarmed') this.sound.playSwordHit(target.currentLod, true)
+    if (method === 'projectile') this.sound.playProjectileImpact(target.currentLod, true, target.combatPosition)
+    else if (method === 'mount-impact') this.sound.playHorseImpact(target.currentLod, true, target.combatPosition)
+    else if (contact?.attackSource !== 'unarmed') this.sound.playSwordHit(target.currentLod, true, target.combatPosition)
     this.targetHud.show(result.targetName, result.hpRatio)
   }
 

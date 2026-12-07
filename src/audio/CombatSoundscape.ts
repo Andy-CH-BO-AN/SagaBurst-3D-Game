@@ -3,7 +3,8 @@
  * Web Audio synthesis for the combat sounds the recorded pack lacks: blade whoosh,
  * shield thud, perfect-parry ring, fist thud, pained and dying cries, mount snorts and
  * falls, structure knocks and collapses, the player's headshot / kill confirms, a low-HP
- * heartbeat, and three-layer dynamic music (calm drone, tension ostinato, battle drums).
+ * heartbeat, axe chops, the player's footsteps by surface, a distant-battle bed of clashes and
+ * shouts, and three-layer dynamic music (calm drone, tension ostinato, battle drums).
  * No new audio files.
  *
  * Owned by SoundManager and sharing its AudioContext. Positional voices use an
@@ -11,10 +12,11 @@
  * each frame; voice counts are capped like the recorded battle impacts.
  */
 import type { CharacterFaction } from '../world/CharacterVisuals'
-import type { CombatCry, MusicIntensity } from '../combat/CombatFeedback'
+import type { CombatCry, FootstepSurface, MusicIntensity } from '../combat/CombatFeedback'
 
-type VoiceKind = 'cry' | 'block' | 'impact' | 'confirm'
-const MAX_VOICES: Record<VoiceKind, number> = { cry: 4, block: 4, impact: 6, confirm: 2 }
+type VoiceKind = 'cry' | 'block' | 'impact' | 'confirm' | 'step'
+const MAX_VOICES: Record<VoiceKind, number> = { cry: 4, block: 4, impact: 6, confirm: 2, step: 2 }
+const AMBIENCE_VOLUME = 0.32
 /** Positional voices fall silent beyond this distance (m). */
 const AUDIBLE_DISTANCE = 45
 /** A collapsing building carries further than a blow. */
@@ -35,6 +37,31 @@ const LAYER_GAINS: Record<MusicIntensity, [calm: number, tension: number, battle
 
 export interface ListenerPose { x: number; z: number; /** Camera facing as atan2(dx, dz). */ heading: number }
 
+/** Stereo pan (-1 left … +1 right) and distance gain of a world point heard from the listener. */
+export interface Spatial { pan: number; gain: number; distance: number }
+
+/**
+ * Where a sound at (x, z) sits for the listener. `rolloff` is the gain lost per metre: synthesized
+ * blows fade fast; recorded impacts, already silenced past LOD1, only soften with distance.
+ */
+export function spatialFor(listener: ListenerPose, x: number, z: number, rolloff = 0.12, minGain = 0): Spatial {
+  const dx = x - listener.x
+  const dz = z - listener.z
+  const distance = Math.hypot(dx, dz)
+  // Heading grows toward the listener's left; pan is +1 on the right.
+  const pan = distance < 0.5 ? 0 : Math.max(-1, Math.min(1, Math.sin(listener.heading - Math.atan2(dx, dz)) * 0.85))
+  return { pan, gain: Math.max(minGain, 1 / (1 + distance * rolloff)), distance }
+}
+
+/** Per-surface step colour: noise band, its width, a low body thump and the crunch length. */
+const STEP_TONE: Record<FootstepSurface, { band: number; q: number; thump: number; length: number; level: number }> = {
+  grass: { band: 900, q: 0.9, thump: 0.22, length: 0.09, level: 0.32 },
+  snow: { band: 2300, q: 1.4, thump: 0.12, length: 0.16, level: 0.36 },
+  sand: { band: 1600, q: 0.8, thump: 0.12, length: 0.12, level: 0.3 },
+  stone: { band: 3000, q: 2.2, thump: 0.3, length: 0.05, level: 0.28 },
+  wood: { band: 650, q: 2.5, thump: 0.5, length: 0.08, level: 0.3 },
+}
+
 export class CombatSoundscape {
   private noise: AudioBuffer | null = null
   private sfxBus: GainNode | null = null
@@ -47,10 +74,19 @@ export class CombatSoundscape {
   private beatIndex = 0
   private heartbeat = false
   private nextHeartbeat = 0
-  private readonly voices: Record<VoiceKind, number> = { cry: 0, block: 0, impact: 0, confirm: 0 }
+  private readonly voices: Record<VoiceKind, number> = { cry: 0, block: 0, impact: 0, confirm: 0, step: 0 }
+  private ambienceBus: GainNode | null = null
+  private ambienceBed: AudioBufferSourceNode | null = null
+  private ambienceLevel = 0
+  private nextAmbienceEvent = 0
   private listener: ListenerPose = { x: 0, z: 0, heading: 0 }
 
   constructor(private readonly context: () => AudioContext | null) {}
+
+  /** Pan and gain for a recorded one-shot at a world point; null before the context runs. */
+  spatial(x: number, z: number): Spatial {
+    return spatialFor(this.listener, x, z, 0.02, 0.4)
+  }
 
   setListener(x: number, z: number, heading: number): void {
     this.listener.x = x
@@ -319,6 +355,47 @@ export class CombatSoundscape {
     }
   }
 
+  /** Axe bite: a heavy, woody chop layered over the recorded blade hit. */
+  playChop(x: number, z: number): void {
+    const ctx = this.ready()
+    if (!ctx || this.full('impact')) return
+    const out = this.positional(ctx, x, z)
+    if (!out) return
+    const t = ctx.currentTime
+    this.track('impact', 0.25)
+    this.knock(ctx, out, t, 180 + Math.random() * 30, 70, 0.2, 0.7)
+    const bite = ctx.createBiquadFilter()
+    bite.type = 'bandpass'
+    bite.frequency.value = 1300
+    bite.Q.value = 1.6
+    this.noiseSource(ctx, t, 0.07).connect(bite).connect(this.envelope(ctx, t, 0.001, 0.07, 0.45)).connect(out)
+  }
+
+  /** One footfall of the player; `weight` (0–1) grows with speed so a sprint lands harder. */
+  playFootstep(surface: FootstepSurface, weight = 0.5): void {
+    const ctx = this.ready()
+    if (!ctx || this.full('step')) return
+    const tone = STEP_TONE[surface]
+    const t = ctx.currentTime
+    const w = 0.6 + 0.4 * Math.min(1, Math.max(0, weight))
+    this.track('step', tone.length + 0.05)
+    const crunch = ctx.createBiquadFilter()
+    crunch.type = 'bandpass'
+    crunch.frequency.value = tone.band * (0.9 + Math.random() * 0.2)
+    crunch.Q.value = tone.q
+    this.noiseSource(ctx, t, tone.length).connect(crunch).connect(this.envelope(ctx, t, 0.004, tone.length, tone.level * w)).connect(this.sfxBus!)
+    const thump = ctx.createOscillator()
+    thump.type = 'sine'
+    thump.frequency.setValueAtTime(surface === 'wood' ? 140 : 95, t)
+    thump.frequency.exponentialRampToValueAtTime(50, t + 0.06)
+    thump.connect(this.envelope(ctx, t, 0.002, 0.08, tone.thump * w)).connect(this.sfxBus!)
+    thump.start(t)
+    thump.stop(t + 0.1)
+  }
+
+  /** Distant-battle bed, 0 (off) to 1: a low roar of the crowd with clashes and shouts on top. */
+  setAmbience(level: number): void { this.ambienceLevel = Math.min(1, Math.max(0, level)) }
+
   // ── Continuous layers ──
 
   setHeartbeat(active: boolean): void { this.heartbeat = active }
@@ -348,6 +425,7 @@ export class CombatSoundscape {
         this.nextBeatTime += BEAT
       }
     }
+    this.updateAmbience(ctx, t)
     if (this.heartbeat) {
       if (this.nextHeartbeat < t) this.nextHeartbeat = t + 0.05
       while (this.nextHeartbeat < t + MUSIC_LOOKAHEAD) {
@@ -358,9 +436,14 @@ export class CombatSoundscape {
     }
   }
 
-  /** Scene exit: silence music and heartbeat; the shared context stays with SoundManager. */
+  /** Scene exit: silence music, heartbeat and the battle bed; the shared context stays with SoundManager. */
   stop(): void {
     this.heartbeat = false
+    this.ambienceLevel = 0
+    try { this.ambienceBed?.stop() } catch { /* already stopped */ }
+    this.ambienceBed = null
+    this.ambienceBus?.disconnect()
+    this.ambienceBus = null
     this.musicTarget = 'calm'
     const ctx = this.context()
     for (const osc of this.drone) {
@@ -391,6 +474,85 @@ export class CombatSoundscape {
       this.noise.copyToChannel(data, 0)
     }
     return ctx
+  }
+
+  private updateAmbience(ctx: AudioContext, t: number): void {
+    if (!this.ambienceBus) {
+      if (this.ambienceLevel <= 0) return
+      this.ambienceBus = ctx.createGain()
+      this.ambienceBus.gain.value = 0
+      this.ambienceBus.connect(ctx.destination)
+      // The crowd roar: looped noise through a low band, breathing slowly.
+      const roar = ctx.createBiquadFilter()
+      roar.type = 'bandpass'
+      roar.frequency.value = 420
+      roar.Q.value = 0.6
+      const bed = ctx.createBufferSource()
+      bed.buffer = this.noise
+      bed.loop = true
+      const bedLevel = ctx.createGain()
+      bedLevel.gain.value = 0.5
+      bed.connect(roar).connect(bedLevel).connect(this.ambienceBus)
+      bed.start()
+      this.ambienceBed = bed
+      this.nextAmbienceEvent = t
+    }
+    this.ambienceBus.gain.setTargetAtTime(this.ambienceLevel * AMBIENCE_VOLUME, t, 1.2)
+    if (this.ambienceLevel <= 0.02) return
+    // Clashes and shouts arrive faster as the fighting grows (≈ 1 → 6 per second).
+    while (this.nextAmbienceEvent < t + MUSIC_LOOKAHEAD) {
+      const when = Math.max(t, this.nextAmbienceEvent)
+      if (Math.random() < 0.7) this.distantClash(ctx, when)
+      else this.distantShout(ctx, when)
+      this.nextAmbienceEvent = when + (0.15 + Math.random() * 0.7) / (0.25 + this.ambienceLevel)
+    }
+  }
+
+  /** Steel on steel far off: a dull inharmonic ring with the highs lost to distance. */
+  private distantClash(ctx: AudioContext, t: number): void {
+    const air = ctx.createBiquadFilter()
+    air.type = 'lowpass'
+    air.frequency.value = 1800 + Math.random() * 1400
+    const pan = ctx.createStereoPanner?.()
+    if (pan) pan.pan.value = Math.random() * 1.6 - 0.8
+    const level = this.envelope(ctx, t, 0.002, 0.25, 0.12 + Math.random() * 0.18)
+    air.connect(level)
+    if (pan) level.connect(pan).connect(this.ambienceBus!)
+    else level.connect(this.ambienceBus!)
+    for (const ratio of [1, 2.76]) {
+      const ring = ctx.createOscillator()
+      ring.type = 'triangle'
+      ring.frequency.value = (900 + Math.random() * 900) * ratio
+      ring.connect(air)
+      ring.start(t)
+      ring.stop(t + 0.27)
+    }
+  }
+
+  /** A far-off battle cry: a muffled voice rising then falling. */
+  private distantShout(ctx: AudioContext, t: number): void {
+    const length = 0.5 + Math.random() * 0.5
+    const voice = ctx.createOscillator()
+    voice.type = 'sawtooth'
+    const base = 110 + Math.random() * 60
+    voice.frequency.setValueAtTime(base, t)
+    voice.frequency.linearRampToValueAtTime(base * 1.25, t + length * 0.35)
+    voice.frequency.linearRampToValueAtTime(base * 0.9, t + length)
+    const formant = ctx.createBiquadFilter()
+    formant.type = 'bandpass'
+    formant.frequency.value = 650
+    formant.Q.value = 3
+    const air = ctx.createBiquadFilter()
+    air.type = 'lowpass'
+    air.frequency.value = 1200
+    const pan = ctx.createStereoPanner?.()
+    if (pan) pan.pan.value = Math.random() * 1.6 - 0.8
+    const level = this.envelope(ctx, t, 0.08, length, 0.1 + Math.random() * 0.1)
+    voice.connect(formant).connect(air).connect(level)
+    if (pan) level.connect(pan).connect(this.ambienceBus!)
+    else level.connect(this.ambienceBus!)
+    voice.start(t)
+    voice.stop(t + length + 0.02)
   }
 
   private full(kind: VoiceKind): boolean { return this.voices[kind] >= MAX_VOICES[kind] }
@@ -432,18 +594,13 @@ export class CombatSoundscape {
 
   /** Pan and distance gain for a world point; null when it is out of earshot. */
   private positional(ctx: AudioContext, x: number, z: number, range = AUDIBLE_DISTANCE): AudioNode | null {
-    const dx = x - this.listener.x
-    const dz = z - this.listener.z
-    const distance = Math.hypot(dx, dz)
+    const { pan, gain: level, distance } = spatialFor(this.listener, x, z)
     if (distance > range) return null
     const gain = ctx.createGain()
-    gain.gain.value = 1 / (1 + distance * 0.12)
-    // Heading grows toward the listener's left; pan is +1 on the right.
-    const relative = this.listener.heading - Math.atan2(dx, dz)
-    const pan = distance < 0.5 ? 0 : Math.sin(relative)
+    gain.gain.value = level
     if (typeof ctx.createStereoPanner === 'function') {
       const panner = ctx.createStereoPanner()
-      panner.pan.value = Math.max(-1, Math.min(1, pan * 0.85))
+      panner.pan.value = pan
       gain.connect(panner).connect(this.sfxBus!)
     } else {
       gain.connect(this.sfxBus!)
