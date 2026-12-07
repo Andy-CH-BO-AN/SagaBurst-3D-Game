@@ -271,6 +271,11 @@ export interface BattleFormationSeatState {
   contact: boolean
   /** Written by the soldier: where its nearest enemy stands, or null. */
   target: { x: number; z: number } | null
+  /**
+   * How fast the seat itself is moving (m/s, smoothed). A soldier matches this and only steers
+   * gently toward the seat, so a marching block walks steadily instead of stop-and-go.
+   */
+  velocity: { x: number; z: number }
 }
 
 /**

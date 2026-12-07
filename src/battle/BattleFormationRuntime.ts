@@ -53,13 +53,25 @@ interface Member<A extends BattleFormationActor> {
   restore: TacticalOrder
   /** Seated at least once; from then on, losing the seat means another order took him away. */
   placed: boolean
+  /** Seat position last frame, to derive the seat's velocity; null until first placed. */
+  lastSeat: THREE.Vector3 | null
 }
 
 /** Paces in m/s. Soldiers off their seat may close in a little faster than the anchor moves. */
 const PACE = {
-  testudo: { advance: 1.6, follow: 4.2, hold: 4.8, catchUp: 1.4, cohesion: 2.5 },
-  wedge: { advance: 6, follow: 8, hold: 8, catchUp: 2.5, cohesion: 6 },
+  testudo: { advance: 1.6, follow: 4.2, hold: 4.8, catchUp: 1.4, cohesion: 2.5, acceleration: 1.6 },
+  wedge: { advance: 6, follow: 8, hold: 8, catchUp: 2.5, cohesion: 6, acceleration: 5 },
 } as const
+
+/** Anchor route following: steer at the first route point at least this far ahead (m). */
+const ROUTE_LOOKAHEAD = 3
+/** Replan the anchor's route this often (s), or when its goal has moved this far (m). */
+const ROUTE_REPLAN_SECONDS = 2
+const ROUTE_GOAL_DRIFT = 3
+
+/** Seat velocity smoothing time (s); a seat that moves this much further than its pace allows in a frame was re-seated, not marched. */
+const SEAT_VELOCITY_SMOOTHING = .2
+const SEAT_JUMP = 1
 
 const scratch = { right: new THREE.Vector3(), forward: new THREE.Vector3(), point: new THREE.Vector3(), seat: new THREE.Vector3() }
 
@@ -72,9 +84,12 @@ class LiveBattleFormation<A extends BattleFormationActor> {
   private refillAt: number | null = null
   private retargetIn = 0
   private goal: THREE.Vector3 | null = null
+  /** The anchor's current speed, ramped toward what the order asks for so the block never lurches. */
+  private speed = 0
   /** When the front rank last touched an enemy; the march resumes only after a quiet spell. */
   private frontContactAt = -Infinity
-  private waypoint: THREE.Vector3 | null = null
+  /** The anchor's A* route, followed forward only; replanned when the goal moves or it ages. */
+  private route: { points: THREE.Vector3[]; index: number; goal: THREE.Vector3; age: number } | null = null
   private elapsed = 0
   private columns = Infinity
   private seated = false
@@ -90,9 +105,9 @@ class LiveBattleFormation<A extends BattleFormationActor> {
 
   join(actor: A, traits: BattleFormationTraits): void {
     const seat: BattleFormationSeatState = { commandId: this.id, shieldPose: null, meleeOnly: this.kind === 'wedge' && traits.ranged,
-      sprint: false, contact: false, target: null }
+      sprint: false, contact: false, target: null, velocity: { x: 0, z: 0 } }
     this.members.push({ actor, traits, seat, restore: actor.tacticalOrder === 'formation' ? 'defend' : actor.tacticalOrder,
-      slot: { row: 0, column: 0, lateral: 0, back: 0 }, placed: false })
+      slot: { row: 0, column: 0, lateral: 0, back: 0 }, placed: false, lastSeat: null })
   }
 
   /** Seats everyone for the current head count and corridor. */
@@ -133,6 +148,7 @@ class LiveBattleFormation<A extends BattleFormationActor> {
 
     const pace = PACE[this.kind]
     let speed = 0
+    if (this.mode === 'hold' || this.mode === 'follow' && (!leader || leader.dead)) this.halt()
     if (this.mode === 'follow' && leader && !leader.dead) {
       speed = this.followLeader(dt, leader, navigation, pace.follow)
     } else if (this.mode === 'advance' || this.mode === 'charge') {
@@ -157,7 +173,7 @@ class LiveBattleFormation<A extends BattleFormationActor> {
       }
     }
     if (this.refillAt !== null && this.elapsed >= this.refillAt) { this.refillAt = null; this.relayout() }
-    this.placeSeats(speed, pace)
+    this.placeSeats(speed, pace, dt)
     return true
   }
 
@@ -181,26 +197,26 @@ class LiveBattleFormation<A extends BattleFormationActor> {
 
   private advance(dt: number, navigation: NavigationWorld | null, maxSpeed: number): number {
     // On the battlements Attack holds the wall: the front rank and archers fight from their seats.
-    if (this.wall) return 0
+    if (this.wall) return this.halt()
     // The front rank in contact locks the block: no march, no turning, until it has been quiet a while.
     if (this.members.some(member => member.slot.row === 0 && member.seat.contact)) this.frontContactAt = this.elapsed
-    if (this.elapsed - this.frontContactAt < BATTLE_FORMATION.engagedQuietSeconds) return 0
+    if (this.elapsed - this.frontContactAt < BATTLE_FORMATION.engagedQuietSeconds) return this.halt()
     this.retargetIn -= dt
     if (this.retargetIn <= 0) {
       this.retargetIn = BATTLE_FORMATION.retargetSeconds
       this.goal = this.pickGoal()
-      this.waypoint = null
+      this.route = null
     }
-    if (!this.goal) return 0
+    if (!this.goal) return this.halt()
     // Stop with the front rank at the enemy; the soldiers there fight from their seats.
     const front = Math.max(0, ...this.members.map(member => -member.slot.back))
-    if (Math.hypot(this.goal.x - this.anchor.x, this.goal.z - this.anchor.z) <= front + 1.2) return 0
+    if (Math.hypot(this.goal.x - this.anchor.x, this.goal.z - this.anchor.z) <= front + 1.2) return this.halt()
     const desired = Math.atan2(this.goal.x - this.anchor.x, this.goal.z - this.anchor.z)
     const turned = turnHeading(this.heading, desired, dt)
     const remaining = Math.abs(Math.atan2(Math.sin(desired - turned), Math.cos(desired - turned)))
     this.heading = turned
     // Wheel in place through a sharp turn rather than sliding sideways.
-    if (remaining > Math.PI / 3) return 0
+    if (remaining > Math.PI / 3) return this.halt()
     return this.stepToward(dt, this.goal, navigation, maxSpeed, false)
   }
 
@@ -229,27 +245,15 @@ class LiveBattleFormation<A extends BattleFormationActor> {
 
   /** Moves the anchor toward `goal` along an A* route; returns the speed used. */
   private stepToward(dt: number, goal: THREE.Vector3, navigation: NavigationWorld | null, maxSpeed: number, face = true): number {
-    if (this.lagging()) return 0
     const distance = Math.hypot(goal.x - this.anchor.x, goal.z - this.anchor.z)
-    if (distance < .5) return 0
-    let aim: THREE.Vector3 = goal
-    if (navigation) {
-      if (!this.waypoint || Math.hypot(this.waypoint.x - this.anchor.x, this.waypoint.z - this.anchor.z) < 2) {
-        const result = navigation.queryPath(this.anchor, goal, this)
-        this.waypoint = null
-        if (result.status === 'path') {
-          for (const cell of result.path) {
-            const point = navigation.grid.cellToWorld(cell)
-            if (Math.hypot(point.x - this.anchor.x, point.z - this.anchor.z) >= 3) { this.waypoint = point; break }
-          }
-        }
-      }
-      if (this.waypoint) aim = this.waypoint
-    }
+    if (distance < .5) return this.ramp(0, dt)
+    const aim = navigation ? this.routeAim(goal, navigation, dt) : goal
     const dx = aim.x - this.anchor.x, dz = aim.z - this.anchor.z
     const length = Math.hypot(dx, dz)
-    if (length < 1e-6) return 0
-    const speed = Math.min(maxSpeed, distance * 1.5, maxSpeed === Infinity ? 14 : maxSpeed)
+    if (length < 1e-6) return this.ramp(0, dt)
+    // Slow down smoothly as the block stretches, rather than halting outright (which reads as a stutter).
+    const wanted = Math.min(maxSpeed, distance * 1.5, maxSpeed === Infinity ? 14 : maxSpeed) * this.cohesionScale()
+    const speed = this.ramp(wanted, dt)
     const step = Math.min(length, speed * dt)
     this.anchor.x += dx / length * step
     this.anchor.z += dz / length * step
@@ -257,20 +261,69 @@ class LiveBattleFormation<A extends BattleFormationActor> {
     return speed
   }
 
-  /** The anchor waits while soldiers are still far from their seats, so the block never stretches. */
-  private lagging(): boolean {
+  /**
+   * Next point to steer at along the cached route. Progress only moves forward: points the
+   * anchor is close to or already past are dropped, so a replan never sends it back to a cell
+   * behind it (which made the whole block shuffle back and forth).
+   */
+  private routeAim(goal: THREE.Vector3, navigation: NavigationWorld, dt: number): THREE.Vector3 {
+    let route = this.route
+    if (route) route.age += dt
+    if (!route || route.age > ROUTE_REPLAN_SECONDS
+      || Math.hypot(route.goal.x - goal.x, route.goal.z - goal.z) > ROUTE_GOAL_DRIFT) {
+      const result = navigation.queryPath(this.anchor, goal, this)
+      if (result.status === 'path') {
+        route = this.route = { points: result.path.map(cell => navigation.grid.cellToWorld(cell)), index: 0, goal: goal.clone(), age: 0 }
+      } else if (result.status !== 'pending') {
+        route = this.route = null
+      }
+    }
+    if (!route) return goal
+    const { points } = route
+    const at = (i: number) => Math.hypot(points[i].x - this.anchor.x, points[i].z - this.anchor.z)
+    while (route.index < points.length) {
+      const point = points[route.index], next = points[route.index + 1]
+      const passed = next !== undefined && at(route.index + 1) <= Math.hypot(next.x - point.x, next.z - point.z)
+      if (at(route.index) >= ROUTE_LOOKAHEAD && !passed) break
+      route.index++
+    }
+    return route.index < points.length ? points[route.index] : goal
+  }
+
+  /** The anchor stands still: the next march ramps up from rest. */
+  private halt(): number {
+    this.speed = 0
+    return 0
+  }
+
+  /** Moves the anchor's speed toward `wanted` at the formation's acceleration; returns the new speed. */
+  private ramp(wanted: number, dt: number): number {
+    const change = PACE[this.kind].acceleration * dt
+    this.speed = wanted > this.speed ? Math.min(wanted, this.speed + change) : Math.max(wanted, this.speed - change * 2)
+    return this.speed
+  }
+
+  /** 1 while the block is tight, easing to 0 as soldiers trail their seats by the cohesion distance. */
+  private cohesionScale(): number {
+    const lag = this.averageLag(), limit = PACE[this.kind].cohesion
+    return Math.min(1, Math.max(0, (limit - lag) / (limit / 2)))
+  }
+
+  /** Average distance of the block's soldiers from their seats. */
+  private averageLag(): number {
     let total = 0
     const forward = scratch.forward.set(Math.sin(this.heading), 0, Math.cos(this.heading))
     const right = scratch.right.set(forward.z, 0, -forward.x)
     let counted = 0
-    for (const { actor, slot } of this.members) {
-      // The reserve below a wall is not part of the block on the walkway.
-      if (this.wall && slot.row >= this.wall.rows) continue
+    for (const { actor, slot, seat } of this.members) {
+      // The reserve below a wall is not part of the block on the walkway, and a soldier busy
+      // fighting or loosing arrows from his seat catches up afterwards rather than halting the march.
+      if (this.wall && slot.row >= this.wall.rows || seat.contact) continue
       seatPosition(this.anchor, forward, right, slot, scratch.seat)
       total += Math.hypot(actor.combatPosition.x - scratch.seat.x, actor.combatPosition.z - scratch.seat.z)
       counted++
     }
-    return counted > 0 && total / counted > PACE[this.kind].cohesion
+    return counted > 0 ? total / counted : 0
   }
 
   /**
@@ -289,10 +342,25 @@ class LiveBattleFormation<A extends BattleFormationActor> {
     const centreBack = (totalRows - 1) * BATTLE_FORMATION.testudo.rowSpacing / 2
     this.anchor.set(centre.x + line.normal.x * (front - centreBack), line.y,
       centre.z + line.normal.z * (front - centreBack))
-    this.waypoint = null
+    this.route = null
   }
 
-  private placeSeats(anchorSpeed: number, pace: (typeof PACE)[BattleFormationKind]): void {
+  /** Smoothed velocity of a seat; a re-seat jump (refill, narrowing) is not motion and resets it. */
+  private trackSeatVelocity(member: Member<A>, position: THREE.Vector3, dt: number, maxSpeed: number): void {
+    const { seat } = member
+    const last = member.lastSeat
+    if (!last || dt <= 0 || Math.hypot(position.x - last.x, position.z - last.z) > SEAT_JUMP + maxSpeed * dt) {
+      seat.velocity.x = 0
+      seat.velocity.z = 0
+    } else {
+      const blend = 1 - Math.exp(-dt / SEAT_VELOCITY_SMOOTHING)
+      seat.velocity.x += ((position.x - last.x) / dt - seat.velocity.x) * blend
+      seat.velocity.z += ((position.z - last.z) / dt - seat.velocity.z) * blend
+    }
+    member.lastSeat = (last ?? new THREE.Vector3()).copy(position)
+  }
+
+  private placeSeats(anchorSpeed: number, pace: (typeof PACE)[BattleFormationKind], dt: number): void {
     const forward = scratch.forward.set(Math.sin(this.heading), 0, Math.cos(this.heading))
     const right = scratch.right.set(forward.z, 0, -forward.x)
     const speedLimit = anchorSpeed > 0 ? Math.min(anchorSpeed + pace.catchUp, 14) : pace.hold
@@ -304,6 +372,7 @@ class LiveBattleFormation<A extends BattleFormationActor> {
         : slot.row < this.wall.rows ? this.wall.line.heightAt(position.x, position.z) ?? this.wall.line.y
           : getTerrainHeight(position.x, position.z)
       seat.sprint = sprint
+      this.trackSeatVelocity(member, position, dt, speedLimit)
       actor.holdBattleFormationSeat(seat, position, forward, speedLimit)
       member.placed ||= actor.battleFormation === seat
     }

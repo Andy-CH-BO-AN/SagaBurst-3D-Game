@@ -227,6 +227,15 @@ export const RANGED_AI_LAUNCH_HEIGHT = 1.25
 const RANGED_AI_TARGET_HEIGHT = 1.4
 
 export const NPC_SEPARATION_RADIUS = 1.2
+/** Seat speed² (m²/s²) above which a battle-formation seat counts as marching. */
+const BATTLE_SEAT_MARCHING_SQ = .15 * .15
+/** How hard a marching soldier closes the gap to his seat (1/s): 2 halves the gap in about a third of a second. */
+const BATTLE_SEAT_GAIN = 2
+/** Turn rates (rad/s) of marching battle-formation soldiers. */
+const BATTLE_FOOT_TURN_RATE = 5
+const BATTLE_RIDER_TURN_RATE = 2.5
+/** A formation archer shoots only within this distance (m, squared) of his seat. */
+const BATTLE_RANGED_SEAT_LEASH_SQ = 2.5 * 2.5
 export const NPC_NEIGHBOR_QUERY_RADIUS = 2.0
 
 export function computeDeterministicPhase(spawnX: number, spawnZ: number, name: string): number {
@@ -2097,10 +2106,12 @@ export class NPC {
     }
     const target = this.formationTarget
     if (target && target.commandId === seat.commandId) {
-      if (target.position.distanceToSquared(position) > .09) {
-        if (target.position.distanceToSquared(position) > 2.25) this._clearNavigationPath()
+      // A marching seat moves a little every frame: track it exactly (no step quantisation, which
+      // made soldiers arrive, stop and restart several times a second).
+      if (target.position.distanceToSquared(position) > 2.25) this._clearNavigationPath()
+      if (target.position.distanceToSquared(position) > 1e-6) {
         target.position.copy(position)
-        target.reached = false
+        if (seat.velocity.x ** 2 + seat.velocity.z ** 2 <= BATTLE_SEAT_MARCHING_SQ) target.reached = false
       }
       target.facing.copy(facing).setY(0).normalize()
       target.speedLimit = speedLimit
@@ -2135,8 +2146,11 @@ export class NPC {
       info = { position: this._battleTargetNpc.combatPosition, isDead: false, isPlayer: false, npc: this._battleTargetNpc }
     }
     seat.target = info ? { x: info.position.x, z: info.position.z } : null
+    // Archers loose as soon as an enemy is inside their weapon's real range, but only from their
+    // seats: one left behind by the march catches up first, then shoots again.
+    const seated = !this.formationTarget || this.combatPosition.distanceToSquared(this.formationTarget.position) <= BATTLE_RANGED_SEAT_LEASH_SQ
     seat.contact = Boolean(info && (this.hasActiveRangedWeapon
-      ? this.combatPosition.distanceToSquared(info.position) <= Math.min(20, this.maxRangedAttackDistance) ** 2
+      ? seated && this.combatPosition.distanceToSquared(info.position) <= this.maxRangedAttackDistance ** 2
       : this._isTargetInDefendRange(info.position, info.isPlayer ? playerBodyBaseOffset : 0)))
     return seat.contact ? info : null
   }
@@ -5164,7 +5178,10 @@ export class NPC {
       || Boolean(navigationWorld?.townNav && navigationWorld.townNav.isElevated(this.combatPosition) !== navigationWorld.townNav.isElevated(target.position))
       || navigationWorld?.townNav?.watchtower?.sameLevel(this.combatPosition, target.position) === false
 
-    if (distance <= arrivalDistance && !isDifferentLayer) {
+    // A soldier in a marching battle formation never "arrives": he keeps pace with his seat.
+    const seatVelocity = this.battleFormation?.velocity
+    const marching = Boolean(seatVelocity && seatVelocity.x ** 2 + seatVelocity.z ** 2 > BATTLE_SEAT_MARCHING_SQ)
+    if (distance <= arrivalDistance && !isDifferentLayer && !marching) {
       this._friendlyBypass.clear()
       target.reached = true
       if (target.arrivalOrder === 'defend') {
@@ -5183,6 +5200,8 @@ export class NPC {
 
     let navigationRoute: NavigationRouteKind = 'direct'
     let navigationGoal = target.position
+    /** Speed the velocity-matching step asks for (direct route of a marching seat only). */
+    let marchSpeed = 0
 
     const layeredStep = this._layeredNavigationRoute.resolve({
       position: this.combatPosition, goal: target.position, world: navigationWorld, outpost: layeredNav ?? null,
@@ -5252,7 +5271,14 @@ export class NPC {
       moveDir.copy(this._tmpNavigationTarget).sub(this.combatPosition).setY(0).normalize()
       this._clearObstacleDetour()
     } else if (navigationRoute === 'direct') {
-      moveDir.copy(navigationGoal).sub(this.combatPosition).setY(0).normalize()
+      if (marching && seatVelocity) {
+        // Match the seat's motion and close the remaining gap gently (formation slot steering).
+        moveDir.set(seatVelocity.x + (target.position.x - this.combatPosition.x) * BATTLE_SEAT_GAIN, 0,
+          seatVelocity.z + (target.position.z - this.combatPosition.z) * BATTLE_SEAT_GAIN)
+        marchSpeed = moveDir.length()
+      } else {
+        moveDir.copy(navigationGoal).sub(this.combatPosition).setY(0).normalize()
+      }
       this._clearObstacleDetour()
     } else if (navigationRoute === 'pending') {
       moveDir.set(0, 0, 0)
@@ -5334,14 +5360,17 @@ export class NPC {
 
     // Face the travel direction while moving so directional movement does not
     // classify a distant slot behind the final formation facing as backward.
-    this._faceDirection(moveDir)
+    // A marching battle formation keeps its soldiers square to the front and turns them smoothly.
+    if (marching) this._turnToward(distance < 2 && !this.mount ? target.facing : moveDir, dt)
+    else this._faceDirection(moveDir)
     const followCatchUp = this.tacticalOrder === 'follow' && distance > FOLLOW_THRESHOLDS.runDistance
     const followSprint = this.tacticalOrder === 'follow' && distance > FOLLOW_THRESHOLDS.regroupDistance
-    const baseSpeed = this.mount
+    const limitSpeed = this.mount
       ? Math.min(this.mount.baseSpeed, target.speedLimit ?? Infinity)
       : target.speedLimit ?? FORMATION_MOVE_SPEED
+    const baseSpeed = marchSpeed > 0 ? Math.min(limitSpeed, marchSpeed) : limitSpeed
     this._moveByDirection(moveDir, followCatchUp ? baseSpeed * 1.15 : baseSpeed, dt,
-      followSprint || this.missionMovement || Boolean(this.battleFormation?.sprint), layeredStep?.tower
+      followSprint || this.missionMovement || Boolean(this.battleFormation?.sprint), marching ? Infinity : layeredStep?.tower
         ? Math.hypot(this._tmpNavigationTarget.x - this.combatPosition.x, this._tmpNavigationTarget.z - this.combatPosition.z) : distance)
     if (layeredNav && isStairLayer(npcLayer)) {
       const stair = layeredNav.getStair(layerSide(npcLayer)!)
@@ -5537,6 +5566,18 @@ export class NPC {
     if (dir.lengthSq() > 0.001) {
       this._faceDirection(dir)
     }
+  }
+
+  /** Turn toward `direction` at a bounded rate (riders turn slower than men on foot). */
+  private _turnToward(direction: THREE.Vector3, dt: number): void {
+    if (direction.x * direction.x + direction.z * direction.z < 1e-6) return
+    const current = this.mount ? this.mount.group.rotation.y : this.group.rotation.y
+    const desired = Math.atan2(direction.x, direction.z)
+    const delta = Math.atan2(Math.sin(desired - current), Math.cos(desired - current))
+    const step = (this.mount ? BATTLE_RIDER_TURN_RATE : BATTLE_FOOT_TURN_RATE) * dt
+    const yaw = current + Math.max(-step, Math.min(step, delta))
+    this.group.rotation.y = yaw
+    if (this.mount) this.mount.group.rotation.y = yaw
   }
 
   private _faceDirection(direction: THREE.Vector3): void {

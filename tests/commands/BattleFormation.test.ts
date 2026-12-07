@@ -152,6 +152,9 @@ describe('Live battle formations', () => {
     // The rank runs left to right, a quarter turn from the heading; after one second it has turned 30°.
     const rank = Math.atan2(soldiers[1].seatPosition.x - soldiers[0].seatPosition.x, soldiers[1].seatPosition.z - soldiers[0].seatPosition.z)
     expect(rank - Math.PI / 2).toBeCloseTo(Math.PI / 6)
+    // Each seat reports how fast it marches, so soldiers match its pace instead of stopping and starting.
+    const { velocity } = soldiers[0].battleFormation!
+    expect(Math.hypot(velocity.x, velocity.z)).toBeGreaterThan(.5)
     for (let i = 0; i < 4; i++) runtime.update(1)
     const centre = soldiers[0].seatPosition.clone().add(soldiers[1].seatPosition).multiplyScalar(.5)
     expect(centre.x).toBeGreaterThan(1)
