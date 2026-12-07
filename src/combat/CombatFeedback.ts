@@ -158,6 +158,41 @@ export function cryFor(event: CombatEvent): { cry: CombatCry; faction: Character
   return null
 }
 
+// ── Synthesized combat cues ──
+
+/**
+ * `headshot` and `kill` confirm the local player's own blow and play unpositioned;
+ * the rest sound where they happen.
+ */
+export type CombatCue = 'parry' | 'headshot' | 'kill' | 'mountPain' | 'mountFall' | 'structureHit' | 'structureCollapse'
+export const CONFIRM_CUES: ReadonlySet<CombatCue> = new Set(['headshot', 'kill'])
+
+/** Below this a mount takes the blow without a snort, like the humanoid pain threshold. */
+const MOUNT_PAIN_DAMAGE = 8
+
+export function combatCuesFor(event: CombatEvent, playerId = PLAYER_ACTOR_ID): CombatCue[] {
+  const byPlayer = event.source.actorId === playerId
+  switch (event.type) {
+    case 'hit_blocked':
+      return event.parried ? ['parry'] : []
+    case 'damage_applied': {
+      const cues: CombatCue[] = []
+      if (event.headshot && byPlayer) cues.push('headshot')
+      if (event.target.targetType === 'mount' && event.method !== 'fall') {
+        if (event.mountKilled) cues.push('mountFall', ...(byPlayer ? ['kill' as const] : []))
+        else if (event.appliedDamage >= MOUNT_PAIN_DAMAGE) cues.push('mountPain')
+      }
+      return cues
+    }
+    case 'actor_killed':
+      return byPlayer && event.target.targetType !== 'training' && event.target.targetId !== playerId ? ['kill'] : []
+    case 'structure_damaged':
+      return event.appliedDamage > 0 ? ['structureHit'] : []
+    case 'structure_destroyed':
+      return ['structureCollapse']
+  }
+}
+
 // ── Dynamic music ──
 
 export type MusicIntensity = 'calm' | 'tension' | 'battle'

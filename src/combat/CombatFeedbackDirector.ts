@@ -2,7 +2,8 @@
  * CombatFeedbackDirector.ts
  * One presentation owner per scene for settled combat events: impact particles,
  * tiered damage numbers and words, the hit marker and hurt flash, positional
- * shield / cry sounds, the player's swing whoosh, the low-HP heartbeat and the
+ * shield / parry / cry / mount / structure sounds, the player's headshot and kill
+ * confirms, the player's swing whoosh, the low-HP heartbeat and the
  * dynamic music state. Game and TownScene each build one and feed it every event once.
  *
  * Like CombatFeelDirector it only reads events; damage, HP and attribution are settled.
@@ -11,6 +12,7 @@ import * as THREE from 'three'
 import type { CombatEvent } from './CombatAttribution'
 import type { CombatAction } from '../world/CharacterCombatAnimator'
 import type { CombatSoundscape } from '../audio/CombatSoundscape'
+import type { CombatCue } from './CombatFeedback'
 import type { DamageNumbers } from '../ui/DamageNumbers'
 import { HitImpactEffects } from '../rendering/HitImpactEffects'
 import { BodyReactions, deathTurnYaw, staggerLean } from './BodyReactions'
@@ -21,7 +23,7 @@ import { SoundManager } from '../audio/SoundManager'
 import { CHARACTER_LOD_DISTANCES } from '../world/CharacterLODPolicy'
 import { CombatHitFeedbackUI } from '../ui/CombatHitFeedbackUI'
 import {
-  cryFor, impactDetailForLod, impactsFor, structureImpactsFor, isDynamicMusicEnabled, LOW_HP_HEARTBEAT_RATIO, musicIntensityFor, playerFeedbackFor,
+  CONFIRM_CUES, combatCuesFor, cryFor, impactDetailForLod, impactsFor, structureImpactsFor, isDynamicMusicEnabled, LOW_HP_HEARTBEAT_RATIO, musicIntensityFor, playerFeedbackFor,
 } from './CombatFeedback'
 import { PLAYER_ACTOR_ID, isCombatFeelEnabled } from '../camera/CombatFeel'
 import { PARRY_STUN_SECONDS } from './ReactiveGuard'
@@ -155,8 +157,16 @@ export class CombatFeedbackDirector {
 
     if (event.type === 'hit_blocked' && event.parried) this.breakParriedAttacker(event, haveTarget, haveSource)
     // The victim was still counted last frame, so one remaining hostile means this kill cleared the fight.
-    if (event.type === 'actor_killed' && event.source.actorId === PLAYER_ACTOR_ID && event.target.targetType === 'npc'
-      && this.lastNearbyHostiles <= 1 && isCombatFeelEnabled()) this.finalBlow.trigger()
+    const finalBlow = event.type === 'actor_killed' && event.source.actorId === PLAYER_ACTOR_ID && event.target.targetType === 'npc'
+      && this.lastNearbyHostiles <= 1 && isCombatFeelEnabled()
+    if (finalBlow) this.finalBlow.trigger()
+
+    // The player's own confirms do not fade with the target's distance: a far headshot still rings.
+    const cues = combatCuesFor(event)
+    if (cues.length > 0) {
+      const confirmSound = this.hooks.soundscape()
+      if (confirmSound) for (const cue of cues) if (CONFIRM_CUES.has(cue)) this.playConfirm(confirmSound, cue, finalBlow)
+    }
 
     const feedback = playerFeedbackFor(event)
     if (feedback) {
@@ -200,6 +210,25 @@ export class CombatFeedbackDirector {
     const cry = cryFor(event)
     // The player does not hear their own pain cry; a hurt flash already tells them.
     if (cry && targetId !== PLAYER_ACTOR_ID) sound.playCry(cry.cry, cry.faction, this.targetPos.x, this.targetPos.z)
+    for (const cue of cues) {
+      if (!CONFIRM_CUES.has(cue)) this.playAt(sound, cue, this.targetPos, event.type === 'structure_damaged' ? event.appliedDamage : 0)
+    }
+  }
+
+  private playConfirm(sound: CombatSoundscape, cue: CombatCue, finalBlow: boolean): void {
+    if (cue === 'headshot') sound.playHeadshot()
+    else if (cue === 'kill') sound.playKillConfirm(finalBlow)
+  }
+
+  /** A positional cue at a world point; `damage` scales structure knocks. */
+  private playAt(sound: CombatSoundscape, cue: CombatCue, at: THREE.Vector3, damage: number): void {
+    switch (cue) {
+      case 'parry': sound.playParry(at.x, at.z); break
+      case 'mountPain': sound.playMountPain(at.x, at.z); break
+      case 'mountFall': sound.playMountFall(at.x, at.z); break
+      case 'structureHit': sound.playStructureHit(at.x, at.z, 0.3 + damage / 120); break
+      case 'structureCollapse': sound.playStructureCollapse(at.x, at.z); break
+    }
   }
 
   /**
@@ -215,6 +244,10 @@ export class CombatFeedbackDirector {
       this.point.copy(impact.atFeet ? base : point)
       this.effects.spawn(impact.kind, this.point, base.y, this.away, impact.strength, detail === 'reduced')
     }
+    const sound = this.hooks.soundscape()
+    if (!sound) return
+    if (destroyed) this.playAt(sound, 'structureCollapse', base, 0)
+    else if (appliedDamage > 0) this.playAt(sound, 'structureHit', point, appliedDamage)
   }
 
   /** Structures, training dummies and unknown targets use the character LOD distances from the camera. */

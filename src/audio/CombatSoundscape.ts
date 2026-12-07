@@ -1,8 +1,10 @@
 /**
  * CombatSoundscape.ts
  * Web Audio synthesis for the combat sounds the recorded pack lacks: blade whoosh,
- * shield thud, pained and dying cries, a low-HP heartbeat, and three-layer dynamic
- * music (calm drone, tension ostinato, battle drums). No new audio files.
+ * shield thud, perfect-parry ring, fist thud, pained and dying cries, mount snorts and
+ * falls, structure knocks and collapses, the player's headshot / kill confirms, a low-HP
+ * heartbeat, and three-layer dynamic music (calm drone, tension ostinato, battle drums).
+ * No new audio files.
  *
  * Owned by SoundManager and sharing its AudioContext. Positional voices use an
  * equal-power stereo pan and distance roll-off around the listener the scene sets
@@ -11,10 +13,12 @@
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import type { CombatCry, MusicIntensity } from '../combat/CombatFeedback'
 
-const MAX_CRY_VOICES = 4
-const MAX_BLOCK_VOICES = 4
+type VoiceKind = 'cry' | 'block' | 'impact' | 'confirm'
+const MAX_VOICES: Record<VoiceKind, number> = { cry: 4, block: 4, impact: 6, confirm: 2 }
 /** Positional voices fall silent beyond this distance (m). */
 const AUDIBLE_DISTANCE = 45
+/** A collapsing building carries further than a blow. */
+const COLLAPSE_AUDIBLE_DISTANCE = 90
 const MUSIC_VOLUME = 0.11
 const SFX_VOLUME = 0.5
 const MUSIC_LOOKAHEAD = 0.25
@@ -43,8 +47,7 @@ export class CombatSoundscape {
   private beatIndex = 0
   private heartbeat = false
   private nextHeartbeat = 0
-  private cryVoices = 0
-  private blockVoices = 0
+  private readonly voices: Record<VoiceKind, number> = { cry: 0, block: 0, impact: 0, confirm: 0 }
   private listener: ListenerPose = { x: 0, z: 0, heading: 0 }
 
   constructor(private readonly context: () => AudioContext | null) {}
@@ -76,7 +79,7 @@ export class CombatSoundscape {
   /** Blade on shield: a wooden thud with a short metallic ring from the boss. */
   playShieldBlock(x: number, z: number, strength: number): void {
     const ctx = this.ready()
-    if (!ctx || this.blockVoices >= MAX_BLOCK_VOICES) return
+    if (!ctx || this.full('block')) return
     const out = this.positional(ctx, x, z)
     if (!out) return
     const t = ctx.currentTime
@@ -104,7 +107,7 @@ export class CombatSoundscape {
   /** A short pained grunt or a falling death cry; Viking voices sit a little lower. */
   playCry(cry: CombatCry, faction: CharacterFaction, x: number, z: number): void {
     const ctx = this.ready()
-    if (!ctx || this.cryVoices >= MAX_CRY_VOICES) return
+    if (!ctx || this.full('cry')) return
     const out = this.positional(ctx, x, z)
     if (!out) return
     const t = ctx.currentTime
@@ -134,6 +137,186 @@ export class CombatSoundscape {
     mix.connect(out)
     voice.start(t)
     voice.stop(t + length + 0.02)
+  }
+
+  /** Perfect parry: a bright, inharmonic steel ring over the shield thud. */
+  playParry(x: number, z: number): void {
+    const ctx = this.ready()
+    if (!ctx || this.full('block')) return
+    const out = this.positional(ctx, x, z)
+    if (!out) return
+    const t = ctx.currentTime
+    this.track('block', 0.7)
+    for (const [frequency, peak, length] of [[1870, 0.32, 0.65], [2950, 0.18, 0.45], [4410, 0.08, 0.25]] as const) {
+      const ring = ctx.createOscillator()
+      ring.type = 'sine'
+      ring.frequency.setValueAtTime(frequency * (0.98 + Math.random() * 0.04), t)
+      ring.connect(this.envelope(ctx, t, 0.002, length, peak)).connect(out)
+      ring.start(t)
+      ring.stop(t + length + 0.02)
+    }
+    const scrape = ctx.createBiquadFilter()
+    scrape.type = 'highpass'
+    scrape.frequency.value = 3200
+    this.noiseSource(ctx, t, 0.08).connect(scrape).connect(this.envelope(ctx, t, 0.001, 0.08, 0.45)).connect(out)
+  }
+
+  /** Bare fist on a body: a dull low thud with a short slap; `volume` follows the target LOD. */
+  playPunch(volume = 1): void {
+    const ctx = this.ready()
+    if (!ctx || this.full('impact')) return
+    const t = ctx.currentTime
+    this.track('impact', 0.2)
+    const level = Math.min(1, Math.max(0, volume))
+    const thud = ctx.createOscillator()
+    thud.type = 'sine'
+    thud.frequency.setValueAtTime(130 + Math.random() * 30, t)
+    thud.frequency.exponentialRampToValueAtTime(48, t + 0.1)
+    thud.connect(this.envelope(ctx, t, 0.003, 0.14, 0.75 * level)).connect(this.sfxBus!)
+    thud.start(t)
+    thud.stop(t + 0.16)
+    const slap = ctx.createBiquadFilter()
+    slap.type = 'bandpass'
+    slap.frequency.value = 1100
+    slap.Q.value = 0.9
+    this.noiseSource(ctx, t, 0.05).connect(slap).connect(this.envelope(ctx, t, 0.001, 0.05, 0.4 * level)).connect(this.sfxBus!)
+  }
+
+  /** A wounded mount: a harsh breathy snort over a low grunt (fits horse, cat and bird alike). */
+  playMountPain(x: number, z: number): void {
+    const ctx = this.ready()
+    if (!ctx || this.full('cry')) return
+    const out = this.positional(ctx, x, z)
+    if (!out) return
+    const t = ctx.currentTime
+    const length = 0.3 + Math.random() * 0.1
+    this.track('cry', length + 0.05)
+    const snort = ctx.createBiquadFilter()
+    snort.type = 'bandpass'
+    snort.Q.value = 2.2
+    snort.frequency.setValueAtTime(520, t)
+    snort.frequency.exponentialRampToValueAtTime(300, t + length)
+    this.noiseSource(ctx, t, length).connect(snort).connect(this.envelope(ctx, t, 0.01, length, 0.6)).connect(out)
+    const grunt = ctx.createOscillator()
+    grunt.type = 'sawtooth'
+    grunt.frequency.setValueAtTime(95 + Math.random() * 20, t)
+    grunt.frequency.exponentialRampToValueAtTime(60, t + length)
+    const tone = ctx.createBiquadFilter()
+    tone.type = 'lowpass'
+    tone.frequency.value = 420
+    grunt.connect(tone).connect(this.envelope(ctx, t, 0.02, length, 0.3)).connect(out)
+    grunt.start(t)
+    grunt.stop(t + length + 0.02)
+  }
+
+  /** A mount going down: a last snort, then its body hitting the ground. */
+  playMountFall(x: number, z: number): void {
+    const ctx = this.ready()
+    if (!ctx || this.full('impact')) return
+    const out = this.positional(ctx, x, z)
+    if (!out) return
+    const t = ctx.currentTime
+    this.track('impact', 0.9)
+    const snort = ctx.createBiquadFilter()
+    snort.type = 'bandpass'
+    snort.Q.value = 1.6
+    snort.frequency.setValueAtTime(600, t)
+    snort.frequency.exponentialRampToValueAtTime(220, t + 0.45)
+    this.noiseSource(ctx, t, 0.45).connect(snort).connect(this.envelope(ctx, t, 0.02, 0.45, 0.5)).connect(out)
+    this.knock(ctx, out, t + 0.38, 70, 28, 0.42, 1)
+    const dirt = ctx.createBiquadFilter()
+    dirt.type = 'lowpass'
+    dirt.frequency.value = 380
+    this.noiseSource(ctx, t + 0.38, 0.4).connect(dirt).connect(this.envelope(ctx, t + 0.38, 0.005, 0.4, 0.6)).connect(out)
+  }
+
+  /** Weapon or ram on a palisade, wall or gate: a wooden knock with splintering grit. */
+  playStructureHit(x: number, z: number, strength: number): void {
+    const ctx = this.ready()
+    if (!ctx || this.full('impact')) return
+    const out = this.positional(ctx, x, z)
+    if (!out) return
+    const t = ctx.currentTime
+    const s = Math.min(1, Math.max(0.25, strength))
+    this.track('impact', 0.3)
+    this.knock(ctx, out, t, 210 + Math.random() * 40, 120, 0.22, 0.85 * s)
+    const grit = ctx.createBiquadFilter()
+    grit.type = 'bandpass'
+    grit.frequency.value = 900
+    grit.Q.value = 1.2
+    this.noiseSource(ctx, t, 0.12).connect(grit).connect(this.envelope(ctx, t, 0.002, 0.12, 0.5 * s)).connect(out)
+  }
+
+  /** A structure giving way: cracking timber, then a long rumble of falling debris. */
+  playStructureCollapse(x: number, z: number): void {
+    const ctx = this.ready()
+    if (!ctx || this.full('impact')) return
+    const out = this.positional(ctx, x, z, COLLAPSE_AUDIBLE_DISTANCE)
+    if (!out) return
+    const t = ctx.currentTime
+    this.track('impact', 1.9)
+    const crack = ctx.createBiquadFilter()
+    crack.type = 'highpass'
+    crack.frequency.value = 1400
+    this.noiseSource(ctx, t, 0.18).connect(crack).connect(this.envelope(ctx, t, 0.001, 0.18, 0.55)).connect(out)
+    for (const [delay, frequency, level] of [[0.12, 90, 1], [0.42, 140, 0.6], [0.7, 75, 0.8], [1.05, 120, 0.45]] as const) {
+      this.knock(ctx, out, t + delay, frequency, frequency * 0.45, 0.35, level)
+    }
+    const rumble = ctx.createBiquadFilter()
+    rumble.type = 'lowpass'
+    rumble.frequency.setValueAtTime(520, t + 0.1)
+    rumble.frequency.exponentialRampToValueAtTime(140, t + 1.8)
+    this.noiseSource(ctx, t + 0.1, 1.7).connect(rumble).connect(this.envelope(ctx, t + 0.1, 0.08, 1.7, 0.75)).connect(out)
+  }
+
+  /** The player's arrow found a head: a crisp, high knock that cuts through the battle. */
+  playHeadshot(): void {
+    const ctx = this.ready()
+    if (!ctx || this.full('confirm')) return
+    const t = ctx.currentTime
+    this.track('confirm', 0.3)
+    const tock = ctx.createOscillator()
+    tock.type = 'triangle'
+    tock.frequency.setValueAtTime(1500, t)
+    tock.frequency.exponentialRampToValueAtTime(820, t + 0.07)
+    tock.connect(this.envelope(ctx, t, 0.001, 0.12, 0.5)).connect(this.sfxBus!)
+    tock.start(t)
+    tock.stop(t + 0.14)
+    const ping = ctx.createOscillator()
+    ping.type = 'sine'
+    ping.frequency.value = 2640
+    ping.connect(this.envelope(ctx, t + 0.02, 0.002, 0.22, 0.16)).connect(this.sfxBus!)
+    ping.start(t + 0.02)
+    ping.stop(t + 0.26)
+  }
+
+  /**
+   * The player's blow took a life: a low, muffled weight under the death cry. The final blow
+   * that clears the fight, already slowed on screen, rings longer and deeper.
+   */
+  playKillConfirm(finalBlow = false): void {
+    const ctx = this.ready()
+    if (!ctx || this.full('confirm')) return
+    const t = ctx.currentTime
+    const length = finalBlow ? 1.6 : 0.35
+    this.track('confirm', length)
+    const body = ctx.createOscillator()
+    body.type = 'sine'
+    body.frequency.setValueAtTime(finalBlow ? 110 : 150, t)
+    body.frequency.exponentialRampToValueAtTime(finalBlow ? 32 : 55, t + length * 0.6)
+    body.connect(this.envelope(ctx, t, 0.004, length, finalBlow ? 0.9 : 0.55)).connect(this.sfxBus!)
+    body.start(t)
+    body.stop(t + length + 0.02)
+    if (!finalBlow) return
+    // A dark tolling fifth (D–A) that lets the slowed moment hang.
+    for (const [frequency, peak] of [[D3, 0.16], [A2 * 2, 0.1]] as const) {
+      const toll = ctx.createOscillator()
+      toll.type = 'triangle'
+      toll.frequency.value = frequency
+      toll.connect(this.envelope(ctx, t + 0.05, 0.03, length, peak)).connect(this.sfxBus!)
+      toll.start(t + 0.05)
+      toll.stop(t + length + 0.1)
+    }
   }
 
   // ── Continuous layers ──
@@ -210,18 +393,29 @@ export class CombatSoundscape {
     return ctx
   }
 
-  private track(kind: 'cry' | 'block', seconds: number): void {
-    if (kind === 'cry') this.cryVoices++
-    else this.blockVoices++
-    setTimeout(() => {
-      if (kind === 'cry') this.cryVoices--
-      else this.blockVoices--
-    }, seconds * 1000)
+  private full(kind: VoiceKind): boolean { return this.voices[kind] >= MAX_VOICES[kind] }
+
+  private track(kind: VoiceKind, seconds: number): void {
+    this.voices[kind]++
+    setTimeout(() => { this.voices[kind]-- }, seconds * 1000)
+  }
+
+  /** A pitched body blow falling from `from` to `to` Hz. */
+  private knock(ctx: AudioContext, out: AudioNode, t: number, from: number, to: number, length: number, level: number): void {
+    const osc = ctx.createOscillator()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(from, t)
+    osc.frequency.exponentialRampToValueAtTime(to, t + length * 0.5)
+    osc.connect(this.envelope(ctx, t, 0.003, length, level)).connect(out)
+    osc.start(t)
+    osc.stop(t + length + 0.02)
   }
 
   private noiseSource(ctx: AudioContext, t: number, seconds: number): AudioBufferSourceNode {
     const source = ctx.createBufferSource()
     source.buffer = this.noise
+    // The buffer holds one second; longer rumbles loop it rather than stop at its end.
+    source.loop = true
     const offset = Math.random() * 0.5
     source.start(t, offset, seconds + 0.02)
     return source
@@ -237,11 +431,11 @@ export class CombatSoundscape {
   }
 
   /** Pan and distance gain for a world point; null when it is out of earshot. */
-  private positional(ctx: AudioContext, x: number, z: number): AudioNode | null {
+  private positional(ctx: AudioContext, x: number, z: number, range = AUDIBLE_DISTANCE): AudioNode | null {
     const dx = x - this.listener.x
     const dz = z - this.listener.z
     const distance = Math.hypot(dx, dz)
-    if (distance > AUDIBLE_DISTANCE) return null
+    if (distance > range) return null
     const gain = ctx.createGain()
     gain.gain.value = 1 / (1 + distance * 0.12)
     // Heading grows toward the listener's left; pan is +1 on the right.

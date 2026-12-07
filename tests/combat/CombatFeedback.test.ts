@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CombatActorRef, CombatEvent, CombatTargetRef } from '../../src/combat/CombatAttribution'
-import { playerFeedbackFor } from '../../src/combat/CombatFeedback'
+import { combatCuesFor, playerFeedbackFor } from '../../src/combat/CombatFeedback'
 import { Faction } from '../../src/world/NPC'
 
 const actor = (actorId: string): CombatActorRef => ({
@@ -20,5 +20,19 @@ describe('Player combat feedback ownership', () => {
     const fall = playerFeedbackFor(damage('enemy:1', 'player', 'fall', 30))
     expect(fall?.marker).toBeUndefined()
     expect(fall?.hurt).toEqual({ strength: expect.any(Number) })
+  })
+})
+
+describe('Synthesized combat cues', () => {
+  it('confirms only the player\'s own headshots and kills, and voices a mount only when it falls or is truly hurt', () => {
+    const headshot = (source: string): CombatEvent => ({ ...damage(source, 'enemy:1', 'melee', 40), method: 'projectile', headshot: true } as CombatEvent)
+    expect(combatCuesFor(headshot('player'))).toEqual(['headshot'])
+    expect(combatCuesFor(headshot('enemy:2'))).toEqual([])
+    const mountHit = (source: string, appliedDamage: number, mountKilled?: true): CombatEvent => ({
+      ...damage(source, 'mount:1', 'melee', appliedDamage), target: { targetId: 'mount:1', targetType: 'mount', name: 'horse' }, ...(mountKilled ? { mountKilled } : {}),
+    } as CombatEvent)
+    expect(combatCuesFor(mountHit('enemy:2', 3))).toEqual([])
+    expect(combatCuesFor(mountHit('enemy:2', 20))).toEqual(['mountPain'])
+    expect(combatCuesFor(mountHit('player', 20, true))).toEqual(['mountFall', 'kill'])
   })
 })

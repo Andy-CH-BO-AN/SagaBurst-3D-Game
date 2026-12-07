@@ -2528,8 +2528,14 @@ export class TownScene {
       return true
     }
     const npc = this.feedbackNpc(id)
-    if (!npc) return false
-    out.copy(npc.combatPosition)
+    if (npc) {
+      out.copy(npc.combatPosition)
+      return true
+    }
+    // Buildings struck during an assault report under their town id (see damageBuilding).
+    const building = this.world.buildings.find(b => b.id === id)
+    if (!building) return false
+    building.hp.root.getWorldPosition(out)
     return true
   }
 

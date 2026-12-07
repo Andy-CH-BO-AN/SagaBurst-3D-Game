@@ -53,6 +53,8 @@ export interface DamageAppliedEvent {
   attackSource?: CombatAttackSource
   /** A projectile body hit in the head band; its damage already includes the multiplier. */
   headshot?: true
+  /** This hit killed a mount target; mounts emit no actor_killed. */
+  mountKilled?: true
   type: 'damage_applied'
   source: CombatActorRef
   target: CombatTargetRef
@@ -233,10 +235,12 @@ export function emitDamageApplied(
   target: CombatTargetRef,
   requestedDamage: number,
   appliedDamage: number,
+  mountKilled = false,
 ): void {
   if (!context?.emit || appliedDamage <= 0) return
   context.emit({
     type: 'damage_applied',
+    ...(mountKilled ? { mountKilled: true as const } : {}),
     ...(context.contact ? { contactKind: context.contact.kind } : {}),
     ...(context.contact?.headshot && context.method === 'projectile' ? { headshot: true as const } : {}),
     ...((context.attackSource ?? context.contact?.attackSource) ? { attackSource: context.attackSource ?? context.contact?.attackSource } : {}),

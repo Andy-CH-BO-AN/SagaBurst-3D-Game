@@ -25,6 +25,8 @@ export interface EagleWingbeatCandidate extends HorseGallopCandidate {
 }
 
 const REDUCED_BATTLE_SFX_VOLUME = 0.03
+/** Synthesized fist thud on a LOD1 target, relative to LOD0. */
+const PUNCH_LOD1_VOLUME = 0.55
 const BOW_RELEASE_VOLUME = 0.2
 const MAX_BOW_RELEASE_VOICES = 6
 const MAX_NPC_GALLOP_VOICES = 8
@@ -193,9 +195,20 @@ export class SoundManager {
     this._playBattleImpact('projectileImpact', lod, priority)
   }
 
-  /** Optional recording; one failed request per SoundManager lifetime, shared impact budget. */
+  /**
+   * Optional recording; one failed request per SoundManager lifetime, shared impact budget.
+   * Without it, the soundscape synthesizes the thud so fists are never silent.
+   */
   playPunchHit(lod = 0, priority = false): void {
-    this._playBattleImpact('punchHit', lod, priority)
+    if (!SoundManager.isAudibleAtLod(lod)) return
+    const synthesize = (): void => this.combatSoundscape.playPunch(lod === 0 ? 1 : PUNCH_LOD1_VOLUME)
+    if (this.punchUnavailable) { synthesize(); return }
+    const buffer = this.buffers.get('punchHit')
+    if (buffer) { this._startBattleImpact(buffer, priority); return }
+    void this._load('punchHit').then((loaded) => {
+      if (loaded) this._startBattleImpact(loaded, priority)
+      else synthesize()
+    })
   }
 
   playSwordHit(lod = 0, priority = false): void {
@@ -514,7 +527,7 @@ export class SoundManager {
   }
 
   private _playBattleImpact(
-    asset: 'punchHit' | 'projectileImpact' | 'swordHit' | 'lanceImpact' | 'horseImpact',
+    asset: 'projectileImpact' | 'swordHit' | 'lanceImpact' | 'horseImpact',
     lod: number,
     priority: boolean,
   ): void {
