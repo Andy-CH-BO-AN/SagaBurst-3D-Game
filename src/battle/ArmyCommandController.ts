@@ -9,7 +9,8 @@ import {
 import type { TacticalOrder } from './TacticalOrder'
 import { armyHudCountSummary, armyHudUnitSummary, armyHudUnitType, countArmyHudRoster, type ArmyHudRoster } from './ArmyCommandHudRoster'
 import { ArmyCommandUI, type ArmyCommandHudEntry, type ArmyCommandHudOrder } from '../ui/ArmyCommandUI'
-import type { FormationCommandAssignment, FormationController } from './FormationController'
+import type { FormationCommandAssignment, FormationController, FormationPlacementKind } from './FormationController'
+import { battleFormationUnavailableLabel } from './BattleFormation'
 import type { InventoryManager } from '../rpg/InventoryManager'
 import {
   isSquadCommandTarget,
@@ -107,6 +108,8 @@ export class ArmyCommandController {
   private readonly formationDesiredCommandByTarget = new Map<ArmyCommandTarget, number>()
   private selectedTarget: ArmyCommandTarget | null = null
   private submenuOpen = false
+  /** Formation → 1 集合 / 2 兵陣 / 3 解除陣型, shown inside the open submenu. */
+  private formationMenuOpen = false
   private highlightedTarget: ArmyCommandTarget | null = null
   private highlightedCommandIndex = 0
   private readonly seenPresetIds = new Set<UnitPresetId>()
@@ -129,7 +132,8 @@ export class ArmyCommandController {
     private readonly input: PlayerInput,
     private readonly ui: ArmyCommandUI,
     private readonly formation: FormationController | null = null,
-    private readonly onCommandIssued: ((order: TacticalOrder, target?: ArmyCommandTarget) => void) | null = null,
+    /** `formation` says which Formation entry was confirmed: gather (集合) or battle (兵陣). */
+    private readonly onCommandIssued: ((order: TacticalOrder, target?: ArmyCommandTarget, formation?: FormationPlacementKind) => void) | null = null,
     initialOrder: TacticalOrder = 'attack',
     private readonly canIssueOrder: ((order: TacticalOrder) => boolean) | null = null,
     private inventory: InventoryManager | null = null,
@@ -263,19 +267,26 @@ export class ArmyCommandController {
       } else if (confirmed) {
         const target = this.selectedTarget
         if (!target) return
+        const kind = this.formation.placingKind
         const result = this.formation.confirmPlacement((participants, assignments) =>
           this.commandAuthority?.beforeIssue?.('formation', target, participants, assignments) ?? true)
         if (result.accepted) {
           for (const npc of result.participants) npc.releaseOutpostRampartGarrison?.()
           this._setFormationDesiredOrders(this.selectedTarget, result.participants, result.commandId)
-          this.onCommandIssued?.('formation', this.selectedTarget ?? undefined)
+          this.onCommandIssued?.('formation', this.selectedTarget ?? undefined, kind)
           if (result.participants.length) this.onAccepted?.({ order: 'formation', target, participantCount: result.participants.length })
-          this.ui.showFeedback(`${this._targetLabel(this.selectedTarget)} → 列陣`)
+          const battle = kind === 'battle' ? this.formation.battleFormationOf(target)?.kind : undefined
+          this.ui.showFeedback(`${this._targetLabel(this.selectedTarget)} → ${battle === 'testudo' ? '龜甲陣' : battle === 'wedge' ? '錐形陣' : '集合'}`)
           this._closeSubmenu()
         } else {
           this.ui.showFeedback('無法在此處列陣')
         }
       }
+      return
+    }
+
+    if (this.submenuOpen && this.formationMenuOpen) {
+      this._updateFormationMenu()
       return
     }
 
@@ -328,11 +339,7 @@ export class ArmyCommandController {
         }
         const command = getCommandFromSubmenuKey(commandKey)
         if (command === 'formation') {
-          if (this.canIssueOrder && !this.canIssueOrder('formation')) return
-          if (!this.formation || !this.selectedTarget) return
-          if (this.commandAuthority && !this._hasCommandRecipients(this.selectedTarget)) { this._closeSubmenu(); return }
-          this.formation.beginPlacement(this.selectedTarget)
-          this.ui.renderPlacement(this.selectedTarget)
+          this._openFormationMenu()
         } else if (command) {
           this._issue(command)
         }
@@ -395,14 +402,67 @@ export class ArmyCommandController {
     const command = commands[this.highlightedCommandIndex]
     if (!command) return
     if (command === 'formation') {
-      if (this.canIssueOrder && !this.canIssueOrder('formation')) return
-      if (!this.formation || !this.selectedTarget) return
-      if (this.commandAuthority && !this._hasCommandRecipients(this.selectedTarget)) { this._closeSubmenu(); return }
-      this.formation.beginPlacement(this.selectedTarget)
-      this.ui.renderPlacement(this.selectedTarget)
+      this._openFormationMenu()
       return
     }
     this._issue(command)
+  }
+
+  private _openFormationMenu(): void {
+    if (this.canIssueOrder && !this.canIssueOrder('formation')) return
+    if (!this.formation || !this.selectedTarget) return
+    if (this.commandAuthority && !this._hasCommandRecipients(this.selectedTarget)) { this._closeSubmenu(); return }
+    this.formationMenuOpen = true
+    this.highlightedCommandIndex = 0
+    this._renderUi()
+  }
+
+  /** 1 集合 (the plain block), 2 兵陣 (testudo / wedge, greyed out when the group cannot), 3 解除陣型. */
+  private _updateFormationMenu(): void {
+    const formation = this.formation
+    const target = this.selectedTarget
+    if (!formation || !target) { this._closeSubmenu(); return }
+    if (this.input.consumeKeyPress('KeyQ') || this.input.consumeKeyPress('Backquote')) {
+      this.onNavigation?.('back', target)
+      for (const key of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']) this._consumeDigit(key)
+      while (this.input.consumeWheelStep() !== 0) {
+        // Leaving the page discards its wheel movement.
+      }
+      this.input.consumeMiddleClick()
+      this.formationMenuOpen = false
+      this.highlightedCommandIndex = 3
+      this._renderUi()
+      return
+    }
+    let wheelStep: -1 | 0 | 1
+    let wheelChanged = false
+    while ((wheelStep = this.input.consumeWheelStep()) !== 0) {
+      this.highlightedCommandIndex = Math.max(0, Math.min(2, this.highlightedCommandIndex + wheelStep))
+      wheelChanged = true
+    }
+    if (wheelChanged) this._renderUi()
+    let choice: number | null = this.input.consumeMiddleClick() ? this.highlightedCommandIndex + 1 : null
+    for (const key of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']) {
+      if (this._consumeDigit(key) && choice === null && Number(key) >= 1 && Number(key) <= 3) choice = Number(key)
+    }
+    if (choice === null) return
+    this.highlightedCommandIndex = choice - 1
+    if (choice === 3) {
+      if (!formation.dissolveBattleFormation(target)) { this.ui.showFeedback('目前沒有兵陣可解除'); return }
+      this._clearFormationDesiredOrders(target)
+      this._setDesiredOrder(target, 'defend')
+      this.ui.showFeedback(`${this._targetLabel(target)} → 解除陣型`)
+      this._closeSubmenu()
+      return
+    }
+    const kind: FormationPlacementKind = choice === 2 ? 'battle' : 'gather'
+    if (kind === 'battle') {
+      const availability = formation.battleAvailability(target)
+      if ('unavailable' in availability) { this.ui.showFeedback(battleFormationUnavailableLabel(availability.unavailable)); return }
+    }
+    this.formationMenuOpen = false
+    formation.beginPlacement(target, kind)
+    this.ui.renderPlacement(target, kind)
   }
 
   private _moveTargetHighlight(direction: -1 | 1): void {
@@ -448,6 +508,20 @@ export class ArmyCommandController {
       return
     }
 
+    // A live battle formation takes Attack / Charge / Defend / Follow as its own movement.
+    // A testudo ordered to Charge breaks up ('dissolved') and the order goes on as a normal charge.
+    const battle = order !== 'dismiss' && order !== 'formation' ? this.formation?.battleFormationOf(target) : null
+    if (battle && order !== 'dismiss' && order !== 'formation'
+      && this.formation!.commandBattleFormation(target, order) === 'accepted') {
+      this._setDesiredOrder(target, order)
+      this.onCommandIssued?.(order, target)
+      const count = this.npcs.filter(npc => !npc.dead && this._acceptsNpc(npc) && matchesArmyCommandTarget(npc, target)).length
+      if (count) this.onAccepted?.({ order, target, participantCount: count })
+      const label = order === 'attack' ? '結陣推進' : order === 'charge' ? '結陣衝鋒' : order === 'defend' ? '結陣固守' : '結陣跟隨'
+      this.ui.showFeedback(`${this._targetLabel(target)} → ${label}`)
+      this._closeSubmenu()
+      return
+    }
     if ((this.personalCommands || this.commandAuthority) && (order === 'follow' || order === 'dismiss')) {
       const participantCount = this.npcs.filter(npc => !npc.dead && this._acceptsNpc(npc) && matchesArmyCommandTarget(npc, target)).length
       const accepted = this.commandAuthority
@@ -605,6 +679,7 @@ export class ArmyCommandController {
       this.highlightedTarget = previousTarget
     }
     this.submenuOpen = false
+    this.formationMenuOpen = false
     this.selectedTarget = null
     this.highlightedCommandIndex = 0
     this._syncRosterSelection()
@@ -619,6 +694,16 @@ export class ArmyCommandController {
     const selectedWeapon = ownedWeapons.find(({ item }) => item.id === this.selectedWeaponId)?.item
       ?? ownedWeapons.find(({ item }) => item.id === this.inventory?.equippedMelee?.id)?.item
       ?? ownedWeapons[0]?.item
+    if (this.submenuOpen && this.formationMenuOpen && this.formation && this.selectedTarget) {
+      const availability = this.formation.battleAvailability(this.selectedTarget)
+      this.ui.renderFormationMenu(this.selectedTarget, {
+        battle: 'kind' in availability
+          ? { enabled: true, label: availability.kind === 'testudo' ? '兵陣 · 龜甲陣' : '兵陣 · 錐形陣' }
+          : { enabled: false, label: '兵陣', reason: battleFormationUnavailableLabel(availability.unavailable) },
+        dissolve: this.formation.battleFormationOf(this.selectedTarget) !== null,
+      }, this.highlightedCommandIndex)
+      return
+    }
     this.ui.render(
       this._hudEntries(),
       this.submenuOpen,

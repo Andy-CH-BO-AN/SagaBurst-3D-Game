@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { playStinger } from '../audio/UiSounds'
 import { defaultDuelArenaForFaction, type DuelArenaId } from '../arena/DuelArenaCatalog'
 import { updateEagleWingbeatAudio } from '../audio/EagleWingbeatAudio'
-import { playAppliedPunchHit, SoundManager, type AudioCommand, type CareerMissionVoiceCue, type HorseGallopCandidate } from '../audio/SoundManager'
+import { commanderCommandVoice, playAppliedPunchHit, SoundManager, type AudioCommand, type CareerMissionVoiceCue, type HorseGallopCandidate } from '../audio/SoundManager'
 import { ArmyCommandController } from '../battle/ArmyCommandController'
 import { ArmyCommandSelectionMarker } from '../battle/ArmyCommandSelectionMarker'
 import { matchesArmyCommandTarget, type ArmyCommandTarget } from '../battle/CommandTarget'
@@ -697,8 +697,9 @@ export class TownScene {
     this.personalCommandUI = new ArmyCommandUI(profile.faction, this.hud)
     this.personalFormation = new FormationController(this.scene, this.camera, this.commandActors, this.world.terrainMesh,
       this.world.obstacles, this.navigation, TOWN_NAVIGATION_BOUNDS)
+    this.personalFormation.setBattleFormationLeader(() => this.player)
     this.personalCommands = new ArmyCommandController(this.commandActors, profile.faction, this.input, this.personalCommandUI,
-      this.personalFormation, (order, target) => this.onPlayerCommandIssued(order, target ?? 'all'),
+      this.personalFormation, (order, target, formation) => this.onPlayerCommandIssued(order, target ?? 'all', formation),
       'attack', () => this.commandsEnabled(), this.inventory, 'squad', true, {
         enabled: () => this.personalCommandsEnabled(),
         issue: order => this.issuePartyOrder(order, 'squad:personal'),
@@ -2381,7 +2382,7 @@ export class TownScene {
     return true
   }
 
-  private onPlayerCommandIssued(order: TacticalOrder, target: ArmyCommandTarget): void {
+  private onPlayerCommandIssued(order: TacticalOrder, target: ArmyCommandTarget, formation?: 'gather' | 'battle'): void {
     if (target === 'squad:personal' || target === 'all') this.personalSquad?.resumeCommand(order)
     for (const npc of this.commandActors) {
       if (this.profile.activeMission?.officialSquad?.actorIds.includes(npc.combatantId)
@@ -2391,7 +2392,8 @@ export class TownScene {
         this.mission?.releasePlayerCommand?.(npc)
       }
     }
-    if (order !== 'follow') sound.playCommanderCommand(this.profile.faction, order)
+    const voice = commanderCommandVoice(order, formation)
+    if (voice) sound.playCommanderCommand(this.profile.faction, voice)
   }
 
   private snapshotOfficialActor(npc: NPC) {

@@ -9,7 +9,15 @@ import { CombatSoundscape, SOUND_SAMPLES, createSpatialPanner } from './CombatSo
 
 export type AudioFaction = 'roman' | 'viking'
 export type CareerMissionVoiceCue = 'missionAccepted' | 'follow' | 'return' | 'dismiss' | 'townDefense'
-export type AudioCommand = 'attack' | 'defend' | 'formation' | 'charge'
+/** `formation` is the battle-formation shout (shield wall); `gather` forms the plain block. */
+export type AudioCommand = 'attack' | 'defend' | 'formation' | 'gather' | 'charge'
+
+/** The shout for an issued order: Formation → 集合 says gather, 兵陣 the shield-wall call; Follow has none here. */
+export function commanderCommandVoice(order: 'attack' | 'defend' | 'charge' | 'formation' | 'follow',
+  formation?: 'gather' | 'battle'): AudioCommand | null {
+  if (order === 'follow') return null
+  return order === 'formation' && formation !== 'battle' ? 'gather' : order
+}
 
 /** A world point on the ground plane, for panning a recorded one-shot. */
 export interface AudioPoint { x: number; z: number }
@@ -59,10 +67,12 @@ type AudioAsset =
   | 'romanDefend'
   | 'romanFormation'
   | 'romanCharge'
+  | 'romanGather'
   | 'vikingAttack'
   | 'vikingDefend'
   | 'vikingFormation'
   | 'vikingCharge'
+  | 'vikingGather'
   | 'romanHorn'
   | 'vikingHorn'
 
@@ -79,10 +89,12 @@ const ASSETS: Record<AudioAsset, string> = {
   romanDefend: new URL('../../sagaburst_audio_pack_v3/commands/roman/defend.wav', import.meta.url).href,
   romanFormation: new URL('../../sagaburst_audio_pack_v3/commands/roman/formation.wav', import.meta.url).href,
   romanCharge: new URL('../../sagaburst_audio_pack_v3/commands/roman/charge.wav', import.meta.url).href,
+  romanGather: new URL('../../sagaburst_audio_pack_v3/commands/roman/gather.wav', import.meta.url).href,
   vikingAttack: new URL('../../sagaburst_audio_pack_v3/commands/viking/attack.wav', import.meta.url).href,
   vikingDefend: new URL('../../sagaburst_audio_pack_v3/commands/viking/defend.wav', import.meta.url).href,
   vikingFormation: new URL('../../sagaburst_audio_pack_v3/commands/viking/formation.wav', import.meta.url).href,
   vikingCharge: new URL('../../sagaburst_audio_pack_v3/commands/viking/charge.wav', import.meta.url).href,
+  vikingGather: new URL('../../sagaburst_audio_pack_v3/commands/viking/gather.wav', import.meta.url).href,
   romanHorn: new URL('../../sagaburst_audio_pack_v3/horns/roman_charge.wav', import.meta.url).href,
   vikingHorn: new URL('../../sagaburst_audio_pack_v3/horns/viking_charge.wav', import.meta.url).href,
 }
