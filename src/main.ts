@@ -1,4 +1,5 @@
 import { createCaptainEagleLaunch,createCaptainFrontlineLaunch,type CareerCombatLaunch } from './career/CaptainBattleLaunch'
+import { installUiSounds } from './audio/UiSounds'
 import { CAPTAIN_EAGLE_BATTLE_ID,CAPTAIN_FRONTLINE_COMMAND_ID } from './career/CaptainMissionCatalog'
 import { createCareerBridgeBattleLaunch,createCareerFelineBattleLaunch,isCareerBridgeBattle,isCareerFelineBattle,recoverClaimedCareerBridgeBattle,type CareerBridgeBattleLaunch } from './career/CareerBridgeBattle'
 /**
@@ -145,6 +146,7 @@ window.addEventListener('unhandledrejection', e => {
   handleCareerMissionError(currentCareerMissionId, e.reason)
 })
 
+installUiSounds()
 const container = document.getElementById('canvas-container')
 if (!container) throw new Error('#canvas-container not found')
 

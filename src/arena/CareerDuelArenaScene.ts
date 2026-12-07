@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { playStinger } from '../audio/UiSounds'
 import { ArenaPanel, CareerArenaSession, type ArenaSettlement } from './CareerArenaSession'
 import { createDuelArena, type DuelArenaEnvironment } from './DuelArena'
 import { DUEL_ARENA_LABELS, type DuelArenaId } from './DuelArenaCatalog'
@@ -877,6 +878,7 @@ export class CareerDuelArenaScene {
     this.session.markSettled()
     const active = this.profile.activeMission!
     const complete = result.outcome === 'victory'
+    playStinger(complete ? 'victory' : 'defeat')
     const merit = result.merit
     const illegal = active.duelFailureReason === 'illegal_attack' ? '\n\n失敗原因：空手對決中使用了拳擊以外的攻擊' : ''
     const label = active.duelClassId ? ` · ${HERO_CLASS_NAMES[active.duelClassId].zh}` : ''

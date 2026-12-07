@@ -174,6 +174,7 @@ import { CombatFeedbackDirector } from './combat/CombatFeedbackDirector'
 import { MUSIC_ENEMY_RADIUS, footingSurface, type FootstepSurface } from './combat/CombatFeedback'
 import type { PlayerFooting } from './combat/CombatFeedbackDirector'
 import { PLAYER_FOOT_OFFSET } from './player/PlayerFootBody'
+import { SIEGE_RAMP } from './campaign/MobileSiegeRampPolicy'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from './coop/CoopMission'
 import { announceCoopTownReturn, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, showCoopGuestEnd, type CoopPlayerSource } from './coop/CoopLaunch'
 import { appendCombatPresentationToggles } from './ui/CombatPresentationToggles'
@@ -5284,6 +5285,18 @@ export class Game {
     })
   }
 
+  /** The nearest moving siege ramp grinds and creaks, louder the faster its crew pushes. */
+  private _updateSiegeRumble(): void {
+    const ramps = this.campaignSiegeAssault?.ramps
+    let nearest: { x: number; z: number } | null = null, level = 0, best = Infinity
+    if (ramps) for (const ramp of ramps) {
+      if (ramp.controller.currentSpeed <= 0) continue
+      const distance = ramp.position.distanceToSquared(this.player.position)
+      if (distance < best) { best = distance; nearest = ramp.position; level = ramp.controller.currentSpeed / SIEGE_RAMP.speed }
+    }
+    this.soundManager.combatSoundscape.setSiegeRumble(nearest, level)
+  }
+
   private _playerFooting(): PlayerFooting {
     const footing = this._feedbackFooting, player = this.player
     footing.position.copy(player.position).setY(player.position.y - PLAYER_FOOT_OFFSET)
@@ -5700,6 +5713,7 @@ export class Game {
     // The co-op guest shows the host's mission; only the host runs mission rules.
     if (!this.coopGuest) {
       this.campaignSiegeAssault?.update(dt)
+      this._updateSiegeRumble()
       this.personalSquad?.updateLifecycle()
       this._updateDefenseCampaign(dt)
       this._updateCareerBattle(dt)
