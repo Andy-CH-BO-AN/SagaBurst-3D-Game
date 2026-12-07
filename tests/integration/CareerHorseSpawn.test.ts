@@ -43,16 +43,16 @@ describe('Career horse spawn appearance forwarding', () => {
 
 describe('Career horse summon placement on raised and indoor floors', () => {
   // Real activate() caller; only the Player and Mount render constructor are numeric doubles.
-  function summonAt(rider: Vector3, obstacles: ObstacleData[]) {
+  function summonAt(rider: Vector3, obstacles: ObstacleData[], companions: Vector3[] = []) {
     const create = captureMountConstruction()
     const profile = createCareerProfile('roman'); addCareerItem(profile, 'horse', 1)
     const player = { isFalling: false, isMounted: false, currentMount: null as unknown, facingYaw: 0, combatPosition: rider,
       mountVehicle(mount: unknown) { player.currentMount = mount; player.isMounted = true } }
-    const owner = new CareerMountController({} as never, () => player as never, () => profile, () => true, () => obstacles, () => [])
+    const owner = new CareerMountController({} as never, () => player as never, () => profile, () => true, () => obstacles, () => companions)
     return { ok: owner.activate('horse'), create, player, status: owner.statusText }
   }
 
-  it('summons beneath a rider on an elevated deck under a roof between parapets', () => {
+  it('summons beneath a rider crowded by companions on an elevated deck under a roof, never dropping to the ground', () => {
     const x = 40, z = -30, deckY = getTerrainHeight(x, z) + 6
     const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): ObstacleData =>
       ({ box: new Box3(new Vector3(x0, y0, z0), new Vector3(x1, y1, z1)), isBarricade: false })
@@ -61,7 +61,9 @@ describe('Career horse summon placement on raised and indoor floors', () => {
       box(x - 2.4, deckY, z - 20, x - 1.8, deckY + 1.2, z + 20), box(x + 1.8, deckY, z - 20, x + 2.4, deckY + 1.2, z + 20), // parapets
       { ...box(x - 3, deckY + 4.3, z - 20, x + 3, deckY + 7, z + 20), navigationPassable: true }, // roof overhead
     ]
-    const result = summonAt(new Vector3(x, deckY, z), obstacles)
+    // Squad members fill every same-level spot along the narrow deck, so only the rider's own spot remains.
+    const companions = [-5.3, -3.3, -1.3, 1.3, 3.3, 5.3].map(dz => new Vector3(x, deckY, z + dz))
+    const result = summonAt(new Vector3(x, deckY, z), obstacles, companions)
     expect(result.ok, result.status).toBe(true)
     expect(result.create).toHaveBeenCalledExactlyOnceWith(expect.anything(), MountModule.MountType.HORSE, x, z, deckY, 0)
     expect(result.player.isMounted).toBe(true)
