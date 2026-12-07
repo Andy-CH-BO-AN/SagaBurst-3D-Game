@@ -3,6 +3,7 @@
  * Manages live combat monitoring, army casualties, victory determination,
  * and sessionStorage-based page reload transitions (REMATCH / BACK TO SETUP).
  */
+import { playStinger } from '../audio/UiSounds'
 import type { BattleStatsSnapshot } from '../combat/BattleStatsTracker'
 import { renderBattleStats } from '../ui/BattleStatsView'
 import { NPC } from '../world/NPC'
@@ -126,6 +127,8 @@ export class BattleController {
   private _endBattle(title: string, titleColor: string, subtitle: string): void {
     this.battleEnded = true
     if (typeof document === 'undefined') return
+    const winner = this.result === 'VIKING_VICTORY' ? 'viking' : this.result === 'ROMAN_VICTORY' ? 'roman' : null
+    playStinger(!winner ? 'draw' : this.config.spectator || winner === this.config.playerFaction ? 'victory' : 'defeat')
     if (document.pointerLockElement) {
       document.exitPointerLock()
     }

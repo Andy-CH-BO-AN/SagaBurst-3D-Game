@@ -9,6 +9,8 @@
 import type { CombatEvent } from './CombatAttribution'
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import { PLAYER_ACTOR_ID } from '../camera/CombatFeel'
+import { WEAPONS } from '../rpg/WeaponDatabase'
+import { Faction } from './CombatFaction'
 
 // ── Player preferences (independent of the hit-stop / shake toggle) ──
 
@@ -148,14 +150,119 @@ export function playerFeedbackFor(event: CombatEvent, playerId = PLAYER_ACTOR_ID
 export type CombatCry = 'pain' | 'death'
 
 /** A pained grunt or a death cry for a humanoid target; mounts and structures stay silent here. */
-export function cryFor(event: CombatEvent): { cry: CombatCry; faction: CharacterFaction } | null {
+export function cryFor(event: CombatEvent): { cry: CombatCry; voice: CryVoice } | null {
   const humanoid = event.target.targetType === 'npc' || event.target.targetType === 'player'
   if (!humanoid || !event.target.characterFaction) return null
-  if (event.type === 'actor_killed') return { cry: 'death', faction: event.target.characterFaction }
+  const voice = cryVoiceFor(event.target.allegiance, event.target.characterFaction)
+  if (event.type === 'actor_killed') return { cry: 'death', voice }
   if (event.type === 'damage_applied' && event.appliedDamage >= 8 && event.contactKind !== 'shield') {
-    return { cry: 'pain', faction: event.target.characterFaction }
+    return { cry: 'pain', voice }
   }
   return null
+}
+
+/** Whose voice a cry is in: bandits are a scruffier lot than either army's soldiers. */
+export type CryVoice = CharacterFaction | 'bandit'
+export function cryVoiceFor(allegiance: Faction | undefined, faction: CharacterFaction): CryVoice {
+  return allegiance === Faction.BANDIT ? 'bandit' : faction
+}
+
+// ── Synthesized combat cues ──
+
+/**
+ * `headshot` and `kill` confirm the local player's own blow and play unpositioned;
+ * the rest sound where they happen.
+ */
+export type CombatCue = 'parry' | 'headshot' | 'kill' | 'mountPain' | 'mountFall' | 'structureHit' | 'structureCollapse'
+export const CONFIRM_CUES: ReadonlySet<CombatCue> = new Set(['headshot', 'kill'])
+
+/**
+ * Axes bite with a heavy chop layered over the recorded blade hit; every other melee
+ * weapon (swords, daggers, lances, fists) keeps the recording alone.
+ */
+export function meleeChopFor(event: CombatEvent): boolean {
+  if (event.type !== 'damage_applied' || event.method !== 'melee' || event.appliedDamage <= 0 || event.contactKind === 'shield') return false
+  return event.weaponId !== undefined && WEAPONS[event.weaponId]?.animationKind === 'axe'
+}
+
+/** Below this a mount takes the blow without a snort, like the humanoid pain threshold. */
+const MOUNT_PAIN_DAMAGE = 8
+
+export function combatCuesFor(event: CombatEvent, playerId = PLAYER_ACTOR_ID): CombatCue[] {
+  const byPlayer = event.source.actorId === playerId
+  switch (event.type) {
+    case 'hit_blocked':
+      return event.parried ? ['parry'] : []
+    case 'damage_applied': {
+      const cues: CombatCue[] = []
+      if (event.headshot && byPlayer) cues.push('headshot')
+      if (event.target.targetType === 'mount' && event.method !== 'fall') {
+        if (event.mountKilled) cues.push('mountFall', ...(byPlayer ? ['kill' as const] : []))
+        else if (event.appliedDamage >= MOUNT_PAIN_DAMAGE) cues.push('mountPain')
+      }
+      return cues
+    }
+    case 'actor_killed':
+      return byPlayer && event.target.targetType !== 'training' && event.target.targetId !== playerId ? ['kill'] : []
+    case 'structure_damaged':
+      return event.appliedDamage > 0 ? ['structureHit'] : []
+    case 'structure_destroyed':
+      return ['structureCollapse']
+  }
+}
+
+// ── Battlefield ambience ──
+
+/** Each clash adds this much battle energy; the energy halves every AMBIENCE_HALF_LIFE seconds. */
+export const AMBIENCE_HALF_LIFE = 3
+/** Energy at which the distant-battle bed reaches full level (≈ a dozen clashes in a few seconds). */
+const AMBIENCE_FULL_ENERGY = 14
+/** Clashes farther than this from the camera are beyond earshot of the battle bed. */
+export const AMBIENCE_RADIUS = 220
+
+/** A blow, block or death anywhere in earshot feeds the distant-battle bed; structures and falls do not. */
+export function ambienceWeightFor(event: CombatEvent): number {
+  switch (event.type) {
+    case 'damage_applied': return event.appliedDamage > 0 && event.method !== 'fall' && event.method !== 'siege' ? 1 : 0
+    case 'hit_blocked': return 1
+    case 'actor_killed': return 1.5
+    default: return 0
+  }
+}
+
+export function decayAmbienceEnergy(energy: number, dt: number): number {
+  return energy * Math.pow(0.5, dt / AMBIENCE_HALF_LIFE)
+}
+
+/** 0 (silent) to 1 (full battle bed); a single skirmish stays faint. */
+export function ambienceLevelFor(energy: number): number {
+  return clamp01((energy - 1) / (AMBIENCE_FULL_ENERGY - 1))
+}
+
+// ── Footsteps ──
+
+export type FootstepSurface = 'grass' | 'snow' | 'sand' | 'stone' | 'wood'
+
+/** Below this ground speed (m/s) the player is standing or shuffling: no steps. */
+const FOOTSTEP_MIN_SPEED = 1.2
+
+/** Ground speed of a full sprint (Player walk 8 m/s × sprint 2). */
+export const FOOTSTEP_SPRINT_SPEED = 16
+
+/** Seconds between steps at a ground speed: a walk (8 m/s) paces ≈ 0.46 s, a sprint ≈ 0.3 s. */
+/** Faster than any run: a teleport, respawn or fall, not a stride. */
+const FOOTSTEP_MAX_SPEED = 30
+/** Feet this far above the terrain stand on a walkway, rampart, ramp or bridge deck. */
+const RAISED_FOOTING = 0.6
+
+export function footstepInterval(speed: number): number | null {
+  if (!(speed >= FOOTSTEP_MIN_SPEED) || speed > FOOTSTEP_MAX_SPEED) return null
+  return Math.min(0.55, Math.max(0.26, 0.62 - speed * 0.02))
+}
+
+/** The scene's open ground, or planks once the feet stand clear of the terrain. */
+export function footingSurface(ground: FootstepSurface, feetY: number, terrainY: number): FootstepSurface {
+  return feetY - terrainY > RAISED_FOOTING ? 'wood' : ground
 }
 
 // ── Dynamic music ──

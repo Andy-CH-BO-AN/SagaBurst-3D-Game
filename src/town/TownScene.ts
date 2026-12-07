@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { playStinger } from '../audio/UiSounds'
 import { defaultDuelArenaForFaction, type DuelArenaId } from '../arena/DuelArenaCatalog'
 import { updateEagleWingbeatAudio } from '../audio/EagleWingbeatAudio'
 import { playAppliedPunchHit, SoundManager, type AudioCommand, type CareerMissionVoiceCue, type HorseGallopCandidate } from '../audio/SoundManager'
@@ -105,7 +106,8 @@ import { PLAYER_FOOT_OFFSET, standingPlayerY } from '../player/PlayerFootBody'
 import { CombatFeelDirector, PLAYER_ACTOR_ID } from '../camera/CombatFeel'
 import { CombatFeedbackDirector } from '../combat/CombatFeedbackDirector'
 import { isPlayerHostileNpc } from '../world/HostileNpcGrid'
-import { MUSIC_ENEMY_RADIUS } from '../combat/CombatFeedback'
+import { MUSIC_ENEMY_RADIUS, footingSurface, type FootstepSurface } from '../combat/CombatFeedback'
+import type { PlayerFooting } from '../combat/CombatFeedbackDirector'
 import { PlayerInput } from '../player/PlayerInput'
 import { WeaponWheel } from '../player/WeaponWheel'
 import { bindWindowResize, configureSceneRenderer, GAMEPLAY_SCENE_MAX_PIXEL_RATIO } from '../rendering/SceneRenderer'
@@ -347,6 +349,9 @@ export class TownScene {
   private feedbackNpcsFresh = false
   private readonly feedbackObjects = new Map<string, THREE.Object3D | null>()
   private feedbackHostiles = 0
+  /** Open ground the player walks on: snow in a Viking town, packed earth and grass otherwise. */
+  private feedbackGround: FootstepSurface = 'grass'
+  private readonly feedbackFooting: PlayerFooting = { position: new THREE.Vector3(), onFoot: false, surface: 'grass' }
   private feedbackHostileTimer = 0
   private readonly ambient = new TownAmbientDialogue()
   private civilianLife = new TownCivilianLife()
@@ -1458,7 +1463,7 @@ export class TownScene {
       if (!structure) return
       player.markHitProcessed()
       const result = damageObstacle(structure.target, damage.damage, { source, method: 'melee', weaponId: weapon.id })
-      if (result.appliedDamage > 0) { this.damageNumbers.spawn(result.appliedDamage, structure.point); sound?.playSwordHit(0, true) }
+      if (result.appliedDamage > 0) { this.damageNumbers.spawn(result.appliedDamage, structure.point); sound?.playSwordHit(0, true, structure.point) }
       return
     }
     player.markHitProcessed()
@@ -1467,8 +1472,9 @@ export class TownScene {
     const context = { source, method: 'melee' as const, weaponId: weapon.id, contact }
     const result = contact.kind === 'mount' && contact.mount ? damageMount(contact.mount, amount, context) : target instanceof NPC ? damageNpc(target, amount, context) : null
     if (result?.hitSuccess && result.appliedDamage > 0) {
-      this.damageNumbers.spawn(result.appliedDamage, (target instanceof NPC ? target.combatPosition : target.group.position).clone().add(new THREE.Vector3(0, 1, 0)))
-      sound?.playSwordHit(0, true)
+      const struck = target instanceof NPC ? target.combatPosition : target.group.position
+      this.damageNumbers.spawn(result.appliedDamage, struck.clone().add(new THREE.Vector3(0, 1, 0)))
+      sound?.playSwordHit(0, true, struck)
     }
   }
 
@@ -2209,6 +2215,7 @@ export class TownScene {
               this.talk(id, message, 'buy', category); return
             }
             if (!this.commit(result.profile)) { this.talk(id, this.notice, 'buy', category); return }
+            playStinger('purchase')
             if (mount) {
               const boughtFeline = felineVariantFromMountId(item.id)
               if (boughtFeline) void BlackCatVisual.preload(boughtFeline).catch(() => {})
@@ -2528,9 +2535,23 @@ export class TownScene {
       return true
     }
     const npc = this.feedbackNpc(id)
-    if (!npc) return false
-    out.copy(npc.combatPosition)
+    if (npc) {
+      out.copy(npc.combatPosition)
+      return true
+    }
+    // Buildings struck during an assault report under their town id (see damageBuilding).
+    const building = this.world.buildings.find(b => b.id === id)
+    if (!building) return false
+    building.hp.root.getWorldPosition(out)
     return true
+  }
+
+  private playerFooting(): PlayerFooting {
+    const footing = this.feedbackFooting, player = this.player
+    footing.position.copy(player.position).setY(player.position.y - PLAYER_FOOT_OFFSET)
+    footing.onFoot = !player.isMounted && !player.dead
+    footing.surface = footingSurface(this.feedbackGround, footing.position.y, getTerrainHeight(footing.position.x, footing.position.z))
+    return footing
   }
 
   private updateCombatFeedback(dt: number): void {
@@ -2540,6 +2561,7 @@ export class TownScene {
     this.feedbackHostileTimer -= dt
     if (this.feedbackHostileTimer <= 0) {
       this.feedbackHostileTimer = 0.5
+      this.feedbackGround = this.sceneContext.worldFaction === 'viking' ? 'snow' : 'grass'
       const origin = this.player.combatPosition
       let hostiles = 0
       for (const npc of this.collectLiveSceneNpcs()) {
@@ -2555,6 +2577,7 @@ export class TownScene {
       playerAction: this.player.combatAnimationAction,
       nearbyHostiles: this.feedbackHostiles,
       playing: !this.spectator && !this.player.spectatorOnly,
+      footing: this.playerFooting(),
     })
   }
 
@@ -3513,7 +3536,9 @@ export class TownScene {
       if (!stillCurrent()) return false
       // Re-read live progress after loading rather than overwriting changes with the initial snapshot.
       const fresh = stage()
-      return fresh ? this.applyCareerPlayerIdentity(fresh) : false
+      const appointed = fresh ? this.applyCareerPlayerIdentity(fresh) : false
+      if (appointed) playStinger('promotion')
+      return appointed
     } catch (error) {
       if (stillCurrent()) this.notice = `任命尚未完成，原有角色、軍階與軍功已保留。請重試。${error instanceof Error ? `（${error.message}）` : ''}`
       return false
@@ -3612,6 +3637,7 @@ export class TownScene {
       return
     }
     const failureText = complete ? '' : '\n\n未能達成任務目標。'
+    playStinger(complete ? 'victory' : 'defeat')
     const panel = this.openPanel(result.defense ? `守城戰 · ${complete ? '成功' : '失敗'}` : complete ? '任務成功' : '任務失敗',
       `戰鬥表現（你）\n擊殺敵人：${result.stats.kills}\n造成傷害：${Math.round(result.stats.damageDealt)}\n是否存活：${result.stats.survived ? '存活' : '陣亡'}${defenseText}${combined}\n\n軍功獎勵（每 ${RECRUIT_MISSION_MERIT_RULES.damagePerPoint} 點有效傷害 = 1 軍功）\n傷害軍功：${merit.damage}\n擊殺軍功：${merit.kills}\n任務貢獻：${merit.contribution}\n本次總軍功：${merit.total}${zeroMeritReason}${illegalText}${failureText}`)
     this.button(panel, this.profile?.activeMission?.kind === 'captain-patrol-command' ? '直接返回城鎮' : `返回 ${townName(this.profile.faction)}`, () => this.returnToTown('direct'))
@@ -3858,8 +3884,8 @@ export class TownScene {
       this.showCombatTarget(result.targetName, result.hpRatio)
     }
     if (result.hitSuccess) {
-      if (method === 'projectile') sound?.playProjectileImpact(mount.currentLod, !source)
-      else if (contact?.attackSource !== 'unarmed') sound?.playSwordHit(mount.currentLod, !source)
+      if (method === 'projectile') sound?.playProjectileImpact(mount.currentLod, !source, mount.group.position)
+      else if (contact?.attackSource !== 'unarmed') sound?.playSwordHit(mount.currentLod, !source, mount.group.position)
     }
     if (mount === this.cat && mount.dead && this.event.hostile) this.persistCasualties()
   }
@@ -3954,9 +3980,9 @@ export class TownScene {
     }
     if (applied > 0) {
       this.damageNumbers.spawn(applied, position)
-      if (method === 'projectile') sound?.playProjectileImpact(0, true)
-      else if (method === 'mount-impact') sound?.playHorseImpact(0, true)
-      else if (contact?.attackSource !== 'unarmed') sound?.playSwordHit(0, true)
+      if (method === 'projectile') sound?.playProjectileImpact(0, true, position)
+      else if (method === 'mount-impact') sound?.playHorseImpact(0, true, position)
+      else if (contact?.attackSource !== 'unarmed') sound?.playSwordHit(0, true, position)
     }
     this.activateHostility(); this.persistCasualties()
   }
@@ -4052,11 +4078,12 @@ export class TownScene {
       && this.profile.activeMission && this.residents.some(resident => resident.npc === target && resident.spec.duty === 'watchtower_guard'))
       this.commit(cloneCareerProfile(this.profile))
     if (this.defense.active && (this.defense.assault || source?.faction === Faction.ENEMY)) this.defense.noteEffectiveFriendlyDamage(target)
-    if (method === 'projectile') sound?.playProjectileImpact(target.currentLod, !source)
-    else if (method === 'mount-impact') sound?.playHorseImpact(target.currentLod, !source)
+    const struck = target.combatPosition
+    if (method === 'projectile') sound?.playProjectileImpact(target.currentLod, !source, struck)
+    else if (method === 'mount-impact') sound?.playHorseImpact(target.currentLod, !source, struck)
     else if (contact?.attackSource === 'unarmed') { /* Played by the applied-damage event. */ }
-    else if ((source?.meleeCombatKind ?? this.inventory.activeMelee?.combatKind) === 'lance') sound?.playLanceImpact(target.currentLod, !source)
-    else sound?.playSwordHit(target.currentLod, !source)
+    else if ((source?.meleeCombatKind ?? this.inventory.activeMelee?.combatKind) === 'lance') sound?.playLanceImpact(target.currentLod, !source, struck)
+    else sound?.playSwordHit(target.currentLod, !source, struck)
     if (target.faction === Faction.BANDIT && !this.isRetirementEvacuating(target)) {
       if (source) this.mission.alertGroupFor(target)
       else this.mission.provokeGroupFor(target)

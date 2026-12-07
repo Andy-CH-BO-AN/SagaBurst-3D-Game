@@ -7,7 +7,9 @@ import * as THREE from 'three'
 import type { CombatEvent } from '../combat/CombatAttribution'
 import { CombatFeelDirector, PLAYER_ACTOR_ID } from '../camera/CombatFeel'
 import { CombatFeedbackDirector } from '../combat/CombatFeedbackDirector'
-import { MUSIC_ENEMY_RADIUS } from '../combat/CombatFeedback'
+import { MUSIC_ENEMY_RADIUS, footingSurface, type FootstepSurface } from '../combat/CombatFeedback'
+import type { PlayerFooting } from '../combat/CombatFeedbackDirector'
+import { getTerrainHeight } from '../world/Terrain'
 import type { DamageNumbers } from '../ui/DamageNumbers'
 import type { SoundManager } from '../audio/SoundManager'
 import type { Player } from '../player/Player'
@@ -27,6 +29,8 @@ export interface ArenaCombatPresentationHost {
   addTrauma(amount: number): void
   /** False in menus, panels or while spectating. */
   playing(): boolean
+  /** The venue floor the player walks on. */
+  readonly footingGround: FootstepSurface
 }
 
 export class ArenaCombatPresentation {
@@ -38,6 +42,7 @@ export class ArenaCombatPresentation {
   private mountsFresh = false
   private hostileTimer = 0
   private hostiles = 0
+  private readonly footing: PlayerFooting = { position: new THREE.Vector3(), onFoot: false, surface: 'sand' }
 
   constructor(private readonly host: ArenaCombatPresentationHost) {
     this.feel = new CombatFeelDirector({
@@ -137,7 +142,15 @@ export class ArenaCombatPresentation {
       playerAction: player.combatAnimationAction,
       nearbyHostiles: this.hostiles,
       playing: this.host.playing() && !player.spectatorOnly,
+      footing: this.footingOf(player),
     })
+  }
+
+  private footingOf(player: Player): PlayerFooting {
+    const feet = this.footing.position.copy(player.position).setY(player.position.y - PLAYER_FOOT_OFFSET)
+    this.footing.onFoot = !player.isMounted && !player.dead
+    this.footing.surface = footingSurface(this.host.footingGround, feet.y, getTerrainHeight(feet.x, feet.z))
+    return this.footing
   }
 
   /** Scene reset: drop particles and overlays. */

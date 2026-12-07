@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { playStinger } from '../audio/UiSounds'
 import { ArenaPanel, CareerArenaSession, type ArenaSettlement } from './CareerArenaSession'
 import { createDuelArena, type DuelArenaEnvironment } from './DuelArena'
 import { DUEL_ARENA_LABELS, type DuelArenaId } from './DuelArenaCatalog'
@@ -286,6 +287,7 @@ export class CareerDuelArenaScene {
       scene: this.scene, camera: this.camera, damageNumbers: this.damageNumbers, sound: this.sound,
       player: () => this.player, cameraYaw: () => this.orbit.cameraYaw, addTrauma: amount => this.orbit.addTrauma(amount),
       playing: () => !this.panel && !this.pauseMenuOpen,
+      footingGround: this.arenaId === 'roman-colosseum' ? 'sand' : 'wood',
     })
     this.duel.events.subscribe(this.presentation.handle)
     // The Ranger's cat exists only for a mounted T4 archer duel; otherwise it never appears.
@@ -559,7 +561,7 @@ export class CareerDuelArenaScene {
       weaponId: (method === 'projectile' ? source.rangedWeaponId : (contact?.attackSource === 'unarmed' ? 'unarmed' : source.meleeWeaponId)) ?? undefined,
       emit: event => this.emit(event, source.currentLod),
     })
-    if (result.appliedDamage > 0 && method !== 'projectile') this.sound.playSwordHit(partner.currentLod, false)
+    if (result.appliedDamage > 0 && method !== 'projectile') this.sound.playSwordHit(partner.currentLod, false, partner.combatPosition)
   }
 
   private coopPort(guest: boolean): CoopGamePort {
@@ -711,9 +713,9 @@ export class CareerDuelArenaScene {
       applyMountImpactKnockback(this.player.currentMount, target, { obstacles: this.arena.obstacles, worldBound: 108 })
     }
     if (result.appliedDamage > 0) this.damageNumbers.spawn(result.appliedDamage, target.combatPosition.clone().add(new THREE.Vector3(0, 1, 0)))
-    if (method === 'projectile') this.sound.playProjectileImpact(target.currentLod, true)
-    else if (method === 'mount-impact') this.sound.playHorseImpact(target.currentLod, true)
-    else if (contact?.attackSource !== 'unarmed') this.sound.playSwordHit(target.currentLod, true)
+    if (method === 'projectile') this.sound.playProjectileImpact(target.currentLod, true, target.combatPosition)
+    else if (method === 'mount-impact') this.sound.playHorseImpact(target.currentLod, true, target.combatPosition)
+    else if (contact?.attackSource !== 'unarmed') this.sound.playSwordHit(target.currentLod, true, target.combatPosition)
     this.targetHud.show(result.targetName, result.hpRatio)
   }
 
@@ -876,6 +878,7 @@ export class CareerDuelArenaScene {
     this.session.markSettled()
     const active = this.profile.activeMission!
     const complete = result.outcome === 'victory'
+    playStinger(complete ? 'victory' : 'defeat')
     const merit = result.merit
     const illegal = active.duelFailureReason === 'illegal_attack' ? '\n\n失敗原因：空手對決中使用了拳擊以外的攻擊' : ''
     const label = active.duelClassId ? ` · ${HERO_CLASS_NAMES[active.duelClassId].zh}` : ''

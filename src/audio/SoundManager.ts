@@ -5,11 +5,14 @@ import type { CombatEvent } from '../combat/CombatAttribution'
  */
 
 import { publicAssetUrl } from '../assets/publicAssetUrl'
-import { CombatSoundscape } from './CombatSoundscape'
+import { CombatSoundscape, SOUND_SAMPLES } from './CombatSoundscape'
 
 export type AudioFaction = 'roman' | 'viking'
 export type CareerMissionVoiceCue = 'missionAccepted' | 'follow' | 'return' | 'dismiss' | 'townDefense'
 export type AudioCommand = 'attack' | 'defend' | 'formation' | 'charge'
+
+/** A world point on the ground plane, for panning a recorded one-shot. */
+export interface AudioPoint { x: number; z: number }
 
 export interface HorseGallopCandidate {
   id: object
@@ -25,10 +28,14 @@ export interface EagleWingbeatCandidate extends HorseGallopCandidate {
 }
 
 const REDUCED_BATTLE_SFX_VOLUME = 0.03
+/** Synthesized fist thud on a LOD1 target, relative to LOD0. */
+const PUNCH_LOD1_VOLUME = 0.55
 const BOW_RELEASE_VOLUME = 0.2
 const MAX_BOW_RELEASE_VOICES = 6
 const MAX_NPC_GALLOP_VOICES = 8
 const EAGLE_WINGBEAT = { volume: 0.5, nearDistance: 12, farDistance: 140, maxNpcVoices: 8 } as const
+/** Eagles cry now and then while in flight: each one every 7–18 s, the whole sky at most every 2.5 s. */
+const EAGLE_SCREECH = { minGap: 7, maxGap: 18, skyGap: 2.5, farDistance: 90 } as const
 const MAX_BATTLE_IMPACT_VOICES = 16
 const TOWN_ALARM_STRIKES = 6
 const TOWN_ALARM_INTERVAL_SECONDS = 1
@@ -126,6 +133,8 @@ export class SoundManager {
   private gallopLoadPending = false
   private readonly wingbeatSequences = new Map<object, number>()
   private readonly wingbeatVoices = new Map<object, GallopLoop>()
+  private readonly nextScreech = new Map<object, number>()
+  private skyScreechAt = 0
   private readonly bowReleaseVoices: BowReleaseVoice[] = []
   private bowReleaseSequence = 0
   private readonly battleImpactVoices: BattleImpactVoice[] = []
@@ -166,10 +175,27 @@ export class SoundManager {
   async preload(): Promise<void> {
     try {
       this._init()
-      await Promise.all(Object.keys(ASSETS).filter(key => key !== 'punchHit').map((key) => this._load(key as AudioAsset)))
+      await Promise.all(Object.keys(ASSETS).map((key) => this._load(key as AudioAsset)))
+      await this._loadSoundscapeSamples(this.ctx!)
     } catch {
       // Individual playback remains fail-safe if Web Audio is unavailable.
     }
+  }
+
+  /**
+   * Hands the soundscape its recorded clips after the main pack. A clip that fails to load is
+   * simply left out, and its voice keeps the synthesized version.
+   */
+  private async _loadSoundscapeSamples(ctx: AudioContext): Promise<void> {
+    await Promise.all(SOUND_SAMPLES.map(async (id) => {
+      try {
+        const response = await fetch(publicAssetUrl(`audio/sfx/${id}.wav`))
+        if (!response.ok) return
+        this.combatSoundscape.setSample(id, await ctx.decodeAudioData(await response.arrayBuffer()))
+      } catch {
+        // Missing or undecodable: synthesis stands in.
+      }
+    }))
   }
 
   /** LOD0 and LOD1 are audible; LOD2 is completely silent. */
@@ -189,25 +215,38 @@ export class SoundManager {
     })
   }
 
-  playProjectileImpact(lod = 0, priority = false): void {
-    this._playBattleImpact('projectileImpact', lod, priority)
+  /** `at`, when given, pans the hit toward where it lands; without it the hit plays centred. */
+  playProjectileImpact(lod = 0, priority = false, at?: AudioPoint): void {
+    this._playBattleImpact('projectileImpact', lod, priority, at)
   }
 
-  /** Optional recording; one failed request per SoundManager lifetime, shared impact budget. */
-  playPunchHit(lod = 0, priority = false): void {
-    this._playBattleImpact('punchHit', lod, priority)
+  /**
+   * Optional recording; one failed request per SoundManager lifetime, shared impact budget.
+   * Without it, the soundscape synthesizes the thud so fists are never silent.
+   */
+  playPunchHit(lod = 0, priority = false, at?: AudioPoint): void {
+    if (!SoundManager.isAudibleAtLod(lod)) return
+    const synthesize = (): void => this.combatSoundscape.playPunch(lod === 0 ? 1 : PUNCH_LOD1_VOLUME)
+    if (this.punchUnavailable) { synthesize(); return }
+    const buffer = this.buffers.get('punchHit')
+    if (buffer) { this._startBattleImpact(buffer, priority, at); return }
+    const point = at && { x: at.x, z: at.z }
+    void this._load('punchHit').then((loaded) => {
+      if (loaded) this._startBattleImpact(loaded, priority, point)
+      else synthesize()
+    })
   }
 
-  playSwordHit(lod = 0, priority = false): void {
-    this._playBattleImpact('swordHit', lod, priority)
+  playSwordHit(lod = 0, priority = false, at?: AudioPoint): void {
+    this._playBattleImpact('swordHit', lod, priority, at)
   }
 
-  playLanceImpact(lod = 0, priority = false): void {
-    this._playBattleImpact('lanceImpact', lod, priority)
+  playLanceImpact(lod = 0, priority = false, at?: AudioPoint): void {
+    this._playBattleImpact('lanceImpact', lod, priority, at)
   }
 
-  playHorseImpact(lod = 0, priority = false): void {
-    this._playBattleImpact('horseImpact', lod, priority)
+  playHorseImpact(lod = 0, priority = false, at?: AudioPoint): void {
+    this._playBattleImpact('horseImpact', lod, priority, at)
   }
 
   playLevelUp(): void {
@@ -280,6 +319,7 @@ export class SoundManager {
     for (const id of this.wingbeatSequences.keys()) if (!ids.has(id)) this.wingbeatSequences.delete(id)
     const eligible = candidates.filter(candidate => candidate.active && SoundManager.isAudibleAtLod(candidate.lod)
       && Number.isFinite(candidate.distance) && candidate.distance < EAGLE_WINGBEAT.farDistance)
+    this._updateEagleScreeches(ids, eligible)
     const selected = new Set<object>()
     const player = eligible.find(candidate => candidate.isPlayer)
     if (player) selected.add(player.id)
@@ -300,6 +340,26 @@ export class SoundManager {
       if (buffer) this._startWingbeat(candidate.id, buffer, volume)
       else void this._load('eagleWingbeat') // Wait for the next real beat after loading.
     }
+  }
+
+  /** Occasional cries from flying eagles; the nearest due eagle cries, quieter with distance. */
+  private _updateEagleScreeches(ids: ReadonlySet<object>, eligible: readonly EagleWingbeatCandidate[]): void {
+    for (const id of this.nextScreech.keys()) if (!ids.has(id)) this.nextScreech.delete(id)
+    const now = this.ctx?.currentTime
+    if (now === undefined || this.ctx?.state !== 'running') return
+    const gap = (): number => EAGLE_SCREECH.minGap + Math.random() * (EAGLE_SCREECH.maxGap - EAGLE_SCREECH.minGap)
+    let crier: EagleWingbeatCandidate | null = null
+    for (const candidate of eligible) {
+      if (candidate.distance > EAGLE_SCREECH.farDistance) continue
+      // A newly seen eagle waits a random share of the gap, so a flock never cries in unison.
+      const due = this.nextScreech.get(candidate.id) ?? now + Math.random() * gap()
+      this.nextScreech.set(candidate.id, due)
+      if (due <= now && (!crier || candidate.distance < crier.distance)) crier = candidate
+    }
+    if (!crier || now < this.skyScreechAt) return
+    this.skyScreechAt = now + EAGLE_SCREECH.skyGap
+    this.nextScreech.set(crier.id, now + gap())
+    this.combatSoundscape.playEagleScreech(crier.isPlayer ? 0.55 : 1 - crier.distance / EAGLE_SCREECH.farDistance)
   }
 
   private _startWingbeat(id: object, buffer: AudioBuffer, volume: number): void {
@@ -514,18 +574,21 @@ export class SoundManager {
   }
 
   private _playBattleImpact(
-    asset: 'punchHit' | 'projectileImpact' | 'swordHit' | 'lanceImpact' | 'horseImpact',
+    asset: 'projectileImpact' | 'swordHit' | 'lanceImpact' | 'horseImpact',
     lod: number,
     priority: boolean,
+    at?: AudioPoint,
   ): void {
     if (!SoundManager.isAudibleAtLod(lod)) return
     const buffer = this.buffers.get(asset)
     if (buffer) {
-      this._startBattleImpact(buffer, priority)
+      this._startBattleImpact(buffer, priority, at)
       return
     }
+    // The caller's vector may move before the recording finishes loading.
+    const point = at && { x: at.x, z: at.z }
     void this._load(asset).then((loaded) => {
-      if (loaded) this._startBattleImpact(loaded, priority)
+      if (loaded) this._startBattleImpact(loaded, priority, point)
     })
   }
 
@@ -572,7 +635,7 @@ export class SoundManager {
     }
   }
 
-  private _startBattleImpact(buffer: AudioBuffer, priority: boolean): void {
+  private _startBattleImpact(buffer: AudioBuffer, priority: boolean, at?: AudioPoint): void {
     if (this.battleImpactVoices.length >= MAX_BATTLE_IMPACT_VOICES) {
       if (!priority) return
       const victim = this.battleImpactVoices.find((voice) => !voice.priority)
@@ -580,7 +643,7 @@ export class SoundManager {
       this._stopBattleImpactVoice(victim)
     }
 
-    const source = this._startOneShot(buffer, REDUCED_BATTLE_SFX_VOLUME)
+    const source = this._startOneShot(buffer, REDUCED_BATTLE_SFX_VOLUME, 0, at)
     if (!source) return
     const voice: BattleImpactVoice = {
       source,
@@ -616,15 +679,22 @@ export class SoundManager {
     return true
   }
 
-  private _startOneShot(buffer: AudioBuffer, volume = 1, delaySeconds = 0): AudioBufferSourceNode | null {
+  private _startOneShot(buffer: AudioBuffer, volume = 1, delaySeconds = 0, at?: AudioPoint): AudioBufferSourceNode | null {
     try {
       const ctx = this._init()
       const source = ctx.createBufferSource()
       const gain = ctx.createGain()
       source.buffer = buffer
-      gain.gain.value = volume
       source.connect(gain)
-      gain.connect(ctx.destination)
+      const spatial = at ? this.combatSoundscape.spatial(at.x, at.z) : null
+      gain.gain.value = volume * (spatial?.gain ?? 1)
+      if (spatial && typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner()
+        panner.pan.value = spatial.pan
+        gain.connect(panner).connect(ctx.destination)
+      } else {
+        gain.connect(ctx.destination)
+      }
       if (delaySeconds > 0) source.start(ctx.currentTime + delaySeconds)
       else source.start()
       return source

@@ -150,6 +150,8 @@ export class Mount {
   private readonly eagleAttackSockets: THREE.Object3D[] = []
   private collisionObstacles: readonly ObstacleData[] = []
   get isFlyingMount(): boolean { return this.type === MountType.XONGKORO }
+  /** Horses (plain or barded) have their own recorded pain and death cries. */
+  get isHorse(): boolean { return this.type === MountType.HORSE || this.type === MountType.ARMORED_HORSE }
   get combatRadius(): number { return mountCombatRadius(this.type) }
   get isAirborne(): boolean { return this.isFlyingMount && this.flight?.phase !== 'grounded' }
 

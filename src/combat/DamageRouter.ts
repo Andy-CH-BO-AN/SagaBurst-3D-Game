@@ -130,7 +130,7 @@ export function damageMount(mount: Mount, damage: number, context?: CombatDamage
   if (hitSuccess && armor.blockedImpact > 0) emitHitBlocked(context, target, armor.blockedImpact)
   const appliedDamage = Math.max(0, beforeHp - mount.currentHp)
   const mountDied = !wasDead && mount.dead
-  emitDamageApplied(context, target, damage, appliedDamage)
+  emitDamageApplied(context, target, damage, appliedDamage, mountDied)
   return {
     hitSuccess, requestedDamage: damage, appliedDamage, blockedImpact: armor.blockedImpact, targetId: target.targetId,
     targetName: target.name, killed: mountDied, hpRatio: mount.currentHp / mount.maxHp,
