@@ -8,7 +8,8 @@ import { BlackCatVisual,type FelineMountVariant } from '../world/BlackCatVisual'
 import { findEagleLandingPosition,type EagleLandingPoint } from '../world/EagleLanding'
 import { HorseAssetRegistry,horseVariantFromSave,type HorseAppearanceVariant } from '../world/HorseAssetRegistry'
 import { Mount,MountType,felineVariantFromMountId } from '../world/Mount'
-import { getScenePlayableWorldBound,getTerrainHeight,type ObstacleData } from '../world/Terrain'
+import { MOUNT_BODY_HEIGHT,MOUNT_MOVEMENT_RADIUS } from '../world/MountGroundBody'
+import { getScenePlayableWorldBound,getTerrainHeight,getWalkRampHeight,isObstacleBodyPushBlocked,WALK_SURFACE_STEP_UP,type ObstacleData } from '../world/Terrain'
 import { availableCareerItem,canAllocateCareerItemToPlayer,careerItemTotal,normalizeCareerInventory } from './CareerInventory'
 import { canonicalCareerMountId,cloneCareerProfile,getCareerPurchaseTier,ownsCareerHorse,type CareerMountId,type CareerProfile } from './CareerProfile'
 import type { RaceRider } from './CareerRaceState'
@@ -97,11 +98,55 @@ export function careerFelineVariants(profile: CareerProfile): Set<FelineMountVar
   return variants
 }
 
+/** Ground mount body used to admit a summoned mount where it can really stand. */
+function careerMountBody(position: THREE.Vector3) {
+  return { position, radius: MOUNT_MOVEMENT_RADIUS, height: MOUNT_BODY_HEIGHT, bottomOffset: 0, mountedSurfaces: true }
+}
+
+/** Support under (x, z) closest to `nearY`: terrain, a mounted walk surface, a solid floor or a box top. */
+function careerMountSupportHeight(x: number, z: number, nearY: number, obstacles: readonly ObstacleData[]): number | null {
+  let best: number | null = null
+  const consider = (y: number | null) => {
+    if (y !== null && Math.abs(y - nearY) <= WALK_SURFACE_STEP_UP && (best === null || Math.abs(y - nearY) < Math.abs(best - nearY))) best = y
+  }
+  consider(getTerrainHeight(x, z))
+  for (const obstacle of obstacles) {
+    if (obstacle.physicalPassable) continue
+    const { box, walkSurface } = obstacle
+    if (walkSurface && (walkSurface.mounted || obstacle.solidBelow !== undefined)) consider(getWalkRampHeight(walkSurface, x, z))
+    else if (obstacle.solidBelow === undefined && x >= box.min.x && x <= box.max.x && z >= box.min.z && z <= box.max.z) consider(box.max.y)
+  }
+  return best
+}
+
+/**
+ * Where a summoned ground mount appears. The rider's own spot comes first, so
+ * floors, rampart decks, watchtower platforms and ramps admit a mount when its
+ * body fits; then nearby points on the same level reachable without crossing a
+ * wall; finally the terrain around the origin.
+ */
 export function findSafeCareerMountPosition(
   origin: THREE.Vector3,
   obstacles: readonly ObstacleData[],
   occupied: readonly THREE.Vector3[],
 ): THREE.Vector3 | null {
+  const solids = obstacles as ObstacleData[]
+  const free = (point: THREE.Vector3) => !occupied.some(other => Math.hypot(other.x - point.x, other.z - point.z) < 2.1)
+  // A rider caught mid-jump still summons onto the floor beneath, not into the air.
+  const baseY = careerMountSupportHeight(origin.x, origin.z, origin.y, obstacles)
+  const base = new THREE.Vector3(origin.x, baseY ?? origin.y, origin.z)
+  if (baseY !== null && free(base) && !isObstacleBodyPushBlocked(careerMountBody(base), 0, 0, solids)) return base
+  const from = careerMountBody(base.clone())
+  for (const radius of [1.2, 2.4, 4, 5.6]) {
+    for (let index = 0; index < 8; index++) {
+      const angle = index / 8 * Math.PI * 2
+      const x = origin.x + Math.sin(angle) * radius, z = origin.z + Math.cos(angle) * radius
+      const y = careerMountSupportHeight(x, z, base.y, obstacles)
+      if (y === null) continue
+      const point = new THREE.Vector3(x, y, z)
+      if (free(point) && !isObstacleBodyPushBlocked(from, x - origin.x, z - origin.z, solids, y)) return point
+    }
+  }
   for (let ring = 0; ring < 3; ring++) {
     const radius = 2.4 + ring * 1.6
     for (let index = 0; index < 8; index++) {
@@ -112,12 +157,7 @@ export function findSafeCareerMountPosition(
         origin.z + Math.cos(angle) * radius,
       )
       point.y = getTerrainHeight(point.x, point.z)
-      const blocked = obstacles.some(obstacle => {
-        const expanded = obstacle.box.clone().expandByScalar(1.05)
-        return expanded.containsPoint(new THREE.Vector3(point.x, Math.max(point.y + .8, expanded.min.y), point.z))
-      })
-      if (blocked || occupied.some(other => Math.hypot(other.x - point.x, other.z - point.z) < 2.1)) continue
-      return point
+      if (free(point) && !isObstacleBodyPushBlocked(careerMountBody(point), 0, 0, solids)) return point
     }
   }
   return null

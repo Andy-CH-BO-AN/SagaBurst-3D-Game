@@ -5,6 +5,8 @@ import { CareerMountController } from '../../src/career/CareerMountController'
 import { createCareerProfile } from '../../src/career/CareerProfile'
 import { addCareerItem } from '../../src/career/CareerInventory'
 import type { RaceRider } from '../../src/career/CareerRaceState'
+import { Box3, Vector3 } from 'three'
+import { getTerrainHeight, getWalkRampHeight, type ObstacleData, type WalkRampSurface } from '../../src/world/Terrain'
 
 // The render constructor is the external boundary: capture arguments only, with data
 // needed for HP/heading restoration. No scene, actor, model or visual is constructed.
@@ -36,5 +38,43 @@ describe('Career horse spawn appearance forwarding', () => {
       expect(create).toHaveBeenCalledTimes(1)
       create.mockRestore()
     }
+  })
+})
+
+describe('Career horse summon placement on raised and indoor floors', () => {
+  // Real activate() caller; only the Player and Mount render constructor are numeric doubles.
+  function summonAt(rider: Vector3, obstacles: ObstacleData[]) {
+    const create = captureMountConstruction()
+    const profile = createCareerProfile('roman'); addCareerItem(profile, 'horse', 1)
+    const player = { isFalling: false, isMounted: false, currentMount: null as unknown, facingYaw: 0, combatPosition: rider,
+      mountVehicle(mount: unknown) { player.currentMount = mount; player.isMounted = true } }
+    const owner = new CareerMountController({} as never, () => player as never, () => profile, () => true, () => obstacles, () => [])
+    return { ok: owner.activate('horse'), create, player, status: owner.statusText }
+  }
+
+  it('summons beneath a rider on an elevated deck under a roof between parapets', () => {
+    const x = 40, z = -30, deckY = getTerrainHeight(x, z) + 6
+    const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): ObstacleData =>
+      ({ box: new Box3(new Vector3(x0, y0, z0), new Vector3(x1, y1, z1)), isBarricade: false })
+    const obstacles = [
+      box(x - 1.8, deckY - 6, z - 20, x + 1.8, deckY, z + 20), // rampart deck / tower platform
+      box(x - 2.4, deckY, z - 20, x - 1.8, deckY + 1.2, z + 20), box(x + 1.8, deckY, z - 20, x + 2.4, deckY + 1.2, z + 20), // parapets
+      { ...box(x - 3, deckY + 4.3, z - 20, x + 3, deckY + 7, z + 20), navigationPassable: true }, // roof overhead
+    ]
+    const result = summonAt(new Vector3(x, deckY, z), obstacles)
+    expect(result.ok, result.status).toBe(true)
+    expect(result.create).toHaveBeenCalledExactlyOnceWith(expect.anything(), MountModule.MountType.HORSE, x, z, deckY, 0)
+    expect(result.player.isMounted).toBe(true)
+  })
+
+  it('summons on a mounted ramp at the rider height instead of rejecting the ramp volume', () => {
+    const x = -25, z = 35, startY = getTerrainHeight(x, z) + 3
+    const ramp: WalkRampSurface = { startX: x, startZ: z - 8, startY, topY: startY + 4, dirX: 0, dirZ: 1, length: 16, landing: 0, halfWidth: 1.6, mounted: true }
+    const riderY = getWalkRampHeight(ramp, x, z)!
+    const obstacles: ObstacleData[] = [{ box: new Box3(new Vector3(x - 1.6, startY - 3, z - 8), new Vector3(x + 1.6, startY + 4, z + 8)),
+      isBarricade: false, walkSurface: ramp }]
+    const result = summonAt(new Vector3(x, riderY, z), obstacles)
+    expect(result.ok, result.status).toBe(true)
+    expect(result.create).toHaveBeenCalledExactlyOnceWith(expect.anything(), MountModule.MountType.HORSE, x, z, riderY, 0)
   })
 })
