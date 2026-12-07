@@ -1,4 +1,5 @@
 import type { CareerRaceSession, RaceRider } from '../career/CareerRaceState'
+import { CountdownCues, playCountdownCue, playStinger } from '../audio/UiSounds'
 import { RACE_MOUNT_NAMES, raceDefinitionForSchedule, raceOpponentCanSprint } from '../career/CareerRaceState'
 import { CAREER_STORY_REWARDS } from '../career/CareerStoryEvents'
 import { RACE_LINES, legalRaceStart } from '../career/CareerRaceRoute'
@@ -25,6 +26,8 @@ export class CareerRaceHUD {
   readonly element = document.createElement('div')
   private readonly title: HTMLElement
   private readonly phase: HTMLElement
+  private readonly countdownCues = new CountdownCues()
+  private unannouncedSession: string | null = null
   private readonly timerLabel: HTMLElement
   private readonly timer: HTMLElement
   private readonly objective: HTMLElement
@@ -79,6 +82,14 @@ export class CareerRaceHUD {
     const finishing = session.phase === 'finishing'
     const observing = session.player.dead || Boolean(session.player.dnf)
     const announced = Boolean(session.result && options.resultSaved)
+    const cue = this.countdownCues.update(countdown ? 'counting' : session.phase === 'racing' ? 'started' : 'other', session.countdownSeconds)
+    if (cue) playCountdownCue(cue)
+    // Only a result announced while this HUD watched the race plays; reloading a finished race stays quiet.
+    if (!announced) this.unannouncedSession = session.id
+    else if (session.result && this.unannouncedSession === session.id) {
+      this.unannouncedSession = null
+      playStinger(session.result === 'win' ? 'victory' : session.result === 'loss' ? 'defeat' : 'draw')
+    }
     if (root.dataset.phase !== session.phase) root.dataset.phase = session.phase
     setText(this.title, `${definition.name} · 繞城賽馬`)
     const deploymentPhase = options.canCancelFailedStoryRace ? '賽手部署失敗' : '賽手準備中'

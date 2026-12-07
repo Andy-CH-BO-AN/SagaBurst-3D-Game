@@ -1,4 +1,5 @@
 import { ArenaPanel, CareerArenaSession, type ArenaSettlement } from './CareerArenaSession'
+import { playStinger } from '../audio/UiSounds'
 import { bindWindowResize, createSceneRenderer, GAMEPLAY_SCENE_MAX_PIXEL_RATIO } from '../rendering/SceneRenderer'
 import { prisonFormation, prisonExitDestination, PRISON_NAV_CELL_SIZE } from './PrisonBreakLayout'
 import { townRoster } from '../town/TownRules'
@@ -991,6 +992,7 @@ export class CareerArenaCombatScene {
     const result = this.prison!.result!
     this.settled = true; this.phase = 'result'
     const victory = result.outcome === 'victory'
+    playStinger(victory ? 'victory' : 'defeat')
     this.openPanel(victory ? '逃出牢籠' : '逃脫失敗', prisonResultDescription(this.prison!))
     this.panel!.id = 'prison-break-panel'
     this.panel!.querySelector('h2')!.style.color = victory ? '#f6d27c' : '#f0b7a3'
@@ -1019,6 +1021,7 @@ export class CareerArenaCombatScene {
     this.phase = 'result'
     const trial = this.trial, merit = result.merit
     const complete = result.outcome === 'victory'
+    playStinger(complete ? 'victory' : 'defeat')
     const saved = this.session!.profile
     const story = careerStorySettlement(saved, 'veteran-squad-spar', saved.activeMission?.id ?? '')
     this.session!.panel.show(complete ? '試煉勝利' : '試煉失敗',

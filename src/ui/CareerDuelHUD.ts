@@ -1,3 +1,4 @@
+import { CountdownCues, playCountdownCue } from '../audio/UiSounds'
 import { duelFightBannerVisible } from '../career/CareerDuelState'
 import type { CareerMissionPhase } from '../career/CareerMissionState'
 
@@ -6,6 +7,7 @@ export class CareerDuelHUD {
   private readonly root = document.createElement('div')
   private readonly label = document.createElement('div')
   private readonly value = document.createElement('div')
+  private readonly countdown = new CountdownCues()
 
   constructor() {
     this.root.id = 'career-duel-hud'
@@ -18,6 +20,8 @@ export class CareerDuelHUD {
   }
 
   update(phase: CareerMissionPhase | null, countdownRemaining: number, combatRemaining: number, combatElapsed: number): void {
+    const cue = this.countdown.update(phase === 'PREPARING' ? 'counting' : phase === 'ENGAGING' ? 'started' : 'other', countdownRemaining)
+    if (cue) playCountdownCue(cue)
     this.root.hidden = phase !== 'PREPARING' && phase !== 'ENGAGING'
     if (this.root.hidden) return
     const preparing = phase === 'PREPARING'

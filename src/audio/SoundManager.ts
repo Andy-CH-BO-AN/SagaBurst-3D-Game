@@ -34,6 +34,8 @@ const BOW_RELEASE_VOLUME = 0.2
 const MAX_BOW_RELEASE_VOICES = 6
 const MAX_NPC_GALLOP_VOICES = 8
 const EAGLE_WINGBEAT = { volume: 0.5, nearDistance: 12, farDistance: 140, maxNpcVoices: 8 } as const
+/** Eagles cry now and then while in flight: each one every 7–18 s, the whole sky at most every 2.5 s. */
+const EAGLE_SCREECH = { minGap: 7, maxGap: 18, skyGap: 2.5, farDistance: 90 } as const
 const MAX_BATTLE_IMPACT_VOICES = 16
 const TOWN_ALARM_STRIKES = 6
 const TOWN_ALARM_INTERVAL_SECONDS = 1
@@ -131,6 +133,8 @@ export class SoundManager {
   private gallopLoadPending = false
   private readonly wingbeatSequences = new Map<object, number>()
   private readonly wingbeatVoices = new Map<object, GallopLoop>()
+  private readonly nextScreech = new Map<object, number>()
+  private skyScreechAt = 0
   private readonly bowReleaseVoices: BowReleaseVoice[] = []
   private bowReleaseSequence = 0
   private readonly battleImpactVoices: BattleImpactVoice[] = []
@@ -298,6 +302,7 @@ export class SoundManager {
     for (const id of this.wingbeatSequences.keys()) if (!ids.has(id)) this.wingbeatSequences.delete(id)
     const eligible = candidates.filter(candidate => candidate.active && SoundManager.isAudibleAtLod(candidate.lod)
       && Number.isFinite(candidate.distance) && candidate.distance < EAGLE_WINGBEAT.farDistance)
+    this._updateEagleScreeches(ids, eligible)
     const selected = new Set<object>()
     const player = eligible.find(candidate => candidate.isPlayer)
     if (player) selected.add(player.id)
@@ -318,6 +323,26 @@ export class SoundManager {
       if (buffer) this._startWingbeat(candidate.id, buffer, volume)
       else void this._load('eagleWingbeat') // Wait for the next real beat after loading.
     }
+  }
+
+  /** Occasional cries from flying eagles; the nearest due eagle cries, quieter with distance. */
+  private _updateEagleScreeches(ids: ReadonlySet<object>, eligible: readonly EagleWingbeatCandidate[]): void {
+    for (const id of this.nextScreech.keys()) if (!ids.has(id)) this.nextScreech.delete(id)
+    const now = this.ctx?.currentTime
+    if (now === undefined || this.ctx?.state !== 'running') return
+    const gap = (): number => EAGLE_SCREECH.minGap + Math.random() * (EAGLE_SCREECH.maxGap - EAGLE_SCREECH.minGap)
+    let crier: EagleWingbeatCandidate | null = null
+    for (const candidate of eligible) {
+      if (candidate.distance > EAGLE_SCREECH.farDistance) continue
+      // A newly seen eagle waits a random share of the gap, so a flock never cries in unison.
+      const due = this.nextScreech.get(candidate.id) ?? now + Math.random() * gap()
+      this.nextScreech.set(candidate.id, due)
+      if (due <= now && (!crier || candidate.distance < crier.distance)) crier = candidate
+    }
+    if (!crier || now < this.skyScreechAt) return
+    this.skyScreechAt = now + EAGLE_SCREECH.skyGap
+    this.nextScreech.set(crier.id, now + gap())
+    this.combatSoundscape.playEagleScreech(crier.isPlayer ? 0.55 : 1 - crier.distance / EAGLE_SCREECH.farDistance)
   }
 
   private _startWingbeat(id: object, buffer: AudioBuffer, volume: number): void {

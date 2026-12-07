@@ -1,4 +1,5 @@
 import type { CampaignGateState } from '../campaign/CampaignGate'
+import { playStinger } from '../audio/UiSounds'
 import type { CampaignFaction } from '../campaign/CampaignConfig'
 import type {
   DefenseCampaignRuntimeSnapshot,
@@ -193,6 +194,7 @@ export class DefenseCampaignHUD {
     const modal = document.createElement('div')
     modal.id = 'campaign-result-modal'
     const victory = result === 'victory'
+    playStinger(victory ? 'victory' : 'defeat')
     const statsHtml = renderBattleStats(stats, showSquadStats)
     const victoryMessage = this.options.veteranMission ? `${this.options.missionTitle ?? 'Veteran 任務'}完成，敵軍已全數殲滅。` : this.options.relief ? 'Outpost 救援完成，剩餘敵軍已全數殲滅。' : this.options.returnToTown
       ? (this.stageId < 3 ? `Outpost ${['I', 'II', 'III'][this.stageId - 1]} 完成，下一個 Outpost 已解鎖。` : 'Outpost Duty 三關全部完成。')

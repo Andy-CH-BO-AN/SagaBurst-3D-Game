@@ -79,6 +79,9 @@ export class CombatSoundscape {
   private ambienceBed: AudioBufferSourceNode | null = null
   private ambienceLevel = 0
   private nextAmbienceEvent = 0
+  private rumbleAt: { x: number; z: number } | null = null
+  private rumbleLevel = 0
+  private rumble: { gain: GainNode; pan: StereoPannerNode | null; source: AudioBufferSourceNode; creak: OscillatorNode } | null = null
   private listener: ListenerPose = { x: 0, z: 0, heading: 0 }
 
   constructor(private readonly context: () => AudioContext | null) {}
@@ -393,6 +396,49 @@ export class CombatSoundscape {
     thump.stop(t + 0.1)
   }
 
+  /** A raptor's cry: a raspy, falling whistle with a fast flutter; `volume` follows distance. */
+  playEagleScreech(volume = 1): void {
+    const ctx = this.ready()
+    if (!ctx || this.full('cry')) return
+    const t = ctx.currentTime
+    const length = 0.55 + Math.random() * 0.25
+    this.track('cry', length + 0.05)
+    const level = Math.min(1, Math.max(0, volume))
+    const voice = ctx.createOscillator()
+    voice.type = 'sawtooth'
+    const top = 2500 + Math.random() * 500
+    voice.frequency.setValueAtTime(top * 0.85, t)
+    voice.frequency.linearRampToValueAtTime(top, t + 0.06)
+    voice.frequency.exponentialRampToValueAtTime(top * 0.62, t + length)
+    const flutter = ctx.createOscillator()
+    const depth = ctx.createGain()
+    flutter.frequency.value = 28
+    depth.gain.value = 140
+    flutter.connect(depth).connect(voice.frequency)
+    const beak = ctx.createBiquadFilter()
+    beak.type = 'bandpass'
+    beak.frequency.value = 2300
+    beak.Q.value = 2.5
+    voice.connect(beak).connect(this.envelope(ctx, t, 0.02, length, 0.4 * level)).connect(this.sfxBus!)
+    const rasp = ctx.createBiquadFilter()
+    rasp.type = 'highpass'
+    rasp.frequency.value = 3800
+    this.noiseSource(ctx, t, length).connect(rasp).connect(this.envelope(ctx, t, 0.02, length, 0.12 * level)).connect(this.sfxBus!)
+    voice.start(t)
+    flutter.start(t)
+    voice.stop(t + length + 0.02)
+    flutter.stop(t + length + 0.02)
+  }
+
+  /**
+   * The siege ramp being pushed: grinding wheels and creaking timber at `at`, `level` 0–1 with
+   * its speed; null stops it. Call every frame while a ramp may move.
+   */
+  setSiegeRumble(at: { x: number; z: number } | null, level: number): void {
+    this.rumbleAt = at ? { x: at.x, z: at.z } : null
+    this.rumbleLevel = at ? Math.min(1, Math.max(0, level)) : 0
+  }
+
   /** Distant-battle bed, 0 (off) to 1: a low roar of the crowd with clashes and shouts on top. */
   setAmbience(level: number): void { this.ambienceLevel = Math.min(1, Math.max(0, level)) }
 
@@ -426,6 +472,7 @@ export class CombatSoundscape {
       }
     }
     this.updateAmbience(ctx, t)
+    this.updateRumble(ctx, t)
     if (this.heartbeat) {
       if (this.nextHeartbeat < t) this.nextHeartbeat = t + 0.05
       while (this.nextHeartbeat < t + MUSIC_LOOKAHEAD) {
@@ -441,6 +488,13 @@ export class CombatSoundscape {
     this.heartbeat = false
     this.ambienceLevel = 0
     try { this.ambienceBed?.stop() } catch { /* already stopped */ }
+    this.rumbleAt = null
+    this.rumbleLevel = 0
+    if (this.rumble) {
+      try { this.rumble.source.stop(); this.rumble.creak.stop() } catch { /* already stopped */ }
+      this.rumble.gain.disconnect()
+      this.rumble = null
+    }
     this.ambienceBed = null
     this.ambienceBus?.disconnect()
     this.ambienceBus = null
@@ -474,6 +528,45 @@ export class CombatSoundscape {
       this.noise.copyToChannel(data, 0)
     }
     return ctx
+  }
+
+  private updateRumble(ctx: AudioContext, t: number): void {
+    const spatial = this.rumbleAt ? spatialFor(this.listener, this.rumbleAt.x, this.rumbleAt.z, 0.04) : null
+    const target = spatial && spatial.distance < 120 ? this.rumbleLevel * spatial.gain * 0.7 : 0
+    if (!this.rumble) {
+      if (target <= 0) return
+      const gain = ctx.createGain()
+      gain.gain.value = 0
+      const pan = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null
+      if (pan) gain.connect(pan).connect(this.sfxBus!)
+      else gain.connect(this.sfxBus!)
+      // Wheels grinding on earth: looped noise kept low.
+      const source = ctx.createBufferSource()
+      source.buffer = this.noise
+      source.loop = true
+      const ground = ctx.createBiquadFilter()
+      ground.type = 'lowpass'
+      ground.frequency.value = 220
+      source.connect(ground).connect(gain)
+      source.start()
+      // Timber creak: a narrow band swept slowly up and down.
+      const creak = ctx.createOscillator()
+      creak.frequency.value = 0.7
+      const sweep = ctx.createGain()
+      sweep.gain.value = 160
+      const wood = ctx.createBiquadFilter()
+      wood.type = 'bandpass'
+      wood.frequency.value = 480
+      wood.Q.value = 9
+      const woodLevel = ctx.createGain()
+      woodLevel.gain.value = 0.5
+      creak.connect(sweep).connect(wood.frequency)
+      source.connect(wood).connect(woodLevel).connect(gain)
+      creak.start()
+      this.rumble = { gain, pan, source, creak }
+    }
+    this.rumble.gain.gain.setTargetAtTime(target, t, 0.25)
+    if (this.rumble.pan && spatial) this.rumble.pan.pan.setTargetAtTime(spatial.pan, t, 0.1)
   }
 
   private updateAmbience(ctx: AudioContext, t: number): void {
