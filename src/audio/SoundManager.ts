@@ -5,7 +5,7 @@ import type { CombatEvent } from '../combat/CombatAttribution'
  */
 
 import { publicAssetUrl } from '../assets/publicAssetUrl'
-import { CombatSoundscape } from './CombatSoundscape'
+import { CombatSoundscape, SOUND_SAMPLES } from './CombatSoundscape'
 
 export type AudioFaction = 'roman' | 'viking'
 export type CareerMissionVoiceCue = 'missionAccepted' | 'follow' | 'return' | 'dismiss' | 'townDefense'
@@ -175,10 +175,27 @@ export class SoundManager {
   async preload(): Promise<void> {
     try {
       this._init()
-      await Promise.all(Object.keys(ASSETS).filter(key => key !== 'punchHit').map((key) => this._load(key as AudioAsset)))
+      await Promise.all(Object.keys(ASSETS).map((key) => this._load(key as AudioAsset)))
+      await this._loadSoundscapeSamples(this.ctx!)
     } catch {
       // Individual playback remains fail-safe if Web Audio is unavailable.
     }
+  }
+
+  /**
+   * Hands the soundscape its recorded clips after the main pack. A clip that fails to load is
+   * simply left out, and its voice keeps the synthesized version.
+   */
+  private async _loadSoundscapeSamples(ctx: AudioContext): Promise<void> {
+    await Promise.all(SOUND_SAMPLES.map(async (id) => {
+      try {
+        const response = await fetch(publicAssetUrl(`audio/sfx/${id}.wav`))
+        if (!response.ok) return
+        this.combatSoundscape.setSample(id, await ctx.decodeAudioData(await response.arrayBuffer()))
+      } catch {
+        // Missing or undecodable: synthesis stands in.
+      }
+    }))
   }
 
   /** LOD0 and LOD1 are audible; LOD2 is completely silent. */

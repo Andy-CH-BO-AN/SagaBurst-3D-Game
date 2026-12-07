@@ -1,5 +1,6 @@
+import { existsSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { spatialFor } from '../../src/audio/CombatSoundscape'
+import { SOUND_SAMPLES, spatialFor } from '../../src/audio/CombatSoundscape'
 
 describe('Positional combat audio', () => {
   it('pans a blow toward the side of the screen it lands on and keeps recorded hits above their floor gain', () => {
@@ -11,5 +12,12 @@ describe('Positional combat audio', () => {
     // Turned to face +X, the same blow at +X is dead ahead.
     expect(Math.abs(spatialFor({ ...listener, heading: Math.PI / 2 }, 6, 0).pan)).toBeLessThan(0.01)
     expect(spatialFor(listener, 0, 400, 0.02, 0.4).gain).toBe(0.4)
+  })
+})
+
+describe('Recorded soundscape clips', () => {
+  it('ships a file for every clip the soundscape asks for', () => {
+    const missing = SOUND_SAMPLES.filter(id => !existsSync(new URL(`../../public/audio/sfx/${id}.wav`, import.meta.url)))
+    expect(missing).toEqual([])
   })
 })

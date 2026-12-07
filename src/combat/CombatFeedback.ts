@@ -10,6 +10,7 @@ import type { CombatEvent } from './CombatAttribution'
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import { PLAYER_ACTOR_ID } from '../camera/CombatFeel'
 import { WEAPONS } from '../rpg/WeaponDatabase'
+import { Faction } from './CombatFaction'
 
 // ── Player preferences (independent of the hit-stop / shake toggle) ──
 
@@ -149,14 +150,21 @@ export function playerFeedbackFor(event: CombatEvent, playerId = PLAYER_ACTOR_ID
 export type CombatCry = 'pain' | 'death'
 
 /** A pained grunt or a death cry for a humanoid target; mounts and structures stay silent here. */
-export function cryFor(event: CombatEvent): { cry: CombatCry; faction: CharacterFaction } | null {
+export function cryFor(event: CombatEvent): { cry: CombatCry; voice: CryVoice } | null {
   const humanoid = event.target.targetType === 'npc' || event.target.targetType === 'player'
   if (!humanoid || !event.target.characterFaction) return null
-  if (event.type === 'actor_killed') return { cry: 'death', faction: event.target.characterFaction }
+  const voice = cryVoiceFor(event.target.allegiance, event.target.characterFaction)
+  if (event.type === 'actor_killed') return { cry: 'death', voice }
   if (event.type === 'damage_applied' && event.appliedDamage >= 8 && event.contactKind !== 'shield') {
-    return { cry: 'pain', faction: event.target.characterFaction }
+    return { cry: 'pain', voice }
   }
   return null
+}
+
+/** Whose voice a cry is in: bandits are a scruffier lot than either army's soldiers. */
+export type CryVoice = CharacterFaction | 'bandit'
+export function cryVoiceFor(allegiance: Faction | undefined, faction: CharacterFaction): CryVoice {
+  return allegiance === Faction.BANDIT ? 'bandit' : faction
 }
 
 // ── Synthesized combat cues ──

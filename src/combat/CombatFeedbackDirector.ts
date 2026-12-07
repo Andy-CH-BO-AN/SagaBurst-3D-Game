@@ -228,10 +228,10 @@ export class CombatFeedbackDirector {
     if (event.type === 'hit_blocked') sound.playShieldBlock(this.targetPos.x, this.targetPos.z, event.blockedImpact / 60)
     const cry = cryFor(event)
     // The player does not hear their own pain cry; a hurt flash already tells them.
-    if (cry && targetId !== PLAYER_ACTOR_ID) sound.playCry(cry.cry, cry.faction, this.targetPos.x, this.targetPos.z)
+    if (cry && targetId !== PLAYER_ACTOR_ID) sound.playCry(cry.cry, cry.voice, this.targetPos.x, this.targetPos.z)
     if (meleeChopFor(event)) sound.playChop(this.targetPos.x, this.targetPos.z)
     for (const cue of cues) {
-      if (!CONFIRM_CUES.has(cue)) this.playAt(sound, cue, this.targetPos, event.type === 'structure_damaged' ? event.appliedDamage : 0)
+      if (!CONFIRM_CUES.has(cue)) this.playAt(sound, cue, this.targetPos, event.type === 'structure_damaged' ? event.appliedDamage : 0, event.target.mountKind === 'horse')
     }
   }
 
@@ -240,12 +240,12 @@ export class CombatFeedbackDirector {
     else if (cue === 'kill') sound.playKillConfirm(finalBlow)
   }
 
-  /** A positional cue at a world point; `damage` scales structure knocks. */
-  private playAt(sound: CombatSoundscape, cue: CombatCue, at: THREE.Vector3, damage: number): void {
+  /** A positional cue at a world point; `damage` scales structure knocks, `horse` picks a horse's own cries. */
+  private playAt(sound: CombatSoundscape, cue: CombatCue, at: THREE.Vector3, damage: number, horse = false): void {
     switch (cue) {
       case 'parry': sound.playParry(at.x, at.z); break
-      case 'mountPain': sound.playMountPain(at.x, at.z); break
-      case 'mountFall': sound.playMountFall(at.x, at.z); break
+      case 'mountPain': sound.playMountPain(at.x, at.z, horse); break
+      case 'mountFall': sound.playMountFall(at.x, at.z, horse); break
       case 'structureHit': sound.playStructureHit(at.x, at.z, 0.3 + damage / 120); break
       case 'structureCollapse': sound.playStructureCollapse(at.x, at.z); break
     }
