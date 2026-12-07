@@ -13,7 +13,8 @@ import { EAGLE_APPROACH, eagleApproachDistance } from '../world/EagleApproach'
 import { findBlockingProjectileObstacleAlongPath, getTerrainHeight, getWalkRampHeight, type ObstacleData } from '../world/Terrain'
 
 interface StationPose { x: number; y: number; z: number; yaw: number }
-type GateStation = StationPose & { gateId: TownGateId; kind: 'wall' | 'cavalry' }
+/** `tower`: an archer post inside a gate tower or its gallery, already sheltered by the gatehouse. */
+type GateStation = StationPose & { gateId: TownGateId; kind: 'wall' | 'cavalry'; tower?: true }
 type Station = GateStation | (StationPose & { kind: 'reserve' })
 export interface CommanderFourGateDefenseEquipment {
   ranged: boolean
@@ -76,7 +77,7 @@ function gatehouseArcherStations(gateId: TownGateId, layout: TownRampartLayout, 
       const h = getWalkRampHeight(house.deck, point.x + dx, point.z + dz)
       return h === null || Math.abs(h - y) > .4
     })) continue
-    const station: GateStation = { gateId, kind: 'wall', x: point.x, y, z: point.z, yaw: gate.yaw }
+    const station: GateStation = { gateId, kind: 'wall', tower: true, x: point.x, y, z: point.z, yaw: gate.yaw }
     if (clearStation(station, FOOT_RADIUS, 2.3, obstacles) && clearOutwardShot(station, outward, obstacles, reach)) stations.push(station)
   }
   return stations

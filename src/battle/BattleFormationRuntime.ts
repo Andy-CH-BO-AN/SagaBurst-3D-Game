@@ -46,6 +46,8 @@ export type BattleFormationMode = 'hold' | 'advance' | 'charge' | 'follow'
 
 interface Member<A extends BattleFormationActor> {
   actor: A
+  /** Seat identity inside this formation; names are not unique (many soldiers share a unit name). */
+  key: string
   traits: BattleFormationTraits
   seat: BattleFormationSeatState
   slot: BattleFormationSlot
@@ -75,7 +77,7 @@ const SEAT_JUMP = 1
 
 const scratch = { right: new THREE.Vector3(), forward: new THREE.Vector3(), point: new THREE.Vector3(), seat: new THREE.Vector3() }
 
-class LiveBattleFormation<A extends BattleFormationActor> {
+class LiveBattleFormation<A extends BattleFormationActor, K extends string = ArmyCommandTarget> {
   mode: BattleFormationMode = 'hold'
   readonly anchor: THREE.Vector3
   heading: number
@@ -91,14 +93,17 @@ class LiveBattleFormation<A extends BattleFormationActor> {
   /** The anchor's A* route, followed forward only; replanned when the goal moves or it ages. */
   private route: { points: THREE.Vector3[]; index: number; goal: THREE.Vector3; age: number } | null = null
   private elapsed = 0
+  private nextKey = 0
   private columns = Infinity
   private seated = false
   private measured = false
   /** Formed up along a wall walk, facing out; null on open ground. */
   private wall: (BattleFormationWall & { line: WallLine }) | null = null
 
-  constructor(readonly id: number, readonly kind: BattleFormationKind, readonly target: ArmyCommandTarget,
-    center: THREE.Vector3, forward: THREE.Vector3) {
+  constructor(readonly id: number, readonly kind: BattleFormationKind, readonly target: K,
+    center: THREE.Vector3, forward: THREE.Vector3,
+    /** This formation's own leader on Follow (an AI unit, a vehicle); absent follows the runtime's leader. */
+    readonly leader?: () => BattleFormationLeader | null) {
     this.anchor = center.clone()
     this.heading = Math.atan2(forward.x, forward.z)
   }
@@ -106,7 +111,7 @@ class LiveBattleFormation<A extends BattleFormationActor> {
   join(actor: A, traits: BattleFormationTraits): void {
     const seat: BattleFormationSeatState = { commandId: this.id, shieldPose: null, meleeOnly: this.kind === 'wedge' && traits.ranged,
       sprint: false, contact: false, target: null, velocity: { x: 0, z: 0 } }
-    this.members.push({ actor, traits, seat, restore: actor.tacticalOrder === 'formation' ? 'defend' : actor.tacticalOrder,
+    this.members.push({ actor, key: String(this.nextKey++), traits, seat, restore: actor.tacticalOrder === 'formation' ? 'defend' : actor.tacticalOrder,
       slot: { row: 0, column: 0, lateral: 0, back: 0 }, placed: false, lastSeat: null })
   }
 
@@ -114,15 +119,15 @@ class LiveBattleFormation<A extends BattleFormationActor> {
   relayout(): void {
     const forward = { x: Math.sin(this.heading), z: Math.cos(this.heading) }
     const seats = this.seated
-      ? this.members.map(member => ({ id: member.actor.name, rank: battleFormationRank(this.kind, member.traits),
+      ? this.members.map(member => ({ id: member.key, rank: battleFormationRank(this.kind, member.traits),
         previous: { row: member.slot.row, lateral: member.slot.lateral } }))
-      : initialBattleFormationSeats(this.kind, this.members.map(member => ({ id: member.actor.name,
+      : initialBattleFormationSeats(this.kind, this.members.map(member => ({ id: member.key,
         rank: battleFormationRank(this.kind, member.traits), x: member.actor.combatPosition.x, z: member.actor.combatPosition.z })), forward)
     const { rows, slots } = assignBattleFormation(this.kind, seats, this.columns, this.wall ?? undefined)
     if (this.wall) this.seatOnWall(rows.length)
     this.seated = true
     for (const member of this.members) {
-      member.slot = slots.get(member.actor.name)!
+      member.slot = slots.get(member.key)!
       member.seat.shieldPose = battleShieldPose(this.kind, member.slot, member.traits.shield)
     }
   }
@@ -155,6 +160,8 @@ class LiveBattleFormation<A extends BattleFormationActor> {
       speed = this.advance(dt, navigation, this.mode === 'charge' ? Infinity : pace.advance)
     }
     // Measure on the march, and once where the formation first stands (a wall walk is narrow from the start).
+    // Standing still, only the ground under the block counts: the passage ahead (a gate it guards,
+    // the gap between barricades) narrows it once it marches into that passage.
     if (speed > 0 || !this.measured) {
       this.measured = true
       const wall = this.kind === 'testudo' ? wallFacing(navigation, this.anchor, this.heading) : null
@@ -167,7 +174,7 @@ class LiveBattleFormation<A extends BattleFormationActor> {
         }
       } else {
         if (this.wall) { this.wall = null; this.refillAt = this.elapsed }
-        const measured = measureCorridorWidth(navigation, obstacles, this.anchor, this.heading)
+        const measured = measureCorridorWidth(navigation, obstacles, this.anchor, this.heading, speed > 0 ? BATTLE_FORMATION.corridorLookahead : 0)
         const columns = this.corridor.update(corridorColumns(this.kind, measured), dt)
         if (columns !== this.columns) { this.columns = columns; this.refillAt = this.elapsed }
       }
@@ -360,17 +367,31 @@ class LiveBattleFormation<A extends BattleFormationActor> {
     member.lastSeat = (last ?? new THREE.Vector3()).copy(position)
   }
 
+  /** Where `member` stands in the block right now, at the height of the surface he stands on. */
+  private seatWorld(member: Member<A>, forward: THREE.Vector3, right: THREE.Vector3): THREE.Vector3 {
+    const { actor, slot } = member
+    const position = seatPosition(this.anchor, forward, right, slot, new THREE.Vector3())
+    position.y = !this.wall ? surfaceHeight(position.x, position.z, actor.combatPosition.y)
+      : slot.row < this.wall.rows ? this.wall.line.heightAt(position.x, position.z) ?? this.wall.line.y
+        : getTerrainHeight(position.x, position.z)
+    return position
+  }
+
+  /** Every member's seat and the block's heading, for standing soldiers straight onto their seats. */
+  seats(): { actor: A; position: THREE.Vector3; heading: number }[] {
+    const forward = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
+    const right = new THREE.Vector3(forward.z, 0, -forward.x)
+    return this.members.map(member => ({ actor: member.actor, position: this.seatWorld(member, forward, right), heading: this.heading }))
+  }
+
   private placeSeats(anchorSpeed: number, pace: (typeof PACE)[BattleFormationKind], dt: number): void {
     const forward = scratch.forward.set(Math.sin(this.heading), 0, Math.cos(this.heading))
     const right = scratch.right.set(forward.z, 0, -forward.x)
     const speedLimit = anchorSpeed > 0 ? Math.min(anchorSpeed + pace.catchUp, 14) : pace.hold
     const sprint = this.mode === 'charge'
     for (const member of this.members) {
-      const { actor, seat, slot } = member
-      const position = seatPosition(this.anchor, forward, right, slot, new THREE.Vector3())
-      position.y = !this.wall ? surfaceHeight(position.x, position.z, actor.combatPosition.y)
-        : slot.row < this.wall.rows ? this.wall.line.heightAt(position.x, position.z) ?? this.wall.line.y
-          : getTerrainHeight(position.x, position.z)
+      const { actor, seat } = member
+      const position = this.seatWorld(member, forward, right)
       seat.sprint = sprint
       this.trackSeatVelocity(member, position, dt, speedLimit)
       actor.holdBattleFormationSeat(seat, position, forward, speedLimit)
@@ -479,16 +500,16 @@ function wallFacing(navigation: NavigationWorld | null, anchor: THREE.Vector3, h
 const CORRIDOR_PROBE_HALF_WIDTH = 8
 
 /**
- * Narrowest passable width (metres) across the formation's path over the next
- * `corridorLookahead` metres: ramps and wall walks report their built width, open ground is
+ * Narrowest passable width (metres) across the formation's path over the next `lookahead`
+ * metres (0: just where it stands): ramps and wall walks report their built width, open ground is
  * swept on the navigation grid.
  */
 export function measureCorridorWidth(navigation: NavigationWorld | null, obstacles: readonly ObstacleData[],
-  anchor: THREE.Vector3, heading: number): number {
+  anchor: THREE.Vector3, heading: number, lookahead: number = BATTLE_FORMATION.corridorLookahead): number {
   const forward = { x: Math.sin(heading), z: Math.cos(heading) }
   const right = { x: forward.z, z: -forward.x }
   let width = Infinity
-  for (let along = 0; along <= BATTLE_FORMATION.corridorLookahead; along += 2.5) {
+  for (let along = 0; along <= lookahead; along += 2.5) {
     const point = scratch.point.set(anchor.x + forward.x * along, anchor.y, anchor.z + forward.z * along)
     width = Math.min(width, builtWidthAt(navigation, obstacles, point) ?? groundWidthAt(navigation, point, right))
   }
@@ -540,8 +561,8 @@ function groundWidthAt(navigation: NavigationWorld | null, point: THREE.Vector3,
 }
 
 /** Live battle formations of one command controller. */
-export class BattleFormationRuntime<A extends BattleFormationActor = BattleFormationActor> {
-  private readonly formations: LiveBattleFormation<A>[] = []
+export class BattleFormationRuntime<A extends BattleFormationActor = BattleFormationActor, K extends string = ArmyCommandTarget> {
+  private readonly formations: LiveBattleFormation<A, K>[] = []
   private leader: () => BattleFormationLeader | null = () => null
   private lastUpdate: number | null = null
 
@@ -550,18 +571,30 @@ export class BattleFormationRuntime<A extends BattleFormationActor = BattleForma
   /** Read each frame: the player object can be replaced (a hero swap). */
   setLeader(leader: () => BattleFormationLeader | null): void { this.leader = leader }
 
-  /** Seats `members` around `center`, facing `forward`, holding position. Replaces any formation of `target`. */
-  create(id: number, kind: BattleFormationKind, target: ArmyCommandTarget, members: readonly { actor: A; traits: BattleFormationTraits }[],
-    center: THREE.Vector3, forward: THREE.Vector3): void {
+  /**
+   * Seats `members` around `center`, facing `forward`, holding position. Replaces any formation of `target`.
+   * `leader` gives this formation its own Follow leader instead of the runtime's (the player).
+   */
+  create(id: number, kind: BattleFormationKind, target: K, members: readonly { actor: A; traits: BattleFormationTraits }[],
+    center: THREE.Vector3, forward: THREE.Vector3, leader?: () => BattleFormationLeader | null): void {
     this.remove(target)
-    const formation = new LiveBattleFormation<A>(id, kind, target, center, forward)
+    const formation = new LiveBattleFormation<A, K>(id, kind, target, center, forward, leader)
     for (const { actor, traits } of members) formation.join(actor, traits)
     formation.relayout()
     this.formations.push(formation)
-    formation.update(0, this.navigation(), this.obstacles, this.leader())
+    formation.update(0, this.navigation(), this.obstacles, this.leaderOf(formation))
   }
 
-  formationOf(target: ArmyCommandTarget): { kind: BattleFormationKind; mode: BattleFormationMode } | null {
+  /** The seats of `target`'s live formation (empty when it has none). */
+  seatsOf(target: K): { actor: A; position: THREE.Vector3; heading: number }[] {
+    return this.find(target)?.seats() ?? []
+  }
+
+  private leaderOf(formation: LiveBattleFormation<A, K>): BattleFormationLeader | null {
+    return formation.leader ? formation.leader() : this.leader()
+  }
+
+  formationOf(target: K): { kind: BattleFormationKind; mode: BattleFormationMode } | null {
     const formation = this.find(target)
     return formation ? { kind: formation.kind, mode: formation.mode } : null
   }
@@ -570,7 +603,7 @@ export class BattleFormationRuntime<A extends BattleFormationActor = BattleForma
    * Attack advances, Defend holds and Follow trails the leader. Charge sends a wedge in formed;
    * a testudo breaks up so its soldiers can take the charge order on their own ('dissolved').
    */
-  command(target: ArmyCommandTarget, order: 'attack' | 'charge' | 'defend' | 'follow'): 'accepted' | 'dissolved' | 'none' {
+  command(target: K, order: 'attack' | 'charge' | 'defend' | 'follow'): 'accepted' | 'dissolved' | 'none' {
     const formation = this.find(target)
     if (!formation) return 'none'
     if (order === 'charge' && formation.kind === 'testudo') {
@@ -581,7 +614,7 @@ export class BattleFormationRuntime<A extends BattleFormationActor = BattleForma
     return 'accepted'
   }
 
-  dissolve(target: ArmyCommandTarget): boolean {
+  dissolve(target: K): boolean {
     const formation = this.find(target)
     if (!formation) return false
     formation.dissolve()
@@ -597,17 +630,17 @@ export class BattleFormationRuntime<A extends BattleFormationActor = BattleForma
     if (this.formations.length === 0 || step <= 0) return
     const navigation = this.navigation()
     for (let i = this.formations.length - 1; i >= 0; i--) {
-      if (!this.formations[i].update(step, navigation, this.obstacles, this.leader())) this.formations.splice(i, 1)
+      if (!this.formations[i].update(step, navigation, this.obstacles, this.leaderOf(this.formations[i]))) this.formations.splice(i, 1)
     }
   }
 
   clear(): void { this.formations.length = 0 }
 
-  private find(target: ArmyCommandTarget): LiveBattleFormation<A> | undefined {
+  private find(target: K): LiveBattleFormation<A, K> | undefined {
     return this.formations.find(formation => formation.target === target)
   }
 
-  private remove(target: ArmyCommandTarget): void {
+  private remove(target: K): void {
     const formation = this.find(target)
     if (!formation) return
     formation.dissolve()

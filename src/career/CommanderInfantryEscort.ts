@@ -125,11 +125,19 @@ export class CommanderInfantryWings {
     wing.members.set(id, slot); this.escortIds.add(id)
   }
 
+  /** Each wing still enlisted with its vehicle, and its members' ids. */
+  *enlisted(): IterableIterator<[TownSiegeRampId, string[]]> {
+    for (const [rampId, wing] of this.wings) yield [rampId, [...wing.members.keys()]]
+  }
+
+  /** `marchesItself`: a wing that keeps pace with its vehicle on its own (in a testudo) gets no march orders. */
   update<Actor extends InfantryEscortBody>(ramps: ReadonlyMap<TownSiegeRampId, InfantryEscortRamp>,
-    actor: (id: string) => Actor | undefined, resume: (npc: Actor, rampId: TownSiegeRampId) => void): void {
+    actor: (id: string) => Actor | undefined, resume: (npc: Actor, rampId: TownSiegeRampId) => void,
+    marchesItself: (rampId: TownSiegeRampId) => boolean = () => false): void {
     for (const [rampId, wing] of this.wings) {
       const ramp = ramps.get(rampId)!, { surface } = ramp
       const { assigned, distance } = ramp.controller
+      if (assigned && marchesItself(rampId)) continue
       if (assigned && wing.lastTravelDistance !== undefined
         && distance - wing.lastTravelDistance < COMMANDER_INFANTRY_ESCORT.retargetDistance) continue
       wing.lastTravelDistance = distance
