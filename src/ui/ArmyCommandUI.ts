@@ -229,7 +229,46 @@ export class ArmyCommandUI {
     this.commands.appendChild(this.wheelHint)
   }
 
-  renderPlacement(target: ArmyCommandTarget): void {
+  /** Formation page: 1 集合, 2 兵陣 (greyed out with its reason when the group cannot form it), 3 解除陣型. */
+  renderFormationMenu(target: ArmyCommandTarget,
+    options: { battle: { enabled: boolean; label: string; reason?: string }; dissolve: boolean },
+    highlightedIndex = 0): void {
+    this.targets.classList.add('hidden')
+    this.targetsLeft?.classList.add('hidden')
+    this.commands.classList.add('visible')
+    this.commands.replaceChildren()
+    const title = document.createElement('div')
+    title.className = 'army-command-panel-title'
+    title.textContent = `${armyCommandTargetLabel(target, this.officialSquadLabel).replace('命令', '')} — 列陣`
+    this.commands.appendChild(title)
+    const rows: Array<[string, string, boolean, string | undefined]> = [
+      ['1', '集合', true, undefined],
+      ['2', options.battle.label, options.battle.enabled, options.battle.reason],
+      ['3', '解除陣型', options.dissolve, options.dissolve ? undefined : '目前沒有兵陣'],
+    ]
+    rows.forEach(([key, label, enabled, reason], index) => {
+      const row = document.createElement('div')
+      row.className = 'army-command-entry army-command-action formation'
+      row.classList.toggle('highlighted', index === highlightedIndex)
+      row.classList.toggle('disabled', !enabled)
+      if (!enabled) row.style.opacity = '0.45'
+      const commandLabel = document.createElement('span')
+      commandLabel.className = 'army-command-label'
+      commandLabel.textContent = `[${key}]`
+      const state = document.createElement('span')
+      state.className = 'army-command-order formation'
+      state.textContent = reason ? `${label}（${reason}）` : label
+      row.append(commandLabel, state)
+      this.commands.appendChild(row)
+    })
+    const back = document.createElement('div')
+    back.className = 'army-command-back-hint'
+    back.textContent = '[Q] / [`] 上一頁'
+    this.commands.appendChild(back)
+    this.commands.appendChild(this.wheelHint)
+  }
+
+  renderPlacement(target: ArmyCommandTarget, kind: 'gather' | 'battle' = 'gather'): void {
     this.targets.classList.add('hidden')
     this.targetsLeft?.classList.add('hidden')
     this.commands.classList.add('visible')
@@ -237,7 +276,7 @@ export class ArmyCommandUI {
 
     const title = document.createElement('div')
     title.className = 'army-command-panel-title'
-    title.textContent = `${armyCommandTargetLabel(target, this.officialSquadLabel).replace('命令', '')} — 列陣位置`
+    title.textContent = `${armyCommandTargetLabel(target, this.officialSquadLabel).replace('命令', '')} — ${kind === 'battle' ? '兵陣' : '集合'}位置`
     this.commands.appendChild(title)
 
     for (const label of ['中央準星：選擇位置', '[E] / [左鍵] / [中鍵] 確認']) {

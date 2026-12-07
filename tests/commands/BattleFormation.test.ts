@@ -1,0 +1,187 @@
+import { Vector3 } from 'three'
+import { describe, expect, it } from 'vitest'
+import {
+  assignBattleFormation,
+  battleFormationAvailability,
+  battleShieldPose,
+  CorridorWidth,
+  wallColumns,
+  wallRows,
+  type BattleFormationSeat,
+  type BattleFormationSeatState,
+  type BattleFormationTraits,
+} from '../../src/battle/BattleFormation'
+import { BattleFormationRuntime, type BattleFormationActor } from '../../src/battle/BattleFormationRuntime'
+import type { TacticalOrder } from '../../src/battle/TacticalOrder'
+
+const foot = (extra: Partial<BattleFormationTraits> = {}): BattleFormationTraits =>
+  ({ mounted: false, flying: false, shield: false, ranged: false, lance: false, ...extra })
+const rider = (extra: Partial<BattleFormationTraits> = {}): BattleFormationTraits => foot({ mounted: true, ...extra })
+
+describe('Battle formation shapes', () => {
+  it('greys out the battle formation for mixed, all-ranged, airborne and over-50 cavalry groups', () => {
+    expect(battleFormationAvailability([foot({ shield: true }), foot({ ranged: true })])).toEqual({ kind: 'testudo' })
+    expect(battleFormationAvailability(Array.from({ length: 50 }, () => rider()))).toEqual({ kind: 'wedge' })
+    expect(battleFormationAvailability(Array.from({ length: 51 }, () => rider()))).toEqual({ unavailable: 'too_many_cavalry' })
+    expect(battleFormationAvailability([foot(), rider()])).toEqual({ unavailable: 'mixed' })
+    expect(battleFormationAvailability([foot({ ranged: true }), foot({ ranged: true })])).toEqual({ unavailable: 'ranged' })
+    expect(battleFormationAvailability([rider({ flying: true })])).toEqual({ unavailable: 'air' })
+  })
+
+  it('refills a fallen front-rank shield from the rank behind in the same column, never with an archer', () => {
+    // 4 shields, 4 shields, 4 archers: a 4-wide testudo with archers in their own rear rank.
+    const seats: BattleFormationSeat[] = [
+      ...['s0', 's1', 's2', 's3', 't0', 't1', 't2', 't3'].map(id => ({ id, rank: 0 })),
+      ...['a0', 'a1', 'a2', 'a3'].map(id => ({ id, rank: 2 })),
+    ]
+    const first = assignBattleFormation('testudo', seats)
+    expect(first.rows).toEqual([4, 4, 4])
+    const archersRow = new Set(['a0', 'a1', 'a2', 'a3'].map(id => first.slots.get(id)!.row))
+    expect([...archersRow]).toEqual([2])
+    const frontRank = [...first.slots].filter(([, slot]) => slot.row === 0)
+    const fallen = frontRank.find(([, slot]) => slot.column === 1)![0]
+    const behind = [...first.slots].find(([, slot]) => slot.row === 1 && slot.column === 1)![0]
+
+    const survivors = seats.filter(seat => seat.id !== fallen).map(seat => {
+      const slot = first.slots.get(seat.id)!
+      return { ...seat, previous: { row: slot.row, lateral: slot.lateral } }
+    })
+    const next = assignBattleFormation('testudo', survivors)
+    expect(next.rows).toEqual([4, 3, 4])
+    expect(next.slots.get(behind)).toMatchObject({ row: 0, column: 1 })
+    // Untouched front-rank shields keep their seats; archers stay at the back.
+    for (const [id, slot] of frontRank) if (id !== fallen) expect(next.slots.get(id)).toMatchObject({ row: 0, column: slot.column })
+    for (const id of ['a0', 'a1', 'a2', 'a3']) expect(next.slots.get(id)!.row).toBe(2)
+    expect(battleShieldPose('testudo', next.slots.get(behind)!, true)).toBe('front')
+    expect(battleShieldPose('testudo', next.slots.get('t0')!, true)).toBe('overhead')
+  })
+
+  it('builds the 1-3-5-… wedge with lances at the tip, clipping rows to a narrow corridor', () => {
+    const seats = Array.from({ length: 12 }, (_, i) => ({ id: `r${String(i).padStart(2, '0')}`, rank: i < 2 ? 0 : 1 }))
+    const open = assignBattleFormation('wedge', seats)
+    expect(open.rows).toEqual([1, 3, 5, 3])
+    expect(open.slots.get('r00')!.row).toBe(0)
+    expect(open.slots.get('r01')!.row).toBe(1)
+    // The short last row stands on the centre line.
+    const last = [...open.slots.values()].filter(slot => slot.row === 3).map(slot => slot.lateral)
+    expect(last.reduce((a, b) => a + b, 0)).toBeCloseTo(0)
+    expect(assignBattleFormation('wedge', seats, 3).rows).toEqual([1, 3, 3, 3, 2])
+  })
+
+  it('lines a testudo along the battlements: rows from the walkway width, archers behind, the rest below', () => {
+    expect(wallRows(10)).toBe(5) // Career town wall walk.
+    expect(wallRows(3)).toBe(2) // Outpost wall walk.
+    expect(wallColumns(30, 2, 40)).toBe(15)
+    expect(wallColumns(30, 2, 6.5)).toBe(5) // A short stretch: the rest wait below as reserve rows.
+    const seats = [
+      ...Array.from({ length: 4 }, (_, i) => ({ id: `s${i}`, rank: 0 })),
+      ...Array.from({ length: 2 }, (_, i) => ({ id: `a${i}`, rank: 2 })),
+    ]
+    const { rows, slots } = assignBattleFormation('testudo', seats, Infinity, { rows: 2, columns: 3 })
+    expect(rows).toEqual([3, 3])
+    // With only two rows the archers share the second rank with the overhead shields.
+    expect(slots.get('a0')!.row).toBe(1)
+    expect(slots.get('a1')!.row).toBe(1)
+  })
+
+  it('narrows at once for a gate but widens only after two seconds of open ground', () => {
+    const corridor = new CorridorWidth()
+    expect(corridor.update(8, .1)).toBe(8)
+    expect(corridor.update(3, .1)).toBe(3)
+    expect(corridor.update(8, 1.9)).toBe(3)
+    expect(corridor.update(3, .1)).toBe(3)
+    expect(corridor.update(8, 1.9)).toBe(3)
+    expect(corridor.update(8, .1)).toBe(8)
+  })
+})
+
+class Soldier implements BattleFormationActor {
+  dead = false
+  readonly combatPosition: Vector3
+  tacticalOrder: TacticalOrder
+  battleFormation: BattleFormationSeatState | null = null
+  readonly seatPosition = new Vector3()
+  constructor(readonly name: string, readonly isMounted: boolean, x: number, z: number, order: TacticalOrder = 'attack') {
+    this.combatPosition = new Vector3(x, 0, z)
+    this.tacticalOrder = order
+  }
+  holdBattleFormationSeat(seat: BattleFormationSeatState, position: Vector3): void {
+    this.battleFormation = seat
+    this.tacticalOrder = 'formation'
+    this.seatPosition.copy(position)
+    this.combatPosition.copy(position)
+  }
+  setTacticalOrder(order: TacticalOrder): void {
+    this.battleFormation = null
+    this.tacticalOrder = order
+  }
+}
+
+describe('Live battle formations', () => {
+  it('breaks a testudo up on Charge, and a charging wedge at the first rider\'s contact', () => {
+    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
+    const infantry = [new Soldier('i0', false, 0, 0, 'defend'), new Soldier('i1', false, 1, 0, 'defend')]
+    runtime.create(1, 'testudo', 'roman_heavy_infantry', infantry.map(actor => ({ actor, traits: foot({ shield: true }) })),
+      new Vector3(), new Vector3(0, 0, 1))
+    // Charge dissolves the testudo back to each soldier's prior order; the caller then issues the charge.
+    expect(runtime.command('roman_heavy_infantry', 'charge')).toBe('dissolved')
+    expect(runtime.formationOf('roman_heavy_infantry')).toBeNull()
+    expect(infantry.map(actor => [actor.tacticalOrder, actor.battleFormation])).toEqual([['defend', null], ['defend', null]])
+
+    const riders = [new Soldier('c0', true, 0, 20), new Soldier('c1', true, 2, 20), new Soldier('c2', true, -2, 20)]
+    runtime.create(2, 'wedge', 'roman_lancer', riders.map(actor => ({ actor, traits: rider({ lance: true }) })),
+      new Vector3(0, 0, 20), new Vector3(0, 0, 1))
+    expect(runtime.command('roman_lancer', 'charge')).toBe('accepted')
+    runtime.update(.1)
+    expect(riders.every(actor => actor.battleFormation?.sprint)).toBe(true)
+    riders[1].battleFormation!.contact = true
+    runtime.update(.1)
+    expect(riders.map(actor => actor.tacticalOrder)).toEqual(['charge', 'charge', 'charge'])
+    expect(riders.every(actor => actor.battleFormation === null)).toBe(true)
+    expect(runtime.formationOf('roman_lancer')).toBeNull()
+  })
+
+  it('advances toward the nearest enemy a soldier reports, turning at most 30° a second', () => {
+    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
+    const soldiers = [new Soldier('a', false, -1, 0), new Soldier('b', false, 1, 0)]
+    runtime.create(3, 'testudo', 'roman_heavy_infantry', soldiers.map(actor => ({ actor, traits: foot({ shield: true }) })),
+      new Vector3(), new Vector3(0, 0, 1))
+    runtime.command('roman_heavy_infantry', 'attack')
+    soldiers[0].battleFormation!.target = { x: 30, z: 30 } // 45° to the formation's right, inside its 60° cone.
+    runtime.update(1)
+    // The rank runs left to right, a quarter turn from the heading; after one second it has turned 30°.
+    const rank = Math.atan2(soldiers[1].seatPosition.x - soldiers[0].seatPosition.x, soldiers[1].seatPosition.z - soldiers[0].seatPosition.z)
+    expect(rank - Math.PI / 2).toBeCloseTo(Math.PI / 6)
+    for (let i = 0; i < 4; i++) runtime.update(1)
+    const centre = soldiers[0].seatPosition.clone().add(soldiers[1].seatPosition).multiplyScalar(.5)
+    expect(centre.x).toBeGreaterThan(1)
+    expect(centre.x).toBeLessThan(1.6 * 4 + .01)
+  })
+
+  it('ignores enemies behind, and holds still while the front rank fights until two quiet seconds pass', () => {
+    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
+    const soldiers = [new Soldier('a', false, -1, 0), new Soldier('b', false, 1, 0)]
+    runtime.create(4, 'testudo', 'roman_heavy_infantry', soldiers.map(actor => ({ actor, traits: foot({ shield: true }) })),
+      new Vector3(), new Vector3(0, 0, 1))
+    runtime.command('roman_heavy_infantry', 'attack')
+    const centre = () => soldiers[0].seatPosition.clone().add(soldiers[1].seatPosition).multiplyScalar(.5)
+    // An enemy straight behind never swings the block round.
+    soldiers[0].battleFormation!.target = { x: 0, z: -30 }
+    runtime.update(1)
+    expect(centre().z).toBeCloseTo(0)
+    // Ahead: it marches; with the front rank in contact it stops and stays stopped for two seconds.
+    soldiers[0].battleFormation!.target = { x: 0, z: 30 }
+    runtime.update(1)
+    runtime.update(1)
+    const marched = centre().z
+    expect(marched).toBeGreaterThan(0)
+    soldiers[0].battleFormation!.contact = true
+    runtime.update(1)
+    soldiers[0].battleFormation!.contact = false
+    runtime.update(1)
+    expect(centre().z).toBeCloseTo(marched)
+    runtime.update(1)
+    runtime.update(1)
+    expect(centre().z).toBeGreaterThan(marched)
+  })
+})

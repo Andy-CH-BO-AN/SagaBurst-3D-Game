@@ -1,4 +1,4 @@
-import { playAppliedPunchHit } from './audio/SoundManager'
+import { commanderCommandVoice, playAppliedPunchHit } from './audio/SoundManager'
 import { AerialViewPolicy, usesAerialView } from './camera/AerialViewPolicy'
 import { CampaignSiegeAssault } from './campaign/CampaignSiegeAssault'
 import { getSiegeApproachClearances, isMobileSiegeRampEnabled, isSiegeRampCrewCandidate } from './campaign/MobileSiegeRampPolicy'
@@ -427,11 +427,15 @@ export class Game {
     const formation = this.commandTerrainMesh
       ? new FormationController(this.scene, this.camera, guest.ownSquad, this.commandTerrainMesh, this.obstacles, this.navigationWorld, null)
       : null
+    formation?.setBattleFormationLeader(() => this.player)
     this.armyCommandController.close()
     this.commandSelectionMarker?.dispose()
     this.armyCommandController = new ArmyCommandController(
       guest.ownSquad, faction, this.input, this.armyCommandUI, formation,
-      order => { if (order !== 'follow') this.soundManager.playCommanderCommand(faction, order) },
+      (order, _target, formation) => {
+        const voice = commanderCommandVoice(order, formation)
+        if (voice) this.soundManager.playCommanderCommand(faction, voice)
+      },
       'follow',
       () => !this.player.dead && this.controlMode !== 'spectator',
       this.inventoryManager, 'squad', true,
@@ -1858,15 +1862,17 @@ export class Game {
       this.scene, this.camera, this.hasCareerOfficialCommand ? this.npcs : this.personalSquad?.actors ?? this.npcs,
       terrainMesh, obstacles, this.navigationWorld, this.personalSquad ? null : formationRegion,
     )
+    formationController.setBattleFormationLeader(() => this.player)
     this.armyCommandController = new ArmyCommandController(
       this.hasCareerOfficialCommand ? this.npcs : this.personalSquad?.actors ?? this.npcs,
       playerFaction,
       this.input,
       this.armyCommandUI,
       formationController,
-      (order, target) => {
+      (order, target, formation) => {
         if (!this.hasCareerOfficialCommand || target === 'all' || target === 'squad:personal') this.personalSquad?.resumeCommand(order)
-        if (order !== 'follow') this.soundManager.playCommanderCommand(playerFaction, order)
+        const voice = commanderCommandVoice(order, formation)
+        if (voice) this.soundManager.playCommanderCommand(playerFaction, voice)
         if (this.hasCareerOfficialCommand) this._persistPersonalOutpost(true)
       },
       campaignConfig || this.bridgeLaunch || this.felineMissionId || this.tutorialLaunch ? 'defend' : (this.isDevCombat || isBridgePreview) ? 'defend' : 'attack',

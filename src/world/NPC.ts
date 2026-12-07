@@ -85,6 +85,7 @@ import { createFormationTarget, formationCheckpoint, refreshFormationTarget, typ
 import { hasOutpostMeleeConnection } from '../combat/MeleeContactQuery'
 import { FOLLOW_THRESHOLDS, followLocalOffset, followSlotWorldPosition } from '../battle/FollowOrder'
 import { FORMATION_ARRIVAL_DISTANCE } from '../battle/FormationMath'
+import type { BattleFormationSeatState } from '../battle/BattleFormation'
 import {
   MAX_STAMINA,
   SPRINT_MULTIPLIER,
@@ -716,6 +717,11 @@ export class NPC {
   missionMovement = false
   /** Siege attackers may answer aircraft while retaining their assigned march. */
   missionAerialDefense = false
+  /** Seat in a player battle formation (testudo / wedge); any other order clears it. */
+  battleFormation: BattleFormationSeatState | null = null
+  private _battleScanFrames = 0
+  private _battleTargetNpc: NPC | null = null
+  private _battleTargetPlayer = false
   /** undefined uses normal AI; null holds fire; an actor restricts mission combat to that target. */
   private missionCombatTarget: NPC | Player | null | undefined = undefined
   /** Town duty policy: false rejects, 'defend' accepts without pursuit, true retains normal combat. */
@@ -941,7 +947,7 @@ export class NPC {
     this._cachedTargetNpc = null
     this._targetAcquisitionInitialized = true
     this.targetReacquire.expedite()
-    if (this.missionMovement) return
+    if (this.missionMovement || this.battleFormation) return
     this.formationTarget = null
     if (this.state === AIState.IDLE) this.state = AIState.CHASE
     this._clearNavigationPath()
@@ -2012,6 +2018,7 @@ export class NPC {
   }
 
   setTacticalOrder(order: TacticalOrder): void {
+    this.battleFormation = null
     this.pursuitBlockedTargets.clear()
     this.layeredCombatMovement = false
     if (order !== 'attack' && order !== 'defend') this.releaseOutpostRampartGarrison()
@@ -2040,6 +2047,7 @@ export class NPC {
 
   assignFormationTarget(commandId: number, target: THREE.Vector3, facing: THREE.Vector3, speedLimit?: number, arrivalOrder?: TacticalOrder, reached = false): void {
     if (this.dead) return
+    this.battleFormation = null
     this.pursuitBlockedTargets.clear()
     this.releaseOutpostRampartGarrison()
     this._clearNavigationPath()
@@ -2068,9 +2076,75 @@ export class NPC {
     return true
   }
 
+  /**
+   * Keep this soldier on its battle-formation seat. A moving seat is refreshed in place; a soldier
+   * that left its seat (a fight, a push) walks back only once its current blow has finished.
+   * Unlike assignFormationTarget, a live swing or drawn bow is never cancelled here.
+   */
+  holdBattleFormationSeat(seat: BattleFormationSeatState, position: THREE.Vector3, facing: THREE.Vector3, speedLimit: number): void {
+    if (this.dead) return
+    if (this.battleFormation !== seat) {
+      this.releaseOutpostRampartGarrison()
+      if (this.mount?.isFlyingMount) this.setEagleFlightOrder(null)
+      this.assignSiegeObstacle(null)
+      this.followTarget = null
+      this.followSlotIndex = -1
+      this.followCombatActive = false
+      this._resetFollowNavigation()
+      this.battleFormation = seat
+      this._battleScanFrames = 0
+      if (seat.meleeOnly && this.rangedActive && !this.animator.busy && this.meleeWeaponId) this._switchToMelee()
+    }
+    const target = this.formationTarget
+    if (target && target.commandId === seat.commandId) {
+      if (target.position.distanceToSquared(position) > .09) {
+        if (target.position.distanceToSquared(position) > 2.25) this._clearNavigationPath()
+        target.position.copy(position)
+        target.reached = false
+      }
+      target.facing.copy(facing).setY(0).normalize()
+      target.speedLimit = speedLimit
+      if (this.tacticalOrder !== 'formation' && this.state !== AIState.ATTACK) this.tacticalOrder = 'formation'
+      return
+    }
+    if (this.animator.busy || this.state === AIState.ATTACK) return
+    this._clearNavigationPath()
+    this._clearObstacleDetour()
+    this._friendlyBypass.clear()
+    this.tacticalOrder = 'formation'
+    this.formationTarget = createFormationTarget(seat.commandId, position, facing, speedLimit)
+    this.state = AIState.CHASE
+  }
+
+  /** Nearest enemy for a battle-formation seat, rescanned every few frames; the target in weapon reach, or null. */
+  private _battleFormationContact(player: Player, allNPCs: NPC[], hostileNpcGrid: SpatialGrid<NPC> | null,
+    playerBodyBaseOffset: number): NpcTargetInfo | null {
+    const seat = this.battleFormation
+    if (!seat) return null
+    if (this._battleTargetNpc?.dead) this._battleScanFrames = 0
+    if (--this._battleScanFrames <= 0) {
+      this._battleScanFrames = 4 + Math.floor(this._initialStaggerPhase * 4)
+      const found = this._findTarget(player, allNPCs, hostileNpcGrid)
+      this._battleTargetNpc = found && !found.isDead ? found.npc ?? null : null
+      this._battleTargetPlayer = Boolean(found && !found.isDead && found.isPlayer)
+    }
+    let info: NpcTargetInfo | null = null
+    if (this._battleTargetPlayer && !player.dead && player.targetable) {
+      info = { position: this._getPlayerPosition(player, this._tmpTargetPosition), isDead: false, isPlayer: true }
+    } else if (this._battleTargetNpc && !this._battleTargetNpc.dead) {
+      info = { position: this._battleTargetNpc.combatPosition, isDead: false, isPlayer: false, npc: this._battleTargetNpc }
+    }
+    seat.target = info ? { x: info.position.x, z: info.position.z } : null
+    seat.contact = Boolean(info && (this.hasActiveRangedWeapon
+      ? this.combatPosition.distanceToSquared(info.position) <= Math.min(20, this.maxRangedAttackDistance) ** 2
+      : this._isTargetInDefendRange(info.position, info.isPlayer ? playerBodyBaseOffset : 0)))
+    return seat.contact ? info : null
+  }
+
   assignFollowTarget(target: NPC | Player, slotIndex: number, localOffset = followLocalOffset(slotIndex, this.isMounted), marchSpeed?: number,
     anchor?: { position: THREE.Vector3; yaw: number }): void {
     if (this.dead || target === this) return
+    this.battleFormation = null
     this.pursuitBlockedTargets.clear()
     this.releaseOutpostRampartGarrison()
     if (this.mount?.isFlyingMount) this.setEagleFlightOrder(null)
@@ -3370,10 +3444,11 @@ export class NPC {
     const recoveringPilum = this.animator.currentAction === 'pilumThrow'
     if (rt) markRuntime(rt, _collector)
     this.rebuildShield()
-    this.shield.shieldRaised = this.shield.active && (this.tacticalOrder === 'defend' || this.reactiveGuard.raised)
+    const battleShieldPose = this.shield.active ? this.battleFormation?.shieldPose ?? null : null
+    this.shield.shieldRaised = this.shield.active && (this.tacticalOrder === 'defend' || this.reactiveGuard.raised || battleShieldPose !== null)
     this.shieldCollider.refreshVisibility()
     this.animator.setEquipment(this.isUsingLance, this.shield.active, this.mount?.type as MountedPoseKind | undefined, true)
-    this.animator.setShieldRaised(this.shield.shieldRaised)
+    this.animator.setShieldRaised(this.shield.shieldRaised, battleShieldPose)
     this.rig.animation?.setEquipmentState?.({ mounted: this.isMounted })
     // A drawn bow owns the arms while ranged is active (the lance is hidden). Lance-ready
     // would cancel that bowAim each frame and restart its fade; the melee switch cancels it.
@@ -3416,14 +3491,22 @@ export class NPC {
       this.tacticalOrder = 'defend'
       if (this.state !== AIState.ATTACK) this.state = AIState.ATTACK
     }
-    if (!missionContact && ((this.tacticalOrder === 'formation'  || this.tacticalOrder === 'defend' && this.formationTarget?.arrivalOrder === 'defend' || this.tacticalOrder === 'follow' && !this.followCombatActive) && this.formationTarget)) {
+    // A battle formation marches and holds its seats, fighting only what comes into reach.
+    const battleContact = !missionContact && this.battleFormation
+      ? this._battleFormationContact(player, allNPCs, hostileNpcGrid, playerBodyBaseOffset) : null
+    const battleOrder = battleContact ? this.tacticalOrder : null
+    if (battleContact) {
+      this.tacticalOrder = 'defend'
+      if (this.state !== AIState.ATTACK) this.state = AIState.ATTACK
+    }
+    if (!missionContact && !battleContact && ((this.tacticalOrder === 'formation'  || this.tacticalOrder === 'defend' && this.formationTarget?.arrivalOrder === 'defend' || this.tacticalOrder === 'follow' && !this.followCombatActive) && this.formationTarget)) {
       if (rt) chargeRuntime(rt, 'targetMs', _collector)
       if (rt) markRuntime(rt, _collector)
       this._updateFormationMovement(dt, nearbyNPCs, obstacles, skipBoidsAndObstacles, navigationWorld)
       if (rt) chargeRuntime(rt, 'formationMs', _collector)
     } else {
       if (import.meta.env.DEV && _collector) { var _tTargetAI = performance.now() }
-      let targetInfo = missionContact ? missionTarget : this._getTarget(
+      let targetInfo = missionContact ? missionTarget : battleContact ?? this._getTarget(
         dt,
         player,
         allNPCs,
@@ -3619,6 +3702,7 @@ export class NPC {
 
     if (defensiveTargetOrder) this.tacticalOrder = defensiveTargetOrder
     if (missionOrder) this.tacticalOrder = missionOrder
+    if (battleOrder) this.tacticalOrder = battleOrder
     // Range/LoS/target loss can leave ATTACK before its movement branch runs.
     // Carry the bounded heading into acquisition without retaining a bow pose.
     if (wasOrbiting && this.state === AIState.CHASE && this.mount && !this._siegeTargetObstacle
@@ -5187,8 +5271,12 @@ export class NPC {
       this._clearObstacleDetour()
     }
 
+    // Battle-formation mates own fixed seats a pace apart: they neither steer around nor repel
+    // each other (the body solver still keeps them from overlapping), so ranks fill without jams.
+    const formationSeat = this.battleFormation?.commandId
     let bypassing = false
-    if (!skipBoidsAndObstacles && !isConfirmedLayeredStep && !isDifferentLayer && moveDir.lengthSq() > .0001) {
+    if (!skipBoidsAndObstacles && !isConfirmedLayeredStep && !isDifferentLayer && moveDir.lengthSq() > .0001
+      && formationSeat === undefined) {
       bypassing = this._steerFriendlyGroundBypass(dt, target.position, moveDir, nearbyNPCs, obstacles)
     } else this._friendlyBypass.clear()
 
@@ -5198,6 +5286,7 @@ export class NPC {
       const sepRadiusSq = NPC_SEPARATION_RADIUS * NPC_SEPARATION_RADIUS
       for (const other of nearbyNPCs) {
         if (other === this || other.dead) continue
+        if (formationSeat !== undefined && other.battleFormation?.commandId === formationSeat) continue
         const dx = this.combatPosition.x - other.combatPosition.x
         const dy = this.combatPosition.y - other.combatPosition.y
         const dz = this.combatPosition.z - other.combatPosition.z
@@ -5252,7 +5341,7 @@ export class NPC {
       ? Math.min(this.mount.baseSpeed, target.speedLimit ?? Infinity)
       : target.speedLimit ?? FORMATION_MOVE_SPEED
     this._moveByDirection(moveDir, followCatchUp ? baseSpeed * 1.15 : baseSpeed, dt,
-      followSprint || this.missionMovement, layeredStep?.tower
+      followSprint || this.missionMovement || Boolean(this.battleFormation?.sprint), layeredStep?.tower
         ? Math.hypot(this._tmpNavigationTarget.x - this.combatPosition.x, this._tmpNavigationTarget.z - this.combatPosition.z) : distance)
     if (layeredNav && isStairLayer(npcLayer)) {
       const stair = layeredNav.getStair(layerSide(npcLayer)!)
@@ -5597,7 +5686,7 @@ export class NPC {
         threatSq = Math.min(threatSq, this.combatPosition.distanceToSquared(other.combatPosition))
       }
     }
-    let ranged = chooseReversibleWeaponMode(this.arrows, this.rangedActive, threatSq,
+    let ranged = !this.battleFormation?.meleeOnly && chooseReversibleWeaponMode(this.arrows, this.rangedActive, threatSq,
       target && !target.isDead ? this.combatPosition.distanceToSquared(target.position) : null,
       this.maxRangedAttackDistance) === 'ranged'
     if (ranged && !this.rangedActive && target) {

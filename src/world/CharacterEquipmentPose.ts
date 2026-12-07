@@ -16,6 +16,12 @@ import { BOW_ARROW_REST, BOW_STRING_CONTACT } from './BowDrawHand'
 import { angleDifference, mountedBowTorsoTurn, MOUNTED_BOW_MAX_PITCH } from '../movement/MountedArcherOrbit'
 import { currentWorldQuaternion, localToWorldBelow, refreshWorldBelow, worldPositionBelow, worldQuaternionBelow, worldToLocalBelow } from './AnchoredWorldMatrix'
 const smooth = (x: number): number => { const t = THREE.MathUtils.clamp(x, 0, 1); return t * t * (3 - 2 * t) }
+/** Battle-formation overhead shield: hand height above the hips, reach in front, and the board's tilt to face up. */
+const SHIELD_OVERHEAD = {
+  height: .98,
+  forward: .2,
+  tilt: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2),
+} as const
 const SHIELD_POSE = { side: 0.36, height: 0.12, forward: 0.26 }
 
 export interface EquipmentPoseState {
@@ -30,6 +36,8 @@ export interface EquipmentPoseState {
   /** Measured selected handle cross-section, sampled once on attachment. */
   swordGripSections?: WeaponGripSections
   shieldRaised?: boolean
+  /** Battle-formation shield: held forward or overhead through every action. */
+  shieldPose?: 'front' | 'overhead'
   lance: boolean
   mounted: boolean
   /** Ground Orbit aim relative to saddle heading; pelvis and legs keep +Z. */
@@ -1022,7 +1030,12 @@ export class CharacterEquipmentPose {
       refreshWorldBelow(this.shieldBody, this.root)
       this.shieldBodyDelta.copy(this.root.matrixWorld).invert().multiply(this.shieldBody.matrixWorld).multiply(this.shieldBindInverse)
       this.shieldBodyRotation.setFromRotationMatrix(this.shieldBodyDelta)
-      if (state.shieldRaised && state.action === 'idle') {
+      if (state.shieldRaised && state.shieldPose === 'overhead') {
+        // Testudo rear ranks: the board lies flat above the head, its face turned to the sky.
+        this.target.set(.1, this.hipsY + SHIELD_OVERHEAD.height, SHIELD_OVERHEAD.forward).applyMatrix4(this.shieldBodyDelta)
+        this.shieldHandRotation.copy(this.shieldBodyRotation).multiply(SHIELD_OVERHEAD.tilt).multiply(this.shieldL)
+        this.left.solve(this.target, this.shieldHandRotation, this.frames.shieldLeft, this.shieldBodyRotation)
+      } else if (state.shieldRaised && (state.action === 'idle' || state.shieldPose === 'front')) {
         this.target.set(.12, this.hipsY + .38, this.selectedSource?.rig === 'varangian63' ? .52 : .46).applyMatrix4(this.shieldBodyDelta)
         this.shieldHandRotation.copy(this.shieldBodyRotation).multiply(this.shieldL)
         this.left.solve(this.target, this.shieldHandRotation, this.frames.shieldLeft, this.shieldBodyRotation)
