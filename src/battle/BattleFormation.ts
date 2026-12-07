@@ -19,7 +19,11 @@ export interface BattleFormationTraits {
 }
 
 export const BATTLE_FORMATION = {
-  testudo: { columnSpacing: 1.3, rowSpacing: 1.5, minColumns: 4, maxColumns: 10 },
+  /**
+   * A small testudo is about √n wide; a large one stops deepening at `maxRows` and widens instead
+   * (up to `maxColumns`), so a big army forms a broad block rather than a long column.
+   */
+  testudo: { columnSpacing: 1.3, rowSpacing: 1.5, minColumns: 4, maxColumns: 30, maxRows: 8 },
   wedge: { columnSpacing: 2.6, rowSpacing: 3.4, maxMembers: 50, rowWidths: [1, 3, 5, 7, 9, 11, 9, 7, 5, 3, 1] },
   /** A gather (集合) of only ranged soldiers stands this much more open in both directions. */
   rangedGatherSpacingScale: 1.5,
@@ -78,10 +82,11 @@ export function battleFormationRank(kind: BattleFormationKind, traits: BattleFor
   return traits.ranged ? 2 : traits.shield ? 0 : 1
 }
 
-/** Columns of a full testudo row: about √n, kept between 4 and 10 and inside the corridor. */
+/** Columns of a full testudo row: about √n but never more than 8 rows deep, 4–30 wide and inside the corridor. */
 export function testudoColumns(count: number, corridorColumns = Infinity): number {
-  const { minColumns, maxColumns } = BATTLE_FORMATION.testudo
-  const preferred = Math.min(count, Math.max(minColumns, Math.min(maxColumns, Math.round(Math.sqrt(count)))))
+  const { minColumns, maxColumns, maxRows } = BATTLE_FORMATION.testudo
+  const wanted = Math.max(Math.round(Math.sqrt(count)), Math.ceil(count / maxRows))
+  const preferred = Math.min(count, Math.max(minColumns, Math.min(maxColumns, wanted)))
   return Math.max(1, Math.min(preferred, Math.floor(corridorColumns)))
 }
 
@@ -122,7 +127,8 @@ export function battleFormationRows(kind: BattleFormationKind, ranks: readonly n
   }
   const line = ranks.filter(rank => rank < 2).length
   const ranged = ranks.length - line
-  const columns = testudoColumns(Math.max(1, line), corridor)
+  // Width from the whole block (archers included), so their rear rows do not stretch it deeper.
+  const columns = testudoColumns(Math.max(1, ranks.length), corridor)
   for (let left = line; left > 0; left -= columns) widths.push(Math.min(columns, left))
   for (let left = ranged; left > 0; left -= columns) widths.push(Math.min(columns, left))
   return widths

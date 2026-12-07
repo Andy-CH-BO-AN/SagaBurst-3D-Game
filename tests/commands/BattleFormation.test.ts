@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   assignBattleFormation,
   battleFormationAvailability,
+  battleFormationRows,
   battleShieldPose,
   CorridorWidth,
   wallColumns,
@@ -54,6 +55,17 @@ describe('Battle formation shapes', () => {
     for (const id of ['a0', 'a1', 'a2', 'a3']) expect(next.slots.get(id)!.row).toBe(2)
     expect(battleShieldPose('testudo', next.slots.get(behind)!, true)).toBe('front')
     expect(battleShieldPose('testudo', next.slots.get('t0')!, true)).toBe('overhead')
+  })
+
+  it('widens a large testudo instead of letting it grow past eight ranks deep', () => {
+    const rows = (line: number, archers = 0) => battleFormationRows('testudo', [...Array(line).fill(0), ...Array(archers).fill(2)])
+    expect(rows(16)).toEqual([4, 4, 4, 4])
+    expect(rows(50)).toHaveLength(8)
+    expect(rows(200)[0]).toBe(25)
+    expect(rows(200)).toHaveLength(8)
+    // Past 240 men the 30-wide cap lets it deepen again, still far shorter than a 10-wide column.
+    expect(rows(200, 100)[0]).toBe(30)
+    expect(rows(200, 100)).toHaveLength(11)
   })
 
   it('builds the 1-3-5-… wedge with lances at the tip, clipping rows to a narrow corridor', () => {
