@@ -105,7 +105,8 @@ import { PLAYER_FOOT_OFFSET, standingPlayerY } from '../player/PlayerFootBody'
 import { CombatFeelDirector, PLAYER_ACTOR_ID } from '../camera/CombatFeel'
 import { CombatFeedbackDirector } from '../combat/CombatFeedbackDirector'
 import { isPlayerHostileNpc } from '../world/HostileNpcGrid'
-import { MUSIC_ENEMY_RADIUS } from '../combat/CombatFeedback'
+import { MUSIC_ENEMY_RADIUS, footingSurface, type FootstepSurface } from '../combat/CombatFeedback'
+import type { PlayerFooting } from '../combat/CombatFeedbackDirector'
 import { PlayerInput } from '../player/PlayerInput'
 import { WeaponWheel } from '../player/WeaponWheel'
 import { bindWindowResize, configureSceneRenderer, GAMEPLAY_SCENE_MAX_PIXEL_RATIO } from '../rendering/SceneRenderer'
@@ -347,6 +348,9 @@ export class TownScene {
   private feedbackNpcsFresh = false
   private readonly feedbackObjects = new Map<string, THREE.Object3D | null>()
   private feedbackHostiles = 0
+  /** Open ground the player walks on: snow in a Viking town, packed earth and grass otherwise. */
+  private feedbackGround: FootstepSurface = 'grass'
+  private readonly feedbackFooting: PlayerFooting = { position: new THREE.Vector3(), onFoot: false, surface: 'grass' }
   private feedbackHostileTimer = 0
   private readonly ambient = new TownAmbientDialogue()
   private civilianLife = new TownCivilianLife()
@@ -1458,7 +1462,7 @@ export class TownScene {
       if (!structure) return
       player.markHitProcessed()
       const result = damageObstacle(structure.target, damage.damage, { source, method: 'melee', weaponId: weapon.id })
-      if (result.appliedDamage > 0) { this.damageNumbers.spawn(result.appliedDamage, structure.point); sound?.playSwordHit(0, true) }
+      if (result.appliedDamage > 0) { this.damageNumbers.spawn(result.appliedDamage, structure.point); sound?.playSwordHit(0, true, structure.point) }
       return
     }
     player.markHitProcessed()
@@ -1467,8 +1471,9 @@ export class TownScene {
     const context = { source, method: 'melee' as const, weaponId: weapon.id, contact }
     const result = contact.kind === 'mount' && contact.mount ? damageMount(contact.mount, amount, context) : target instanceof NPC ? damageNpc(target, amount, context) : null
     if (result?.hitSuccess && result.appliedDamage > 0) {
-      this.damageNumbers.spawn(result.appliedDamage, (target instanceof NPC ? target.combatPosition : target.group.position).clone().add(new THREE.Vector3(0, 1, 0)))
-      sound?.playSwordHit(0, true)
+      const struck = target instanceof NPC ? target.combatPosition : target.group.position
+      this.damageNumbers.spawn(result.appliedDamage, struck.clone().add(new THREE.Vector3(0, 1, 0)))
+      sound?.playSwordHit(0, true, struck)
     }
   }
 
@@ -2539,6 +2544,14 @@ export class TownScene {
     return true
   }
 
+  private playerFooting(): PlayerFooting {
+    const footing = this.feedbackFooting, player = this.player
+    footing.position.copy(player.position).setY(player.position.y - PLAYER_FOOT_OFFSET)
+    footing.onFoot = !player.isMounted && !player.dead
+    footing.surface = footingSurface(this.feedbackGround, footing.position.y, getTerrainHeight(footing.position.x, footing.position.z))
+    return footing
+  }
+
   private updateCombatFeedback(dt: number): void {
     this.feedbackNpcsFresh = false
     const feedback = this.combatFeedback
@@ -2546,6 +2559,7 @@ export class TownScene {
     this.feedbackHostileTimer -= dt
     if (this.feedbackHostileTimer <= 0) {
       this.feedbackHostileTimer = 0.5
+      this.feedbackGround = this.sceneContext.worldFaction === 'viking' ? 'snow' : 'grass'
       const origin = this.player.combatPosition
       let hostiles = 0
       for (const npc of this.collectLiveSceneNpcs()) {
@@ -2561,6 +2575,7 @@ export class TownScene {
       playerAction: this.player.combatAnimationAction,
       nearbyHostiles: this.feedbackHostiles,
       playing: !this.spectator && !this.player.spectatorOnly,
+      footing: this.playerFooting(),
     })
   }
 
@@ -3864,8 +3879,8 @@ export class TownScene {
       this.showCombatTarget(result.targetName, result.hpRatio)
     }
     if (result.hitSuccess) {
-      if (method === 'projectile') sound?.playProjectileImpact(mount.currentLod, !source)
-      else if (contact?.attackSource !== 'unarmed') sound?.playSwordHit(mount.currentLod, !source)
+      if (method === 'projectile') sound?.playProjectileImpact(mount.currentLod, !source, mount.group.position)
+      else if (contact?.attackSource !== 'unarmed') sound?.playSwordHit(mount.currentLod, !source, mount.group.position)
     }
     if (mount === this.cat && mount.dead && this.event.hostile) this.persistCasualties()
   }
@@ -3960,9 +3975,9 @@ export class TownScene {
     }
     if (applied > 0) {
       this.damageNumbers.spawn(applied, position)
-      if (method === 'projectile') sound?.playProjectileImpact(0, true)
-      else if (method === 'mount-impact') sound?.playHorseImpact(0, true)
-      else if (contact?.attackSource !== 'unarmed') sound?.playSwordHit(0, true)
+      if (method === 'projectile') sound?.playProjectileImpact(0, true, position)
+      else if (method === 'mount-impact') sound?.playHorseImpact(0, true, position)
+      else if (contact?.attackSource !== 'unarmed') sound?.playSwordHit(0, true, position)
     }
     this.activateHostility(); this.persistCasualties()
   }
@@ -4058,11 +4073,12 @@ export class TownScene {
       && this.profile.activeMission && this.residents.some(resident => resident.npc === target && resident.spec.duty === 'watchtower_guard'))
       this.commit(cloneCareerProfile(this.profile))
     if (this.defense.active && (this.defense.assault || source?.faction === Faction.ENEMY)) this.defense.noteEffectiveFriendlyDamage(target)
-    if (method === 'projectile') sound?.playProjectileImpact(target.currentLod, !source)
-    else if (method === 'mount-impact') sound?.playHorseImpact(target.currentLod, !source)
+    const struck = target.combatPosition
+    if (method === 'projectile') sound?.playProjectileImpact(target.currentLod, !source, struck)
+    else if (method === 'mount-impact') sound?.playHorseImpact(target.currentLod, !source, struck)
     else if (contact?.attackSource === 'unarmed') { /* Played by the applied-damage event. */ }
-    else if ((source?.meleeCombatKind ?? this.inventory.activeMelee?.combatKind) === 'lance') sound?.playLanceImpact(target.currentLod, !source)
-    else sound?.playSwordHit(target.currentLod, !source)
+    else if ((source?.meleeCombatKind ?? this.inventory.activeMelee?.combatKind) === 'lance') sound?.playLanceImpact(target.currentLod, !source, struck)
+    else sound?.playSwordHit(target.currentLod, !source, struck)
     if (target.faction === Faction.BANDIT && !this.isRetirementEvacuating(target)) {
       if (source) this.mission.alertGroupFor(target)
       else this.mission.provokeGroupFor(target)

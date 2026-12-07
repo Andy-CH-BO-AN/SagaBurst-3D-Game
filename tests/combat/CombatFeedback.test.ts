@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CombatActorRef, CombatEvent, CombatTargetRef } from '../../src/combat/CombatAttribution'
-import { combatCuesFor, playerFeedbackFor } from '../../src/combat/CombatFeedback'
+import { ambienceLevelFor, ambienceWeightFor, combatCuesFor, decayAmbienceEnergy, playerFeedbackFor } from '../../src/combat/CombatFeedback'
 import { Faction } from '../../src/world/NPC'
 
 const actor = (actorId: string): CombatActorRef => ({
@@ -34,5 +34,28 @@ describe('Synthesized combat cues', () => {
     expect(combatCuesFor(mountHit('enemy:2', 3))).toEqual([])
     expect(combatCuesFor(mountHit('enemy:2', 20))).toEqual(['mountPain'])
     expect(combatCuesFor(mountHit('player', 20, true))).toEqual(['mountFall', 'kill'])
+  })
+})
+
+describe('Distant-battle ambience', () => {
+  it('stays faint for a lone skirmish, swells in a sustained melee and fades once the fighting stops', () => {
+    const clash = damage('enemy:1', 'ally:2', 'melee', 20)
+    let energy = 0
+    /** `clashes` blows every half second for `seconds`. */
+    const run = (seconds: number, clashes: number): void => {
+      for (let step = 0; step < seconds * 2; step++) {
+        energy = decayAmbienceEnergy(energy, 0.5)
+        for (let i = 0; i < clashes; i++) energy += ambienceWeightFor(clash)
+      }
+    }
+    energy += ambienceWeightFor(clash)
+    run(3, 0)
+    expect(ambienceLevelFor(energy)).toBeLessThan(0.1)
+    run(6, 3)
+    expect(ambienceLevelFor(energy)).toBeGreaterThan(0.6)
+    run(20, 0)
+    expect(ambienceLevelFor(energy)).toBe(0)
+    // A fall is not a clash.
+    expect(ambienceWeightFor(damage('enemy:1', 'ally:2', 'fall', 20))).toBe(0)
   })
 })

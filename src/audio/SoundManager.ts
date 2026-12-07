@@ -11,6 +11,9 @@ export type AudioFaction = 'roman' | 'viking'
 export type CareerMissionVoiceCue = 'missionAccepted' | 'follow' | 'return' | 'dismiss' | 'townDefense'
 export type AudioCommand = 'attack' | 'defend' | 'formation' | 'charge'
 
+/** A world point on the ground plane, for panning a recorded one-shot. */
+export interface AudioPoint { x: number; z: number }
+
 export interface HorseGallopCandidate {
   id: object
   active: boolean
@@ -191,36 +194,38 @@ export class SoundManager {
     })
   }
 
-  playProjectileImpact(lod = 0, priority = false): void {
-    this._playBattleImpact('projectileImpact', lod, priority)
+  /** `at`, when given, pans the hit toward where it lands; without it the hit plays centred. */
+  playProjectileImpact(lod = 0, priority = false, at?: AudioPoint): void {
+    this._playBattleImpact('projectileImpact', lod, priority, at)
   }
 
   /**
    * Optional recording; one failed request per SoundManager lifetime, shared impact budget.
    * Without it, the soundscape synthesizes the thud so fists are never silent.
    */
-  playPunchHit(lod = 0, priority = false): void {
+  playPunchHit(lod = 0, priority = false, at?: AudioPoint): void {
     if (!SoundManager.isAudibleAtLod(lod)) return
     const synthesize = (): void => this.combatSoundscape.playPunch(lod === 0 ? 1 : PUNCH_LOD1_VOLUME)
     if (this.punchUnavailable) { synthesize(); return }
     const buffer = this.buffers.get('punchHit')
-    if (buffer) { this._startBattleImpact(buffer, priority); return }
+    if (buffer) { this._startBattleImpact(buffer, priority, at); return }
+    const point = at && { x: at.x, z: at.z }
     void this._load('punchHit').then((loaded) => {
-      if (loaded) this._startBattleImpact(loaded, priority)
+      if (loaded) this._startBattleImpact(loaded, priority, point)
       else synthesize()
     })
   }
 
-  playSwordHit(lod = 0, priority = false): void {
-    this._playBattleImpact('swordHit', lod, priority)
+  playSwordHit(lod = 0, priority = false, at?: AudioPoint): void {
+    this._playBattleImpact('swordHit', lod, priority, at)
   }
 
-  playLanceImpact(lod = 0, priority = false): void {
-    this._playBattleImpact('lanceImpact', lod, priority)
+  playLanceImpact(lod = 0, priority = false, at?: AudioPoint): void {
+    this._playBattleImpact('lanceImpact', lod, priority, at)
   }
 
-  playHorseImpact(lod = 0, priority = false): void {
-    this._playBattleImpact('horseImpact', lod, priority)
+  playHorseImpact(lod = 0, priority = false, at?: AudioPoint): void {
+    this._playBattleImpact('horseImpact', lod, priority, at)
   }
 
   playLevelUp(): void {
@@ -530,15 +535,18 @@ export class SoundManager {
     asset: 'projectileImpact' | 'swordHit' | 'lanceImpact' | 'horseImpact',
     lod: number,
     priority: boolean,
+    at?: AudioPoint,
   ): void {
     if (!SoundManager.isAudibleAtLod(lod)) return
     const buffer = this.buffers.get(asset)
     if (buffer) {
-      this._startBattleImpact(buffer, priority)
+      this._startBattleImpact(buffer, priority, at)
       return
     }
+    // The caller's vector may move before the recording finishes loading.
+    const point = at && { x: at.x, z: at.z }
     void this._load(asset).then((loaded) => {
-      if (loaded) this._startBattleImpact(loaded, priority)
+      if (loaded) this._startBattleImpact(loaded, priority, point)
     })
   }
 
@@ -585,7 +593,7 @@ export class SoundManager {
     }
   }
 
-  private _startBattleImpact(buffer: AudioBuffer, priority: boolean): void {
+  private _startBattleImpact(buffer: AudioBuffer, priority: boolean, at?: AudioPoint): void {
     if (this.battleImpactVoices.length >= MAX_BATTLE_IMPACT_VOICES) {
       if (!priority) return
       const victim = this.battleImpactVoices.find((voice) => !voice.priority)
@@ -593,7 +601,7 @@ export class SoundManager {
       this._stopBattleImpactVoice(victim)
     }
 
-    const source = this._startOneShot(buffer, REDUCED_BATTLE_SFX_VOLUME)
+    const source = this._startOneShot(buffer, REDUCED_BATTLE_SFX_VOLUME, 0, at)
     if (!source) return
     const voice: BattleImpactVoice = {
       source,
@@ -629,15 +637,22 @@ export class SoundManager {
     return true
   }
 
-  private _startOneShot(buffer: AudioBuffer, volume = 1, delaySeconds = 0): AudioBufferSourceNode | null {
+  private _startOneShot(buffer: AudioBuffer, volume = 1, delaySeconds = 0, at?: AudioPoint): AudioBufferSourceNode | null {
     try {
       const ctx = this._init()
       const source = ctx.createBufferSource()
       const gain = ctx.createGain()
       source.buffer = buffer
-      gain.gain.value = volume
       source.connect(gain)
-      gain.connect(ctx.destination)
+      const spatial = at ? this.combatSoundscape.spatial(at.x, at.z) : null
+      gain.gain.value = volume * (spatial?.gain ?? 1)
+      if (spatial && typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner()
+        panner.pan.value = spatial.pan
+        gain.connect(panner).connect(ctx.destination)
+      } else {
+        gain.connect(ctx.destination)
+      }
       if (delaySeconds > 0) source.start(ctx.currentTime + delaySeconds)
       else source.start()
       return source

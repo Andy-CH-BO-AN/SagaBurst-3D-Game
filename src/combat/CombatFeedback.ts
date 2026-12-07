@@ -9,6 +9,7 @@
 import type { CombatEvent } from './CombatAttribution'
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import { PLAYER_ACTOR_ID } from '../camera/CombatFeel'
+import { WEAPONS } from '../rpg/WeaponDatabase'
 
 // ── Player preferences (independent of the hit-stop / shake toggle) ──
 
@@ -167,6 +168,15 @@ export function cryFor(event: CombatEvent): { cry: CombatCry; faction: Character
 export type CombatCue = 'parry' | 'headshot' | 'kill' | 'mountPain' | 'mountFall' | 'structureHit' | 'structureCollapse'
 export const CONFIRM_CUES: ReadonlySet<CombatCue> = new Set(['headshot', 'kill'])
 
+/**
+ * Axes bite with a heavy chop layered over the recorded blade hit; every other melee
+ * weapon (swords, daggers, lances, fists) keeps the recording alone.
+ */
+export function meleeChopFor(event: CombatEvent): boolean {
+  if (event.type !== 'damage_applied' || event.method !== 'melee' || event.appliedDamage <= 0 || event.contactKind === 'shield') return false
+  return event.weaponId !== undefined && WEAPONS[event.weaponId]?.animationKind === 'axe'
+}
+
 /** Below this a mount takes the blow without a snort, like the humanoid pain threshold. */
 const MOUNT_PAIN_DAMAGE = 8
 
@@ -191,6 +201,60 @@ export function combatCuesFor(event: CombatEvent, playerId = PLAYER_ACTOR_ID): C
     case 'structure_destroyed':
       return ['structureCollapse']
   }
+}
+
+// ── Battlefield ambience ──
+
+/** Each clash adds this much battle energy; the energy halves every AMBIENCE_HALF_LIFE seconds. */
+export const AMBIENCE_HALF_LIFE = 3
+/** Energy at which the distant-battle bed reaches full level (≈ a dozen clashes in a few seconds). */
+const AMBIENCE_FULL_ENERGY = 14
+/** Clashes farther than this from the camera are beyond earshot of the battle bed. */
+export const AMBIENCE_RADIUS = 220
+
+/** A blow, block or death anywhere in earshot feeds the distant-battle bed; structures and falls do not. */
+export function ambienceWeightFor(event: CombatEvent): number {
+  switch (event.type) {
+    case 'damage_applied': return event.appliedDamage > 0 && event.method !== 'fall' && event.method !== 'siege' ? 1 : 0
+    case 'hit_blocked': return 1
+    case 'actor_killed': return 1.5
+    default: return 0
+  }
+}
+
+export function decayAmbienceEnergy(energy: number, dt: number): number {
+  return energy * Math.pow(0.5, dt / AMBIENCE_HALF_LIFE)
+}
+
+/** 0 (silent) to 1 (full battle bed); a single skirmish stays faint. */
+export function ambienceLevelFor(energy: number): number {
+  return clamp01((energy - 1) / (AMBIENCE_FULL_ENERGY - 1))
+}
+
+// ── Footsteps ──
+
+export type FootstepSurface = 'grass' | 'snow' | 'sand' | 'stone' | 'wood'
+
+/** Below this ground speed (m/s) the player is standing or shuffling: no steps. */
+const FOOTSTEP_MIN_SPEED = 1.2
+
+/** Ground speed of a full sprint (Player walk 8 m/s × sprint 2). */
+export const FOOTSTEP_SPRINT_SPEED = 16
+
+/** Seconds between steps at a ground speed: a walk (8 m/s) paces ≈ 0.46 s, a sprint ≈ 0.3 s. */
+/** Faster than any run: a teleport, respawn or fall, not a stride. */
+const FOOTSTEP_MAX_SPEED = 30
+/** Feet this far above the terrain stand on a walkway, rampart, ramp or bridge deck. */
+const RAISED_FOOTING = 0.6
+
+export function footstepInterval(speed: number): number | null {
+  if (!(speed >= FOOTSTEP_MIN_SPEED) || speed > FOOTSTEP_MAX_SPEED) return null
+  return Math.min(0.55, Math.max(0.26, 0.62 - speed * 0.02))
+}
+
+/** The scene's open ground, or planks once the feet stand clear of the terrain. */
+export function footingSurface(ground: FootstepSurface, feetY: number, terrainY: number): FootstepSurface {
+  return feetY - terrainY > RAISED_FOOTING ? 'wood' : ground
 }
 
 // ── Dynamic music ──

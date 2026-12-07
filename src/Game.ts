@@ -171,7 +171,8 @@ import { XongkoroVisual } from './world/XongkoroVisual'
 import { coopSession } from './coop/CoopLink'
 import { CombatFeelDirector, PLAYER_ACTOR_ID } from './camera/CombatFeel'
 import { CombatFeedbackDirector } from './combat/CombatFeedbackDirector'
-import { MUSIC_ENEMY_RADIUS } from './combat/CombatFeedback'
+import { MUSIC_ENEMY_RADIUS, footingSurface, type FootstepSurface } from './combat/CombatFeedback'
+import type { PlayerFooting } from './combat/CombatFeedbackDirector'
 import { PLAYER_FOOT_OFFSET } from './player/PlayerFootBody'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from './coop/CoopMission'
 import { announceCoopTownReturn, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, showCoopGuestEnd, type CoopPlayerSource } from './coop/CoopLaunch'
@@ -756,6 +757,9 @@ export class Game {
   private _feedbackNpcsFresh = false
   private readonly _feedbackStructures = new Map<string, THREE.Object3D | null>()
   private _feedbackHostiles = 0
+  /** Open battlefield ground under the player: snow on snowy maps and Viking outposts. */
+  private _footstepGround: FootstepSurface = 'grass'
+  private readonly _feedbackFooting: PlayerFooting = { position: new THREE.Vector3(), onFoot: false, surface: 'grass' }
   private _feedbackHostileTimer = 0
   private arrows: ArrowProjectile[] = []
   private readonly projectileTargets = new ProjectileTargetIndex<Player | NPC | Mount | DamageReceiver>()
@@ -937,8 +941,8 @@ export class Game {
         emit: this.combatEvents.emit,
       })
       if (result.hitSuccess) {
-        if (npc.meleeCombatKind === 'lance') this.soundManager.playLanceImpact(npc.currentLod, false)
-        else this.soundManager.playSwordHit(npc.currentLod, false)
+        if (npc.meleeCombatKind === 'lance') this.soundManager.playLanceImpact(npc.currentLod, false, targetNpc.combatPosition)
+        else this.soundManager.playSwordHit(npc.currentLod, false, targetNpc.combatPosition)
       }
     } else if (targetMount) {
       const result = damageMount(targetMount, damage, {
@@ -949,8 +953,8 @@ export class Game {
         emit: this.combatEvents.emit,
       })
       if (result.hitSuccess) {
-        if (npc.meleeCombatKind === 'lance') this.soundManager.playLanceImpact(npc.currentLod, false)
-        else this.soundManager.playSwordHit(npc.currentLod, false)
+        if (npc.meleeCombatKind === 'lance') this.soundManager.playLanceImpact(npc.currentLod, false, targetMount.group.position)
+        else this.soundManager.playSwordHit(npc.currentLod, false, targetMount.group.position)
       }
     }
   }
@@ -999,7 +1003,7 @@ export class Game {
     const impactLod = isPlayer
       ? (isMountHit && this.player.currentMount ? this.player.currentMount.currentLod : 0)
       : (_npc && isMountHit && _npc.mount ? _npc.mount.currentLod : _npc?.currentLod ?? 0)
-    this.soundManager.playProjectileImpact(impactLod, arrow.isPlayerFired || isPlayer)
+    this.soundManager.playProjectileImpact(impactLod, arrow.isPlayerFired || isPlayer, isPlayer ? undefined : hitPos)
     if (arrow.isPlayerFired && !isPlayer) {
       this.damageNumbers.spawn(damage, hitPos)
     }
@@ -1262,7 +1266,9 @@ export class Game {
       const skyKey = this.fieldMissionId ?? this.captainEagleMissionId ?? campaignConfig?.careerMissionId
       const skyPreset: SkyPreset = SKY_PRESETS.includes(skyQuery as SkyPreset) ? skyQuery as SkyPreset
         : this.isTrainingGround ? 'day' : skyKey ? skyPresetForKey(skyKey) : SKY_PRESETS[Math.floor(Math.random() * SKY_PRESETS.length)]
-      createSky(this.scene, resolveShadowMapSize(startupQuery), previewOutpostFaction === 'viking' || isSnowBattle, skyPreset)
+      const snowy = previewOutpostFaction === 'viking' || isSnowBattle
+      createSky(this.scene, resolveShadowMapSize(startupQuery), snowy, skyPreset)
+      this._footstepGround = snowy ? 'snow' : 'grass'
       const terrain = createTerrain(this.scene, {
         fortifiedCampFaction: isSnowBattle ? 'viking' : previewOutpostFaction,
         riverCrossing: isBridgeBattle,
@@ -5274,7 +5280,16 @@ export class Game {
       playerAction: this.player.combatAnimationAction,
       nearbyHostiles: this._feedbackHostiles,
       playing: this.controlMode === 'player' && !this.player.spectatorOnly,
+      footing: this._playerFooting(),
     })
+  }
+
+  private _playerFooting(): PlayerFooting {
+    const footing = this._feedbackFooting, player = this.player
+    footing.position.copy(player.position).setY(player.position.y - PLAYER_FOOT_OFFSET)
+    footing.onFoot = !player.isMounted && !player.dead
+    footing.surface = footingSurface(this._footstepGround, footing.position.y, getTerrainHeight(footing.position.x, footing.position.z))
+    return footing
   }
 
   private _holdActorForImpact(actorId: string, seconds: number): void {
@@ -5368,8 +5383,8 @@ export class Game {
         ? damageMount(contact.mount, finalDamage, context) : isDamageReceiver(target) ? damageReceiver(target, finalDamage, context) : damageNpc(target as NPC, finalDamage, context)
       if (result.hitSuccess) {
         if (isCharge && this.player.currentMount) this.player.currentMount.skipImpactThisFrame = true
-        if (combatKind === 'lance') this.soundManager.playLanceImpact(0, true)
-        else this.soundManager.playSwordHit(0, true)
+        if (combatKind === 'lance') this.soundManager.playLanceImpact(0, true, target.combatPosition)
+        else this.soundManager.playSwordHit(0, true, target.combatPosition)
         if (result.appliedDamage > 0) this.damageNumbers.spawn(result.appliedDamage, target.combatPosition.clone().add(new THREE.Vector3(0, 1, 0)))
         this._showEnemyHud(result.targetName, result.hpRatio)
       }
@@ -5523,7 +5538,7 @@ export class Game {
         onPlayerMountHitReceiver: (target, result) => {
           this.damageNumbers.spawn(result.appliedDamage, target.combatPosition)
           this._showEnemyHud(result.targetName, result.hpRatio)
-          this.soundManager.playHorseImpact(this.player.currentMount?.currentLod ?? 0, true)
+          this.soundManager.playHorseImpact(this.player.currentMount?.currentLod ?? 0, true, target.combatPosition)
         },
         npcGrid: this.npcGrid,
         selectHostileNpcGrid: (riderFaction) => selectHostileNpcGrid(riderFaction, this.playerHostileNpcGrid, this.npcFactionGrids),
@@ -5549,7 +5564,7 @@ export class Game {
           this._updateMountHud()
         },
         onNpcMountHitNpc: (_damage, attackerMount) => {
-          this.soundManager.playHorseImpact(attackerMount.currentLod, false)
+          this.soundManager.playHorseImpact(attackerMount.currentLod, false, attackerMount.group.position)
         },
       }
     )
