@@ -25,7 +25,7 @@ const AMBIENCE_VOLUME = 0.32
 export const SOUND_SAMPLES = [
   'roman_pain', 'roman_death', 'viking_pain', 'viking_death', 'bandit_pain',
   'horse_pain', 'horse_death', 'eagle_screech', 'parry_ring', 'wood_hit', 'structure_collapse', 'kill_confirm',
-  'step_grass', 'step_snow', 'step_sand', 'step_stone', 'battle_ambience', 'siege_ramp_roll',
+  'step_grass', 'step_snow', 'step_sand', 'step_stone', 'step_wood', 'battle_ambience', 'siege_ramp_roll',
 ] as const
 export type SoundSample = typeof SOUND_SAMPLES[number]
 
@@ -33,7 +33,7 @@ export type SoundSample = typeof SOUND_SAMPLES[number]
 const SAMPLE_GAIN: Record<SoundSample, number> = {
   roman_pain: 0.45, roman_death: 0.5, viking_pain: 0.42, viking_death: 0.5, bandit_pain: 0.45,
   horse_pain: 0.45, horse_death: 0.65, eagle_screech: 0.45, parry_ring: 0.7, wood_hit: 0.55, structure_collapse: 0.8,
-  kill_confirm: 0.65, step_grass: 0.22, step_snow: 0.22, step_sand: 0.2, step_stone: 0.2,
+  kill_confirm: 0.65, step_grass: 0.22, step_snow: 0.22, step_sand: 0.2, step_stone: 0.2, step_wood: 0.2,
   battle_ambience: 0.6, siege_ramp_roll: 0.8,
 }
 const CRY_SAMPLES: Record<CryVoice, Record<CombatCry, SoundSample>> = {
@@ -42,8 +42,8 @@ const CRY_SAMPLES: Record<CryVoice, Record<CombatCry, SoundSample>> = {
   // One bandit clip serves both; a death plays it lower and slower.
   bandit: { pain: 'bandit_pain', death: 'bandit_pain' },
 }
-const STEP_SAMPLES: Partial<Record<FootstepSurface, SoundSample>> = {
-  grass: 'step_grass', snow: 'step_snow', sand: 'step_sand', stone: 'step_stone',
+const STEP_SAMPLES: Record<FootstepSurface, SoundSample> = {
+  grass: 'step_grass', snow: 'step_snow', sand: 'step_sand', stone: 'step_stone', wood: 'step_wood',
 }
 /** A little random pitch so a repeated clip never sounds like the same take. */
 const vary = (spread = 0.06): number => 1 - spread + Math.random() * spread * 2
@@ -439,7 +439,7 @@ export class CombatSoundscape {
     const t = ctx.currentTime
     const w = 0.6 + 0.4 * Math.min(1, Math.max(0, weight))
     const clip = STEP_SAMPLES[surface]
-    const played = clip ? this.playSample(ctx, clip, this.sfxBus!, w, vary(0.08)) : 0
+    const played = this.playSample(ctx, clip, this.sfxBus!, w, vary(0.08))
     if (played) { this.track('step', Math.min(played, 0.4)); return }
     this.track('step', tone.length + 0.05)
     const crunch = ctx.createBiquadFilter()
