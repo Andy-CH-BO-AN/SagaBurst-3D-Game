@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { mountArmorImpactMax } from '../combat/MountArmor'
 import { mountStats } from '../combat/MountStats'
 import type { Player } from '../player/Player'
+import { PLAYER_FOOT_OFFSET } from '../player/PlayerFootBody'
 import { compareMounts,mountComparisonBasis,mountDetails,mountTraits,type MountComparisonBasis } from '../rpg/MountComparison'
 import type { EquipmentMountAdapter,EquipmentMountItem } from '../ui/EquipmentUI'
 import { BlackCatVisual,type FelineMountVariant } from '../world/BlackCatVisual'
@@ -252,6 +253,13 @@ export class CareerMountController implements EquipmentMountAdapter {
     return true
   }
 
+  /** Where the rider's feet touch: a ground mount's root is at its hooves, an on-foot player stands PLAYER_FOOT_OFFSET above. */
+  private riderFeet(): THREE.Vector3 {
+    const player = this.player(), feet = player.combatPosition
+    if (!player.isMounted || !player.currentMount || player.currentMount.isFlyingMount) feet.y -= PLAYER_FOOT_OFFSET
+    return feet
+  }
+
   activate(rawId: string): boolean {
     if (this.readProfile().activeMission?.duelMode === 'unarmed') return this.fail('空手對戰期間不能召喚或切換坐騎。')
     if (this.readProfile().activeRace) return this.fail('賽馬期間不能召喚或切換坐騎。')
@@ -300,7 +308,7 @@ export class CareerMountController implements EquipmentMountAdapter {
     const heading = deployment?.yaw ?? this.player().facingYaw
     const position = id === 'xongkoro'
       ? findEagleLandingPosition(deployment ?? { ...this.player().combatPosition, yaw: heading }, this.obstacles(), eagleOccupied, getScenePlayableWorldBound(this.scene))
-      : findSafeCareerMountPosition(this.player().combatPosition, this.obstacles(), occupied, { underRider: true })
+      : findSafeCareerMountPosition(this.riderFeet(), this.obstacles(), occupied, { underRider: true })
     if (!position) {
       if (pad && !previousPad) this.options.eaglePads?.release(PLAYER_EAGLE_PAD_OWNER)
       return this.fail('附近空間不足，請移到較空曠的位置。')
@@ -377,7 +385,7 @@ export class CareerMountController implements EquipmentMountAdapter {
       : id === 'xongkoro'
       ? findEagleLandingPosition(deployment ?? { ...this.player().combatPosition, yaw: heading }, this.obstacles(),
         [...this.occupied(), ...(this.options.eaglePads?.pads.filter(other => other.id !== pad?.id) ?? [])], getScenePlayableWorldBound(this.scene))
-      : findSafeCareerMountPosition(this.player().combatPosition, this.obstacles(), this.occupied(), { underRider: true })
+      : findSafeCareerMountPosition(this.riderFeet(), this.obstacles(), this.occupied(), { underRider: true })
     if (!position) return false
     const mount = new Mount(this.scene, careerMountType(id), position.x, position.z, position.y, careerMountAppearanceVariant(profile))
     mount.currentHp = Math.max(1, Math.min(mount.maxHp, retirement?.mount?.hp ?? this.hp.get(id) ?? mount.maxHp))

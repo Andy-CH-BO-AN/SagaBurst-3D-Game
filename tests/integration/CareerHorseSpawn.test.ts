@@ -5,6 +5,7 @@ import { CareerMountController } from '../../src/career/CareerMountController'
 import { createCareerProfile } from '../../src/career/CareerProfile'
 import { addCareerItem } from '../../src/career/CareerInventory'
 import type { RaceRider } from '../../src/career/CareerRaceState'
+import { PLAYER_FOOT_OFFSET } from '../../src/player/PlayerFootBody'
 import { Box3, Vector3 } from 'three'
 import { getTerrainHeight, getWalkRampHeight, type ObstacleData, type WalkRampSurface } from '../../src/world/Terrain'
 
@@ -43,10 +44,12 @@ describe('Career horse spawn appearance forwarding', () => {
 
 describe('Career horse summon placement on raised and indoor floors', () => {
   // Real activate() caller; only the Player and Mount render constructor are numeric doubles.
-  function summonAt(rider: Vector3, obstacles: ObstacleData[], companions: Vector3[] = []) {
+  // `feet` is where the rider stands; an on-foot Player reports its position PLAYER_FOOT_OFFSET higher.
+  function summonAt(feet: Vector3, obstacles: ObstacleData[], companions: Vector3[] = []) {
+    const rider = feet.clone().setY(feet.y + PLAYER_FOOT_OFFSET)
     const create = captureMountConstruction()
     const profile = createCareerProfile('roman'); addCareerItem(profile, 'horse', 1)
-    const player = { isFalling: false, isMounted: false, currentMount: null as unknown, facingYaw: 0, combatPosition: rider,
+    const player = { isFalling: false, isMounted: false, currentMount: null as unknown, facingYaw: 0, get combatPosition() { return rider.clone() },
       mountVehicle(mount: unknown) { player.currentMount = mount; player.isMounted = true } }
     const owner = new CareerMountController({} as never, () => player as never, () => profile, () => true, () => obstacles, () => companions)
     return { ok: owner.activate('horse'), create, player, status: owner.statusText }
