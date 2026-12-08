@@ -15,6 +15,9 @@ import {
 } from '../../src/battle/BattleFormation'
 import { BattleFormationRuntime, type BattleFormationActor } from '../../src/battle/BattleFormationRuntime'
 import type { TacticalOrder } from '../../src/battle/TacticalOrder'
+import type { NavigationWorld } from '../../src/navigation/NavigationWorld'
+import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
+import { getTownRampartLayout } from '../../src/town/TownRamparts'
 
 const foot = (extra: Partial<BattleFormationTraits> = {}): BattleFormationTraits =>
   ({ mounted: false, flying: false, shield: false, ranged: false, lance: false, ...extra })
@@ -178,6 +181,29 @@ describe('Live battle formations', () => {
     const xs = soldiers.map(actor => actor.seatPosition.x)
     expect(Math.max(...xs) - Math.min(...xs)).toBeLessThanOrEqual(4)
     expect(new Set(soldiers.map(actor => `${actor.seatPosition.x.toFixed(2)},${actor.seatPosition.z.toFixed(2)}`)).size).toBe(40)
+  })
+
+  it('slides an attacking wall testudo along the walkway toward an enemy who climbed on beside it, shields up, rampart duty kept', () => {
+    const layout = getTownRampartLayout()
+    const navigation = { townNav: new TownLayeredNavigation(layout, () => true), outpostNav: null } as unknown as NavigationWorld
+    const deck = layout.decks.find(entry => !entry.id.startsWith('landing:') && !entry.id.startsWith('corner:'))!.surface
+    const along = (deck.length + deck.landing) / 2
+    const mid = new Vector3(deck.startX + deck.dirX * along, deck.topY, deck.startZ + deck.dirZ * along)
+    const out = new Vector3(deck.dirZ, 0, -deck.dirX)
+    const runtime = new BattleFormationRuntime<Soldier>(() => navigation, [])
+    const soldiers = Array.from({ length: 8 }, (_, i) => new Soldier(`w${i}`, false, mid.x, mid.z))
+    runtime.create(9, 'testudo', 'roman_heavy_infantry', soldiers.map(actor => ({ actor, traits: foot({ shield: true }) })), mid, out)
+    runtime.command('roman_heavy_infantry', 'attack')
+    runtime.update(.1)
+    const start = soldiers.reduce((sum, actor) => sum + actor.seatPosition.x * deck.dirX + actor.seatPosition.z * deck.dirZ, 0) / soldiers.length
+    // An enemy 12m along the walkway, beside the block rather than ahead of it.
+    for (const actor of soldiers) actor.battleFormation!.target = { x: mid.x + deck.dirX * 12, z: mid.z + deck.dirZ * 12 }
+    for (let i = 0; i < 30; i++) runtime.update(.1)
+    const now = soldiers.reduce((sum, actor) => sum + actor.seatPosition.x * deck.dirX + actor.seatPosition.z * deck.dirZ, 0) / soldiers.length
+    expect(now - start).toBeGreaterThan(1)
+    expect(soldiers.every(actor => actor.battleFormation?.shieldPose)).toBe(true)
+    // Seated on the wall walk, they keep their rampart duty (archers shoot over the battlements).
+    expect(soldiers.every(actor => actor.battleFormation?.rampart)).toBe(true)
   })
 
   it('advances toward the nearest enemy a soldier reports, turning at most 30° a second', () => {

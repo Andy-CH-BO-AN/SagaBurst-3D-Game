@@ -58,6 +58,8 @@ export interface TownFourGateSiegeOptions {
   escortClearance?: TownSiegeEscortClearance
   /** A mission-owned temporary formation retains movement/target ownership. */
   externalMovementOwns?(npc: NPC): boolean
+  /** Runs before a sector's breach orders: the caller breaks up blocks whose soldiers must now answer it. */
+  beforeBreach?(event: TownGateBreachEvent): void
   /** Commander V may restore old equipment-derived roles; receipts remain in their original same-gate lists. */
   registerHit(ramp: MobileSiegeRamp<TownSiegeRampId>): void
   unregisterHit(ramp: MobileSiegeRamp<TownSiegeRampId>): void
@@ -253,6 +255,7 @@ export class TownFourGateSiege {
   private dispatch(event: TownGateBreachEvent): string[] {
     const sector = this.sectorById.get(event.gateId)
     if (!sector || this.restoring) return []
+    this.options.beforeBreach?.(event)
     const issued: string[] = []
     for (const id of event.kind === 'wall' ? sector.wallActorIds : sector.cavalryActorIds) {
       const npc = this.actorsById.get(id)

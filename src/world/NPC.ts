@@ -1450,6 +1450,7 @@ export class NPC {
     if (this.mount) this.mount.finishControlledFrame(dt, obstacles)
     else this._updateFootPhysics(previousPosition, dt, obstacles)
     this._updateMovementStamina(dt)
+    this._syncBattleShield()
     this.updateTownPeace(dt, distance, false, false, this.mount?.movementSpeed ?? this.visualMovementSpeed, 0, inFrustum)
     if (probe) chargeTownTravel(probe, travelStarted, peaceBefore)
   }
@@ -2093,8 +2094,12 @@ export class NPC {
    */
   holdBattleFormationSeat(seat: BattleFormationSeatState, position: THREE.Vector3, facing: THREE.Vector3, speedLimit: number): void {
     if (this.dead) return
+    // A wall-walk seat keeps (or takes up) the rampart duty of its wall; any other seat gives it up.
+    if (seat.rampart && !this.isMounted) {
+      if (this.standsOnOutpostRampart) { if (!this.rampartDuty.isOutpostActive) this.rampartDuty.activateOutpost() }
+      else if (!this.isTownRampartGarrisonActive) this.rampartDuty.activateTown(false)
+    } else if (this.isTownRampartGarrisonActive || this.rampartDuty.isOutpostActive) this.releaseOutpostRampartGarrison()
     if (this.battleFormation !== seat) {
-      this.releaseOutpostRampartGarrison()
       if (this.mount?.isFlyingMount) this.setEagleFlightOrder(null)
       this.assignSiegeObstacle(null)
       this.followTarget = null
@@ -3324,6 +3329,7 @@ export class NPC {
       }
     }
     this._updateMovementStamina(dt)
+    this._syncBattleShield()
     this.animator.setLocomotion(this.visualMovementSpeed, this.isMounted, this.isSprinting)
     this.animator.update(dt, cameraDistance, inFrustum)
     if (this.isMounted && this.mount) {
@@ -3365,7 +3371,19 @@ export class NPC {
       this.mount.setCameraDistance(cameraDistance)
       this.mount.setInFrustum?.(inFrustum)
     }
+    this._syncBattleShield()
     this.animator.update(dt, cameraDistance, inFrustum)
+  }
+
+  /**
+   * A battle-formation seat holds its shield (front or overhead) on every update path: the tiered
+   * siege steps skip the full update, which otherwise leaves a standing testudo's shields lowered.
+   */
+  private _syncBattleShield(): void {
+    const pose = this.shield.active ? this.battleFormation?.shieldPose ?? null : null
+    if (pose === null && !this.shield.shieldRaised) return
+    this.shield.shieldRaised = this.shield.active && (this.tacticalOrder === 'defend' || this.reactiveGuard.raised || pose !== null)
+    this.animator.setShieldRaised(this.shield.shieldRaised, pose)
   }
 
   update(
