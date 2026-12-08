@@ -62,7 +62,7 @@
   - `commanderArcherScreenTarget` 把攻方弓兵排在車前兩側、不擋車道。
   - 每門增援在左右兩車外側，與原護衛並排；命中不取消隨車推進，該車接牆、毀棄或停駛後交回入城導航，優先使用該車已開通的入口。
 - 開場龜甲陣（`OpeningBattleFormations`，只在 TownScene 提供 `formationNavigation` 時成立；不存檔，reload 後依現況重結、已散陣者不重結）：
-  - 守方每門兩個城牆陣（依站位在門左右分組，塔樓 `tower` 弓兵不入陣）與一個地面陣（前排在拒馬線後）；玩家接管者不入陣。`TownFourGateSiege` 的 `beforeBreach` 在該區破城命令前處理陣形：攻城車接牆（敵軍登城）時兩個城牆陣改下 Attack，保持龜甲陣、舉盾擋箭，沿城牆走道往士兵回報的最近敵人平移，陣端貼近即停、由座位上的士兵接戰（不離開量測到的直線城牆）；城門被毀時地面陣下 Charge（龜甲陣遇 Charge 即散陣），陣員再隨該區一起衝鋒；陣形中的盾牌姿勢在所有更新路徑（含準備階段的 town travel 與分層 siege step）都同步給動畫。
+  - 守方每門兩個城牆陣（依站位在門左右分組，塔樓 `tower` 弓兵不入陣；陣心對準該側攻城車的接牆點，即以 siege 同一套 `planTownSiegeRamps` 算出的 `deckConnection`，無法規劃時才以站位置中）與一個地面陣（前排在拒馬線後）；玩家接管者不入陣。`TownFourGateSiege` 的 `beforeBreach` 在該區破城命令前處理陣形：攻城車接牆（敵軍登城）時兩個城牆陣改下 Attack，保持龜甲陣、舉盾擋箭，沿城牆走道往士兵回報的最近敵人平移，陣端貼近即停、由座位上的士兵接戰（不離開量測到的直線城牆）；城門被毀時地面陣下 Charge（龜甲陣遇 Charge 即散陣），陣員再隨該區一起衝鋒；陣形中的盾牌姿勢在所有更新路徑（含準備階段的 town travel 與分層 siege step）都同步給動畫。
   - 攻方每車的護車步兵與外側增援各結一陣，以車尾線上的虛擬 leader 跟車；先鋒步兵每門一陣，以兩車推進速度朝城門前進，到門前、任一車接牆／停擺或城門非關閉即散陣 Charge。陣中成員由 `externalMovementOwns` 排除 route 搶令；散陣後依原收據／釋放流程交回 Gate AI。
   - `TownFourGateSiege` 的臨時 movement owner 排除 route／convoy 搶令；同一護車命令只刷新 formation 目標並保留受阻恢復狀態。ATTACKING checkpoint 缺任一 escort 收據即拒讀；`infantryEscort` checkpoint 嚴格驗證完整編組；已釋放者 reload 後不歸隊。
 - HUD：`FourGateDefenseHUD` 只在此任務存在並取代 TownScene 左上文字面板，不攔截輸入；資料只來自 `CommanderFourGateDefenseController.hudSource()` 唯讀快照，經 `FourGateDefenseHudModel` 轉成字串。每門守軍固定取部署時 `sectors[]` 的 `wallActorIds`＋`cavalryActorIds`（依 Actor ID 去重，**不隨玩家調動改歸屬**），中央機動隊、塔樓弓手與巨鷹只計入總兵力；敵軍沿用 `remainingEnemies`（未生成者不算死亡）；城門「開啟」與「已攻破」分開，攻城車狀態直接讀 `MobileSiegeRampController.state`。

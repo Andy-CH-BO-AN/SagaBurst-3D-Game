@@ -37,7 +37,8 @@ import type { CareerProfile } from './CareerProfile'
 import { advanceCommanderCavalryEscort, COMMANDER_CAVALRY_ESCORT, commanderCavalryEscortAssignments, commanderCavalryEscortTarget, createCommanderCavalryEscort, isCommanderCavalryEscorting } from './CommanderCavalryEscort'
 import { planCommanderFourGateDefenseDeployment } from './CommanderFourGateDefenseDeployment'
 import { COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, FOUR_GATE_RESERVE_SQUAD, commanderArcherScreenSide, commanderArcherScreenTarget, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
-import { TOWN_SIEGE_WORLD_EDGE_INSET, townSiegeFrame, townSiegeRampId, withinTownSiegeSector, type TownSiegeRampPlacement } from './TownFourGateSiegePolicy'
+import { planTownSiegeRamps, TOWN_SIEGE_WORLD_EDGE_INSET, townSiegeFrame, townSiegeRampId, withinTownSiegeSector, type TownSiegeEscortClearance, type TownSiegeRampPlacement } from './TownFourGateSiegePolicy'
+import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import { advanceCommanderFourGateDefenseCombat, advanceCommanderFourGateDefensePreparation, skipCommanderFourGateDefensePreparation, COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS, fourGateRemainingTargets, fourGateTargetsAccounted, recordNativeTownGuardCombat, resolveCommanderFourGateDefenseOutcome } from './CommanderFourGateDefenseState'
 import { advanceCommanderInfantryEscort, COMMANDER_INFANTRY_ESCORT, CommanderInfantryWings, commanderInfantryEscortAssignments, commanderInfantryEscortTarget, commanderInfantryWingTarget, createCommanderInfantryEscort, isCommanderInfantryEscorting, moveCommanderInfantryEscort } from './CommanderInfantryEscort'
 import type { CommanderTownResident } from './CommanderTownMissionController'
@@ -63,6 +64,12 @@ export type CommanderFourGateNavigation = TownSiegeNavigation & { grid: Pick<Nav
  * the sole owner of the eight vehicles, passages, convoy, topology and breach events. */
 /** The ground testudo's front rank stands this far behind the barricade line (m). */
 const DEFENDER_TESTUDO_BARRICADE_GAP = 1.2
+/** The escort rows' rear room and corridor that the siege plans its vehicles around. */
+const FOUR_GATE_ESCORT_CLEARANCE: TownSiegeEscortClearance = {
+  rear: COMMANDER_INFANTRY_ESCORT.requiredRearClearance, halfWidth: COMMANDER_CAVALRY_ESCORT.halfWidth,
+  releaseDistance: COMMANDER_CAVALRY_ESCORT.clearanceEndDistance, bodyRadius: COMMANDER_CAVALRY_ESCORT.bodyRadius,
+  lateralOffset: COMMANDER_CAVALRY_ESCORT.lateralOffset,
+}
 /** A flank wing's testudo: front rank this far behind its vehicle's tail, centred this far out to its side (m). */
 const WING_TESTUDO = { behind: 16, outside: 12 } as const
 /** A gate's vanguard marches in testudo between its two vehicles until its leader point stands this far outside the gate (m). */
@@ -312,11 +319,7 @@ export class CommanderFourGateDefenseController {
         : rangedIds.has(npc.combatantId) ? 'ranged' : 'siege-infantry', allowMountedRamps: true, approach: 'world-edge',
       // Retain the existing rear room for the escort rows. The swept corridor keeps the
       // 50m clip near the wall (a full sweep proved illegal against real Town obstacles at west:left).
-      escortClearance: {
-        rear: COMMANDER_INFANTRY_ESCORT.requiredRearClearance, halfWidth: COMMANDER_CAVALRY_ESCORT.halfWidth,
-        releaseDistance: COMMANDER_CAVALRY_ESCORT.clearanceEndDistance, bodyRadius: COMMANDER_CAVALRY_ESCORT.bodyRadius,
-        lateralOffset: COMMANDER_CAVALRY_ESCORT.lateralOffset,
-      },
+      escortClearance: FOUR_GATE_ESCORT_CLEARANCE,
       externalMovementOwns: npc => this.infantryWings.has(npc.combatantId) || this.isEscorting(npc) || this.inVanguardTestudo(npc),
       // Enemies on the wall: that gate's wall testudos attack as testudos, shields up against the arrows,
       // and so keep out of the sector's breach orders. A fallen gate: its ground testudo charges (a
@@ -569,6 +572,7 @@ export class CommanderFourGateDefenseController {
   private formDefenderTestudos(snap: boolean): void {
     const formations = this.formations
     if (!this.deployment || !formations) return
+    const docks = this.siegeDockPoints()
     const free = (id: string): NPC | undefined => {
       const npc = this.actorsById.get(id)
       return npc && !npc.dead && !this.isPlayerCommanded(npc) ? npc : undefined
@@ -584,6 +588,13 @@ export class CommanderFourGateDefenseController {
           return lateral * side > 0 ? [{ npc, station }] : []
         })
         if (!posts.length) continue
+        // Aimed at the point where this side's siege vehicle will dock, when the plan is known.
+        const dock = docks?.get(townSiegeRampId(sector.gateId, side))
+        if (dock) {
+          formations.open({ key: `wall:${sector.gateId}:${side}`, actors: posts.map(post => post.npc), forward, mode: 'defend', snap,
+            at: { center: { x: dock.x, y: dock.y, z: dock.z } } })
+          continue
+        }
         // Centre on the member post nearest the group's middle: a real wall-walk point, never a stair.
         const cx = posts.reduce((sum, post) => sum + post.station.x, 0) / posts.length
         const cz = posts.reduce((sum, post) => sum + post.station.z, 0) / posts.length
@@ -596,6 +607,20 @@ export class CommanderFourGateDefenseController {
       formations.open({ key: `ground:${sector.gateId}`, actors: ground, forward, mode: 'defend', snap,
         at: { front: townGatePoint(gate, 0, FOUR_GATE_GROUND_FRONT + DEFENDER_TESTUDO_BARRICADE_GAP) } })
     }
+  }
+
+  /**
+   * Where each siege vehicle's bridge will meet the wall walk: the same deterministic plan the siege
+   * builds its vehicles from. Null when it cannot be planned here (the testudos then centre on their posts).
+   */
+  private siegeDockPoints(): Map<TownSiegeRampId, THREE.Vector3> | null {
+    const world = this.context.world, passages = world.siegeDockPassages
+    if (!passages) return null
+    try {
+      const placements = planTownSiegeRamps(world.fortifications.rampartLayout, world.obstacles, obstacle => passages.isRailObstacle(obstacle),
+        'world-edge', FOUR_GATE_ESCORT_CLEARANCE)
+      return new Map(placements.map(placement => [placement.id, placement.deckConnection]))
+    } catch { return null }
   }
 
   /**
