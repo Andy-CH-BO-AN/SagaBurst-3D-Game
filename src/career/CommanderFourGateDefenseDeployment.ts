@@ -18,6 +18,8 @@ type GateStation = StationPose & { gateId: TownGateId; kind: 'wall' | 'cavalry';
 type Station = GateStation | (StationPose & { kind: 'reserve' })
 export interface CommanderFourGateDefenseEquipment {
   ranged: boolean
+  /** A bow: long enough reach for the gate tower windows and gallery. Javelins hold the wall's own firing gaps. */
+  bow?: boolean
   spear?: boolean
 }
 export interface CommanderFourGateDefenseDeployment {
@@ -238,15 +240,18 @@ export function planCommanderFourGateDefenseDeployment(missionId: string, roster
       if (!actor) throw new Error('Missing wall defender: ' + id)
       return { id, state: equipment(actor) }
     })
-    // The native archers take the firing gaps first. Preserve the native wall
-    // lanes, then assign reinforcement archers, melee and spearmen.
-    for (const { id, state } of wallNative) if (state.ranged) assign(id, ranged, gateId)
+    // Bows take the gate tower windows and gallery first (native, then reinforcement
+    // archers); 30m javelins would idle there and read as swordsmen. Javelins then
+    // fill the remaining wall firing gaps, ahead of the melee and spear lanes.
+    for (const { id, state } of wallNative) if (state.ranged && state.bow) assign(id, ranged, gateId)
+    for (const id of wallActorIds) if (added.get(id)?.role === 'archer') assign(id, ranged, gateId)
+    for (const { id, state } of wallNative) if (state.ranged && !state.bow) assign(id, ranged, gateId)
     for (const { id, state } of wallNative) if (!state.ranged && !state.spear) assign(id, meleePosts, gateId)
     for (const { id, state } of wallNative) if (!state.ranged && state.spear) assign(id, spearPosts, gateId)
     const extraMelee = [...melee, ...spears].values()
     for (const id of wallActorIds) {
       const member = added.get(id)
-      if (member) assign(id, member.role === 'archer' ? ranged : member.role === 'spear' ? spearPosts : extraMelee, gateId)
+      if (member && member.role !== 'archer') assign(id, member.role === 'spear' ? spearPosts : extraMelee, gateId)
     }
     for (const role of ['spear', 'ranged', 'melee'] as const) {
       const yard = groundStations(gateId, obstacles, role)

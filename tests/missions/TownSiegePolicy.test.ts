@@ -33,7 +33,9 @@ function expandedDeployment() {
   Object.assign(profile, careerRankFixture('roman', 'commander'), { totalMerit: 20_000, availableMerit: 20_000 })
   const mission = createCommanderMission(profile, 'commander-four-gate-defense', 'garrison')!
   const roster = fourGateNativeSpecs(mission), layout = getTownRampartLayout()
-  const kit = (actor: TownActorSpec) => ({ ranged: actor.unitKind === 'archer' || actor.unitKind === 'ranged', spear: actor.unitKind === 'spearman' })
+  // Town 'ranged' companies carry javelins here, archers carry bows.
+  const kit = (actor: TownActorSpec) => ({ ranged: actor.unitKind === 'archer' || actor.unitKind === 'ranged',
+    bow: actor.unitKind === 'archer', spear: actor.unitKind === 'spearman' })
   return { mission, roster, layout, deployment: planCommanderFourGateDefenseDeployment(mission.id, roster, layout, [], kit) }
 }
 
@@ -46,6 +48,9 @@ describe('Siege deployment and shared rule ownership', () => {
     const catalog = getCommanderMissionDefinition(mission.templateId)!
     const spears = new Set([...roster.filter(actor => actor.unitKind === 'spearman').map(actor => actor.id),
       ...commanderFourGateGarrisonSlots(mission.id).filter(slot => slot.role === 'spear').map(slot => slot.actorId)])
+    const bows = new Set([...roster.filter(actor => actor.unitKind === 'archer').map(actor => actor.id),
+      ...commanderFourGateGarrisonSlots(mission.id).filter(slot => slot.role === 'archer').map(slot => slot.actorId)])
+    const javelins = new Set(roster.filter(actor => actor.unitKind === 'ranged').map(actor => actor.id))
     expect(catalog.friendlyCombatants).toBe(deployment.stations.size + mission.fourGateDefense!.autonomousActorIds!.length + 1)
     expect([...deployment.stations.keys()].sort()).toEqual([...mission.friendlyActorIds].sort())
     expect(reserve.actorIds.every(id => deployment.stations.get(id)?.kind === 'reserve')).toBe(true)
@@ -58,6 +63,11 @@ describe('Siege deployment and shared rule ownership', () => {
         return station.kind === 'wall' && (townRampartHeight(layout, station.x, station.z)
           ?? getWalkRampHeight(house.deck, station.x, station.z)) !== null
       })).toBe(true)
+      // Gate tower windows and gallery go to bows before any javelin; no bow is left on a plain wall post.
+      const tower = (id: string) => { const station = deployment.stations.get(id)!; return 'tower' in station && station.tower === true }
+      expect(sector.wallActorIds.some(id => javelins.has(id) && tower(id))
+        && sector.wallActorIds.some(id => bows.has(id) && !tower(id))).toBe(false)
+      expect(sector.wallActorIds.some(id => bows.has(id) && tower(id))).toBe(true)
       const gate = TOWN_GATES.find(gate => gate.id === sector.gateId)!
       expect(sector.cavalryActorIds.every(id => {
         const station = deployment.stations.get(id)!
