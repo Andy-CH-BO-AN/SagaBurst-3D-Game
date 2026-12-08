@@ -188,6 +188,8 @@ function selection(overrides: Partial<SelectionActor> = {}) {
     hasActiveRangedWeapon: Object.getOwnPropertyDescriptor(NPC.prototype, 'hasActiveRangedWeapon')!,
     rangedProjectileSpeed: Object.getOwnPropertyDescriptor(NPC.prototype, 'rangedProjectileSpeed')!,
   })
+  // Player hostility follows the real targeting rule unless a case states it.
+  if (!('targetsPlayer' in overrides)) Object.defineProperty(actor, 'targetsPlayer', Object.getOwnPropertyDescriptor(NPC.prototype, 'targetsPlayer')!)
   actor.shield = new ShieldState(() => actor.hasActiveShield)
   actor.shield.equip(actor.shieldId)
   const targetPosition = new Vector3(0, 0, 20)
@@ -262,6 +264,13 @@ describe('Reversible NPC weapon choice', () => {
         surface: { startX: 0, startZ: 0, startY: 6, topY: 6, dirX: 0, dirZ: 1, length: 30, landing: 0, halfWidth: 2, mounted: true } }],
       ramps: [], corners: [], lengths: [], perimeter: 0, wallSpans: [],
     })
+    // A Town defender with the (non-hostile) commander standing beside him on the deck keeps his bow.
+    const town = selection({ faction: Faction.TOWN, holdsRampartFirePosition: true,
+      combatPosition: new Vector3(0, 6, 0), _activeNavigationWorld: { townNav } })
+    town.player.dead = false
+    town.player.combatPosition.set(0, 6, 1)
+    town.select()
+    expect(town.actor.rangedActive).toBe(true)
     const h = selection({ specialCombatProfile: 'maki-ranger', holdsRampartFirePosition: true,
       combatPosition: new Vector3(0, 6, 0), _activeNavigationWorld: { townNav } })
     h.target.position.set(0, 0, 5)
@@ -281,7 +290,7 @@ describe('Reversible NPC weapon choice', () => {
   })
 
   it('keeps a player-commanded wall defender shooting a visible hostile beyond a closer enemy below', () => {
-    const h = selection({ tacticalOrder: 'defend', combatPosition: new Vector3(0, 5, 0),
+    const h = selection({ tacticalOrder: 'defend', combatPosition: new Vector3(0, 5, 0), targetsPlayer: false,
       _activeNavigationWorld: { outpostNav: { getNavLayer: () => 'rampart_left' } },
       _findRangedTrajectoryBlocker: methods._findRangedTrajectoryBlocker })
     h.target.position.set(0, 0, 0)
