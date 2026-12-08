@@ -30,6 +30,8 @@ export const FOUR_GATE_RESERVE = {
   chargeDistance: 20,
   /** A hostile this close to the leader stops the march; the leader fights where he stands (m). */
   contactRadius: 10,
+  /** …counting only hostiles on about the leader's own level, never archers on the wall above (m). */
+  contactHeight: 2.5,
   /** The march resumes after this long without any contact (s). */
   quietSeconds: 2,
   /** A member farther than this from his own follow slot is straggling (m). */

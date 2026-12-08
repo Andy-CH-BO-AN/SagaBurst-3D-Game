@@ -909,22 +909,28 @@ export class CommanderFourGateDefenseController {
       if (npc.combatPosition.distanceToSquared(this.reserveSlot) > FOUR_GATE_RESERVE.straggleDistance ** 2) straggling++
     }
     if (!fighting) {
+      // Only ground the column can reach: archers on a wall walk or gate tower overhead do not stop it.
+      const level = FOUR_GATE_RESERVE.contactHeight
+      const near = (p: THREE.Vector3) => Math.abs(p.y - position.y) <= level && (p.x - position.x) ** 2 + (p.z - position.z) ** 2 <= radius ** 2
       const player = this.player()
-      fighting = !player.dead && player.position.distanceToSquared(position) <= radius ** 2
+      fighting = !player.dead && near(player.position)
         || grid.getNearbyInto(position, radius, this.reserveNearby).some(other => !other.dead
-          && combatAllegiancesHostile(leader, other) && other.combatPosition.distanceToSquared(position) <= radius ** 2)
+          && combatAllegiancesHostile(leader, other) && near(other.combatPosition))
     }
     march.quiet = fighting ? 0 : march.quiet + dt
     const share = followers ? straggling / followers : 0
     march.straggling = share > FOUR_GATE_RESERVE.straggleHalt || march.straggling && share > FOUR_GATE_RESERVE.straggleResume
     const commandId = RESERVE_MARCH_COMMAND_ID - TOWN_GATES.findIndex(gate => gate.id === gateId)
-    if (march.quiet >= FOUR_GATE_RESERVE.quietSeconds && !march.straggling) {
+    if (fighting) {
+      // Stopped by contact, the leader goes at it rather than standing off an enemy who holds too.
+      if (leader.tacticalOrder !== 'charge') leader.setTacticalOrder('charge')
+    } else if (march.quiet >= FOUR_GATE_RESERVE.quietSeconds && !march.straggling) {
       if (leader.formationCommandId !== commandId) {
         const facing = new THREE.Vector3(door.x - position.x, 0, door.z - position.z)
         leader.assignFormationTarget(commandId, door.clone(), facing.lengthSq() > 1e-6 ? facing.normalize() : new THREE.Vector3(0, 0, 1),
           undefined, 'defend')
       }
-    } else if (leader.formationCommandId === commandId) leader.setTacticalOrder('defend')
+    } else if (leader.formationCommandId === commandId || leader.tacticalOrder === 'charge') leader.setTacticalOrder('defend')
   }
 
   /** At the door the company is handed to the siege AI, exactly as a released vanguard is. */
