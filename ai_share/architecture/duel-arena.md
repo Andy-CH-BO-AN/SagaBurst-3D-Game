@@ -47,6 +47,7 @@
 - `main` 在一般回城恢復前辨識此紀錄；保存成功的敗北頁與被俘重整恢復頁共用說明，按「開始越獄」保存後進入俘虜方的競技場或英靈殿。
 - `CareerPrisonBreak` 集中三關 Tier、臨時戰俘與看守編制、固定獎勵、T1 劍的唯一歸屬與嚴格 parser；羅馬標槍兵保留 `legionary_pilum`。**不借用正式或 HR Actor，也不改永久配裝或坐騎所有權**。
 - `CareerArenaCombatScene` 是 `CareerArenaTrialScene` 與 `CareerPrisonBreakScene` 的共用戰鬥 host，兩者沿 `createSceneRenderer`／`bindWindowResize` 共用 renderer 政策。普通試煉保留 `CareerArenaSession` 的 profile、結算與回城交易；關押維持獨立逃脫軍功收據。逃脫的臨時名冊只作 runtime view，**不覆寫原任務戰報或部隊 checkpoint**。
+- `ARENA_TRIAL_DEFINITIONS[tier].friendlyTestudo` 的試煉在新部署（`stage === 'deploying'`）時，我方 NPC 以龜甲陣站在玩家前方（玩家與同點出生的合作隊友在陣後），開打後陣形前進；敵方不結陣。已交戰的 reload、關押與客機鏡像都不結陣。
 - `PrisonBreakLayout`／`PrisonBreakProps` 只在關押模式開出既有場景的地面鐵門通道。該場看守全倒只開門；玩家或任一存活戰俘從地面實際穿過指定門才全隊成功；玩家與戰俘全倒且無人逃出才失敗。
 - 玩家倒下後沿 `SpectatorCameraController` 觀戰；NPC 續戰與拾劍不中斷，開門後沿 Town formation travel 出門。
 - 結果與實際逃出者、逃脫軍功**同次保存**；保存失敗凍結快照供重試，**門外位置不先單獨寫入**。結果重載**不重發獎、不重播嘲諷或開門**。

@@ -59,11 +59,22 @@
 - 攻方護航：
   - `CommanderCavalryEscort`：槍騎沿車尾 formation 掩護，不成為 Crew、不改投射物防護；到達釋放距離（`COMMANDER_CAVALRY_ESCORT.releaseDistance`）或本車毀棄／停滯／無推手／全組死亡時，**原子保存** release receipt 與 Charge 後交回 Gate AI，保存失敗維持 escort。
   - `CommanderInfantryEscort`：護車步兵（ID `<mission>:<gate>:<left|right>:escort:infantry:<n>`，不是 Crew、不乘車、不改推車速度）跟在槍騎後方，不因距離城門釋放，只在本車 DOCKED／毀棄／停滯／全組死亡時保存 receipt，再經 `TownFourGateSiege.resumeExternalMovement` 入城。
-  - `commanderArcherScreenTarget` 把攻方弓兵排在車前兩側、不擋車道；先鋒步兵開戰即 Charge 城門。
-  - 每門增援分八列，左右兩車外側各四列，與原護衛並排。增援持有各自車輛的 formation 命令，命中不取消隨車推進；該車接牆、毀棄或停駛後交回入城導航，優先使用該車已開通的入口。
+  - `commanderArcherScreenTarget` 把攻方弓兵排在車前兩側、不擋車道。
+  - 每門增援在左右兩車外側，與原護衛並排；命中不取消隨車推進，該車接牆、毀棄或停駛後交回入城導航，優先使用該車已開通的入口。
+- 開場龜甲陣（`OpeningBattleFormations`，只在 TownScene 提供 `formationNavigation` 時成立；不存檔，reload 後依現況重結、已散陣者不重結）：
+  - 守方每門兩個城牆陣（依站位在門左右分組，塔樓 `tower` 弓兵不入陣）與一個地面陣（前排在拒馬線後）；玩家接管者不入陣，陣員不回應破門／破牆事件。
+  - 攻方每車的護車步兵與外側增援各結一陣，以車尾線上的虛擬 leader 跟車；先鋒步兵每門一陣，以兩車推進速度朝城門前進，到門前、任一車接牆／停擺或城門非關閉即散陣 Charge。陣中成員由 `externalMovementOwns` 排除 route 搶令；散陣後依原收據／釋放流程交回 Gate AI。
   - `TownFourGateSiege` 的臨時 movement owner 排除 route／convoy 搶令；同一護車命令只刷新 formation 目標並保留受阻恢復狀態。ATTACKING checkpoint 缺任一 escort 收據即拒讀；`infantryEscort` checkpoint 嚴格驗證完整編組；已釋放者 reload 後不歸隊。
 - HUD：`FourGateDefenseHUD` 只在此任務存在並取代 TownScene 左上文字面板，不攔截輸入；資料只來自 `CommanderFourGateDefenseController.hudSource()` 唯讀快照，經 `FourGateDefenseHudModel` 轉成字串。每門守軍固定取部署時 `sectors[]` 的 `wallActorIds`＋`cavalryActorIds`（依 Actor ID 去重，**不隨玩家調動改歸屬**），中央機動隊、塔樓弓手與巨鷹只計入總兵力；敵軍沿用 `remainingEnemies`（未生成者不算死亡）；城門「開啟」與「已攻破」分開，攻城車狀態直接讀 `MobileSiegeRampController.state`。
 - 玩家命令與 Dismiss receipt 原子鏡像到 mission／Siege checkpoint；`fourGateDefense` parser 保留完整騎手與原坐騎資源（空軍不進地面 parser）。結算經 `snapshotActiveMission` 把最後一幀與軍功／Tier 5 勝場同次保存，保存成功才清場並重建 Home Town。正式任務隔離 ambient 敵軍。
+
+## Game 開場陣形
+
+`Game` 的 `OpeningBattleFormations` 不存檔、不需玩家下令；玩家接管者（`officialPlayerOwnsActor`）不入陣，陣中成員的任務命令改對整陣下達。
+- 前哨防守 I–III 與恐怖前哨（新部署、非客機）：`planOutpostGateTestudo` 把守方步戰近戰排成一個龜甲陣堵在門內（寬度不超過門洞），其他地面守軍退到陣後；弓兵仍上城牆，`deployOutpostRampartGarrison(..., { melee: false })` 不再把近戰放上城牆。破門命令照常散陣。
+- 前哨救援：`MountedMissionMarchController` 的 `wedges` 讓每隊近戰騎兵以錐形陣跟在隊長身後行軍，衝鋒令改為整陣 Charge；已衝鋒的續讀不結陣。
+- 騎兵清剿：友軍近戰騎兵開場分成每陣至多 30 騎的錐形陣進攻，`_issueMigratedFieldCharge` 改令整陣 Charge。
+- 遭遇鐵騎／鐵騎破陣：敵方騎兵分陣結錐形陣，依 `heavyTacticalOrder` 由守位、進攻轉為整陣 Charge（同一命令只下一次，避免重設衝鋒）。
 
 ## Siege 任務 AI
 
