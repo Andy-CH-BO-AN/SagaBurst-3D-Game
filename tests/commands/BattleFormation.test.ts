@@ -122,6 +122,11 @@ describe('Battle formation shapes', () => {
     ]
     const circle = assignBattleFormation('circle', seats)
     expect(circle.rows.length).toBeGreaterThanOrEqual(3)
+    // Every head count (including casualty shrink down to 1) must seat every soldier without dropping anyone.
+    for (let n = 1; n <= 40; n++) {
+      const sized = assignBattleFormation('circle', Array.from({ length: n }, (_, i) => ({ id: `c${i}`, rank: 0 })))
+      expect(sized.slots.size).toBe(n)
+    }
     // Outer rings hold shields, inner rings hold unshielded melee, innermost holds archers.
     const maxShieldRow = Math.max(...Array.from({ length: 24 }, (_, i) => circle.slots.get(`s${String(i).padStart(2, '0')}`)!.row))
     const minMeleeRow = Math.min(...Array.from({ length: 4 }, (_, i) => circle.slots.get(`m${i}`)!.row))

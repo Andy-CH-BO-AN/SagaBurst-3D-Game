@@ -128,10 +128,10 @@ export function circleRings(count: number): { radius: number; capacity: number }
     }
     return rings
   }
-  let outer = Math.max(columnSpacing / 2, (count * columnSpacing) / (2 * Math.PI))
-  // Shrink outer radius down to the smallest multi-ring radius that still holds `count`.
+  // Guarantee `high` always holds at least `count` (guarding against IEEE-754 floor rounding).
   let low = columnSpacing / 2
-  let high = outer
+  let high = Math.max(low, ((count + 1) * columnSpacing) / (2 * Math.PI))
+  while (build(high).reduce((sum, ring) => sum + ring.capacity, 0) < count) high += rowSpacing
   for (let i = 0; i < 24; i++) {
     const mid = (low + high) / 2
     const total = build(mid).reduce((sum, ring) => sum + ring.capacity, 0)
