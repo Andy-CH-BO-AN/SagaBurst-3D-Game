@@ -374,6 +374,10 @@ export interface EntityCollisionBody {
   anchored?: boolean
   walkSurfaces?: boolean
   pushWeight?: number
+  /** Active battle-formation command id; same-formation teammates yield to mates moving to seats. */
+  formationId?: number
+  /** True while this soldier is actively walking to his battle-formation seat. */
+  formationMoving?: boolean
 }
 
 export type ObstacleDetourSide = -1 | 1
@@ -843,9 +847,22 @@ export function resolveEntityCollision(
   const distance = Math.sqrt(distanceSq)
   const normalX = distance > 0.0001 ? dx / distance : 1
   const normalZ = distance > 0.0001 ? dz / distance : 0
-  const pushDistance = minDistance - distance
-  const firstWeight = Math.max(0.01, first.pushWeight ?? 1)
-  const secondWeight = Math.max(0.01, second.pushWeight ?? 1)
+  let pushDistance = minDistance - distance
+  let firstWeight = Math.max(0.01, first.pushWeight ?? 1)
+  let secondWeight = Math.max(0.01, second.pushWeight ?? 1)
+  // Same battle-formation mates: seated soldiers yield so moving mates pass smoothly into their
+  // seats (and seated mates step back afterwards); two moving mates soften mutual push to avoid jams.
+  if (first.formationId !== undefined && first.formationId === second.formationId) {
+    if (first.formationMoving && !second.formationMoving) {
+      firstWeight = 3.0
+      secondWeight = 0.25
+    } else if (!first.formationMoving && second.formationMoving) {
+      firstWeight = 0.25
+      secondWeight = 3.0
+    } else if (first.formationMoving && second.formationMoving) {
+      pushDistance *= 0.35
+    }
+  }
   const totalWeight = firstWeight + secondWeight
   const firstPush = pushDistance * (secondWeight / totalWeight)
   const secondPush = pushDistance * (firstWeight / totalWeight)

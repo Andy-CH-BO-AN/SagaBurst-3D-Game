@@ -19,6 +19,7 @@ import type { TacticalOrder } from '../../src/battle/TacticalOrder'
 import type { NavigationWorld } from '../../src/navigation/NavigationWorld'
 import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
 import { getTownRampartLayout } from '../../src/town/TownRamparts'
+import { resolveEntityCollision, type EntityCollisionBody } from '../../src/world/Terrain'
 
 const foot = (extra: Partial<BattleFormationTraits> = {}): BattleFormationTraits =>
   ({ mounted: false, flying: false, shield: false, ranged: false, lance: false, ...extra })
@@ -366,5 +367,24 @@ describe('Live battle formations', () => {
     expect(soldiers.every(actor => actor.battleFormation?.kind === 'circle')).toBe(true)
     // Frontmost soldier stands at z ≈ 10 (never spilling past the front line toward the gate).
     expect(Math.max(...soldiers.map(actor => actor.seatPosition.z))).toBeCloseTo(10, 1)
+  })
+
+  it('lets a moving battle-formation soldier push aside a seated teammate without affecting enemy collisions', () => {
+    const body = (x: number, formationId?: number, formationMoving?: boolean): EntityCollisionBody => ({
+      position: new Vector3(x, 0, 0), radius: 0.5, height: 2.3, bottomOffset: 0, pushWeight: 1, formationId, formationMoving,
+    })
+    const mover = body(0, 7, true)
+    const seated = body(0.5, 7, false)
+    resolveEntityCollision(mover, seated, [])
+    // Seated mate absorbs >90% of the push so the moving mate passes smoothly into his seat.
+    expect(Math.abs(mover.position.x)).toBeLessThan(0.06)
+    expect(seated.position.x - 0.5).toBeGreaterThan(0.44)
+
+    // Enemy (no matching formationId) keeps symmetric 50/50 push.
+    const moverVsEnemy = body(0, 7, true)
+    const enemy = body(0.5, undefined, false)
+    resolveEntityCollision(moverVsEnemy, enemy, [])
+    expect(moverVsEnemy.position.x).toBeCloseTo(-0.25)
+    expect(enemy.position.x).toBeCloseTo(0.75)
   })
 })

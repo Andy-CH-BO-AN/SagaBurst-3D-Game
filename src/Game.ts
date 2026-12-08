@@ -5605,6 +5605,8 @@ export class Game {
         bottomOffset: 0,
         walkSurfaces: true,
         pushWeight: 1.0,
+        formationId: npc.battleFormation?.commandId,
+        formationMoving: Boolean(npc.battleFormation && npc.tacticalOrder === 'formation' && npc.currentState !== AIState.IDLE),
       })
     }
 

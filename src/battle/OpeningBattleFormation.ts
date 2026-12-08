@@ -23,6 +23,7 @@ import type { ObstacleData } from '../world/Terrain'
 /** An actor that can be stood straight onto its seat at deployment. */
 export interface OpeningFormationActor extends BattleFormationActor {
   readonly group: { readonly position: THREE.Vector3; readonly rotation: { y: number } }
+  snapToBattleFormationSeat?(position: THREE.Vector3, heading: number): void
 }
 
 export type OpeningFormationMode = 'attack' | 'defend' | 'follow'
@@ -110,8 +111,11 @@ export class OpeningBattleFormations<A extends OpeningFormationActor> {
     this.runtime.command(request.key, ORDER[request.mode])
     if (request.snap) {
       for (const { actor, position, heading } of this.runtime.seatsOf(request.key)) {
-        actor.group.position.copy(position)
-        actor.group.rotation.y = heading
+        if (actor.snapToBattleFormationSeat) actor.snapToBattleFormationSeat(position, heading)
+        else {
+          actor.group.position.copy(position)
+          actor.group.rotation.y = heading
+        }
       }
     }
     return kind

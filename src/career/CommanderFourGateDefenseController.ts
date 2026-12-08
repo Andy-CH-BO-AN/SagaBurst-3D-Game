@@ -560,9 +560,9 @@ export class CommanderFourGateDefenseController {
       if (!this.isPlayerCommanded(npc) && this.state.actors[npc.combatantId]?.order === 'defend'
         && !this.state.actors[npc.combatantId]?.formation && !npc.isTownRampartGarrisonActive) this.returnPlayerCommand(npc)
     }
-    // Formations are not saved: before the assault they form again on every load (straight onto their
-    // seats on a fresh deployment); a battle already under way keeps everyone where they were saved.
-    if (!this.state.attackStarted) this.formDefenderTestudos(previous.phase === 'DEPLOYING')
+    // Formations are not saved: before the assault they snap straight onto their seats so defenders
+    // start already formed up; a battle already under way keeps everyone where they were saved.
+    if (!this.state.attackStarted) this.formDefenderTestudos(true)
   }
 
   /** Formations stand only in a scene that gives them its navigation (the Town scene does). */
