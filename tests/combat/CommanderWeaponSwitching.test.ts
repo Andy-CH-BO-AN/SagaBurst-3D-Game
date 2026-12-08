@@ -110,6 +110,8 @@ interface SelectionActor {
   faction: Faction
   specialCombatProfile?: 'maki-ranger'
   holdsRampartFirePosition: boolean
+  /** NPC.targetsPlayer: an enemy targets the Player; a Town actor without a combat owner does not. */
+  targetsPlayer: boolean
   holdsRampartPosition?: boolean
   _activeNavigationWorld?: { townNav?: TownLayeredNavigation; outpostNav?: Pick<OutpostLayeredNavigation, 'getNavLayer'> }
   combatPosition: Vector3
@@ -165,7 +167,7 @@ interface SelectionMethods extends Pick<SelectionActor, '_cancelEquipmentCombatS
 const methods = NPC.prototype as unknown as SelectionMethods
 function selection(overrides: Partial<SelectionActor> = {}) {
   const actor = {
-    characterFaction: 'roman', faction: Faction.ENEMY, holdsRampartFirePosition: false, combatPosition: new Vector3(), rangedWeaponId: 'recurve_longbow',
+    characterFaction: 'roman', faction: Faction.ENEMY, targetsPlayer: true, holdsRampartFirePosition: false, combatPosition: new Vector3(), rangedWeaponId: 'recurve_longbow',
     meleeWeaponId: 'steel_sword', meleeAttackRadius: 1.8, shieldId: null, shieldPivot: { visible: false }, tacticalOrder: 'attack',
     shieldCollider: { refreshVisibility() { actor.shieldPivot.visible = actor.hasActiveShield && !actor.shield.shieldBroken } },
     assignedSiegeObstacle: null, _isAttackableObstacle: methods._isAttackableObstacle,
@@ -188,8 +190,6 @@ function selection(overrides: Partial<SelectionActor> = {}) {
     hasActiveRangedWeapon: Object.getOwnPropertyDescriptor(NPC.prototype, 'hasActiveRangedWeapon')!,
     rangedProjectileSpeed: Object.getOwnPropertyDescriptor(NPC.prototype, 'rangedProjectileSpeed')!,
   })
-  // Player hostility follows the real targeting rule unless a case states it.
-  if (!('targetsPlayer' in overrides)) Object.defineProperty(actor, 'targetsPlayer', Object.getOwnPropertyDescriptor(NPC.prototype, 'targetsPlayer')!)
   actor.shield = new ShieldState(() => actor.hasActiveShield)
   actor.shield.equip(actor.shieldId)
   const targetPosition = new Vector3(0, 0, 20)
@@ -265,7 +265,7 @@ describe('Reversible NPC weapon choice', () => {
       ramps: [], corners: [], lengths: [], perimeter: 0, wallSpans: [],
     })
     // A Town defender with the (non-hostile) commander standing beside him on the deck keeps his bow.
-    const town = selection({ faction: Faction.TOWN, holdsRampartFirePosition: true,
+    const town = selection({ faction: Faction.TOWN, targetsPlayer: false, holdsRampartFirePosition: true,
       combatPosition: new Vector3(0, 6, 0), _activeNavigationWorld: { townNav } })
     town.player.dead = false
     town.player.combatPosition.set(0, 6, 1)
