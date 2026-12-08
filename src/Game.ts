@@ -1,4 +1,4 @@
-import { playAppliedPunchHit } from './audio/SoundManager'
+import { commanderCommandVoice, playAppliedPunchHit } from './audio/SoundManager'
 import { AerialViewPolicy, usesAerialView } from './camera/AerialViewPolicy'
 import { CampaignSiegeAssault } from './campaign/CampaignSiegeAssault'
 import { getSiegeApproachClearances, isMobileSiegeRampEnabled, isSiegeRampCrewCandidate } from './campaign/MobileSiegeRampPolicy'
@@ -37,7 +37,9 @@ import { runBattlefieldMountFrame } from './battle/BattlefieldMountFrame'
 import { BattleSpawner, BattleSpawnPlan, NpcSpawnSpec, ROMAN_PLAYER_SPAWN, VIKING_PLAYER_SPAWN } from './battle/BattleSpawner'
 import { matchesArmyCommandTarget } from './battle/CommandTarget'
 import { officialFollowLocalOffset } from './battle/FollowOrder'
-import { FormationController, type FormationCommandAssignment } from './battle/FormationController'
+import { FormationController, battleFormationTraitsOf, type FormationCommandAssignment } from './battle/FormationController'
+import { isWedgeRider, OpeningBattleFormations, openRiderWedges } from './battle/OpeningBattleFormation'
+import { planOutpostGateTestudo, type OutpostGateTestudoPlan } from './campaign/OutpostGateTestudo'
 import { getT4HeroCombatModifiers, HERO_COMBAT_PROFILE_BY_ASSET, T4_UNIT_PROFILES, t4EquipmentIdsForArmy } from './battle/T4HeroCatalog'
 import { getT5ProfileForPreset, t5EquipmentIdsForArmy } from './battle/T5HeroCatalog'
 import type { TacticalOrder } from './battle/TacticalOrder'
@@ -79,7 +81,7 @@ import type { CareerTutorialLaunch } from './career/CareerTutorialLaunch'
 import { careerVeteranOutpostOwner, createCareerVeteranOutpostReinforcementPlan, createCareerVeteranOutpostSpawnPlan } from './career/CareerVeteranOutpost'
 import { createBridgeheadRoster } from './career/CommanderMissionCatalog'
 import { commanderOutpostCombatLocked, createCareerCommanderOutpostSpawnPlan, remainingCommanderAttackers } from './career/CommanderOutpost'
-import { COMMANDER_IRON_LEGION_ID, HEAVY_FIELD_SPECS, heavyCommandPlan, heavyFrontlineDistance, isHeavyFormationComplete, planVeteranCaltropDefense, shouldIssueHeavyFormation, shouldTriggerHeavyCounterCharge, shouldTriggerHeavyEnemyCharge, VETERAN_IRON_TIDE_ID, veteranCaltropWorldRects, type HeavyPoint } from './career/HeavyCavalryMissions'
+import { COMMANDER_IRON_LEGION_ID, HEAVY_FIELD_SPECS, heavyCommandPlan, heavyFrontlineDistance, isHeavyFormationComplete, planVeteranCaltropDefense, shouldIssueHeavyFormation, shouldTriggerHeavyCounterCharge, shouldTriggerHeavyEnemyCharge, SOLDIER_IRON_ENCOUNTER_ID, heavyTacticalOrder, VETERAN_IRON_TIDE_ID, veteranCaltropWorldRects, type HeavyPoint } from './career/HeavyCavalryMissions'
 import { careerHeavyPreloadPlan } from './career/HeavyCavalrySpawn'
 import { createHeavyFieldDeployment, getHeavyFieldMissionDefinition, isCareerHeavyFieldBattle, type HeavyFieldDeployment } from './career/HeavyFieldMission'
 import { MissionGuide } from './career/MissionGuide'
@@ -414,8 +416,9 @@ export class Game {
     // Stand beside the host instead of inside it.
     const body = this.player.isMounted && this.player.currentMount ? this.player.currentMount.group.position : this.player.position
     body.x += 3
-    // The host simulates the siege; this page's own vehicles give way to the host's mirror.
+    // The host simulates the siege (and the AI's formations); this page's own give way to the host's mirror.
     this.campaignSiegeAssault?.dispose()
+    this.openingFormations?.clear(); this.openingFormations = undefined; this.sweepWedgeKeys = []; this.heavyEnemyWedgeKeys = []; this.heavyEnemyWedgeOrder = null
     const mirror = this.coopGuest = new CoopGuestMission(port, reason => showCoopGuestEnd(reason))
     this._bindCoopGuestCommands(mirror)
     mirror.deploySquad(coopGuestOwnSquad())
@@ -427,11 +430,15 @@ export class Game {
     const formation = this.commandTerrainMesh
       ? new FormationController(this.scene, this.camera, guest.ownSquad, this.commandTerrainMesh, this.obstacles, this.navigationWorld, null)
       : null
+    formation?.setBattleFormationLeader(() => this.player)
     this.armyCommandController.close()
     this.commandSelectionMarker?.dispose()
     this.armyCommandController = new ArmyCommandController(
       guest.ownSquad, faction, this.input, this.armyCommandUI, formation,
-      order => { if (order !== 'follow') this.soundManager.playCommanderCommand(faction, order) },
+      (order, _target, formation) => {
+        const voice = commanderCommandVoice(order, formation)
+        if (voice) this.soundManager.playCommanderCommand(faction, voice)
+      },
       'follow',
       () => !this.player.dead && this.controlMode !== 'spectator',
       this.inventoryManager, 'squad', true,
@@ -690,6 +697,13 @@ export class Game {
     this._flushCareerSkillProgression()
   }
   private campaignOriginalDefenders: NPC[] = []
+  /** Formations AI units stand in from the opening (the outpost gate testudo); never saved. */
+  private openingFormations?: OpeningBattleFormations<NPC>
+  private sweepWedgeKeys: string[] = []
+  private heavyEnemyWedgeKeys: string[] = []
+  private heavyEnemyWedgeOrder: 'attack' | 'charge' | 'defend' | null = null
+  /** A fresh outpost defence: its foot melee plug the gate in one testudo. */
+  private outpostGateTestudo: OutpostGateTestudoPlan | null = null
   private careerOriginalCommandSquads = new Map<NPC, NPC['squadId']>()
   private campaignReinforcementSpawned = false
   private campaignReinforcementArrived = false
@@ -1257,6 +1271,11 @@ export class Game {
       const townFaction = isRomanTownBattle ? 'roman' : 'viking'
       await preloadArchitectureStatues()
       const townWorld = new TownWorld(townFaction, this.scene, Faction.TOWN)
+      // Same layered wall navigation as the Career Town: inner ramps, rampart walk,
+      // gatehouse decks and the command watchtower, so troops can fight on the walls.
+      this.navigationWorld.setTownRamparts(townWorld.fortifications.rampartLayout)
+      this.navigationWorld.townNav!.setSiegeGates(townWorld.gates)
+      this.navigationWorld.townNav!.setWatchtower(townWorld.commandWatchtower)
       terrainMesh = townWorld.terrainMesh
       obstacles = townWorld.obstacles
       obstacleMeshes = [townWorld.terrainMesh, townWorld.fortifications.root]
@@ -1434,6 +1453,9 @@ export class Game {
         battlePlan = createCareerVeteranOutpostSpawnPlan(campaignConfig, 'initial', {
           deployRampartGarrison,
         })
+        if (campaignConfig.careerMissionKind === 'veteran-outpost-defense' && !hasRampartCheckpoint && !isCoopGuestLaunch()) {
+          this.outpostGateTestudo = planOutpostGateTestudo(battlePlan.npcSpecs, campaignConfig.defenderFaction)
+        }
       } else if (campaignConfig.careerCommanderOutpost) {
         battlePlan = createCareerCommanderOutpostSpawnPlan(campaignConfig, 'initial', this.careerProfile?.activeMission)
       } else {
@@ -1443,6 +1465,9 @@ export class Game {
           deployRampartGarrison, careerGarrison: Boolean(campaignConfig.careerMissionId),
         })
         this._identifyPersonalOutpostWave(battlePlan, 'initial')
+        if (campaignConfig.careerMissionKind === 'outpost-defense' && !hasRampartCheckpoint && !isCoopGuestLaunch()) {
+          this.outpostGateTestudo = planOutpostGateTestudo(battlePlan.npcSpecs, campaignConfig.defenderFaction)
+        }
       }
     } else if (this.bridgeLaunch && this.careerProfile) {
       battlePlan = createCareerBridgeSpawnPlan(this.careerProfile)
@@ -1577,6 +1602,7 @@ export class Game {
       } else {
         const spawned = await this._executeBattleSpawnPlan(battlePlan, progress)
         for (const npc of spawned) this._configureCampaignInitialNpc(npc, campaignConfig)
+        this._formOutpostGateTestudo(spawned)
       }
       const careerOutpost = campaignConfig.careerVeteranOutpost ?? campaignConfig.careerCommanderOutpost
       const commanderAssaultActive = campaignConfig.careerCommanderOutpost?.runtimeState.activePhase === 'assault'
@@ -1610,6 +1636,7 @@ export class Game {
           campaignConfig.careerReliefPhase === 'charge', { chargeAfterFollow: true,
             squads: this._makeMountedMissionSquads(this.npcs, [1, 2]),
             acceptsActor: npc => !officialPlayerOwnsActor(this._careerCommandMission()?.officialSquad, npc.combatantId),
+            wedges: { formations: this._openingFormations(), key: 'relief-wedge', snap: !this._personalOutpostMission()?.battle },
           })
         this.reliefMarch.start()
       }
@@ -1858,15 +1885,17 @@ export class Game {
       this.scene, this.camera, this.hasCareerOfficialCommand ? this.npcs : this.personalSquad?.actors ?? this.npcs,
       terrainMesh, obstacles, this.navigationWorld, this.personalSquad ? null : formationRegion,
     )
+    formationController.setBattleFormationLeader(() => this.player)
     this.armyCommandController = new ArmyCommandController(
       this.hasCareerOfficialCommand ? this.npcs : this.personalSquad?.actors ?? this.npcs,
       playerFaction,
       this.input,
       this.armyCommandUI,
       formationController,
-      (order, target) => {
+      (order, target, formation) => {
         if (!this.hasCareerOfficialCommand || target === 'all' || target === 'squad:personal') this.personalSquad?.resumeCommand(order)
-        if (order !== 'follow') this.soundManager.playCommanderCommand(playerFaction, order)
+        const voice = commanderCommandVoice(order, formation)
+        if (voice) this.soundManager.playCommanderCommand(playerFaction, voice)
         if (this.hasCareerOfficialCommand) this._persistPersonalOutpost(true)
       },
       campaignConfig || this.bridgeLaunch || this.felineMissionId || this.tutorialLaunch ? 'defend' : (this.isDevCombat || isBridgePreview) ? 'defend' : 'attack',
@@ -1957,6 +1986,7 @@ export class Game {
         await gameplayNpcSpawns.wait(this.fieldRosterBatch!,
           (done, total) => progress(`${this.bridgeLaunch ? '部署橋頭部隊' : this.felineMissionId ? (this.careerFieldDeployment ? `部署${this.careerFieldDeployment.title}部隊` : isCareerHeavyFieldBattle(this.careerProfile?.activeMission) ? '部署鐵騎戰場部隊' : '部署六貓騎兵團') : '部署巨鷹部隊'} ${done} / ${total}…`))
         if (this.bridgeLaunch || this.felineMissionId) this._restoreFieldBattlePlayer()
+        if (this.felineMissionId) this._formOpeningRiderWedges()
         if (!this._persistCareerBattle(true, 0, { commit: true })) throw new Error('Career field initial deployment could not be saved')
         if (this.bridgeRuntime?.deployment.phase === 'spawning'
           && !this.bridgeRuntime.completeEnemyDeployment(this.fieldRosterBatch?.ready === true, state => this._saveBridgeDeployment(state, true))) {
@@ -2183,6 +2213,10 @@ export class Game {
     }
     this.armyCommandController.onAccepted = event => {
       if (this.tutorialLaunch?.stage !== 'captain' || event.target !== 'squad:1' || event.participantCount <= 0) return
+      if (event.order === 'formation') {
+        this.tutorialScene?.operation(event.battleKind === 'testudo' ? 'testudo' : event.battleKind === 'circle' ? 'circle' : 'formation')
+        return
+      }
       this.tutorialScene?.operation(event.order)
     }
     this.armyCommandController.onNavigation = (event, target) => {
@@ -2522,6 +2556,7 @@ export class Game {
       const variant = horseVariantForStableKey(stableKey)
       const mount = trackNpcSpawn(new Mount(this.scene, mountTypeFromId(spec.loadout?.mountId), spec.x, spec.z, spec.spawnY, variant))
       npc.mountVehicle(mount)
+      if (mount.isFlyingMount) mount.beginDeployedFlight()
       this.mounts.push(mount)
       this._aimTargetRegistry.registerMount(mount)
     }
@@ -2570,6 +2605,68 @@ export class Game {
       })
     }
     batch.seal()
+  }
+
+  /** Blocks formed at the opening without a command: the gate testudo and the mission wedges. */
+  private _openingFormations(): OpeningBattleFormations<NPC> {
+    return this.openingFormations ??= new OpeningBattleFormations<NPC>(() => this.navigationWorld, this.obstacles, battleFormationTraitsOf)
+  }
+
+  /**
+   * Cavalry Sweep: the friendly melee riders ride out in wedges and charge in them. Iron Encounter /
+   * Iron Tide: the enemy riders hold, advance and charge in wedges. Player-owned actors stay free.
+   */
+  private _formOpeningRiderWedges(): void {
+    const mission = this.careerProfile?.activeMission
+    if (!mission || mission.id !== this.felineMissionId) return
+    const riders = (ids: readonly string[]) => {
+      const set = new Set(ids)
+      return this.npcs.filter(npc => !npc.dead && set.has(npc.combatantId) && !officialPlayerOwnsActor(mission.officialSquad, npc.combatantId)
+        && isWedgeRider(battleFormationTraitsOf(npc)))
+    }
+    const centroid = (npcs: readonly NPC[]) => npcs.reduce((sum, npc) => ({ x: sum.x + npc.combatPosition.x / npcs.length, z: sum.z + npc.combatPosition.z / npcs.length }), { x: 0, z: 0 })
+    const deployment = this.careerFieldDeployment
+    if (deployment?.kind === 'cavalry-sweep') {
+      if (mission.fieldFriendlyCharge) return
+      const yaw = deployment.playerYaw
+      this.sweepWedgeKeys = openRiderWedges(this._openingFormations(), 'sweep-wedge', riders(mission.friendlyActorIds),
+        { x: Math.sin(yaw), z: Math.cos(yaw) }, 'attack', { fallbackGoal: deployment.enemyCenter })
+      return
+    }
+    const state = mission.commanderMission?.heavyField
+    if (!state || !isCareerHeavyFieldBattle(mission) || (mission.templateId !== SOLDIER_IRON_ENCOUNTER_ID && mission.templateId !== VETERAN_IRON_TIDE_ID)) return
+    const order = heavyTacticalOrder(mission.templateId, 'enemy', state)
+    const enemies = riders(mission.targetActorIds)
+    const friendlyIds = new Set(mission.friendlyActorIds)
+    const friendlies = this.npcs.filter(npc => !npc.dead && friendlyIds.has(npc.combatantId))
+    if (!enemies.length || !friendlies.length) return
+    const from = centroid(enemies), to = centroid(friendlies)
+    const forward = new THREE.Vector3(to.x - from.x, 0, to.z - from.z)
+    if (forward.lengthSq() < 1e-6) return
+    forward.normalize()
+    this.heavyEnemyWedgeKeys = openRiderWedges(this._openingFormations(), 'iron-wedge', enemies, forward,
+      order === 'defend' ? 'defend' : 'attack', { fallbackGoal: to })
+    this.heavyEnemyWedgeOrder = order === 'defend' ? 'defend' : 'attack'
+    if (order === 'charge') this._commandHeavyEnemyWedges('charge')
+  }
+
+  /** Commands the enemy wedges once per order change: a repeated command would reset their charge. */
+  private _commandHeavyEnemyWedges(order: TacticalOrder): void {
+    const mode = order === 'charge' ? 'charge' : order === 'defend' ? 'defend' : 'attack'
+    if (mode === this.heavyEnemyWedgeOrder) return
+    this.heavyEnemyWedgeOrder = mode
+    for (const key of this.heavyEnemyWedgeKeys) this.openingFormations?.command(key, mode)
+  }
+
+  /** Stands the planned gate testudo straight onto its seats, holding the gate. */
+  private _formOutpostGateTestudo(spawned: readonly NPC[]): void {
+    const plan = this.outpostGateTestudo
+    if (!plan) return
+    const ids = new Set(plan.actorIds)
+    const members = spawned.filter(npc => ids.has(npc.combatantId))
+    if (!members.length) return
+    this._openingFormations().open({ key: 'outpost-gate', actors: members, at: { front: plan.front }, forward: plan.forward,
+      mode: 'defend', snap: true, maxWidth: plan.maxWidth })
   }
 
   private _configureCampaignInitialNpc(npc: NPC, campaign: DefenseCampaignLaunchConfig, restorePosition = true): void {
@@ -2729,8 +2826,10 @@ export class Game {
   private _issueMigratedFieldCharge(mission: ActiveCareerMission, friendlyIds: ReadonlySet<string>): void {
     if (mission.fieldFriendlyCharge) return
     mission.fieldFriendlyCharge = true
+    for (const key of this.sweepWedgeKeys) this.openingFormations?.command(key, 'charge')
     for (const npc of this.npcs) {
       if (npc.dead || !friendlyIds.has(npc.combatantId) || npc.tacticalOrder === 'charge') continue
+      if (this.openingFormations?.owns(npc)) continue
       if (officialPlayerOwnsActor(mission.officialSquad, npc.combatantId)) continue
       npc.setTacticalOrder('charge')
     }
@@ -2744,6 +2843,8 @@ export class Game {
     const side = npc.faction === Faction.PLAYER ? 'friendly' : 'enemy'
     const plan = heavyCommandPlan(mission.templateId, side, state)
     const facing = new THREE.Vector3(0, 0, npc.faction === Faction.PLAYER === (this.careerProfile?.faction === 'viking') ? -1 : 1)
+    // An enemy rider seated in a wedge takes the order with his wedge.
+    if (side === 'enemy' && this.openingFormations?.owns(npc)) { this._commandHeavyEnemyWedges(plan.order); return }
     if (plan.kind === 'charge' || plan.kind === 'plain') { npc.setTacticalOrder(plan.order); return }
     if (plan.kind === 'march') {
       const captainId = this.heavyDeployment?.captainActorId
@@ -2780,7 +2881,8 @@ export class Game {
     state.enemyChargeTriggered = true
     this.felineChargeUnsubscribe?.(); this.felineChargeUnsubscribe = undefined
     const targets = new Set(mission.targetActorIds)
-    for (const npc of this.npcs) if (!npc.dead && targets.has(npc.combatantId)) npc.setTacticalOrder('charge')
+    this._commandHeavyEnemyWedges('charge')
+    for (const npc of this.npcs) if (!npc.dead && targets.has(npc.combatantId) && !this.openingFormations?.owns(npc)) npc.setTacticalOrder('charge')
     this.soundManager.playCommanderCommand(this.careerProfile!.faction === 'roman' ? 'viking' : 'roman', 'charge')
     this._persistHeavyState('敵軍已衝鋒；狀態將隨下次戰場存檔重試。')
   }
@@ -2835,7 +2937,8 @@ export class Game {
     if (!friendly.length || !enemy.length || !shouldTriggerHeavyCounterCharge(state, heavyFrontlineDistance(friendly, enemy))) return
     state.counterChargeTriggered = true
     const chargers = spec.counterCharge === 'friendly' ? friendlyIds : enemyIds
-    for (const npc of this.npcs) if (!npc.dead && chargers.has(npc.combatantId)) npc.setTacticalOrder('charge')
+    if (spec.counterCharge === 'enemy') this._commandHeavyEnemyWedges('charge')
+    for (const npc of this.npcs) if (!npc.dead && chargers.has(npc.combatantId) && !this.openingFormations?.owns(npc)) npc.setTacticalOrder('charge')
     const side = spec.counterCharge === 'friendly' ? this.careerProfile!.faction : this.careerProfile!.faction === 'roman' ? 'viking' : 'roman'
     this.soundManager.playCommanderCommand(side, 'charge')
     this._persistHeavyState('反衝鋒已觸發；狀態將隨下次戰場存檔重試。')
@@ -3076,6 +3179,8 @@ export class Game {
         const controlled = officialPlayerOwnsActor(mission.officialSquad, npc.combatantId)
         const restoreOrder = !mission.officialSquad?.actorIds.includes(npc.combatantId) || controlled
         if (actor) restoreCommandActor(npc, restoreOrder ? actor : { ...actor, order: undefined, formation: undefined }, this.careerVeteranActorMounts.get(npc.combatantId) ?? undefined)
+        // A saved flight is the battle as it was. A fresh eagle was only parked on its pad.
+        if (npc.mount?.isFlyingMount && !actor?.mount?.flight) npc.mount.beginDeployedFlight()
         // The persisted one-shot trigger is authoritative over an older actor checkpoint.
         // This intentionally restores Charge without replaying the voice/horn.
         if (this.felineMissionId && npc.faction === Faction.ENEMY && mission.commanderMission?.felineChargeTriggered) {
@@ -4300,6 +4405,7 @@ export class Game {
     for (const batch of this.spawnBatches) batch.cancel()
     this.personalSquad?.cleanup()
     this.campaignSiegeAssault?.dispose()
+    this.openingFormations?.clear(); this.openingFormations = undefined; this.sweepWedgeKeys = []; this.heavyEnemyWedgeKeys = []; this.heavyEnemyWedgeOrder = null
     for (const npc of this.npcs) { this._aimTargetRegistry?.unregisterNpc?.(npc); npc.dispose() }
     for (const mount of this.mounts) { this._aimTargetRegistry?.unregisterMount?.(mount); mount.dispose() }
     this.battleStats?.dispose?.()
@@ -5499,6 +5605,8 @@ export class Game {
         bottomOffset: 0,
         walkSurfaces: true,
         pushWeight: 1.0,
+        formationId: npc.battleFormation?.commandId,
+        formationMoving: Boolean(npc.battleFormation && npc.tacticalOrder === 'formation' && npc.currentState !== AIState.IDLE),
       })
     }
 
@@ -5844,6 +5952,7 @@ export class Game {
     }
     this._activeLoopNpc = null
     this.armyCommandController.postUpdate()
+    this.openingFormations?.update(dt)
     const npcUpdateMs = profile ? performance.now() - t0 : 0
     if (profile) {
       this.devGridStats.queriesPerFrame = devQueriesCount

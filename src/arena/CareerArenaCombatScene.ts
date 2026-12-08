@@ -69,6 +69,8 @@ import { prepareByzantineEquipment, preloadHighTierEquipment } from '../world/Hi
 import { preloadMakiRangerBow } from '../world/MakiRangerEquipment'
 import { Mount } from '../world/Mount'
 import { Faction, NPC } from '../world/NPC'
+import { OpeningBattleFormations } from '../battle/OpeningBattleFormation'
+import { battleFormationTraitsOf } from '../battle/FormationController'
 import { preloadPaladinEquipment } from '../world/PaladinEquipment'
 import { PLAYER_FOOT_OFFSET } from '../player/PlayerFootBody'
 import { MOUNT_BODY_HEIGHT, MOUNT_MOVEMENT_RADIUS } from '../world/MountGroundBody'
@@ -78,6 +80,8 @@ import { announceCoopScene, coopGuestCharacterAssets, coopGuestPlayerSource, isC
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from '../coop/CoopMission'
 
 const RESUME_GRACE_SECONDS = 3
+/** The friendly testudo's front rank stands this far behind the player at deployment (m). */
+const FRIENDLY_TESTUDO_AHEAD_OF_PLAYER = 2.4
 
 export interface CareerArenaTrialCallbacks {
   /** The trial is settled (or cancelled) and saved; Town may be rebuilt. */
@@ -148,6 +152,8 @@ export class CareerArenaCombatScene {
   private tracker!: BattleStatsTracker
   private formation!: ArenaTrialFormation
   private bodies: Body[] = []
+  /** The friendly NPCs' opening testudo (trial tiers that ask for one); never on a co-op guest's mirror. */
+  private trialFormations?: OpeningBattleFormations<NPC>
   /** Everyone out of the fight, including bodies knocked before a reload (those are never rebuilt). */
   private readonly knocked = new Set<string>()
   private shots: Shot[] = []
@@ -349,6 +355,7 @@ export class CareerArenaCombatScene {
       if (saved.shieldImpact !== undefined) this.player.shield.shieldImpactRemaining = Math.min(this.player.shield.shieldImpactMax, saved.shieldImpact)
     }
     if (!settled) await this.buildBodies(trial, progress)
+    if (!settled && !this.disposed) this.formFriendlyTestudo(trial)
     this.hp.setFill(this.player.hpRatio)
     this.quiver.setArrowCount(this.player.arrowCount)
     this.combatElapsed = trial.combatElapsed
@@ -409,6 +416,23 @@ export class CareerArenaCombatScene {
     }
   }
 
+  /**
+   * A fresh deployment of a trial that asks for it stands its friendly NPCs in a testudo just ahead
+   * of the player, facing the enemy, so the player (and any co-op partner, who spawns beside him)
+   * takes the rear; it advances once the fight begins. A reload of a fight already
+   * engaged keeps everyone where they were saved.
+   */
+  private formFriendlyTestudo(trial: ArenaTrialState): void {
+    if (this.prison || this.coopGuestPage || trial.stage !== 'deploying' || !ARENA_TRIAL_DEFINITIONS[trial.tier].friendlyTestudo) return
+    const friendly = this.bodies.filter(body => body.team === 'friendly' && !body.npc.dead).map(body => body.npc)
+    const formations = new OpeningBattleFormations<NPC>(() => this.navigation, this.arena.obstacles, battleFormationTraitsOf)
+    const { player } = this.formation
+    const forward = { x: Math.sin(player.yaw), z: Math.cos(player.yaw) }
+    const kind = formations.open({ key: 'friendly', actors: friendly, mode: 'defend', snap: true, forward,
+      at: { rear: { x: player.x + forward.x * FRIENDLY_TESTUDO_AHEAD_OF_PLAYER, z: player.z + forward.z * FRIENDLY_TESTUDO_AHEAD_OF_PLAYER } } })
+    if (kind) this.trialFormations = formations
+  }
+
   private get mountObstacles(): ObstacleData[] {
     return this.arena.obstacles.filter(obstacle => !(obstacle.navigationPassable && !obstacle.walkSurface && obstacle.box.min.y > 4))
   }
@@ -454,7 +478,9 @@ export class CareerArenaCombatScene {
       holdOpening: () => Boolean(this.pickupRetry),
       fightStarted: () => {
         this.resumeGrace = false
-        for (const body of this.bodies) if (!body.npc.dead) body.npc.setTacticalOrder('attack')
+        // Soldiers in the testudo advance with it; everyone else attacks on his own.
+        for (const body of this.bodies) if (!body.npc.dead && !body.npc.battleFormation) body.npc.setTacticalOrder('attack')
+        this.trialFormations?.command('friendly', 'attack')
       },
     }
   }
@@ -532,6 +558,7 @@ export class CareerArenaCombatScene {
       else this.arena.constrainGroundedBody(this.player.group.position)
     }
     this.updateBodies(dt)
+    if (fighting) this.trialFormations?.update(dt)
     if (fighting) { this.melee(); this.resolveBodies(); this.mountImpacts(); this.encounter?.pickupSwords(pickupPressed) }
     separateLocalPlayerFromPeers(this.player, this.coopHost?.guestProxies ?? [], this.arena.obstacles)
     if (this.pickupRetry) return
@@ -1119,6 +1146,7 @@ export class CareerArenaCombatScene {
 
   dispose(): void {
     if (this.disposed) return
+    this.trialFormations?.clear(); this.trialFormations = undefined
     if (this.coopGuest) this.flushSkills()
     // A return to Town announces the Town; only the end of co-op itself sends 'end'.
     for (const off of this.coopUnsubscribe.splice(0)) off()

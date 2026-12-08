@@ -26,7 +26,7 @@ import { CompoundLocalBoxCollider } from '../combat/CompoundLocalBoxCollider'
 import { createNpcCombatActorRef, createPlayerCombatActorRef, type CombatActorRef } from '../combat/CombatAttribution'
 import type { Player } from '../player/Player'
 import { XongkoroVisual } from './XongkoroVisual'
-import { EagleFlightController, type EagleFlightIntent } from '../movement/EagleFlightController'
+import { deployBattleEagle, EagleFlightController, type EagleFlightIntent } from '../movement/EagleFlightController'
 import { XONGKORO } from '../movement/XongkoroConfig'
 import { FallingRider } from '../movement/FallingRider'
 import { EagleAttack } from '../combat/EagleAttack'
@@ -482,6 +482,16 @@ export class Mount {
   }
 
   setFlightIntent(intent: EagleFlightIntent): void { this.flight?.setIntent(intent) }
+
+  /** Join a battle already cruising. Grounded deployment can never leave a spot that is not a landing pad. */
+  beginDeployedFlight(): void {
+    if (!this.flight || this.dead) return
+    const yaw = this.group.rotation.y
+    deployBattleEagle(this.group.position, yaw, this.flight)
+    this.group.rotation.set(0, yaw, 0)
+    this.previousPosition.copy(this.group.position)
+    this.onGround = false
+  }
   startEagleAttack(): boolean {
     return !this.dead && Boolean(this.eagleAttack?.start(this.eagleAttackSockets))
   }

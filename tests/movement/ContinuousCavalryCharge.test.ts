@@ -5,6 +5,7 @@ import { WeaponSweep } from '../../src/combat/ShieldBlocking'
 import {
   findCavalryChargeTarget,
   isEligibleMeleeCavalry,
+  layeredStepSuppressesCharge,
 } from '../../src/movement/ContinuousCavalryCharge'
 import { isHostileCombatMount } from '../../src/world/NPC'
 import { SpatialGrid } from '../../src/world/SpatialGrid'
@@ -31,6 +32,15 @@ describe('Continuous Melee Cavalry Charge', () => {
     expect(isEligibleMeleeCavalry(true, { isFlyingMount: false }, false, 'charge', true, false)).toBe(false)
     // Rampart garrison
     expect(isEligibleMeleeCavalry(true, { isFlyingMount: false }, false, 'attack', false, true)).toBe(false)
+  })
+
+  it('keeps riding through on a shared wall walk but not across a ramp or stair transition', () => {
+    // Same wall walk as the target: the rider charges and strikes on the move.
+    expect(layeredStepSuppressesCharge(true, true)).toBe(false)
+    // A ramp/stair/tower step must still reach its exact waypoint first.
+    expect(layeredStepSuppressesCharge(true, false)).toBe(true)
+    // Ordinary ground travel never suppresses the charge.
+    expect(layeredStepSuppressesCharge(false, false)).toBe(false)
   })
 
   it('executes real geometric weapon sweep across candidates along charging path hitting second enemy without distance cutoff', () => {

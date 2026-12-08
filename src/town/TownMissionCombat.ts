@@ -1516,6 +1516,8 @@ export class TownMissionCombat {
       }
       body.position = position
       body.anchored = Boolean(actor.siegeTransport)
+      body.formationId = actor.battleFormation?.commandId
+      body.formationMoving = Boolean(actor.battleFormation && actor.tacticalOrder === 'formation' && actor.currentState !== AIState.IDLE)
       if (mounted) {
         body.radius = 1.0
         body.height = 2.6

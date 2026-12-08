@@ -5,6 +5,8 @@ import { matchesArmyCommandTarget, type ArmyCommandTarget } from './CommandTarge
 import {
   assignUnitsToSlots,
   FORMATION_ALL_MAX_COLUMNS,
+  FORMATION_COLUMN_SPACING,
+  FORMATION_ROW_SPACING,
   FORMATION_UNIT_MAX_COLUMNS,
   formationRowAxis,
   generateFormationSlots,
@@ -22,6 +24,33 @@ import { getOutpostRampartArcherSlots } from '../campaign/OutpostRampartGarrison
 import { getCampaignOutpostPlacement } from '../campaign/CampaignOutpost'
 import { findRiverBridgeDeckHit } from '../world/RiverCrossingBattlefield'
 import { XONGKORO } from '../movement/XongkoroConfig'
+import {
+  assignBattleFormation,
+  BATTLE_FORMATION,
+  battleFormationAvailability,
+  battleFormationRank,
+  initialBattleFormationSeats,
+  type BattleFormationKind,
+  type BattleFormationTraits,
+  type BattleFormationUnavailable,
+} from './BattleFormation'
+import { BattleFormationRuntime, type BattleFormationLeader, type BattleFormationMode } from './BattleFormationRuntime'
+
+/** Formation → 1 gathers the plain block; 2 forms testudo/wedge ('battle'); 3 forms infantry circle ('circle'). */
+export type FormationPlacementKind = 'gather' | 'battle' | 'circle'
+
+/** What the soldier brings to a battle formation, read from his current kit. */
+export function battleFormationTraitsOf(npc: NPC): BattleFormationTraits {
+  return {
+    mounted: npc.isMounted || Boolean(npc.mount),
+    flying: Boolean(npc.mount?.isFlyingMount),
+    shield: Boolean(npc.shieldId),
+    // Anyone carrying a bow or javelins is an archer, shield or not: he stands with the archers.
+    ranged: Boolean(npc.rangedWeaponId),
+    lance: npc.isUsingLance,
+    speed: npc.mount?.baseSpeed,
+  }
+}
 
 /** Exact resolved checkpoint, available to save before the corresponding NPC mutation. */
 export interface FormationCommandAssignment {
@@ -84,6 +113,8 @@ export class FormationController {
   private previewFrame = 0
   private previewTopologyRevision = -1
   private placementTarget: ArmyCommandTarget | null = null
+  private placementKind: FormationPlacementKind = 'gather'
+  private readonly battle: BattleFormationRuntime<NPC>
   private nextCommandId = 1
   private activeCommands: FormationCommand[] = []
   private completionHandler: FormationCompletionHandler | null = null
@@ -100,7 +131,28 @@ export class FormationController {
   ) {
     this.preview = new FormationPreview(scene)
     this.raycaster.far = 500
+    this.battle = new BattleFormationRuntime<NPC>(() => this.navigationWorld, this.obstacles)
   }
+
+  /** Follow me trails this leader (the player). */
+  setBattleFormationLeader(leader: () => BattleFormationLeader | null): void { this.battle.setLeader(leader) }
+
+  /** Battle formation `target` can form now, or why not. */
+  battleAvailability(target: ArmyCommandTarget): { kind: BattleFormationKind } | { unavailable: BattleFormationUnavailable } {
+    return battleFormationAvailability(this.resolveParticipants(target).map(battleFormationTraitsOf))
+  }
+
+  battleFormationOf(target: ArmyCommandTarget): { kind: BattleFormationKind; mode: BattleFormationMode } | null {
+    return this.battle.formationOf(target)
+  }
+
+  commandBattleFormation(target: ArmyCommandTarget, order: 'attack' | 'charge' | 'defend' | 'follow'): 'accepted' | 'dissolved' | 'none' {
+    return this.battle.command(target, order)
+  }
+
+  dissolveBattleFormation(target: ArmyCommandTarget): boolean { return this.battle.dissolve(target) }
+
+  get placingKind(): FormationPlacementKind { return this.placementKind }
 
   setCompletionHandler(handler: FormationCompletionHandler): void {
     this.completionHandler = handler
@@ -110,8 +162,9 @@ export class FormationController {
 
   get isPlacementMode(): boolean { return this.placementTarget !== null }
 
-  beginPlacement(target: ArmyCommandTarget): void {
+  beginPlacement(target: ArmyCommandTarget, kind: FormationPlacementKind = 'gather'): void {
     this.placementTarget = target
+    this.placementKind = kind
     this.previewParticipantsSignature = ''
     this.previewBlocked = false
     this.previewInitialized = false
@@ -188,13 +241,17 @@ export class FormationController {
       : null
 
     const placement = this.resolvePlacement(hitCenter, forward, this.previewParticipants, this.placementTarget)
-    const formation = placement ?? (deck
+    const battleKind = this.placementBattleKind(this.previewParticipants)
+    const formation = placement ?? (battleKind
+      ? this.makeBattleFormation(hitCenter, forward, this.previewParticipants, battleKind)
+      : deck
       ? this.makeRampartFormation(hitCenter, forward, this.previewParticipants.length, deck)
       : this.makeFormation(
           hitCenter,
           forward,
           this.previewParticipants.length,
           this.getMaxColumns(this.placementTarget),
+          this.gatherSpacingScale(this.previewParticipants),
         ))
     this.previewBlocked = placement === null
     this.previewHitCenter.copy(hitCenter)
@@ -341,14 +398,17 @@ export class FormationController {
       }
     }
     const rowAxis = formationRowAxis(snapshot.forward)
-    const assignments: FormationCommandAssignment[] = assignUnitsToSlots(
-      snapshot.participants.map(npc => ({ id: npc.name, position: npc.combatPosition, npc })),
-      snapshot.slots,
-      rowAxis,
-      snapshot.center,
-      snapshot.forward,
-      snapshot.columns,
-    ).map(assignment => {
+    const seated = this.placementBattleKind(snapshot.participants)
+      ? snapshot.participants.map((npc, index) => ({ unit: { npc }, slot: snapshot.slots[index] }))
+      : assignUnitsToSlots(
+        snapshot.participants.map(npc => ({ id: npc.name, position: npc.combatPosition, npc })),
+        snapshot.slots,
+        rowAxis,
+        snapshot.center,
+        snapshot.forward,
+        snapshot.columns,
+      )
+    const assignments: FormationCommandAssignment[] = seated.map(assignment => {
       const npc = assignment.unit.npc
       const slot = assignment.slot
       return { npc, commandId, reached: false, position: {
@@ -363,6 +423,15 @@ export class FormationController {
       return { accepted: false, count: 0, commandId: null, participants: [] }
     }
     this.nextCommandId = commandId + 1
+    const battleKind = this.placementBattleKind(snapshot.participants)
+    if (battleKind) {
+      // The live formation owns its seats; it is not a one-shot order awaiting completion.
+      for (const npc of snapshot.participants) npc.releaseOutpostRampartGarrison?.()
+      this.battle.create(commandId, battleKind, this.placementTarget,
+        snapshot.participants.map(npc => ({ actor: npc, traits: battleFormationTraitsOf(npc) })), snapshot.center, snapshot.forward)
+      this.cancelPlacement()
+      return { accepted: true, count: assignments.length, commandId, participants: snapshot.participants }
+    }
     for (const assignment of assignments) {
       const { x, y, z } = assignment.position
       assignment.npc.assignFormationTarget(commandId, new THREE.Vector3(x, y, z), snapshot.forward)
@@ -405,6 +474,7 @@ export class FormationController {
 
   /** Call after NPC updates so arrival is observed without adding work to every NPC frame. */
   updateCompletion(): void {
+    this.battle.update()
     if (this.activeCommands.length === 0) return
     const remaining: FormationCommand[] = []
     for (const command of this.activeCommands) {
@@ -439,7 +509,7 @@ export class FormationController {
     const shown = compositionUnchanged && !this.previewBlocked
       ? { center: this.previewCenter.clone(), slots: this.previewSlots.map(slot => slot.clone()), columns: this.previewColumns }
       : null
-    const placement = shown && this.areSlotsUsable(shown.slots, participants, shown.center, forward, shown.columns)
+    const placement = shown && !this.placementBattleKind(participants) && this.areSlotsUsable(shown.slots, participants, shown.center, forward, shown.columns)
       ? shown
       : this.resolvePlacement(this.previewHitCenter, forward, participants, target)
     if (!placement) return null
@@ -473,12 +543,20 @@ export class FormationController {
 
     const component = this.getFormationComponent(participants)
     const inside = this.getFormationRegionSide(requestedCenter, participants)
+    const battleKind = this.placementBattleKind(participants)
+    if (battleKind) {
+      const formation = this.makeBattleFormation(requestedCenter, forward, participants, battleKind)
+      const slots = resolveFormationSlots(formation.slots, forward, participants, npc => npc.isMounted ? 1 : 0.5,
+        (slot, npc) => !this.isSlotBlocked(slot, npc) && this.isInFormationComponent(slot, component)
+          && this.isInFormationRegion(slot, inside), getTerrainHeight, PLAYABLE_WORLD_BOUND)
+      return slots ? { center: formation.center, slots, columns: slots.length } : null
+    }
     const maxColumns = this.getMaxColumns(target)
     const widths = target === 'all'
       ? [maxColumns, 25, 10].filter((columns, index) => index === 0 || columns < participants.length)
       : [maxColumns]
     for (const columns of widths) {
-      const formation = this.makeFormation(requestedCenter, forward, participants.length, columns)
+      const formation = this.makeFormation(requestedCenter, forward, participants.length, columns, this.gatherSpacingScale(participants))
       const assignments = assignUnitsToSlots(
         participants.map(npc => ({ id: npc.name, position: npc.combatPosition, npc })),
         formation.slots,
@@ -598,8 +676,10 @@ export class FormationController {
     }
   }
 
-  private makeFormation(center: THREE.Vector3, forward: THREE.Vector3, count: number, maxColumns: number): { center: THREE.Vector3; slots: THREE.Vector3[] } {
-    const rawSlots = generateFormationSlots(center, forward, count, maxColumns)
+  private makeFormation(center: THREE.Vector3, forward: THREE.Vector3, count: number, maxColumns: number,
+    spacingScale = 1): { center: THREE.Vector3; slots: THREE.Vector3[] } {
+    const rawSlots = generateFormationSlots(center, forward, count, maxColumns,
+      FORMATION_COLUMN_SPACING * spacingScale, FORMATION_ROW_SPACING * spacingScale)
     const shift = getFormationBoundaryShift(rawSlots, PLAYABLE_WORLD_BOUND)
     const shiftedCenter = center.clone().add(shift)
     const slots = rawSlots.map(slot => slot.add(shift))
@@ -741,6 +821,38 @@ export class FormationController {
       return slot.x + radius > box.min.x && slot.x - radius < box.max.x
         && slot.z + radius > box.min.z && slot.z - radius < box.max.z
     })
+  }
+
+  /** The battle formation being placed, or null for a gather. */
+  private placementBattleKind(participants: readonly NPC[]): BattleFormationKind | null {
+    if (this.placementKind === 'gather') return null
+    const availability = battleFormationAvailability(participants.map(battleFormationTraitsOf))
+    if (!('kind' in availability)) return null
+    if (this.placementKind === 'circle') return availability.kind === 'testudo' ? 'circle' : null
+    return availability.kind
+  }
+
+  /** A gather of only ranged soldiers stands more open. */
+  private gatherSpacingScale(participants: readonly NPC[]): number {
+    return participants.length > 0 && participants.every(npc => battleFormationTraitsOf(npc).ranged)
+      ? BATTLE_FORMATION.rangedGatherSpacingScale : 1
+  }
+
+  /** Testudo or wedge slots in `participants` order, centred on `center`. */
+  private makeBattleFormation(center: THREE.Vector3, forward: THREE.Vector3, participants: readonly NPC[],
+    kind: BattleFormationKind): { center: THREE.Vector3; slots: THREE.Vector3[] } {
+    const right = formationRowAxis(forward)
+    const ahead = horizontalFormationForward(forward)
+    const { slots } = assignBattleFormation(kind, initialBattleFormationSeats(kind, participants.map(npc => ({
+      id: npc.name, rank: battleFormationRank(kind, battleFormationTraitsOf(npc)), x: npc.combatPosition.x, z: npc.combatPosition.z,
+    })), ahead))
+    const positions = participants.map(npc => {
+      const slot = slots.get(npc.name)!
+      const position = center.clone().addScaledVector(right, slot.lateral).addScaledVector(ahead, -slot.back)
+      position.y = getTerrainHeight(position.x, position.z)
+      return position
+    })
+    return { center: center.clone(), slots: positions }
   }
 
   private getMaxColumns(target: ArmyCommandTarget): number {

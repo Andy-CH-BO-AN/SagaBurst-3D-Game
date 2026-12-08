@@ -1,7 +1,8 @@
+import type { BattleShieldPose } from '../battle/BattleFormation'
 import * as THREE from 'three'
 import { UNARMED_DURATION, punchEventsBetween, punchExtension, type FistStrike, type PunchHand } from '../combat/UnarmedCombat'
 import type { CharacterRig, HumanoidAnimationState, HumanoidPunchTiming, HumanoidSeekNextUpdate, MountedPoseKind } from './CharacterVisuals'
-import { setRigRotation } from './CharacterVisuals'
+import { applyCharacterCrouchPose, setRigRotation } from './CharacterVisuals'
 import { axeCarryWeight, axeRecoveryWeight, setSwordMountedAttachment } from './SwordAttachmentContract'
 import type { EquipmentPoseState } from './CharacterEquipmentPose'
 import { OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE } from './CharacterLODPolicy'
@@ -94,6 +95,7 @@ export class CharacterCombatAnimator {
   private canceledAxeVisual: unknown
   private shieldGuardEnabled = false
   private shieldRaised = false
+  private shieldPose: BattleShieldPose | null = null
   private lanceEquipped = false
   private locomotion: 'idle' | 'walk' | 'run' | 'mounted' = 'idle'
   private mountKind: MountedPoseKind = 'HORSE'
@@ -190,6 +192,7 @@ export class CharacterCombatAnimator {
   private cachedEquipmentActualSword = false
   private cachedEquipmentGripSections: unknown = undefined
   private cachedShieldRaised: boolean | null = null
+  private cachedShieldPose: BattleShieldPose | null = null
   private cachedLocomotionClip: HumanoidAnimationState | null = null
   private cachedLocomotionTimeScale = 0
   private cachedLocomotionMoving: boolean | null = null
@@ -206,11 +209,14 @@ export class CharacterCombatAnimator {
     }
   }
 
-  setShieldRaised(raised: boolean): void {
+  /** `pose` holds a battle-formation shield (front or overhead) through attacks too. */
+  setShieldRaised(raised: boolean, pose: BattleShieldPose | null = null): void {
     this.shieldRaised = raised
-    if (this.cachedShieldRaised === raised) return
+    this.shieldPose = raised ? pose : null
+    if (this.cachedShieldRaised === raised && this.cachedShieldPose === this.shieldPose) return
     this.cachedShieldRaised = raised
-    this.rig.animation?.setEquipmentState?.({ shieldRaised: raised })
+    this.cachedShieldPose = this.shieldPose
+    this.rig.animation?.setEquipmentState?.({ shieldRaised: raised, shieldPose: this.shieldPose ?? undefined })
   }
 
   private get hasEquippedSword(): boolean {
@@ -811,8 +817,25 @@ export class CharacterCombatAnimator {
 
   /** Raises the shield hand to the torso and extends it along character-forward (-Z). */
   private applyShieldGuard(): void {
-    if (!this.shieldGuardEnabled || !this.shieldRaised || this.busy) return
+    if (!this.shieldGuardEnabled || !this.shieldRaised || this.busy && !this.shieldPose) return
     const { left } = this.rig
+    if (this.shieldPose === 'overhead') {
+      // Testudo / circle rear ranks: the shield arm lifts the board flat above the head.
+      setRigRotation(left.shoulder, 2.7, -0.05, 0.25)
+      setRigRotation(left.elbow, 0.35, 0, -0.04)
+      setRigRotation(left.wrist, -1.2, 0, 0.04)
+      return
+    }
+    if (this.shieldPose === 'frontHigh') {
+      // Defending second rank: arm raised forward-up at 45° to widen shield coverage.
+      setRigRotation(left.shoulder, 1.88, -0.05, 0.18)
+      setRigRotation(left.elbow, 0.40, 0, -0.04)
+      setRigRotation(left.wrist, -0.64, 0, 0.04)
+      return
+    }
+    if (this.shieldPose === 'crouchFront' && this.locomotion === 'idle') {
+      applyCharacterCrouchPose(this.rig)
+    }
     setRigRotation(left.shoulder, 1.05, -0.05, 0.1)
     setRigRotation(left.elbow, 0.45, 0, -0.04)
     setRigRotation(left.wrist, -0.08, 0, 0.04)

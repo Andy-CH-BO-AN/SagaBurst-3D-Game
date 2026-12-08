@@ -6,7 +6,7 @@ import { fingerContactOwnership, type ArticulatedFingerPoses } from './FingerCon
 import { FittedHumanoidCloth, type FittedHumanoidClothRig } from './FittedHumanoidCloth'
 import * as THREE from 'three'
 import type { ArmRig, CharacterRig, MountedPoseKind } from './CharacterVisuals'
-import { applyCharacterMountedPose, setRigRotation } from './CharacterVisuals'
+import { applyCharacterCrouchPose, applyCharacterMountedPose, setRigRotation } from './CharacterVisuals'
 import { AXE_HIT_TIMES, COMBAT_ANIMATION_PROFILES } from './CharacterCombatAnimator'
 import { axeRecoveryWeight, naturalAxeHandMatrix, swordHandMatrix, type WeaponGripSections } from './SwordAttachmentContract'
 import { equipmentWeaponFrame, type EquipmentGripFrame, type EquipmentGripFrames } from './EquipmentAttachmentContract'
@@ -16,6 +16,18 @@ import { BOW_ARROW_REST, BOW_STRING_CONTACT } from './BowDrawHand'
 import { angleDifference, mountedBowTorsoTurn, MOUNTED_BOW_MAX_PITCH } from '../movement/MountedArcherOrbit'
 import { currentWorldQuaternion, localToWorldBelow, refreshWorldBelow, worldPositionBelow, worldQuaternionBelow, worldToLocalBelow } from './AnchoredWorldMatrix'
 const smooth = (x: number): number => { const t = THREE.MathUtils.clamp(x, 0, 1); return t * t * (3 - 2 * t) }
+/** Battle-formation overhead shield: hand height above the hips, reach in front, and the board's tilt to face up. */
+const SHIELD_OVERHEAD = {
+  height: .98,
+  forward: .2,
+  tilt: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2),
+} as const
+/** Defending second-rank shield: raised forward-and-up at 45° to bridge the gap between crouched front and overhead ranks. */
+const SHIELD_FRONT_HIGH = {
+  height: .72,
+  forward: .44,
+  tilt: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 4),
+} as const
 const SHIELD_POSE = { side: 0.36, height: 0.12, forward: 0.26 }
 
 export interface EquipmentPoseState {
@@ -30,6 +42,8 @@ export interface EquipmentPoseState {
   /** Measured selected handle cross-section, sampled once on attachment. */
   swordGripSections?: WeaponGripSections
   shieldRaised?: boolean
+  /** Battle-formation shield: crouched front, standing front, 45° forward-up, or overhead through every action. */
+  shieldPose?: 'crouchFront' | 'front' | 'frontHigh' | 'overhead'
   lance: boolean
   mounted: boolean
   /** Ground Orbit aim relative to saddle heading; pelvis and legs keep +Z. */
@@ -828,6 +842,13 @@ export class CharacterEquipmentPose {
       const fitted = this.fittedSeatLegs(state.mountKind)
       if (fitted) for (const entry of fitted) entry.node.quaternion.copy(entry.q)
       else applyCharacterMountedPose(this.rig, true, state.mountKind)
+    } else if (live && !state.moving && state.shield && state.shieldRaised && state.shieldPose === 'crouchFront') {
+      // Defending front rank (testudo / circle): drop the hips and bend the legs into a low crouch.
+      // Lowering hips before shieldBodyDelta automatically brings the raised shield down with the chest.
+      this.seatedHips.position.y = Math.abs(this.hipsBindPosition.y) > 0.05
+        ? this.hipsSamplePosition.y * 0.68
+        : this.hipsSamplePosition.y - 0.30
+      applyCharacterCrouchPose(this.rig)
     }
     if (live && state.mounted) this.mountedSkirt?.apply()
     if (live && state.mounted && state.mountKind === 'xongkoro' && this.seatedSpine && state.flightLean) {
@@ -1022,7 +1043,17 @@ export class CharacterEquipmentPose {
       refreshWorldBelow(this.shieldBody, this.root)
       this.shieldBodyDelta.copy(this.root.matrixWorld).invert().multiply(this.shieldBody.matrixWorld).multiply(this.shieldBindInverse)
       this.shieldBodyRotation.setFromRotationMatrix(this.shieldBodyDelta)
-      if (state.shieldRaised && state.action === 'idle') {
+      if (state.shieldRaised && state.shieldPose === 'overhead') {
+        // Testudo / circle rear ranks: the board lies flat above the head, its face turned to the sky.
+        this.target.set(.1, this.hipsY + SHIELD_OVERHEAD.height, SHIELD_OVERHEAD.forward).applyMatrix4(this.shieldBodyDelta)
+        this.shieldHandRotation.copy(this.shieldBodyRotation).multiply(SHIELD_OVERHEAD.tilt).multiply(this.shieldL)
+        this.left.solve(this.target, this.shieldHandRotation, this.frames.shieldLeft, this.shieldBodyRotation)
+      } else if (state.shieldRaised && state.shieldPose === 'frontHigh') {
+        // Defending second rank: arm raised forward-up at 45° to cover above the crouched front rank.
+        this.target.set(.11, this.hipsY + SHIELD_FRONT_HIGH.height, SHIELD_FRONT_HIGH.forward).applyMatrix4(this.shieldBodyDelta)
+        this.shieldHandRotation.copy(this.shieldBodyRotation).multiply(SHIELD_FRONT_HIGH.tilt).multiply(this.shieldL)
+        this.left.solve(this.target, this.shieldHandRotation, this.frames.shieldLeft, this.shieldBodyRotation)
+      } else if (state.shieldRaised && (state.action === 'idle' || state.shieldPose === 'front' || state.shieldPose === 'crouchFront')) {
         this.target.set(.12, this.hipsY + .38, this.selectedSource?.rig === 'varangian63' ? .52 : .46).applyMatrix4(this.shieldBodyDelta)
         this.shieldHandRotation.copy(this.shieldBodyRotation).multiply(this.shieldL)
         this.left.solve(this.target, this.shieldHandRotation, this.frames.shieldLeft, this.shieldBodyRotation)

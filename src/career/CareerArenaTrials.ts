@@ -40,24 +40,26 @@ export interface ArenaTrialDefinition {
   /** Friendly NPCs only: the player fills the remaining slot of the stated team size. */
   readonly friendly: readonly ArenaTrialGroup[]
   readonly enemy: readonly ArenaTrialGroup[]
+  /** The friendly NPCs deploy as a testudo ahead of the player (who takes the rear) and advance in it; the enemy never forms one. */
+  readonly friendlyTestudo?: boolean
 }
 
 const sum = (groups: readonly ArenaTrialGroup[]): number => groups.reduce((total, group) => total + group.count, 0)
 
 export const ARENA_TRIAL_DEFINITIONS: Readonly<Record<ArenaTrialTier, ArenaTrialDefinition>> = Object.freeze({
-  1: { tier: 1, label: '新兵試煉', requiredRank: 'recruit',
+  1: { tier: 1, label: '新兵試煉', requiredRank: 'recruit', friendlyTestudo: true,
     friendly: [{ role: 'melee', tier: 1, count: 10 }, { role: 'spear', tier: 1, count: 5 }, { role: 'archer', tier: 1, count: 4 }],
     enemy: [{ role: 'melee', tier: 2, count: 8 }, { role: 'spear', tier: 2, count: 4 }, { role: 'archer', tier: 2, count: 3 }] },
-  2: { tier: 2, label: '士兵試煉', requiredRank: 'soldier',
+  2: { tier: 2, label: '士兵試煉', requiredRank: 'soldier', friendlyTestudo: true,
     friendly: [{ role: 'melee', tier: 2, count: 10 }, { role: 'spear', tier: 2, count: 5 }, { role: 'archer', tier: 2, count: 4 }],
     enemy: [{ role: 'melee', tier: 3, count: 7 }, { role: 'spear', tier: 3, count: 4 }, { role: 'archer', tier: 3, count: 4 }] },
-  3: { tier: 3, label: '老兵試煉', requiredRank: 'veteran',
+  3: { tier: 3, label: '老兵試煉', requiredRank: 'veteran', friendlyTestudo: true,
     friendly: [{ role: 'melee', tier: 3, count: 6 }, { role: 'spear', tier: 3, count: 3 }, { role: 'archer', tier: 3, count: 2 }],
     enemy: [{ role: 'melee', tier: 2, count: 10 }, { role: 'spear', tier: 2, count: 6 }, { role: 'archer', tier: 2, count: 4 }] },
   4: { tier: 4, label: '隊長試煉', requiredRank: 'captain',
     friendly: [{ role: 'melee', tier: 4, heavy: true, count: 4 }, { role: 'melee', tier: 4, count: 6 }, { role: 'spear', tier: 4, count: 5 }, { role: 'archer', tier: 4, count: 4 }],
     enemy: [{ role: 'melee', tier: 5, heavy: true, count: 4 }, { role: 'melee', tier: 5, count: 6 }] },
-  5: { tier: 5, label: '指揮官試煉', requiredRank: 'commander',
+  5: { tier: 5, label: '指揮官試煉', requiredRank: 'commander', friendlyTestudo: true,
     friendly: [{ role: 'melee', tier: 5, heavy: true, count: 3 }, { role: 'melee', tier: 5, count: 4 }],
     enemy: [{ role: 'melee', tier: 4, heavy: true, count: 4 }, { role: 'melee', tier: 4, count: 6 }, { role: 'spear', tier: 4, count: 6 }, { role: 'archer', tier: 4, count: 4 }] },
 })

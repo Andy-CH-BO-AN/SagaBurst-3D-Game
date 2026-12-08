@@ -7,9 +7,10 @@
  * shouts, and three-layer dynamic music (calm drone, tension ostinato, battle drums).
  * No new audio files.
  *
- * Owned by SoundManager and sharing its AudioContext. Positional voices use an
- * equal-power stereo pan and distance roll-off around the listener the scene sets
- * each frame; voice counts are capped like the recorded battle impacts.
+ * Owned by SoundManager and sharing its AudioContext. Positional voices go through an
+ * HRTF panner (so blows behind the camera sound behind it, falling back to an equal-power
+ * stereo pan where HRTF is missing) and a distance roll-off around the listener the scene
+ * sets each frame; voice counts are capped like the recorded battle impacts.
  */
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import type { CombatCry, CryVoice, FootstepSurface, MusicIntensity } from '../combat/CombatFeedback'
@@ -67,8 +68,11 @@ const LAYER_GAINS: Record<MusicIntensity, [calm: number, tension: number, battle
 
 export interface ListenerPose { x: number; z: number; /** Camera facing as atan2(dx, dz). */ heading: number }
 
-/** Stereo pan (-1 left … +1 right) and distance gain of a world point heard from the listener. */
-export interface Spatial { pan: number; gain: number; distance: number }
+/**
+ * A world point heard from the listener: stereo pan (-1 left … +1 right), distance gain, and its
+ * unit direction in the listener's frame (`right` +1 on the right, `front` +1 straight ahead).
+ */
+export interface Spatial { pan: number; gain: number; distance: number; right: number; front: number }
 
 /**
  * Where a sound at (x, z) sits for the listener. `rolloff` is the gain lost per metre: synthesized
@@ -78,9 +82,58 @@ export function spatialFor(listener: ListenerPose, x: number, z: number, rolloff
   const dx = x - listener.x
   const dz = z - listener.z
   const distance = Math.hypot(dx, dz)
-  // Heading grows toward the listener's left; pan is +1 on the right.
-  const pan = distance < 0.5 ? 0 : Math.max(-1, Math.min(1, Math.sin(listener.heading - Math.atan2(dx, dz)) * 0.85))
-  return { pan, gain: Math.max(minGain, 1 / (1 + distance * rolloff)), distance }
+  // Heading grows toward the listener's left; pan is +1 on the right. Sounds on the listener are dead ahead.
+  const offset = listener.heading - Math.atan2(dx, dz)
+  const right = distance < 0.5 ? 0 : Math.sin(offset)
+  const front = distance < 0.5 ? 1 : Math.cos(offset)
+  const pan = Math.max(-1, Math.min(1, right * 0.85))
+  return { pan, gain: Math.max(minGain, 1 / (1 + distance * rolloff)), distance, right, front }
+}
+
+/** A direction-only panner for one voice; `aim` moves it to a new direction (smoothed when `at` is given). */
+export interface SpatialPanner { node: AudioNode; aim(spatial: Spatial, at?: number): void }
+
+/**
+ * An HRTF panner placed one metre from the default AudioListener (origin, facing -Z) in the sound's
+ * direction. Distance stays in `Spatial.gain`, so the panner's own roll-off is off. Without
+ * PannerNode it falls back to an equal-power stereo pan; with neither, null.
+ */
+export function createSpatialPanner(ctx: BaseAudioContext, spatial: Spatial): SpatialPanner | null {
+  if (typeof ctx.createPanner === 'function') {
+    const panner = ctx.createPanner()
+    panner.panningModel = 'HRTF'
+    panner.distanceModel = 'inverse'
+    panner.refDistance = 1
+    panner.rolloffFactor = 0
+    const aim = (s: Spatial, at?: number) => {
+      const x = s.right
+      const z = -s.front
+      if (panner.positionX) {
+        if (at === undefined) {
+          panner.positionX.value = x
+          panner.positionY.value = 0
+          panner.positionZ.value = z
+        } else {
+          panner.positionX.setTargetAtTime(x, at, 0.1)
+          panner.positionZ.setTargetAtTime(z, at, 0.1)
+        }
+      } else {
+        panner.setPosition(x, 0, z)
+      }
+    }
+    aim(spatial)
+    return { node: panner, aim }
+  }
+  if (typeof ctx.createStereoPanner === 'function') {
+    const panner = ctx.createStereoPanner()
+    const aim = (s: Spatial, at?: number) => {
+      if (at === undefined) panner.pan.value = s.pan
+      else panner.pan.setTargetAtTime(s.pan, at, 0.1)
+    }
+    aim(spatial)
+    return { node: panner, aim }
+  }
+  return null
 }
 
 /** Per-surface step colour: noise band, its width, a low body thump and the crunch length. */
@@ -112,7 +165,7 @@ export class CombatSoundscape {
   private nextAmbienceEvent = 0
   private rumbleAt: { x: number; z: number } | null = null
   private rumbleLevel = 0
-  private rumble: { gain: GainNode; pan: StereoPannerNode | null; source: AudioBufferSourceNode; creak: OscillatorNode | null } | null = null
+  private rumble: { gain: GainNode; pan: SpatialPanner | null; source: AudioBufferSourceNode; creak: OscillatorNode | null } | null = null
   /** Whether the running ambience bed is the recorded battle loop (which carries its own clashes and shouts). */
   private ambienceRecorded = false
   private listener: ListenerPose = { x: 0, z: 0, heading: 0 }
@@ -599,8 +652,8 @@ export class CombatSoundscape {
       if (target <= 0) return
       const gain = ctx.createGain()
       gain.gain.value = 0
-      const pan = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null
-      if (pan) gain.connect(pan).connect(this.sfxBus!)
+      const pan = spatial ? createSpatialPanner(ctx, spatial) : null
+      if (pan) gain.connect(pan.node).connect(this.sfxBus!)
       else gain.connect(this.sfxBus!)
       const recorded = this.samples.get('siege_ramp_roll')
       if (recorded) {
@@ -641,7 +694,7 @@ export class CombatSoundscape {
       }
     }
     this.rumble.gain.gain.setTargetAtTime(target, t, 0.25)
-    if (this.rumble.pan && spatial) this.rumble.pan.pan.setTargetAtTime(spatial.pan, t, 0.1)
+    if (this.rumble.pan && spatial) this.rumble.pan.aim(spatial, t)
   }
 
   private updateAmbience(ctx: AudioContext, t: number): void {
@@ -792,16 +845,15 @@ export class CombatSoundscape {
     return gain
   }
 
-  /** Pan and distance gain for a world point; null when it is out of earshot. */
+  /** Direction and distance gain for a world point; null when it is out of earshot. */
   private positional(ctx: AudioContext, x: number, z: number, range = AUDIBLE_DISTANCE): AudioNode | null {
-    const { pan, gain: level, distance } = spatialFor(this.listener, x, z)
-    if (distance > range) return null
+    const spatial = spatialFor(this.listener, x, z)
+    if (spatial.distance > range) return null
     const gain = ctx.createGain()
-    gain.gain.value = level
-    if (typeof ctx.createStereoPanner === 'function') {
-      const panner = ctx.createStereoPanner()
-      panner.pan.value = pan
-      gain.connect(panner).connect(this.sfxBus!)
+    gain.gain.value = spatial.gain
+    const panner = createSpatialPanner(ctx, spatial)
+    if (panner) {
+      gain.connect(panner.node).connect(this.sfxBus!)
     } else {
       gain.connect(this.sfxBus!)
     }
