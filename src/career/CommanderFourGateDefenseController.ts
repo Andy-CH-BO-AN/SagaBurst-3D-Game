@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { NpcSpawnSpec } from '../battle/BattleSpawner'
-import { officialFollowLocalOffset, returnFollowLocalOffset } from '../battle/FollowOrder'
+import { followSlotWorldPosition, officialFollowLocalOffset, returnFollowLocalOffset } from '../battle/FollowOrder'
 import { BattleStatsTracker, type BattleStatsSnapshot } from '../combat/BattleStatsTracker'
 import { CombatEventStream } from '../combat/CombatAttribution'
 import { XONGKORO } from '../movement/XongkoroConfig'
@@ -148,6 +148,9 @@ export class CommanderFourGateDefenseController {
   /** Gates whose current reserve phase has already been applied to its soldiers this session. */
   private readonly reservePhaseApplied = new Map<TownGateId, string>()
   private readonly reserveNearby: NPC[] = []
+  /** Each reserve follower's slot behind its leader, fixed when he is told to follow. */
+  private readonly reserveFollowOffsets = new Map<string, THREE.Vector3>()
+  private readonly reserveSlot = new THREE.Vector3()
   private reserveDoor?: THREE.Vector3
 
   constructor(private readonly actorFactory: CareerActorFactory, private readonly residents: readonly CommanderTownResident[],
@@ -893,10 +896,17 @@ export class CommanderFourGateDefenseController {
     let followers = 0, straggling = 0, fighting = false
     for (const npc of members) {
       if (npc === leader) continue
-      if (npc.activeFollowTarget !== leader) npc.assignFollowTarget(leader, followers)
+      let offset = this.reserveFollowOffsets.get(npc.combatantId)
+      if (npc.activeFollowTarget !== leader || !offset) {
+        // A compact six-file block, so the whole column stays within a short reach of its leader.
+        offset = returnFollowLocalOffset(followers, members.length - 1)
+        this.reserveFollowOffsets.set(npc.combatantId, offset)
+        npc.assignFollowTarget(leader, followers, offset)
+      }
       followers++
-      if (npc.isFollowCombatActive) fighting = true
-      if (npc.combatPosition.distanceToSquared(position) > FOUR_GATE_RESERVE.straggleDistance ** 2) straggling++
+      if (npc.isFollowCombatActive) { fighting = true; continue }
+      followSlotWorldPosition(position, leader.group.rotation.y, offset, this.reserveSlot)
+      if (npc.combatPosition.distanceToSquared(this.reserveSlot) > FOUR_GATE_RESERVE.straggleDistance ** 2) straggling++
     }
     if (!fighting) {
       const player = this.player()
@@ -1469,6 +1479,7 @@ export class CommanderFourGateDefenseController {
     for (const key of this.attackerFormationKeys) this.openingFormations?.dissolve(key)
     this.attackerFormationKeys.clear(); this.freshAttackerIds.clear(); this.vanguards.clear()
     this.reserveTestudos.clear(); this.reserveMarches.clear(); this.reservePhaseApplied.clear(); this.reserveDoor = undefined
+    this.reserveFollowOffsets.clear()
     this.reserveIdsByGate = undefined
     this.spawnBatch?.cancel(); this.spawnBatch = undefined
     this.fourGateSiege?.dispose(); this.fourGateSiege = undefined

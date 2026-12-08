@@ -32,8 +32,8 @@ export const FOUR_GATE_RESERVE = {
   contactRadius: 10,
   /** The march resumes after this long without any contact (s). */
   quietSeconds: 2,
-  /** A member farther than this from the leader is straggling (m). */
-  straggleDistance: 18,
+  /** A member farther than this from his own follow slot is straggling (m). */
+  straggleDistance: 12,
   /** The leader waits while more than this share of the living column straggles… */
   straggleHalt: .25,
   /** …and moves on again once it is down to this share. */
