@@ -2,7 +2,7 @@ import type { BattleShieldPose } from '../battle/BattleFormation'
 import * as THREE from 'three'
 import { UNARMED_DURATION, punchEventsBetween, punchExtension, type FistStrike, type PunchHand } from '../combat/UnarmedCombat'
 import type { CharacterRig, HumanoidAnimationState, HumanoidPunchTiming, HumanoidSeekNextUpdate, MountedPoseKind } from './CharacterVisuals'
-import { setRigRotation } from './CharacterVisuals'
+import { applyCharacterCrouchPose, setRigRotation } from './CharacterVisuals'
 import { axeCarryWeight, axeRecoveryWeight, setSwordMountedAttachment } from './SwordAttachmentContract'
 import type { EquipmentPoseState } from './CharacterEquipmentPose'
 import { OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE } from './CharacterLODPolicy'
@@ -820,11 +820,14 @@ export class CharacterCombatAnimator {
     if (!this.shieldGuardEnabled || !this.shieldRaised || this.busy && !this.shieldPose) return
     const { left } = this.rig
     if (this.shieldPose === 'overhead') {
-      // Testudo rear ranks: the shield arm lifts the board flat above the head.
+      // Testudo / circle rear ranks: the shield arm lifts the board flat above the head.
       setRigRotation(left.shoulder, 2.7, -0.05, 0.25)
       setRigRotation(left.elbow, 0.35, 0, -0.04)
       setRigRotation(left.wrist, -1.2, 0, 0.04)
       return
+    }
+    if (this.shieldPose === 'crouchFront' && this.locomotion === 'idle') {
+      applyCharacterCrouchPose(this.rig)
     }
     setRigRotation(left.shoulder, 1.05, -0.05, 0.1)
     setRigRotation(left.elbow, 0.45, 0, -0.04)

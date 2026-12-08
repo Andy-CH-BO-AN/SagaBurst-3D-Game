@@ -229,9 +229,13 @@ export class ArmyCommandUI {
     this.commands.appendChild(this.wheelHint)
   }
 
-  /** Formation page: 1 集合, 2 兵陣 (greyed out with its reason when the group cannot form it), 3 解除陣型. */
+  /**
+   * Formation page:
+   * - Melee infantry: 1 集合, 2 龜甲陣, 3 圓陣, 4 解除陣型.
+   * - Other units (cavalry / unavailable): 1 集合, 2 兵陣 (or greyed out with reason), 3 解除陣型.
+   */
   renderFormationMenu(target: ArmyCommandTarget,
-    options: { battle: { enabled: boolean; label: string; reason?: string }; dissolve: boolean },
+    options: { infantry?: boolean; battle: { enabled: boolean; label: string; reason?: string }; dissolve: boolean },
     highlightedIndex = 0): void {
     this.targets.classList.add('hidden')
     this.targetsLeft?.classList.add('hidden')
@@ -241,11 +245,18 @@ export class ArmyCommandUI {
     title.className = 'army-command-panel-title'
     title.textContent = `${armyCommandTargetLabel(target, this.officialSquadLabel).replace('命令', '')} — 列陣`
     this.commands.appendChild(title)
-    const rows: Array<[string, string, boolean, string | undefined]> = [
-      ['1', '集合', true, undefined],
-      ['2', options.battle.label, options.battle.enabled, options.battle.reason],
-      ['3', '解除陣型', options.dissolve, options.dissolve ? undefined : '目前沒有兵陣'],
-    ]
+    const rows: Array<[string, string, boolean, string | undefined]> = options.infantry
+      ? [
+          ['1', '集合', true, undefined],
+          ['2', '龜甲陣', true, undefined],
+          ['3', '圓陣', true, undefined],
+          ['4', '解除陣型', options.dissolve, options.dissolve ? undefined : '目前沒有兵陣'],
+        ]
+      : [
+          ['1', '集合', true, undefined],
+          ['2', options.battle.label, options.battle.enabled, options.battle.reason],
+          ['3', '解除陣型', options.dissolve, options.dissolve ? undefined : '目前沒有兵陣'],
+        ]
     rows.forEach(([key, label, enabled, reason], index) => {
       const row = document.createElement('div')
       row.className = 'army-command-entry army-command-action formation'
@@ -268,7 +279,7 @@ export class ArmyCommandUI {
     this.commands.appendChild(this.wheelHint)
   }
 
-  renderPlacement(target: ArmyCommandTarget, kind: 'gather' | 'battle' = 'gather'): void {
+  renderPlacement(target: ArmyCommandTarget, kind: 'gather' | 'battle' | 'circle' = 'gather'): void {
     this.targets.classList.add('hidden')
     this.targetsLeft?.classList.add('hidden')
     this.commands.classList.add('visible')
@@ -276,7 +287,8 @@ export class ArmyCommandUI {
 
     const title = document.createElement('div')
     title.className = 'army-command-panel-title'
-    title.textContent = `${armyCommandTargetLabel(target, this.officialSquadLabel).replace('命令', '')} — ${kind === 'battle' ? '兵陣' : '集合'}位置`
+    const kindLabel = kind === 'circle' ? '圓陣' : kind === 'battle' ? '兵陣' : '集合'
+    title.textContent = `${armyCommandTargetLabel(target, this.officialSquadLabel).replace('命令', '')} — ${kindLabel}位置`
     this.commands.appendChild(title)
 
     for (const label of ['中央準星：選擇位置', '[E] / [左鍵] / [中鍵] 確認']) {

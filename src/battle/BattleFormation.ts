@@ -1,13 +1,12 @@
 /**
- * Battle formations ("兵陣") chosen from Formation → 2: an infantry testudo and a cavalry wedge.
+ * Battle formations ("兵陣") chosen from Formation: infantry testudo / circle and cavalry wedge.
  * Pure shape and slot assignment; the live march, follow and refill belong to BattleFormationRuntime.
- * No numeric bonus: the testudo's shields only block what their real colliders touch.
  */
 
-export type BattleFormationKind = 'testudo' | 'wedge'
+export type BattleFormationKind = 'testudo' | 'circle' | 'wedge'
 /** Why a group cannot form a battle formation; the menu greys the option out with this reason. */
 export type BattleFormationUnavailable = 'empty' | 'mixed' | 'ranged' | 'air' | 'too_many_cavalry'
-export type BattleShieldPose = 'front' | 'overhead'
+export type BattleShieldPose = 'crouchFront' | 'front' | 'overhead'
 
 export interface BattleFormationTraits {
   mounted: boolean
@@ -29,7 +28,11 @@ export const BATTLE_FORMATION = {
    * (up to `maxColumns`), so a big army forms a broad block rather than a long column.
    */
   testudo: { columnSpacing: 1.3, rowSpacing: 1.5, minColumns: 4, maxColumns: 30, maxRows: 8 },
+  /** Concentric outward-facing rings: same inter-soldier spacing as the testudo. */
+  circle: { columnSpacing: 1.3, rowSpacing: 1.5 },
   wedge: { columnSpacing: 2.6, rowSpacing: 3.4, maxMembers: 50, rowWidths: [1, 3, 5, 7, 9, 11, 9, 7, 5, 3, 1] },
+  /** Incoming combat damage multiplier while holding a seat in each formation. */
+  damageMultiplier: { testudo: 0.7, circle: 0.5, wedge: 1 } as const,
   /** A gather (集合) of only ranged soldiers stands this much more open in both directions. */
   rangedGatherSpacingScale: 1.5,
   /** Corridor probe distance ahead of the anchor along its route. */
@@ -100,14 +103,65 @@ export function corridorColumns(kind: BattleFormationKind, width: number): numbe
   return Math.max(1, Math.floor(width / BATTLE_FORMATION[kind].columnSpacing))
 }
 
+/** Incoming combat damage multiplier for a soldier holding a seat in `kind`. */
+export function battleFormationDamageMultiplier(kind: BattleFormationKind): number {
+  return BATTLE_FORMATION.damageMultiplier[kind]
+}
+
 /**
- * Row widths front to back. The testudo puts ranged soldiers in their own rear rows; the wedge
- * follows the 1-3-5-…-11-…-1 diamond with rows clipped to the corridor and any overflow queued
- * behind it at the corridor's width. A short last row is centred by slot placement.
+ * Concentric ring radii (outermost first) and capacities for `count` soldiers in a circle.
+ * Picks the smallest outer radius whose concentric rings (spaced by `rowSpacing`) fit everyone,
+ * keeping the perimeter tight and the outer shield rings thick.
+ */
+export function circleRings(count: number): { radius: number; capacity: number }[] {
+  if (count <= 0) return []
+  if (count === 1) return [{ radius: 0, capacity: 1 }]
+  const { columnSpacing, rowSpacing } = BATTLE_FORMATION.circle
+  const ringCapacity = (radius: number): number =>
+    radius < columnSpacing / 2 ? 1 : Math.max(1, Math.floor(2 * Math.PI * radius / columnSpacing))
+  const build = (outerRadius: number): { radius: number; capacity: number }[] => {
+    const rings: { radius: number; capacity: number }[] = []
+    for (let r = outerRadius; r >= -1e-6; r -= rowSpacing) {
+      const clamped = r < columnSpacing / 2 ? 0 : r
+      rings.push({ radius: clamped, capacity: ringCapacity(clamped) })
+      if (clamped === 0) break
+    }
+    return rings
+  }
+  let outer = Math.max(columnSpacing / 2, (count * columnSpacing) / (2 * Math.PI))
+  // Shrink outer radius down to the smallest multi-ring radius that still holds `count`.
+  let low = columnSpacing / 2
+  let high = outer
+  for (let i = 0; i < 24; i++) {
+    const mid = (low + high) / 2
+    const total = build(mid).reduce((sum, ring) => sum + ring.capacity, 0)
+    if (total >= count) high = mid
+    else low = mid
+  }
+  const full = build(high)
+  const rings: { radius: number; capacity: number }[] = []
+  let remaining = count
+  for (const ring of full) {
+    if (remaining <= 0) break
+    const take = Math.min(ring.capacity, remaining)
+    rings.push({ radius: ring.radius, capacity: take })
+    remaining -= take
+  }
+  return rings
+}
+
+/**
+ * Row widths front to back (or outermost ring inward for `circle`). The testudo puts ranged
+ * soldiers in their own rear rows; the wedge follows the 1-3-5-…-11-…-1 diamond with rows clipped
+ * to the corridor and any overflow queued behind it at the corridor's width. A short last row is
+ * centred by slot placement.
  */
 export function battleFormationRows(kind: BattleFormationKind, ranks: readonly number[], corridor = Infinity,
   wall?: BattleFormationWall): number[] {
   const widths: number[] = []
+  if (kind === 'circle') {
+    return circleRings(ranks.length).map(ring => ring.capacity)
+  }
   if (kind === 'testudo' && wall) {
     // Along the battlements: shields, then melee, then archers fill rows of the wall's length in
     // rank order; rows past the walkway's depth are the reserve waiting below.
@@ -172,18 +226,26 @@ export interface BattleFormationSlot {
   lateral: number
   /** Metres behind the formation's centre (negative is in front of it). */
   back: number
+  /** Optional unit facing vector in formation-local space (x = right, z = forward); omitted uses formation forward. */
+  facing?: { x: number; z: number }
+}
+
+/** Shortest angular distance between two angles (radians). */
+function angleDistance(a: number, b: number): number {
+  return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)))
 }
 
 /**
- * Seats each soldier for the current head count. Front rows take the lowest ranks first; a
- * soldier keeps his row when it still has room for his rank, and a gap is filled from the
- * nearest row behind, by the soldier closest to it across the row. Inside a row soldiers keep
- * their left-to-right order, so nobody crosses the line to reach a seat.
+ * Seats each soldier for the current head count. Front rows (or outer rings for `circle`) take the
+ * lowest ranks first; a soldier keeps his row when it still has room for his rank, and a gap is
+ * filled from the nearest row behind, by the soldier closest to it across the row (or angle).
+ * Inside a row soldiers keep their left-to-right (or angular) order, so nobody crosses the block.
  */
 export function assignBattleFormation(kind: BattleFormationKind, seats: readonly BattleFormationSeat[],
   corridor = Infinity, wall?: BattleFormationWall): { rows: number[]; slots: Map<string, BattleFormationSlot> } {
   const sorted = [...seats].sort((a, b) => a.rank - b.rank)
-  const rows = battleFormationRows(kind, sorted.map(seat => seat.rank), corridor, wall)
+  const rings = kind === 'circle' ? circleRings(sorted.length) : null
+  const rows = rings ? rings.map(ring => ring.capacity) : battleFormationRows(kind, sorted.map(seat => seat.rank), corridor, wall)
   const { columnSpacing, rowSpacing } = BATTLE_FORMATION[kind]
   const centreBack = (rows.length - 1) * rowSpacing / 2
   const slots = new Map<string, BattleFormationSlot>()
@@ -200,7 +262,9 @@ export function assignBattleFormation(kind: BattleFormationKind, seats: readonly
       const candidates = pool.filter(seat => seat.rank === rank)
         .sort((a, b) => previousRow(a) - previousRow(b)
           || Math.abs(previousRow(a) - row) - Math.abs(previousRow(b) - row)
-          || gapDistance(a, row, pool, width, columnSpacing) - gapDistance(b, row, pool, width, columnSpacing)
+          || (rings
+            ? circleGapDistance(a, row, pool, width) - circleGapDistance(b, row, pool, width)
+            : gapDistance(a, row, pool, width, columnSpacing) - gapDistance(b, row, pool, width, columnSpacing))
           || seatOrder(a, b))
       for (const seat of candidates.slice(0, need)) {
         rowMembers.push(seat)
@@ -208,9 +272,25 @@ export function assignBattleFormation(kind: BattleFormationKind, seats: readonly
       }
     }
     rowMembers.sort((a, b) => (a.previous?.lateral ?? 0) - (b.previous?.lateral ?? 0) || seatOrder(a, b))
-    rowMembers.forEach((seat, column) => {
-      slots.set(seat.id, { row, column, lateral: (column - (width - 1) / 2) * columnSpacing, back: row * rowSpacing - centreBack })
-    })
+    if (rings) {
+      const radius = rings[row].radius
+      const phase = (row % 2) * (Math.PI / Math.max(1, width))
+      rowMembers.forEach((seat, column) => {
+        const angle = width === 1 && radius === 0 ? 0 : (column / width) * Math.PI * 2 + phase
+        const sin = Math.sin(angle), cos = Math.cos(angle)
+        slots.set(seat.id, {
+          row,
+          column,
+          lateral: radius * sin,
+          back: -radius * cos,
+          facing: radius > 0 ? { x: sin, z: cos } : { x: 0, z: 1 },
+        })
+      })
+    } else {
+      rowMembers.forEach((seat, column) => {
+        slots.set(seat.id, { row, column, lateral: (column - (width - 1) / 2) * columnSpacing, back: row * rowSpacing - centreBack })
+      })
+    }
   }
   return { rows, slots }
 }
@@ -235,9 +315,36 @@ function gapDistance(seat: BattleFormationSeat, row: number, pool: readonly Batt
   return best
 }
 
-/** Testudo shields: the front rank holds them forward, every rank behind lifts them overhead. */
-export function battleShieldPose(kind: BattleFormationKind, slot: BattleFormationSlot, shield: boolean): BattleShieldPose | null {
-  if (kind !== 'testudo' || !shield) return null
+/** Angular distance from an inner-ring soldier to the nearest empty angular slot of ring `row`. */
+function circleGapDistance(seat: BattleFormationSeat, row: number, pool: readonly BattleFormationSeat[], width: number): number {
+  if (!seat.previous || seat.previous.row === row) return 0
+  const occupied = pool.filter(other => other.previous?.row === row).map(other => other.previous!.lateral)
+  const step = (Math.PI * 2) / Math.max(1, width)
+  const phase = (row % 2) * (Math.PI / Math.max(1, width))
+  let best = Infinity
+  for (let column = 0; column < width; column++) {
+    const angle = (column / width) * Math.PI * 2 + phase
+    if (occupied.some(taken => angleDistance(taken, angle) < step / 2)) continue
+    best = Math.min(best, angleDistance(angle, seat.previous.lateral))
+  }
+  return best
+}
+
+/**
+ * Shield pose by formation and mode:
+ * - Circle (always defending) and defending Testudo (`defending = true`):
+ *   row 0 crouches with shield forward, row 1 stands with shield forward, row 2+ lifts shield overhead.
+ * - Attacking / moving Testudo (`defending = false`):
+ *   row 0 stands with shield forward, row 1+ lifts shield overhead.
+ */
+export function battleShieldPose(kind: BattleFormationKind, slot: BattleFormationSlot, shield: boolean,
+  defending = false): BattleShieldPose | null {
+  if ((kind !== 'testudo' && kind !== 'circle') || !shield) return null
+  if (kind === 'circle' || defending) {
+    if (slot.row === 0) return 'crouchFront'
+    if (slot.row === 1) return 'front'
+    return 'overhead'
+  }
   return slot.row === 0 ? 'front' : 'overhead'
 }
 
@@ -273,6 +380,7 @@ export class CorridorWidth {
 /** A soldier's live seat in a battle formation: the runtime writes the pose and pace, the soldier reports contact. */
 export interface BattleFormationSeatState {
   readonly commandId: number
+  readonly kind: BattleFormationKind
   shieldPose: BattleShieldPose | null
   /** Horse archers fight with their sidearm while in the wedge. */
   meleeOnly: boolean
@@ -306,6 +414,21 @@ export function initialBattleFormationSeats(kind: BattleFormationKind,
   const cz = soldiers.reduce((sum, soldier) => sum + soldier.z, 0) / soldiers.length
   const right = { x: forward.z, z: -forward.x }
   const rows = battleFormationRows(kind, soldiers.map(soldier => soldier.rank)).length
+  if (kind === 'circle') {
+    const byRadius = [...soldiers].sort((a, b) =>
+      Math.hypot(b.x - cx, b.z - cz) - Math.hypot(a.x - cx, a.z - cz))
+    return byRadius.map((soldier, index) => {
+      const lx = (soldier.x - cx) * right.x + (soldier.z - cz) * right.z
+      const lz = (soldier.x - cx) * forward.x + (soldier.z - cz) * forward.z
+      let angle = Math.atan2(lx, lz)
+      if (angle < 0) angle += Math.PI * 2
+      return {
+        id: soldier.id,
+        rank: soldier.rank,
+        previous: { row: Math.floor(index * rows / soldiers.length), lateral: angle },
+      }
+    })
+  }
   const byDepth = [...soldiers].sort((a, b) =>
     ((b.x - cx) * forward.x + (b.z - cz) * forward.z) - ((a.x - cx) * forward.x + (a.z - cz) * forward.z))
   return byDepth.map((soldier, index) => ({

@@ -275,8 +275,8 @@ export class ArmyCommandController {
           this._setFormationDesiredOrders(this.selectedTarget, result.participants, result.commandId)
           this.onCommandIssued?.('formation', this.selectedTarget ?? undefined, kind)
           if (result.participants.length) this.onAccepted?.({ order: 'formation', target, participantCount: result.participants.length })
-          const battle = kind === 'battle' ? this.formation.battleFormationOf(target)?.kind : undefined
-          this.ui.showFeedback(`${this._targetLabel(this.selectedTarget)} → ${battle === 'testudo' ? '龜甲陣' : battle === 'wedge' ? '錐形陣' : '集合'}`)
+          const battle = kind !== 'gather' ? this.formation.battleFormationOf(target)?.kind : undefined
+          this.ui.showFeedback(`${this._targetLabel(this.selectedTarget)} → ${battle === 'testudo' ? '龜甲陣' : battle === 'circle' ? '圓陣' : battle === 'wedge' ? '錐形陣' : '集合'}`)
           this._closeSubmenu()
         } else {
           this.ui.showFeedback('無法在此處列陣')
@@ -417,7 +417,10 @@ export class ArmyCommandController {
     this._renderUi()
   }
 
-  /** 1 集合 (the plain block), 2 兵陣 (testudo / wedge, greyed out when the group cannot), 3 解除陣型. */
+  /**
+   * Melee infantry: 1 集合, 2 龜甲陣, 3 圓陣, 4 解除陣型.
+   * Other groups: 1 集合, 2 兵陣 (wedge or greyed out with reason), 3 解除陣型.
+   */
   private _updateFormationMenu(): void {
     const formation = this.formation
     const target = this.selectedTarget
@@ -434,20 +437,23 @@ export class ArmyCommandController {
       this._renderUi()
       return
     }
+    const availability = formation.battleAvailability(target)
+    const infantry = 'kind' in availability && availability.kind === 'testudo'
+    const maxChoice = infantry ? 4 : 3
     let wheelStep: -1 | 0 | 1
     let wheelChanged = false
     while ((wheelStep = this.input.consumeWheelStep()) !== 0) {
-      this.highlightedCommandIndex = Math.max(0, Math.min(2, this.highlightedCommandIndex + wheelStep))
+      this.highlightedCommandIndex = Math.max(0, Math.min(maxChoice - 1, this.highlightedCommandIndex + wheelStep))
       wheelChanged = true
     }
     if (wheelChanged) this._renderUi()
     let choice: number | null = this.input.consumeMiddleClick() ? this.highlightedCommandIndex + 1 : null
     for (const key of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']) {
-      if (this._consumeDigit(key) && choice === null && Number(key) >= 1 && Number(key) <= 3) choice = Number(key)
+      if (this._consumeDigit(key) && choice === null && Number(key) >= 1 && Number(key) <= maxChoice) choice = Number(key)
     }
     if (choice === null) return
     this.highlightedCommandIndex = choice - 1
-    if (choice === 3) {
+    if (choice === maxChoice) {
       if (!formation.dissolveBattleFormation(target)) { this.ui.showFeedback('目前沒有兵陣可解除'); return }
       this._clearFormationDesiredOrders(target)
       this._setDesiredOrder(target, 'defend')
@@ -455,10 +461,10 @@ export class ArmyCommandController {
       this._closeSubmenu()
       return
     }
-    const kind: FormationPlacementKind = choice === 2 ? 'battle' : 'gather'
-    if (kind === 'battle') {
-      const availability = formation.battleAvailability(target)
-      if ('unavailable' in availability) { this.ui.showFeedback(battleFormationUnavailableLabel(availability.unavailable)); return }
+    const kind: FormationPlacementKind = choice === 1 ? 'gather' : (infantry && choice === 3 ? 'circle' : 'battle')
+    if (kind !== 'gather' && 'unavailable' in availability) {
+      this.ui.showFeedback(battleFormationUnavailableLabel(availability.unavailable))
+      return
     }
     this.formationMenuOpen = false
     formation.beginPlacement(target, kind)
@@ -696,9 +702,11 @@ export class ArmyCommandController {
       ?? ownedWeapons[0]?.item
     if (this.submenuOpen && this.formationMenuOpen && this.formation && this.selectedTarget) {
       const availability = this.formation.battleAvailability(this.selectedTarget)
+      const infantry = 'kind' in availability && availability.kind === 'testudo'
       this.ui.renderFormationMenu(this.selectedTarget, {
+        infantry,
         battle: 'kind' in availability
-          ? { enabled: true, label: availability.kind === 'testudo' ? '兵陣 · 龜甲陣' : '兵陣 · 錐形陣' }
+          ? { enabled: true, label: availability.kind === 'testudo' ? '龜甲陣' : '兵陣 · 錐形陣' }
           : { enabled: false, label: '兵陣', reason: battleFormationUnavailableLabel(availability.unavailable) },
         dissolve: this.formation.battleFormationOf(this.selectedTarget) !== null,
       }, this.highlightedCommandIndex)

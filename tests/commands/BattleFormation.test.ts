@@ -112,6 +112,39 @@ describe('Battle formation shapes', () => {
     expect(corridor.update(8, 1.9)).toBe(3)
     expect(corridor.update(8, .1)).toBe(8)
   })
+
+  it('places circle soldiers in concentric outward-facing rings (shields, unshielded melee, archers) with three-tier defending shield poses', () => {
+    const seats: BattleFormationSeat[] = [
+      ...Array.from({ length: 24 }, (_, i) => ({ id: `s${String(i).padStart(2, '0')}`, rank: 0 })),
+      ...Array.from({ length: 4 }, (_, i) => ({ id: `m${i}`, rank: 1 })),
+      ...Array.from({ length: 2 }, (_, i) => ({ id: `a${i}`, rank: 2 })),
+    ]
+    const circle = assignBattleFormation('circle', seats)
+    expect(circle.rows.length).toBeGreaterThanOrEqual(3)
+    // Outer rings hold shields, inner rings hold unshielded melee, innermost holds archers.
+    const maxShieldRow = Math.max(...Array.from({ length: 24 }, (_, i) => circle.slots.get(`s${String(i).padStart(2, '0')}`)!.row))
+    const minMeleeRow = Math.min(...Array.from({ length: 4 }, (_, i) => circle.slots.get(`m${i}`)!.row))
+    const minArcherRow = Math.min(...Array.from({ length: 2 }, (_, i) => circle.slots.get(`a${i}`)!.row))
+    expect(maxShieldRow).toBeLessThanOrEqual(minMeleeRow)
+    expect(minMeleeRow).toBeLessThanOrEqual(minArcherRow)
+    // Outer ring faces radially outward from the centre.
+    const outerSlots = [...circle.slots.values()].filter(slot => slot.row === 0)
+    for (const slot of outerSlots) {
+      const len = Math.hypot(slot.lateral, -slot.back)
+      expect(len).toBeGreaterThan(0)
+      expect(slot.facing!.x * (slot.lateral / len) + slot.facing!.z * (-slot.back / len)).toBeCloseTo(1)
+    }
+    // Circle and defending testudo: row 0 crouchFront, row 1 front, row 2+ overhead.
+    expect(battleShieldPose('circle', { row: 0, column: 0, lateral: 0, back: 0 }, true)).toBe('crouchFront')
+    expect(battleShieldPose('circle', { row: 1, column: 0, lateral: 0, back: 0 }, true)).toBe('front')
+    expect(battleShieldPose('circle', { row: 2, column: 0, lateral: 0, back: 0 }, true)).toBe('overhead')
+    expect(battleShieldPose('testudo', { row: 0, column: 0, lateral: 0, back: 0 }, true, true)).toBe('crouchFront')
+    expect(battleShieldPose('testudo', { row: 1, column: 0, lateral: 0, back: 0 }, true, true)).toBe('front')
+    expect(battleShieldPose('testudo', { row: 2, column: 0, lateral: 0, back: 0 }, true, true)).toBe('overhead')
+    // Attacking testudo stays standing front on row 0 and overhead from row 1+.
+    expect(battleShieldPose('testudo', { row: 0, column: 0, lateral: 0, back: 0 }, true, false)).toBe('front')
+    expect(battleShieldPose('testudo', { row: 1, column: 0, lateral: 0, back: 0 }, true, false)).toBe('overhead')
+  })
 })
 
 class Soldier implements BattleFormationActor {
@@ -120,14 +153,16 @@ class Soldier implements BattleFormationActor {
   tacticalOrder: TacticalOrder
   battleFormation: BattleFormationSeatState | null = null
   readonly seatPosition = new Vector3()
+  readonly seatFacing = new Vector3(0, 0, 1)
   constructor(readonly name: string, readonly isMounted: boolean, x: number, z: number, order: TacticalOrder = 'attack') {
     this.combatPosition = new Vector3(x, 0, z)
     this.tacticalOrder = order
   }
-  holdBattleFormationSeat(seat: BattleFormationSeatState, position: Vector3): void {
+  holdBattleFormationSeat(seat: BattleFormationSeatState, position: Vector3, facing: Vector3): void {
     this.battleFormation = seat
     this.tacticalOrder = 'formation'
     this.seatPosition.copy(position)
+    this.seatFacing.copy(facing)
     this.combatPosition.copy(position)
   }
   setTacticalOrder(order: TacticalOrder): void {
@@ -265,5 +300,45 @@ describe('Live battle formations', () => {
     runtime.update(1)
     runtime.update(1)
     expect(centre().z).toBeGreaterThan(marched)
+  })
+
+  it('dissolves a circle on Attack, Charge, Follow, or when only archers remain, and switches testudo shield poses by mode', () => {
+    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
+    const makeCircle = (target: 'roman_heavy_infantry') => {
+      const melee = new Soldier('m0', false, 0, 2, 'defend')
+      const archer = new Soldier('a0', false, 0, 0, 'defend')
+      runtime.create(10, 'circle', target, [
+        { actor: melee, traits: foot({ shield: true }) },
+        { actor: archer, traits: foot({ ranged: true }) },
+      ], new Vector3(), new Vector3(0, 0, 1))
+      return { melee, archer }
+    }
+
+    // Circle accepts defend, dissolves on attack / charge / follow.
+    for (const order of ['attack', 'charge', 'follow'] as const) {
+      makeCircle('roman_heavy_infantry')
+      expect(runtime.command('roman_heavy_infantry', 'defend')).toBe('accepted')
+      expect(runtime.command('roman_heavy_infantry', order)).toBe('dissolved')
+      expect(runtime.formationOf('roman_heavy_infantry')).toBeNull()
+    }
+
+    // Auto-dissolves when the last melee infantryman falls and only archers remain.
+    const { melee, archer } = makeCircle('roman_heavy_infantry')
+    melee.dead = true
+    runtime.update(.1)
+    expect(runtime.formationOf('roman_heavy_infantry')).toBeNull()
+    expect(archer.battleFormation).toBeNull()
+
+    // Testudo switches between 3-tier defending poses and 2-tier attacking poses.
+    const block = Array.from({ length: 12 }, (_, i) => new Soldier(`t${i}`, false, i % 4, -Math.floor(i / 4), 'defend'))
+    runtime.create(11, 'testudo', 'roman_heavy_infantry', block.map(actor => ({ actor, traits: foot({ shield: true }) })),
+      new Vector3(), new Vector3(0, 0, 1))
+    expect(block.filter(actor => actor.battleFormation?.shieldPose === 'crouchFront')).toHaveLength(4)
+    expect(block.filter(actor => actor.battleFormation?.shieldPose === 'front')).toHaveLength(4)
+    expect(block.filter(actor => actor.battleFormation?.shieldPose === 'overhead')).toHaveLength(4)
+    runtime.command('roman_heavy_infantry', 'attack')
+    expect(block.filter(actor => actor.battleFormation?.shieldPose === 'crouchFront')).toHaveLength(0)
+    expect(block.filter(actor => actor.battleFormation?.shieldPose === 'front')).toHaveLength(4)
+    expect(block.filter(actor => actor.battleFormation?.shieldPose === 'overhead')).toHaveLength(8)
   })
 })
