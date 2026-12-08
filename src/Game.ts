@@ -699,8 +699,6 @@ export class Game {
   private campaignOriginalDefenders: NPC[] = []
   /** Formations AI units stand in from the opening (the outpost gate testudo); never saved. */
   private openingFormations?: OpeningBattleFormations<NPC>
-  /** Riders per opening wedge in the field missions. */
-  private static readonly OPENING_RIDER_WEDGE_SIZE = 30
   private sweepWedgeKeys: string[] = []
   private heavyEnemyWedgeKeys: string[] = []
   private heavyEnemyWedgeOrder: 'attack' | 'charge' | 'defend' | null = null
@@ -2622,7 +2620,7 @@ export class Game {
       if (mission.fieldFriendlyCharge) return
       const yaw = deployment.playerYaw
       this.sweepWedgeKeys = openRiderWedges(this._openingFormations(), 'sweep-wedge', riders(mission.friendlyActorIds),
-        { x: Math.sin(yaw), z: Math.cos(yaw) }, 'attack', { perWedge: Game.OPENING_RIDER_WEDGE_SIZE, fallbackGoal: deployment.enemyCenter })
+        { x: Math.sin(yaw), z: Math.cos(yaw) }, 'attack', { fallbackGoal: deployment.enemyCenter })
       return
     }
     const state = mission.commanderMission?.heavyField
@@ -2637,7 +2635,7 @@ export class Game {
     if (forward.lengthSq() < 1e-6) return
     forward.normalize()
     this.heavyEnemyWedgeKeys = openRiderWedges(this._openingFormations(), 'iron-wedge', enemies, forward,
-      order === 'defend' ? 'defend' : 'attack', { perWedge: Game.OPENING_RIDER_WEDGE_SIZE, fallbackGoal: to })
+      order === 'defend' ? 'defend' : 'attack', { fallbackGoal: to })
     this.heavyEnemyWedgeOrder = order === 'defend' ? 'defend' : 'attack'
     if (order === 'charge') this._commandHeavyEnemyWedges('charge')
   }

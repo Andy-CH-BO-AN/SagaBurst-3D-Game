@@ -83,7 +83,7 @@ export class OpeningBattleFormations<A extends OpeningFormationActor> {
 
   /** Command ids count down from `firstId`, clear of the player's (positive) and mission (-4801…-5299) ids. */
   constructor(navigation: () => NavigationWorld | null, obstacles: readonly ObstacleData[],
-    private readonly traitsOf: (actor: A) => BattleFormationTraits, firstId = -9000) {
+    readonly traitsOf: (actor: A) => BattleFormationTraits, firstId = -9000) {
     this.runtime = new BattleFormationRuntime<A, string>(navigation, obstacles)
     this.nextId = firstId
   }
@@ -141,9 +141,19 @@ export function isWedgeRider(traits: BattleFormationTraits): boolean {
   return traits.mounted && !traits.flying && !traits.ranged
 }
 
+/** Room left between neighbouring wedges (m). */
+const WEDGE_GAP = 4
+
+/** Width of the widest rank of a wedge of `traits` (m). */
+function wedgeWidth(traits: readonly BattleFormationTraits[]): number {
+  const rows = openingFormationRows('wedge', traits)
+  const widest = Math.max(...BATTLE_FORMATION.wedge.rowWidths.slice(0, rows), 1)
+  return (Math.min(widest, traits.length) - 1) * BATTLE_FORMATION.wedge.columnSpacing
+}
+
 /**
- * Splits `riders` into side-by-side wedges of at most `perWedge` (along the line they stand in,
- * across `forward`) and opens each at its riders' centre. Returns the keys opened.
+ * Splits `riders` into wedges of at most `perWedge` (taken along the line they stand in, across
+ * `forward`) and opens them side by side, a gap apart, centred on all the riders. Returns the keys opened.
  */
 export function openRiderWedges<A extends OpeningFormationActor>(formations: OpeningBattleFormations<A>, keyPrefix: string,
   riders: readonly A[], forward: { x: number; z: number }, mode: OpeningFormationMode,
@@ -155,11 +165,17 @@ export function openRiderWedges<A extends OpeningFormationActor>(formations: Ope
   const right = { x: forward.z, z: -forward.x }
   const across = (rider: A) => rider.combatPosition.x * right.x + rider.combatPosition.z * right.z
   const ordered = [...living].sort((a, b) => across(a) - across(b))
+  const middle = living.reduce((sum, rider) => ({ x: sum.x + rider.combatPosition.x / living.length, z: sum.z + rider.combatPosition.z / living.length }), { x: 0, z: 0 })
+  const chunks = Array.from({ length: groups }, (_, group) => ordered.slice(group * size, (group + 1) * size)).filter(chunk => chunk.length)
+  const widths = chunks.map(chunk => wedgeWidth(chunk.map(formations.traitsOf)))
+  const length = Math.hypot(right.x, right.z) || 1
+  let offset = -(widths.reduce((sum, width) => sum + width, 0) + WEDGE_GAP * (chunks.length - 1)) / 2
   const keys: string[] = []
-  for (let group = 0; group < groups; group++) {
-    const members = ordered.slice(group * size, (group + 1) * size)
-    if (!members.length) continue
-    const center = members.reduce((sum, rider) => ({ x: sum.x + rider.combatPosition.x / members.length, z: sum.z + rider.combatPosition.z / members.length }), { x: 0, z: 0 })
+  for (let group = 0; group < chunks.length; group++) {
+    const members = chunks[group]
+    const along = offset + widths[group] / 2
+    offset += widths[group] + WEDGE_GAP
+    const center = { x: middle.x + right.x / length * along, z: middle.z + right.z / length * along }
     const key = `${keyPrefix}:${group}`
     if (formations.open({ key, actors: members, at: { center }, forward, mode, snap: options.snap }) !== 'wedge') { formations.dissolve(key); continue }
     if (options.fallbackGoal) formations.setFallbackGoal(key, options.fallbackGoal)
