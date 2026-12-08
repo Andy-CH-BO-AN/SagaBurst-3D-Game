@@ -26,8 +26,11 @@ export const FOUR_GATE_RESERVE = {
   gateStandoff: 30,
   /** March pace while no siege vehicle of the gate is moving (m/s). */
   marchSpeed: 1.5,
-  /** The column charges once its leader is this close to the town-center door (m). */
-  chargeDistance: 20,
+  /**
+   * The column charges once its leader is this close to the town-center door (m): the edge of the
+   * plaza, where its guard meets the column, so the company does not stall short of the hand-off.
+   */
+  chargeDistance: 30,
   /** A hostile this close to the leader stops the march; the leader fights where he stands (m). */
   contactRadius: 10,
   /** …counting only hostiles on about the leader's own level, never archers on the wall above (m). */
