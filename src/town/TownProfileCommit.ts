@@ -351,6 +351,7 @@ export function commitTownProfile(runtime: TownProfileCommitRuntime, profile: Ca
   const endedFormal = Boolean(runtime.profile.activeMission && !next.activeMission || runtime.profile.activeOutpostMission && !next.activeOutpostMission)
   const rankChanged = next.rank !== runtime.profile.rank
   runtime.profile = next
+  if (next.activeMission?.kind === 'commander-four-gate-defense') runtime.personalSquad?.materializeStandby()
   runtime.applyRetirementDeparture()
   if (restoringResidents) runtime.civilianCommand?.applySavedState(next.civilianCommandSquad)
   runtime.synchronizeEaglePatrolPolicy()

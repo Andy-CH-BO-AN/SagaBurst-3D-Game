@@ -74,6 +74,40 @@ it('restores a formal HR return without actors and queues the full equipped rese
 
 /* ───────── HR standby: hire → standby → Follow → Dismiss → standby ───────── */
 
+it('spawns every living personal member at an HR muster slot when the four-gate defense is active', () => {
+  const h = standbyHarness([{ id: 'personal:a' }, { id: 'personal:b' }])
+  h.profile.activeMission = { kind: 'commander-four-gate-defense' } as typeof h.profile.activeMission
+  h.runtime.materializeStandby(); h.flush()
+  expect(h.actors.map(actor => actor.combatantId).sort()).toEqual(['personal:a', 'personal:b'])
+  for (const actor of h.actors) {
+    expect(actor.assignFollowTarget).not.toHaveBeenCalled()
+    expect(h.spawned.some(spawn => spawn.id === actor.combatantId && spawn.slot.x === actor.formationTarget?.x && spawn.slot.z === actor.formationTarget?.z)).toBe(true)
+  }
+  const other = standbyHarness([{ id: 'personal:c' }])
+  other.profile.activeMission = { kind: 'bandit-hunt' } as typeof other.profile.activeMission
+  other.runtime.materializeStandby()
+  expect(other.scheduler.pending).toBe(0)
+  expect(other.actors).toHaveLength(0)
+})
+
+it('lets materialized four-gate personal soldiers take field orders and refuses follow', () => {
+  const h = standbyHarness([{ id: 'personal:a' }])
+  h.profile.activeMission = { kind: 'commander-four-gate-defense' } as typeof h.profile.activeMission
+  h.runtime.materializeStandby(); h.flush()
+  const actor = h.actors[0]
+  expect(h.runtime.acceptsCommand(actor as never)).toBe(true)
+  expect(h.runtime.follow()).toBe(false)
+  expect(actor.assignFollowTarget).not.toHaveBeenCalled()
+  expect(h.runtime.state).toBe('RESERVE')
+  expect(h.runtime.dismiss()).toBe(true)
+  expect(h.runtime.state).toBe('RESERVE')
+  h.runtime.resumeCommand('charge')
+  expect(h.runtime.state).toBe('ACTIVE')
+  expect(actor.tacticalOrder).toBe('charge')
+  expect(h.runtime.dismiss()).toBe(true)
+  expect(h.runtime.state).toBe('RETURNING')
+})
+
 it('materializes only saved hires at distinct HR muster slots as standby, parks eagles on their pads and never duplicates', () => {
   const h = standbyHarness(Array.from({ length: 29 }, (_, i) => ({ id: `personal:m${i}`, ...(i === 3 ? { mount: 'xongkoro' as const } : {}) })))
   // A rejected save leaves the profile, so nothing materializes for that attempt.

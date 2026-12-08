@@ -6,7 +6,7 @@ import { rampNavigationSides, slabGeometry, surfaceBox } from '../TownRamparts'
 import { GATEHOUSE_SHELL, GATEHOUSE_SIDES, GATEHOUSE_STATUE, TOWN_GATEHOUSE, VIKING_PORTAL_HEAD, gatehouseStatueSite, townGatehouseObstacle, townGatehouseParts, type GatehousePart, type TownGatehouse, type TownGatehouseSide } from '../TownGatehouse'
 import { getTownCommandWatchtowerRoof, type CommandWatchtowerLayout } from '../TownCommandWatchtowerLayout'
 import { ArchitectureKit, PALETTE, Sketch, preloadArchitectureDecorations, tabletopDisplay, type BuildContext } from './ArchitectureKit'
-import { architectureLocalToWorld, architectureSpec, architectureRuinCorridors, expandedHrCenter, hrFloorNavigationEdges, DEEP, TOWN_PLAZA_MONUMENT, townPlazaLayout, type ArchitectureFaction, type BuildingSpec, type CivicBuildingKind, type LocalRect, type PlazaProp } from './ArchitectureSpecs'
+import { architectureLocalToWorld, architectureSpec, architectureRuinCorridors, expandedHrCenter, hrFloorNavigationEdges, townCenterFloorNavigationEdges, DEEP, TOWN_PLAZA_MONUMENT, townPlazaLayout, type ArchitectureFaction, type BuildingSpec, type CivicBuildingKind, type LocalRect, type PlazaProp } from './ArchitectureSpecs'
 import { buildRomanHome, buildRomanHrCenter, buildRomanStable, buildRomanTownCenter, buildRomanWeapons } from './RomanBuildings'
 import { buildVikingHome, buildVikingHrCenter, buildVikingStable, buildVikingTownCenter, buildVikingWeapons } from './VikingBuildings'
 
@@ -227,7 +227,9 @@ export function placeArchitecture(kit: ArchitectureKit, kind: CivicBuildingKind,
   const supports: ObstacleData[] = []
   const floorTop = rootY + spec.floorY, base = rootY + plinthBottom
   for (const rect of spec.floor) supports.push(walkSlab(site, rect, floorTop, base))
-  if (expanded) for (const edge of hrFloorNavigationEdges(expanded.hall)) {
+  const navigationEdges = expanded ? hrFloorNavigationEdges(expanded.hall)
+    : spec.kind === 'town-center' ? townCenterFloorNavigationEdges(spec) : []
+  for (const edge of navigationEdges) {
     supports.push({ box: toWorld(edge.minX - .02, plinthBottom, edge.minZ - .02,
       edge.maxX + .02, spec.floorY + WALK_SURFACE_STEP_UP, edge.maxZ + .02),
     isBarricade: false, physicalPassable: true, projectilePassable: true })
@@ -245,7 +247,7 @@ export function placeArchitecture(kit: ArchitectureKit, kind: CivicBuildingKind,
       halfWidth: entrance.width / 2, length, landing: 0, startY: footY, topY: floorTop, mounted: true }
     const box = surfaceBox(ramp); box.min.y = Math.min(base, footY - .4)
     supports.push({ box, walkSurface: ramp, solidBelow: box.min.y, isBarricade: false, navigationPassable: true })
-    if (expanded) supports.push(...rampNavigationSides(ramp))
+    if (expanded || spec.kind === 'town-center') supports.push(...rampNavigationSides(ramp))
   }
   const ruinObstacles: ObstacleData[] = rubbleBoxes.map(b => ({ box: b.applyMatrix4(rotation).translate(new THREE.Vector3(site.x, rootY, site.z)), isBarricade: false }))
   const anchors = spec.anchors.map(anchor => {

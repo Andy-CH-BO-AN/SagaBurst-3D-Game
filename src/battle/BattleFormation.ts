@@ -13,8 +13,8 @@ export interface BattleFormationTraits {
   flying: boolean
   shield: boolean
   /**
-   * Carries a ranged weapon (bow, javelins): an archer, even with a shield or a melee sidearm.
-   * Archers stand in the testudo's rear ranks and never lift a shield there (both hands are on the bow).
+   * Fighting with a bow or javelins in hand. He stands in the rear and does not raise a shield.
+   * Sheathing that weapon for melee clears this, so a working shield takes a front rank.
    */
   ranged: boolean
   lance: boolean

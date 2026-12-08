@@ -336,7 +336,7 @@ function romanTownCenter(): BuildingSpec {
     interior: rect(-innerX, innerX, innerBack, wallBack),
     // Continuous 6m walkway from the ramp foot through the arch to the Sergeant.
     aisle: rect(-c.door.half, c.door.half, sergeant.z + SERVICE_ANCHOR_CLEARANCE + .2, c.portico.front + c.ramp.maxApproach),
-    anchors, colliders, height: c.tower.top + c.tower.rise + .4, maxHp: 900,
+    anchors, colliders, height: c.tower.top + c.tower.rise + .4, maxHp: 9000,
   }
 }
 
@@ -365,7 +365,7 @@ function romanHrCenter(): BuildingSpec {
     floor: [rect(-b.halfX, b.halfX, b.back, b.front), rect(-c.portico.halfX, c.portico.halfX, b.front, c.portico.front)],
     entrance: { x: 0, z: c.portico.front, yaw: 0, width: c.steps.half * 2, doorWidth: c.door.half * 2, height: c.door.height, approach: c.steps.front - c.portico.front },
     interior: rect(-innerX, innerX, innerBack, innerFront), aisle: rect(-1.4, 1.4, c.desk.front, c.portico.front),
-    anchors, colliders, height: c.portico.eave + c.portico.rise + .4, maxHp: 900,
+    anchors, colliders, height: c.portico.eave + c.portico.rise + .4, maxHp: 9000,
   }
 }
 
@@ -516,7 +516,7 @@ function vikingTownCenter(): BuildingSpec {
       approach: c.ramp.maxApproach, gradient: .1 },
     interior: rect(-innerX, innerX, innerBack, h.front - h.wall),
     aisle: rect(-c.door.half, c.door.half, sergeant.z + SERVICE_ANCHOR_CLEARANCE + .2, p.front + c.ramp.maxApproach),
-    anchors, colliders, height: c.roof.ridge + 1.8, maxHp: 900,
+    anchors, colliders, height: c.roof.ridge + 1.8, maxHp: 9000,
   }
 }
 
@@ -545,7 +545,7 @@ function vikingHrCenter(): BuildingSpec {
     floor: [rect(-b.halfX, b.halfX, b.back, b.front)],
     entrance: { x: 0, z: b.front, yaw: 0, width: c.steps.half * 2, doorWidth: c.door.half * 2, height: c.door.height, approach: c.steps.front - b.front },
     interior: rect(-innerX, innerX, innerBack, innerFront), aisle: rect(-1.3, 1.3, c.table.front, b.front),
-    anchors, colliders, height: c.roof.ridge + 1.6, maxHp: 900,
+    anchors, colliders, height: c.roof.ridge + 1.6, maxHp: 9000,
   }
 }
 
@@ -657,6 +657,56 @@ export function hrFloorNavigationEdges(hall: Pick<HRHallLayout, 'body' | 'portal
   }
   edges.push(rect(from, b.maxX, b.maxZ, b.maxZ))
   return edges.filter(edge => edge.minX <= edge.maxX)
+}
+
+/** Onto the neighbouring floor. Lateral reach stops before the centre files.
+ * Forward reach clears a 6m snap from the back of the pocket. */
+const TOWN_CENTER_REAR_NAV_LIP_X = 5
+const TOWN_CENTER_REAR_NAV_LIP_Z = 9
+/** Seals further forward than this stay out of the lip, so the door is not sealed. */
+const TOWN_CENTER_REAR_BAND = 12
+
+/** Ground inside the town-center footprint that is neither floor nor the front ramp,
+ * plus a lip where a side pocket meets the floor. Nav-only: those pockets and the
+ * back wall are not an entrance, and a coarse snap cannot jump the wall. */
+export function townCenterFloorNavigationEdges(spec: BuildingSpec): LocalRect[] {
+  const entrance = spec.entrance
+  const half = entrance.width / 2
+  let regions = [spec.envelope]
+  for (const floor of spec.floor) regions = carveRect(regions, floor)
+  regions = carveRect(regions, rect(entrance.x - half, entrance.x + half, Math.min(entrance.z, spec.envelope.maxZ), spec.envelope.maxZ))
+  regions = regions.filter(region => region.maxX - region.minX > 1e-3 && region.maxZ - region.minZ > 1e-3)
+  return [...regions, ...sidePocketLips(spec, regions)]
+}
+
+function sidePocketLips(spec: BuildingSpec, seals: readonly LocalRect[]): LocalRect[] {
+  const lips: LocalRect[] = []
+  const rearLimit = spec.envelope.minZ + TOWN_CENTER_REAR_BAND
+  for (const seal of seals) {
+    if (seal.maxZ > rearLimit || (seal.minX < 1 && seal.maxX > -1)) continue
+    const grown = rect(seal.minX - TOWN_CENTER_REAR_NAV_LIP_X, seal.maxX + TOWN_CENTER_REAR_NAV_LIP_X,
+      seal.minZ - TOWN_CENTER_REAR_NAV_LIP_Z, seal.maxZ + TOWN_CENTER_REAR_NAV_LIP_Z)
+    for (const floor of spec.floor) {
+      const minX = Math.max(grown.minX, floor.minX), maxX = Math.min(grown.maxX, floor.maxX)
+      const minZ = Math.max(grown.minZ, floor.minZ), maxZ = Math.min(grown.maxZ, floor.maxZ)
+      if (maxX - minX > 1e-3 && maxZ - minZ > 1e-3) lips.push(rect(minX, maxX, minZ, maxZ))
+    }
+  }
+  return lips
+}
+
+function carveRect(regions: readonly LocalRect[], hole: LocalRect): LocalRect[] {
+  const next: LocalRect[] = []
+  for (const region of regions) {
+    const minX = Math.max(region.minX, hole.minX), maxX = Math.min(region.maxX, hole.maxX)
+    const minZ = Math.max(region.minZ, hole.minZ), maxZ = Math.min(region.maxZ, hole.maxZ)
+    if (maxX - minX <= 1e-4 || maxZ - minZ <= 1e-4) { next.push(region); continue }
+    if (region.minX < minX - 1e-4) next.push(rect(region.minX, minX, region.minZ, region.maxZ))
+    if (region.maxX > maxX + 1e-4) next.push(rect(maxX, region.maxX, region.minZ, region.maxZ))
+    if (region.minZ < minZ - 1e-4) next.push(rect(minX, maxX, region.minZ, minZ))
+    if (region.maxZ > maxZ + 1e-4) next.push(rect(minX, maxX, maxZ, region.maxZ))
+  }
+  return next
 }
 
 /** Full doorway-to-interior corridors, including each real approach and rider clearance. */

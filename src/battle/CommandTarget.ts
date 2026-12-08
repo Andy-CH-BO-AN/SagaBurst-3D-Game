@@ -40,8 +40,10 @@ export function squadIdFromCommandTarget(target: SquadCommandTarget): SquadIdent
   return Number(target.slice('squad:'.length)) as SquadId
 }
 
+/** Number-row order: squads 1–9, Personal on 9, then the 0 key (squad 10, then civilians). */
 export function squadDisplayOrder(id: SquadIdentity): number {
-  return id === CIVILIAN_SQUAD_ID ? 12 : id === PERSONAL_SQUAD_ID ? 11 : id
+  if (id === PERSONAL_SQUAD_ID) return 9.5
+  return id === CIVILIAN_SQUAD_ID ? 12 : id
 }
 
 /** Keep numbered official squads and the existing Personal shortcut unchanged. */

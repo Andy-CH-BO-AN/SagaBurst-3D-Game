@@ -19,7 +19,7 @@ import type { TacticalOrder } from '../../src/battle/TacticalOrder'
 import type { NavigationWorld } from '../../src/navigation/NavigationWorld'
 import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
 import { getTownRampartLayout } from '../../src/town/TownRamparts'
-import { resolveEntityCollision, type EntityCollisionBody } from '../../src/world/Terrain'
+import { claimFlatTerrainOverride, releaseFlatTerrainOverride, resolveEntityCollision, type EntityCollisionBody } from '../../src/world/Terrain'
 
 const foot = (extra: Partial<BattleFormationTraits> = {}): BattleFormationTraits =>
   ({ mounted: false, flying: false, shield: false, ranged: false, lance: false, ...extra })
@@ -160,6 +160,10 @@ class Soldier implements OpeningFormationActor {
   readonly group: { readonly position: Vector3; readonly rotation: { y: number } }
   tacticalOrder: TacticalOrder
   battleFormation: BattleFormationSeatState | null = null
+  /** Absent keeps the traits from when the formation opened. */
+  shieldActive?: boolean
+  /** Absent keeps the traits from when the formation opened. */
+  formationRanged?: boolean
   readonly seatPosition = new Vector3()
   readonly seatFacing = new Vector3(0, 0, 1)
   constructor(readonly name: string, readonly isMounted: boolean, x: number, z: number, order: TacticalOrder = 'attack') {
@@ -202,6 +206,50 @@ describe('Live battle formations', () => {
     expect(riders.map(actor => actor.tacticalOrder)).toEqual(['charge', 'charge', 'charge'])
     expect(riders.every(actor => actor.battleFormation === null)).toBe(true)
     expect(runtime.formationOf('roman_lancer')).toBeNull()
+  })
+
+  it('moves a soldier whose shield breaks behind the shields that still hold', () => {
+    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
+    const soldiers = [0, 1, 2, 3, 4].map(i => {
+      const soldier = new Soldier(`s${i}`, false, i, 0, 'defend')
+      soldier.shieldActive = true
+      return soldier
+    })
+    runtime.create(7, 'testudo', 'roman_heavy_infantry', soldiers.map(actor => ({ actor, traits: foot({ shield: true }) })),
+      new Vector3(), new Vector3(0, 0, 1))
+    runtime.command('roman_heavy_infantry', 'defend')
+    runtime.update(.1)
+    const broken = soldiers.reduce((front, soldier) => soldier.seatPosition.z > front.seatPosition.z ? soldier : front)
+    broken.shieldActive = false
+    runtime.update(.1)
+    const intact = soldiers.filter(soldier => soldier !== broken)
+    expect(broken.seatPosition.z).toBeLessThan(Math.min(...intact.map(soldier => soldier.seatPosition.z)))
+    expect(broken.battleFormation?.shieldPose).toBeNull()
+    expect(intact.every(soldier => soldier.battleFormation?.shieldPose)).toBe(true)
+  })
+
+  it('seats a shield soldier who sheathes his bow into the shield rank', () => {
+    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
+    const shields = [0, 1, 2].map(i => {
+      const soldier = new Soldier(`s${i}`, false, i, 0, 'defend')
+      soldier.shieldActive = true
+      return soldier
+    })
+    const hybrid = new Soldier('bow', false, 3, 0, 'defend')
+    hybrid.shieldActive = true
+    hybrid.formationRanged = true
+    runtime.create(8, 'testudo', 'roman_heavy_infantry', [
+      ...shields.map(actor => ({ actor, traits: foot({ shield: true }) })),
+      { actor: hybrid, traits: foot({ shield: true, ranged: true }) },
+    ], new Vector3(), new Vector3(0, 0, 1))
+    runtime.command('roman_heavy_infantry', 'defend')
+    runtime.update(.1)
+    expect(hybrid.seatPosition.z).toBeLessThan(Math.min(...shields.map(soldier => soldier.seatPosition.z)))
+    expect(hybrid.battleFormation?.shieldPose).toBeNull()
+    hybrid.formationRanged = false
+    runtime.update(.1)
+    expect(hybrid.seatPosition.z).toBeCloseTo(Math.max(...shields.map(soldier => soldier.seatPosition.z)))
+    expect(hybrid.battleFormation?.shieldPose).toBeTruthy()
   })
 
   it('gives soldiers who share a name (same troop type) each their own seat', () => {
@@ -367,6 +415,25 @@ describe('Live battle formations', () => {
     expect(soldiers.every(actor => actor.battleFormation?.kind === 'circle')).toBe(true)
     // Frontmost soldier stands at z ≈ 10 (never spilling past the front line toward the gate).
     expect(Math.max(...soldiers.map(actor => actor.seatPosition.z))).toBeCloseTo(10, 1)
+  })
+
+  it('keeps a testudo opened on a low raised floor standing on that floor', () => {
+    const owner = {}
+    claimFlatTerrainOverride(owner, 0)
+    try {
+      const soldiers = Array.from({ length: 4 }, (_, i) => new Soldier(`h${i}`, false, i - 1.5, -8, 'defend'))
+      for (const soldier of soldiers) soldier.combatPosition.y = .6
+      const formations = new OpeningBattleFormations<Soldier>(() => null, [], () => foot({ shield: true }))
+      const kind = formations.open({
+        key: 'hall', actors: soldiers, at: { center: { x: 0, y: .6, z: -8 } },
+        forward: { x: 0, z: 1 }, mode: 'defend', snap: true,
+      })
+      expect(kind).toBe('testudo')
+      // Feet on the floor. Terrain height would plant them inside the foundation.
+      expect(soldiers.every(actor => Math.abs(actor.group.position.y - .6) < 1e-6)).toBe(true)
+    } finally {
+      releaseFlatTerrainOverride(owner)
+    }
   })
 
   it('lets a moving battle-formation soldier push aside a seated teammate without affecting enemy collisions', () => {

@@ -14,7 +14,7 @@ import { COMMANDER_TOWN_GATE_ORDER, commanderGateDefenseSlots } from './Commande
 export const COMMANDER_FOUR_GATE_DEFENSE_ID = 'commander-four-gate-defense'
 export const COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION = 4 as const
 export type CommanderEnemyRosterVersion = typeof COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION
-export const COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION = 5 as const
+export const COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION = 6 as const
 export const FOUR_GATE_SQUAD_SIZE = 50
 export const FOUR_GATE_RESERVE_SQUAD = 10
 const FLANK_INFANTRY = { melee: 15, spear: 10 } as const
@@ -207,6 +207,13 @@ export function fourGateFootLoadout(faction: CharacterFaction, role: CommanderFo
   return { presetId, loadout: { ...UNIT_PRESETS[presetId].tierLoadouts[tier], mountId: null } }
 }
 
+/** Plaza officers wearing the heavy T4 body carry that body's signature shield. */
+export function fourGateReserveOfficerShield(combatProfileId: string | undefined): string | undefined {
+  if (combatProfileId === 'centurion') return 'centurion_aquila_shield_t4'
+  if (combatProfileId === 'dragon-oathguard') return 'viking_dragonward_shield_t4'
+  return undefined
+}
+
 /** Plaza T3 lancers: the faction lancer's T3 horse with the T4 spear and the heavy-class shield. */
 export function fourGateReserveTrooperLoadout(faction: CharacterFaction) {
   const lancer = UNIT_PRESETS[`${faction}_lancer`].tierLoadouts[3]
@@ -220,11 +227,11 @@ export function fourGateHallCivilianLoadout(faction: CharacterFaction) {
   return { ...kit, mountId: null, rangedWeaponId: resolveT4UnitLoadout(`${faction}_archer`).rangedWeaponId }
 }
 
-/** T4 heavy-class foot. Spears carry the faction's centurion / dragon-oathguard shield. */
+/** T4 heavy-class foot. Roman ranks carry the centurion aquila; Viking ranks carry the dragonward. */
 export function fourGateHallHeavyLoadout(faction: CharacterFaction, role: 'sword' | 'spear') {
   const presetId: UnitPresetId = role === 'spear' ? `${faction}_spearman` : faction === 'roman' ? 'roman_heavy_infantry' : 'viking_berserker'
   const loadout = { ...resolveT4UnitLoadout(presetId), mountId: null }
-  if (role === 'spear') loadout.shieldId = faction === 'roman' ? 'centurion_aquila_shield_t4' : 'viking_dragonward_shield_t4'
+  loadout.shieldId = faction === 'roman' ? 'centurion_aquila_shield_t4' : 'viking_dragonward_shield_t4'
   const hero = HEAVY_T4_HERO[faction]
   return { presetId, loadout, visualAssetId: hero.visualAssetId, combatProfileId: hero.combatProfileId }
 }

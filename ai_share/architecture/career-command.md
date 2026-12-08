@@ -27,7 +27,7 @@
 
 ## 指揮 HUD
 
-- `CareerCommandHudRoster` 只消費當前授權名冊，context 含 mission／Actor identity，避免沿用舊 HUD。官方 `squad:1`–`squad:8`、HR `squad:personal` 與 `squad:civilians` 不共用名冊或容量；ALL 使用同一個實際授權集合。
+- `CareerCommandHudRoster` 只消費當前授權名冊，context 含 mission／Actor identity，避免沿用舊 HUD。官方 `squad:1`–`squad:8`、HR `squad:personal` 與 `squad:civilians` 不共用名冊或容量；ALL 使用同一個實際授權集合。指令列依數字鍵排序：1–8、私兵（9）、0 號隊（第 10 隊，四門為中央機動隊），平民隊接在 0 之後。
 - `CareerCommandHudTypes` 以 production roster 建立 accepted Actor 的兵種 metadata（不查詢場景、不產生實體），所以死亡與未部署者仍保留兵種；`ArmyCommandHudRoster` 去重顯示。HUD 名稱依 `commandRank` 分流。
 
 ## 平民指揮
@@ -45,7 +45,7 @@
 - 換裝與賣人只在整隊 RESERVE 時進行；賣人只退 `availableMerit` 並扣除隨隊員離開的裝備。
 - `PersonalSquadRuntime`（Town 經 `TownPersonalSquadController` 適配）只管 Player-owned 私兵的部署、命令與返營，不更新 NPC／Mount；squad identity 固定 `personal`，與官方 1–8 隊不共用 key、領隊、slots 或名冊。官方 readiness、march、借兵、reinforcement、breach 命令排除私兵；碰撞、關門、投射物與導航包含私兵。
   - 狀態：招募 → HR 待命（RESERVE，`materializeStandby`）→ Follow（DEPLOYING／ACTIVE，沿用同一批實體）→ Dismiss（RETURNING）→ 抵達回 RESERVE；實體、坐騎與傷亡都保留。
-  - 只有 `standbyAllowed`（本城有 HR、無任務、非 final-stand）時才實體化待命；HR 待命者只接受 Follow（`acceptsCommand`）；待命生成失敗只暫停該 ID（`standbyError`），不影響正式部署的 `error`／`ready`，只由 `retryStandby` 重試。
+  - 只有 `standbyAllowed`（本城有 HR、無任務或進行中的四門守城、非 final-stand）時才實體化待命；四門守城一進入就把尚未上場的私兵生成在 HR 集結點。尚未出現的 HR 待命者只接受 Follow（`acceptsCommand`）。已經站在四門守城 HR 的私兵直接接受攻擊、衝鋒、防禦、列陣與收隊，Follow me 不對這批人生效；攻擊、衝鋒、防禦或列陣會讓他們離開關結待命。待命生成失敗只暫停該 ID（`standbyError`），不影響正式部署的 `error`／`ready`，只由 `retryStandby` 重試。
   - 交接看「原地／重建」：原地回城保留同一份 checkpoint，不整補、不復活；重建場景的正式返回才套用回 HR 整補。真正遣散、場景卸載與任務 scene 切換才移除實體。
   - 人物模型與 HP 讀保存的正式身分；實際武器決定 AI 類型，換裝不改人物 Tier 或英雄類型；英雄不因低階武器削弱 `HeroCombatProfile`。私兵不改正式任務基礎兵力、不給 Player skill XP。
 - 任務帶私兵：非 Duel 的新任務接受時 snapshot HR member IDs（舊 active mission 缺 roster 視為未帶，不回填）。`CareerPersonalSquadMission` 的 bounded checkpoint 與永久 ownership 分開。`captureForNewMission` 把已完成返 HR 者轉為整補 reserve，回程中與既有部署保留戰損，死者不復活；新 roster 不繼承舊命令。保存成功後才由 `beginMission` 接管 live 實例。

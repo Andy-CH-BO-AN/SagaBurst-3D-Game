@@ -513,6 +513,16 @@ export class NPC {
     return Boolean(this.shieldId) && !this.rangedActive && (this.townCategory !== 'civilian' || this.townArmed)
   }
 
+  /** Formation rank. A broken shield does not hold the front. */
+  get shieldActive(): boolean {
+    return this.hasActiveShield && !this.shield.shieldBroken
+  }
+
+  /** Formation rank. A drawn bow stays with the archers; melee joins the shield ranks. */
+  get formationRanged(): boolean {
+    return Boolean(this.rangedWeaponId) && this.rangedActive
+  }
+
   get combatAmmo(): number { return this.arrows }
   get combatAmmoCapacity(): number { return this.rangedWeaponId ? 30 : 0 }
 
@@ -1391,7 +1401,9 @@ export class NPC {
     const events = this.animator.update(dt, distance, inFrustum)
     if (training && this.rangedCombatKind === 'javelin' && events.projectileRelease) this.bowPivot.visible = false
     if (this.isMounted) this._syncToMount()
-    if (this.townCategory === 'civilian') { this.swordPivot.visible = false; this.bowPivot.visible = false; this.shieldPivot.visible = false }
+    if (this.townCategory === 'civilian' && !this.townArmed) {
+      this.swordPivot.visible = false; this.bowPivot.visible = false; this.shieldPivot.visible = false
+    }
     if (probe) chargeTownPeace(probe, peaceStarted)
     return events.projectileRelease
   }

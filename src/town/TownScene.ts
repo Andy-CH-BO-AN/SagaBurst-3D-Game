@@ -71,7 +71,7 @@ import { sellTownNativeProducts, townNativeSaleGate, townNativeSaleStock, type T
 import { canStartCareerTutorial } from '../career/CareerTutorial'
 import { createCareerVeteranOutpostLaunch } from '../career/CareerVeteranOutpost'
 import { acceptCaptainCavalryCommand, acceptCavalrySweep, CAVALRY_SWEEP_BANDITS, SWEEP_YAW, sweepPlayerSpawn } from '../career/CavalrySweep'
-import { commanderFourGateGroundResidents, fourGateFootLoadout, fourGateHallCivilianLoadout, fourGateReserveTrooperLoadout, FOUR_GATE_RESERVE_SQUAD } from '../career/CommanderFourGateDefenseRoster'
+import { commanderFourGateGroundResidents, fourGateFootLoadout, fourGateHallCivilianLoadout, fourGateReserveOfficerShield, fourGateReserveTrooperLoadout, FOUR_GATE_RESERVE_SQUAD } from '../career/CommanderFourGateDefenseRoster'
 import { fourGateScenePopulation } from './FourGateScenePopulation'
 import { CommanderFourGateDefenseController } from '../career/CommanderFourGateDefenseController'
 import { TOWN_PERSONAL_CRITICAL_MIN_SECONDS, townPersonalCheckpointDue } from './TownPersonalCheckpointCadence'
@@ -1091,6 +1091,8 @@ export class TownScene {
           else {
             const nativeMount = loadout.mountId ?? (spec.role === 'ranger' ? 'black-cat' : hero?.mountOverride)
             loadout = { ...loadout, mountId: nativeMount && nativeMount !== 'xongkoro' ? nativeMount : 'horse' }
+            const officerShield = fourGateReserveOfficerShield(combatProfile)
+            if (officerShield) loadout = { ...loadout, shieldId: officerShield }
           }
         }
         const missionTier = foot?.tier ?? (recruit ? 3 : undefined)
@@ -2280,7 +2282,7 @@ export class TownScene {
   private commandsEnabled(): boolean { return this.personalCommandsEnabled() || Boolean(!this.player?.dead && !isTownCommandRevokedByRetirement(this.profile) && (this.civilianCommand?.commandsEnabled || this.townCommand?.commandsEnabled || this.profile.activeMission?.officialSquad && !this.profile.activeMission.result)) }
   private isAuthorizedCommandActor(npc: NPC): boolean {
     if (isAutonomousTownGuard(npc.combatantId)) return false
-    // HR standby members answer only Follow (issued through the squad owner), never tactical orders.
+    // HR standby answers only Follow, except soldiers already standing in the four-gate defense.
     if (this.personalSquad?.owns(npc)) return this.personalCommandsEnabled() && this.personalSquad.acceptsCommand(npc)
     if (isTownCommandRevokedByRetirement(this.profile)) return false
     if (this.civilianCommand?.accepts(npc)) return true
@@ -3451,6 +3453,7 @@ export class TownScene {
         TOWN_NAVIGATION_BOUNDS, this.world.obstacles, this.navigation))
     }
     this.personalSquad.restoreMission(saved)
+    if (this.profile.activeMission?.kind === 'commander-four-gate-defense') this.personalSquad.materializeStandby()
   }
   private playMissionVoice(cue: CareerMissionVoiceCue): void {
     sound ??= new SoundManager()

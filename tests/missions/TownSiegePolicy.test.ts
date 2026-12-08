@@ -1,6 +1,6 @@
 import { GATEHOUSE_SHELL, gatehouseLocal } from '../../src/town/TownGatehouse'
 import { SpatialGrid } from '../../src/world/SpatialGrid'
-import { commanderFourGateCurtainArcherIds, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, createCommanderFourGateDefenseRoster, fourGateHallCivilianLoadout, fourGateHallDefenderIds, fourGateReserveTrooperLoadout } from '../../src/career/CommanderFourGateDefenseRoster'
+import { commanderFourGateCurtainArcherIds, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, createCommanderFourGateDefenseRoster, fourGateHallCivilianLoadout, fourGateHallDefenderIds, fourGateHallHeavyLoadout, fourGateReserveOfficerShield, fourGateReserveTrooperLoadout } from '../../src/career/CommanderFourGateDefenseRoster'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../../src/town/TownBounds'
 import type { Player } from '../../src/player/Player'
 import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
@@ -154,6 +154,11 @@ describe('Siege deployment and shared rule ownership', () => {
       expect(civilian).toMatchObject({ ...kit, mountId: null, rangedWeaponId: 'maki-ranger-bow-ranged' })
       expect(townMerchantLoadout()).toMatchObject({ mountId: null, meleeWeaponId: 'sword_t5',
         secondaryMeleeWeaponId: 'axe_t5', shieldId: 'byzantine_eagle_shield_t5', rangedWeaponId: null })
+      const hallShield = faction === 'roman' ? 'centurion_aquila_shield_t4' : 'viking_dragonward_shield_t4'
+      expect(fourGateHallHeavyLoadout(faction, 'sword').loadout).toMatchObject({ shieldId: hallShield, mountId: null })
+      expect(fourGateHallHeavyLoadout(faction, 'spear').loadout).toMatchObject({ shieldId: hallShield, mountId: null })
+      expect(fourGateReserveOfficerShield(faction === 'roman' ? 'centurion' : 'dragon-oathguard')).toBe(hallShield)
+      expect(fourGateReserveOfficerShield(faction === 'roman' ? 'praetorian' : 'varangian')).toBeUndefined()
     }
   })
 
@@ -167,12 +172,20 @@ describe('Siege deployment and shared rule ownership', () => {
         && props.every(prop => Math.hypot(prop.x - post.x, prop.z - post.z) > prop.radius))).toBe(true)
       const interior = architectureSpec(faction, 'town-center').interior!
       const hall = planFourGateHallTestudo(faction, fourGateHallDefenderIds(`muster-${faction}`), 1)
+      let front = -Infinity
       for (const post of hall.posts.values()) {
-        expect(post.x - TOWN_CENTER.x).toBeGreaterThan(interior.minX)
-        expect(post.x - TOWN_CENTER.x).toBeLessThan(interior.maxX)
-        expect(post.z - TOWN_CENTER.z).toBeGreaterThan(interior.minZ)
-        expect(post.z - TOWN_CENTER.z).toBeLessThan(interior.maxZ)
+        const localX = post.x - TOWN_CENTER.x, localZ = post.z - TOWN_CENTER.z
+        front = Math.max(front, localZ)
+        expect(localX).toBeGreaterThan(interior.minX)
+        expect(localX).toBeLessThan(interior.maxX)
+        expect(localZ).toBeGreaterThan(interior.minZ)
+        expect(localZ).toBeLessThan(interior.maxZ)
       }
+      // The block stands in the hall, not packed into the doorway.
+      const mid = (interior.minZ + interior.maxZ) / 2
+      const centerZ = hall.center.z - TOWN_CENTER.z
+      expect(Math.abs(centerZ - mid)).toBeLessThan(Math.abs(centerZ - interior.maxZ))
+      expect(front).toBeLessThan(interior.maxZ - 3)
     }
   })
 

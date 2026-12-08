@@ -44,9 +44,9 @@ export function battleFormationTraitsOf(npc: NPC): BattleFormationTraits {
   return {
     mounted: npc.isMounted || Boolean(npc.mount),
     flying: Boolean(npc.mount?.isFlyingMount),
-    shield: Boolean(npc.shieldId),
-    // Anyone carrying a bow or javelins is an archer, shield or not: he stands with the archers.
-    ranged: Boolean(npc.rangedWeaponId),
+    shield: npc.hasActiveShield && !npc.shield.shieldBroken,
+    // A drawn bow or javelin keeps him with the archers. Sheathing it for melee makes him infantry.
+    ranged: Boolean(npc.rangedWeaponId) && npc.rangedActive,
     lance: npc.isUsingLance,
     speed: npc.mount?.baseSpeed,
   }

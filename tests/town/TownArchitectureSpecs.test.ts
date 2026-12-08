@@ -1,13 +1,18 @@
 import { Box3, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
+import { NavigationGrid } from '../../src/navigation/NavigationGrid'
 import {
   architectureSpec,
   CIVIC_BUILDING_KINDS,
   DEEP,
+  townCenterFloorNavigationEdges,
   type ArchitectureCollider, type ArchitectureFaction, type BuildingSpec, type LocalRect,
 } from '../../src/town/architecture/ArchitectureSpecs'
-import { type ObstacleData } from '../../src/world/Terrain'
 import { standingPlayerY, stepPlayerFootBody } from '../../src/player/PlayerFootBody'
+import { TOWN_NAVIGATION_BOUNDS } from '../../src/town/TownBounds'
+import { TOWN_CENTER } from '../../src/town/TownLayout'
+import { rampNavigationSides } from '../../src/town/TownRamparts'
+import { WALK_SURFACE_STEP_UP, type ObstacleData, type WalkRampSurface } from '../../src/world/Terrain'
 
 const FACTIONS: readonly ArchitectureFaction[] = ['roman', 'viking']
 const SPECS: readonly BuildingSpec[] = FACTIONS.flatMap(faction => CIVIC_BUILDING_KINDS.map(kind => architectureSpec(faction, kind)))
@@ -49,6 +54,14 @@ describe('Town architecture plans', () => {
       }
       const npcs = spec.anchors.filter(a => a.role !== 'merchant' && a.role !== 'horse')
       expect(npcs.filter(a => a.role === 'recruit' || a.role === 'npc').length, label(spec)).toBeGreaterThanOrEqual(12)
+      if (spec.kind === 'town-center') {
+        const edges = townCenterFloorNavigationEdges(spec)
+        const e = spec.entrance
+        const onEdge = (x: number, z: number) => edges.some(edge =>
+          x >= edge.minX - .05 && x <= edge.maxX + .05 && z >= edge.minZ - .05 && z <= edge.maxZ + .05)
+        expect(onEdge(e.x, e.z), `${label(spec)} front ramp`).toBe(false)
+        expect(onEdge(e.x + e.width / 2 + 1.2, e.z), `${label(spec)} foundation beside the ramp`).toBe(true)
+      }
       for (const anchor of npcs) {
         const spot: LocalRect = { minX: anchor.x, maxX: anchor.x, minZ: anchor.z, maxZ: anchor.z }
         expect(spec.floor.some(r => anchor.x > r.minX && anchor.x < r.maxX && anchor.z > r.minZ && anchor.z < r.maxZ), `${label(spec)} ${anchor.id}`).toBe(true)
@@ -94,5 +107,68 @@ it('walks from the Roman Town Center door through each wing arch to the back of 
     const name = side < 0 ? 'left council room' : 'right trophy hall'
     expect(walk.miss, name).toBeLessThan(.06)
     expect(walk.drift, name).toBeLessThan(1e-6)
+  }
+})
+
+/** Town nav origin, cropped around the town center so the 2m cells match the live grid. */
+function townCenterGrid(spec: BuildingSpec): NavigationGrid {
+  const cell = 2
+  const minX = TOWN_NAVIGATION_BOUNDS.minX + Math.floor((TOWN_CENTER.x - 34 - TOWN_NAVIGATION_BOUNDS.minX) / cell) * cell
+  const minZ = TOWN_NAVIGATION_BOUNDS.minZ + Math.floor((TOWN_CENTER.z - 36 - TOWN_NAVIGATION_BOUNDS.minZ) / cell) * cell
+  const grid = new NavigationGrid({ minX, maxX: minX + 72, minZ, maxZ: minZ + 72, cellSize: cell })
+  const shift = (box: Box3) => box.translate(new Vector3(TOWN_CENTER.x, 0, TOWN_CENTER.z))
+  for (const collider of spec.colliders) {
+    if (collider.role === 'roof' || collider.role === 'overhead' || collider.role === 'post') continue
+    const [x0, , z0, x1, , z1] = collider.box
+    grid.setBlockedBox(shift(new Box3(new Vector3(x0, 0, z0), new Vector3(x1, 1, z1))), true)
+  }
+  for (const edge of townCenterFloorNavigationEdges(spec)) {
+    grid.setBlockedBox(shift(new Box3(
+      new Vector3(edge.minX - .02, 0, edge.minZ - .02),
+      new Vector3(edge.maxX + .02, spec.floorY + WALK_SURFACE_STEP_UP, edge.maxZ + .02),
+    )), true)
+  }
+  const entrance = spec.entrance
+  const ramp: WalkRampSurface = {
+    startX: TOWN_CENTER.x + entrance.x, startZ: TOWN_CENTER.z + entrance.z + entrance.approach, startY: 0, topY: spec.floorY,
+    dirX: 0, dirZ: -1, halfWidth: entrance.width / 2, length: entrance.approach, landing: 0, mounted: true,
+  }
+  for (const side of rampNavigationSides(ramp)) grid.setBlockedBox(side.box, true)
+  return grid
+}
+
+it('keeps town-center ground routes on the front ramp and off the rear pockets', () => {
+  for (const faction of FACTIONS) {
+    const spec = architectureSpec(faction, 'town-center')
+    const grid = townCenterGrid(spec)
+    const env = spec.envelope, entrance = spec.entrance, inside = spec.interior!
+    const world = (x: number, z: number) => ({ x: x + TOWN_CENTER.x, z: z + TOWN_CENTER.z })
+    const goal = world((inside.minX + inside.maxX) / 2, (inside.minZ + inside.maxZ) / 2)
+    expect(grid.findPath(world(entrance.x, entrance.z + entrance.approach + 2), goal), `${faction} front ramp`).not.toBeNull()
+    const around = grid.findPath(world(0, env.minZ - 4), goal)
+    expect(around, `${faction} rear approach`).not.toBeNull()
+    for (const cell of around!) {
+      const at = grid.cellToWorld(cell)
+      const x = at.x - TOWN_CENTER.x, z = at.z - TOWN_CENTER.z
+      const offFloor = x > env.minX && x < env.maxX && z > env.minZ && z < env.maxZ
+        && !spec.floor.some(r => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ)
+        && !(Math.abs(x - entrance.x) <= entrance.width / 2 && z >= entrance.z && z <= env.maxZ)
+      expect(offFloor, `${faction} cuts through ${x.toFixed(1)},${z.toFixed(1)}`).toBe(false)
+    }
+    const hall = grid.worldToCell(world(0, inside.minZ + 6))
+    expect(hall && !grid.isBlocked(hall), `${faction} hall`).toBe(true)
+    for (let x = env.minX + 1; x < env.maxX; x += 2) for (let z = env.minZ + 1; z < env.minZ + 12; z += 2) {
+      const onFloor = spec.floor.some(r => x > r.minX + .3 && x < r.maxX - .3 && z > r.minZ + .3 && z < r.maxZ - .3)
+      if (onFloor || Math.abs(x - entrance.x) < entrance.width / 2) continue
+      const sample = world(x, z)
+      const cell = grid.worldToCell(sample)
+      expect(cell && grid.isBlocked(cell), `${faction} rear ${x},${z}`).toBe(true)
+      const near = grid.findNearestWalkableCell(sample, 3)
+      if (!near) continue
+      const at = grid.cellToWorld(near)
+      const nx = at.x - TOWN_CENTER.x, nz = at.z - TOWN_CENTER.z
+      const insideFloor = spec.floor.some(r => nx > r.minX && nx < r.maxX && nz > r.minZ && nz < r.maxZ)
+      expect(insideFloor, `${faction} snap ${x},${z} -> ${nx.toFixed(1)},${nz.toFixed(1)}`).toBe(false)
+    }
   }
 })

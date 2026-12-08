@@ -4,9 +4,11 @@ import { TOWN_CENTER, TOWN_PLAZA } from '../town/TownLayout'
 import { MOUNT_MOVEMENT_RADIUS } from '../world/MountGroundBody'
 import { getTerrainHeight } from '../world/Terrain'
 
-/** Narrow enough that a testudo stays between the longhouse post rows. */
-export const FOUR_GATE_HALL_TESTUDO_MAX_WIDTH = 7
+/** Wide enough to keep the block short, still clear of the longhouse's inner posts. */
+export const FOUR_GATE_HALL_TESTUDO_MAX_WIDTH = 8
 const FOOT_RADIUS = .55
+/** Keeps the front rank behind the inner door wall, including bodies wider than the opening. */
+const DOOR_CLEARANCE = 1.6
 
 export interface FourGateMusterPost { x: number; y: number; z: number; yaw: number }
 
@@ -42,7 +44,9 @@ function bodyHitsHall(colliders: readonly (readonly [number, number, number, num
 
 /**
  * The uncommanded town-center company, faced at the door in one defensive testudo.
- * The block is the one closest to the door that still stands on open floor.
+ * The block stands on the hall floor nearest the middle of the interior. A fit
+ * pressed against the door leaves the outer files in the opening, and the
+ * foundation then shoves those bodies outside.
  */
 export function planFourGateHallTestudo(faction: ArchitectureFaction, actorIds: readonly string[], worldFloorY: number): FourGateHallMuster {
   const spec = architectureSpec(faction, 'town-center')
@@ -54,16 +58,18 @@ export function planFourGateHallTestudo(faction: ArchitectureFaction, actorIds: 
   const yaw = Math.atan2(forward.x, forward.z)
   const colliders = hallBodyColliders(faction)
   const inside = (x: number, z: number) => x - FOOT_RADIUS >= interior.minX && x + FOOT_RADIUS <= interior.maxX
-    && z - FOOT_RADIUS >= interior.minZ && z + FOOT_RADIUS <= interior.maxZ && !bodyHitsHall(colliders, x, z)
-  // Door is +local Z. The first clear centre walking back from it is the closest fit.
-  let best: { x: number; z: number } | null = null
-  for (let z = interior.maxZ - 6; z >= interior.minZ + 6 && !best; z -= .4) {
-    for (let x = -1.6; x <= 1.6; x += .4) {
+    && z - FOOT_RADIUS >= interior.minZ && z + FOOT_RADIUS <= interior.maxZ - DOOR_CLEARANCE && !bodyHitsHall(colliders, x, z)
+  const midZ = (interior.minZ + interior.maxZ) / 2
+  let best: { x: number; z: number; score: number } | null = null
+  for (let z = interior.minZ + 4; z <= interior.maxZ - 4; z += .4) {
+    for (let x = -2.4; x <= 2.4; x += .4) {
       const clear = actorIds.every(id => {
         const slot = slots.get(id)!
         return inside(x + slot.lateral, z - slot.back)
       })
-      if (clear) { best = { x, z }; break }
+      if (!clear) continue
+      const score = (z - midZ) ** 2 + x * x
+      if (!best || score < best.score) best = { x, z, score }
     }
   }
   if (!best) throw new Error(`${faction} town center cannot hold its defensive testudo`)

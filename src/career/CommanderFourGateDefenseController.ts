@@ -471,7 +471,10 @@ export class CommanderFourGateDefenseController {
         if (saved?.order === 'follow') this.assignOfficialFollow(npc)
       }
       if (spec.duty === 'watchtower_guard') npc.activateTownRampartGarrison()
-      if (station?.kind === 'hall' && isCivilian(spec.role) && !npc.rangedWeaponId && npc.meleeWeaponId) npc.armTownCivilian(npc.meleeWeaponId)
+      if (station?.kind === 'hall' && spec.role === 'civilian') {
+        const weapon = npc.rangedWeaponId ?? npc.meleeWeaponId
+        if (weapon) npc.armTownCivilian(weapon)
+      }
       npc.setMissionCombatTarget(null)
     }
     for (const sector of this.deployment!.sectors) this.groups.push({ id: sector.gateId,
@@ -624,7 +627,17 @@ export class CommanderFourGateDefenseController {
         at: { front: townGatePoint(gate, 0, FOUR_GATE_GROUND_FRONT + DEFENDER_TESTUDO_BARRICADE_GAP) } })
     }
     const hall = this.deployment.hall
-    const company = hall.actorIds.map(free).filter((npc): npc is NPC => Boolean(npc))
+    const company = hall.actorIds.flatMap(id => {
+      const npc = free(id), station = this.deployment!.stations.get(id)
+      if (!npc || station?.kind !== 'hall') return []
+      // Stand them on the planned floor post before the formation reads positions.
+      // A seat dropped to the terrain under the floor is pushed out through the door.
+      if (snap) {
+        npc.group.position.set(station.x, station.y, station.z)
+        npc.group.rotation.y = station.yaw
+      }
+      return [npc]
+    })
     formations.open({ key: 'hall', actors: company, forward: hall.forward, mode: 'defend', snap, maxWidth: hall.maxWidth,
       at: { center: hall.center } })
   }
