@@ -204,3 +204,78 @@ it('separates ascending and descending traffic on Town ramps without reversing o
   nav.resolveMoveTarget(atRamp(s.length + 2.25, 1), wallGoal, out, null, true, null, 'rider:0')
   expect(out).toEqual(ramp.connection)
 })
+
+it('uses the full Town rampart width for same-side pursuit and concentric corner turns without centerline pullback', () => {
+  const layout = getTownRampartLayout(), nav = new TownLayeredNavigation(layout)
+  const northY = (x: number, z: number) => townRampartHeight(layout, x, z)!
+  const northCenterZ = layout.corners[0].z
+  const out = new THREE.Vector3()
+
+  // Same-side pursuit: off-center pursuer aims directly at off-center target across the 10m deck.
+  const current = new THREE.Vector3(-40, northY(-40, northCenterZ - 3.2), northCenterZ - 3.2)
+  const sameSideGoal = new THREE.Vector3(30, northY(30, northCenterZ + 3.4), northCenterZ + 3.4)
+  expect(nav.resolveMoveTarget(current, sameSideGoal, out)).toEqual({ ground: false })
+  expect(out).toEqual(sameSideGoal)
+
+  // Cross-corner pursuit: preserves lateral lane around the NE corner without snapping to centerline or reversing.
+  const eastCenterX = layout.corners[1].x
+  const eastGoal = new THREE.Vector3(eastCenterX - 2.5, northY(eastCenterX - 2.5, 20), 20)
+  const cornerRunner = new THREE.Vector3(eastCenterX - 18, northY(eastCenterX - 18, northCenterZ + 3.2), northCenterZ + 3.2)
+  let minDistToCorner = Infinity
+  for (let i = 0; i < 16; i++) {
+    expect(nav.resolveMoveTarget(cornerRunner, eastGoal, out)).toEqual({ ground: false })
+    expect(townRampartHeight(layout, out.x, out.z)).not.toBeNull()
+    const step = out.clone().sub(cornerRunner).setY(0)
+    expect(step.length()).toBeGreaterThan(0.5)
+    // Never pulled back toward the north centerline (z = northCenterZ) while still on the north approach.
+    if (cornerRunner.x < eastCenterX - 6) expect(out.z - northCenterZ).toBeGreaterThan(2.5)
+    cornerRunner.addScaledVector(step.normalize(), Math.min(2, step.length()))
+    cornerRunner.y = northY(cornerRunner.x, cornerRunner.z)
+    minDistToCorner = Math.min(minDistToCorner, Math.hypot(cornerRunner.x - eastCenterX, cornerRunner.z - northCenterZ))
+  }
+  expect(minDistToCorner).toBeLessThan(6)
+  expect(cornerRunner.z).toBeGreaterThan(northCenterZ + 5)
+
+  // Leaving a side landing bridge still steps back onto the main rampart deck before turning along the ring.
+  const landing = layout.ramps.find(r => r.gateId === 'north')!.landing
+  expect(nav.resolveMoveTarget(landing, eastGoal, out)).toEqual({ ground: false })
+  expect(Math.abs(out.z - northCenterZ)).toBeLessThan(1)
+})
+
+it('fans Town rampart follow slots across multiple columns for foot and mounted units', () => {
+  const layout = getTownRampartLayout(), nav = new TownLayeredNavigation(layout)
+  const northCenterZ = layout.corners[0].z
+  const leader = new THREE.Vector3(40, townRampartHeight(layout, 40, northCenterZ)!, northCenterZ)
+
+  const footLanes = new Set<number>()
+  const footSlots: THREE.Vector3[] = []
+  for (let slot = 0; slot < 8; slot++) {
+    const p = new THREE.Vector3()
+    nav.clampFollow(p, leader, slot, false)
+    expect(townRampartHeight(layout, p.x, p.z)).not.toBeNull()
+    expect(Math.abs(p.z - northCenterZ)).toBeLessThan(3.5)
+    footLanes.add(Math.round((p.z - northCenterZ) * 10))
+    footSlots.push(p)
+  }
+  expect(footLanes.size).toBe(4)
+  // 8 foot followers occupy 2 rows (~3.4m) instead of an 8-deep single file (~13.6m).
+  expect(leader.x - Math.min(...footSlots.map(p => p.x))).toBeLessThan(5)
+
+  const mountedLanes = new Set<number>()
+  for (let slot = 0; slot < 4; slot++) {
+    const p = new THREE.Vector3()
+    nav.clampFollow(p, leader, slot, true)
+    expect(townRampartHeight(layout, p.x, p.z)).not.toBeNull()
+    expect(Math.abs(p.z - northCenterZ)).toBeLessThan(2.5)
+    mountedLanes.add(Math.round((p.z - northCenterZ) * 10))
+  }
+  expect(mountedLanes.size).toBe(2)
+
+  // Near a corner, all multi-column slots remain supported on the rampart/corner deck.
+  const cornerLeader = layout.corners[1].clone()
+  for (let slot = 0; slot < 4; slot++) {
+    const p = new THREE.Vector3()
+    nav.clampFollow(p, cornerLeader, slot, false)
+    expect(townRampartHeight(layout, p.x, p.z)).not.toBeNull()
+  }
+})
