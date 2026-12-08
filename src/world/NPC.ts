@@ -3323,6 +3323,7 @@ export class NPC {
       }
     }
     this._updateMovementStamina(dt)
+    this._syncBattleShield()
     this.animator.setLocomotion(this.visualMovementSpeed, this.isMounted, this.isSprinting)
     this.animator.update(dt, cameraDistance, inFrustum)
     if (this.isMounted && this.mount) {
@@ -3364,7 +3365,19 @@ export class NPC {
       this.mount.setCameraDistance(cameraDistance)
       this.mount.setInFrustum?.(inFrustum)
     }
+    this._syncBattleShield()
     this.animator.update(dt, cameraDistance, inFrustum)
+  }
+
+  /**
+   * A battle-formation seat holds its shield (front or overhead) on every update path: the tiered
+   * siege steps skip the full update, which otherwise leaves a standing testudo's shields lowered.
+   */
+  private _syncBattleShield(): void {
+    const pose = this.shield.active ? this.battleFormation?.shieldPose ?? null : null
+    if (pose === null && !this.shield.shieldRaised) return
+    this.shield.shieldRaised = this.shield.active && (this.tacticalOrder === 'defend' || this.reactiveGuard.raised || pose !== null)
+    this.animator.setShieldRaised(this.shield.shieldRaised, pose)
   }
 
   update(
