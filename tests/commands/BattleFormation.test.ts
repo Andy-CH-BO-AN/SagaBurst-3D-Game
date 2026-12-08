@@ -179,7 +179,7 @@ describe('Live battle formations', () => {
     expect(new Set(soldiers.map(actor => `${actor.seatPosition.x.toFixed(2)},${actor.seatPosition.z.toFixed(2)}`)).size).toBe(40)
   })
 
-  it('slides an attacking wall testudo along the walkway toward an enemy who climbed on beside it, shields kept up', () => {
+  it('slides an attacking wall testudo along the walkway toward an enemy who climbed on beside it, shields up, rampart duty kept', () => {
     const layout = getTownRampartLayout()
     const navigation = { townNav: new TownLayeredNavigation(layout, () => true), outpostNav: null } as unknown as NavigationWorld
     const deck = layout.decks.find(entry => !entry.id.startsWith('landing:') && !entry.id.startsWith('corner:'))!.surface
@@ -198,6 +198,8 @@ describe('Live battle formations', () => {
     const now = soldiers.reduce((sum, actor) => sum + actor.seatPosition.x * deck.dirX + actor.seatPosition.z * deck.dirZ, 0) / soldiers.length
     expect(now - start).toBeGreaterThan(1)
     expect(soldiers.every(actor => actor.battleFormation?.shieldPose)).toBe(true)
+    // Seated on the wall walk, they keep their rampart duty (archers shoot over the battlements).
+    expect(soldiers.every(actor => actor.battleFormation?.rampart)).toBe(true)
   })
 
   it('advances toward the nearest enemy a soldier reports, turning at most 30° a second', () => {

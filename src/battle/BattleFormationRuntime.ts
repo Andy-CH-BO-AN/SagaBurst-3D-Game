@@ -114,7 +114,7 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
   }
 
   join(actor: A, traits: BattleFormationTraits): void {
-    const seat: BattleFormationSeatState = { commandId: this.id, shieldPose: null, meleeOnly: this.kind === 'wedge' && traits.ranged,
+    const seat: BattleFormationSeatState = { commandId: this.id, shieldPose: null, meleeOnly: this.kind === 'wedge' && traits.ranged, rampart: false,
       sprint: false, contact: false, target: null, velocity: { x: 0, z: 0 } }
     this.members.push({ actor, key: String(this.nextKey++), traits, seat, restore: actor.tacticalOrder === 'formation' ? 'defend' : actor.tacticalOrder,
       slot: { row: 0, column: 0, lateral: 0, back: 0 }, placed: false, lastSeat: null })
@@ -429,6 +429,7 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
       const { actor, seat } = member
       const position = this.seatWorld(member, forward, right)
       seat.sprint = sprint
+      seat.rampart = this.wall !== null && member.slot.row < this.wall.rows
       this.trackSeatVelocity(member, position, dt, speedLimit)
       actor.holdBattleFormationSeat(seat, position, forward, speedLimit)
       member.placed ||= actor.battleFormation === seat

@@ -271,6 +271,11 @@ export interface BattleFormationSeatState {
   shieldPose: BattleShieldPose | null
   /** Horse archers fight with their sidearm while in the wedge. */
   meleeOnly: boolean
+  /**
+   * The seat is on a town wall walk: its soldier keeps his rampart duty (targets out to bow range,
+   * archers shoot over the battlements from the seat). Every other seat releases that duty.
+   */
+  rampart: boolean
   /** Charging wedge: riders may sprint on the march. */
   sprint: boolean
   /** Written by the soldier each frame: an enemy is in reach of its weapon. */

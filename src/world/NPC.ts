@@ -2093,8 +2093,12 @@ export class NPC {
    */
   holdBattleFormationSeat(seat: BattleFormationSeatState, position: THREE.Vector3, facing: THREE.Vector3, speedLimit: number): void {
     if (this.dead) return
+    // A wall-walk seat keeps (or takes up) the rampart duty of its wall; any other seat gives it up.
+    if (seat.rampart && !this.isMounted) {
+      if (this.standsOnOutpostRampart) { if (!this.rampartDuty.isOutpostActive) this.rampartDuty.activateOutpost() }
+      else if (!this.isTownRampartGarrisonActive) this.rampartDuty.activateTown(false)
+    } else if (this.isTownRampartGarrisonActive || this.rampartDuty.isOutpostActive) this.releaseOutpostRampartGarrison()
     if (this.battleFormation !== seat) {
-      this.releaseOutpostRampartGarrison()
       if (this.mount?.isFlyingMount) this.setEagleFlightOrder(null)
       this.assignSiegeObstacle(null)
       this.followTarget = null
