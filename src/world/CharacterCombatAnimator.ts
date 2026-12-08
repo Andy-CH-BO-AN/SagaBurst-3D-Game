@@ -826,6 +826,13 @@ export class CharacterCombatAnimator {
       setRigRotation(left.wrist, -1.2, 0, 0.04)
       return
     }
+    if (this.shieldPose === 'frontHigh') {
+      // Defending second rank: arm raised forward-up at 45° to widen shield coverage.
+      setRigRotation(left.shoulder, 1.88, -0.05, 0.18)
+      setRigRotation(left.elbow, 0.40, 0, -0.04)
+      setRigRotation(left.wrist, -0.64, 0, 0.04)
+      return
+    }
     if (this.shieldPose === 'crouchFront' && this.locomotion === 'idle') {
       applyCharacterCrouchPose(this.rig)
     }

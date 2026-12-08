@@ -22,6 +22,12 @@ const SHIELD_OVERHEAD = {
   forward: .2,
   tilt: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2),
 } as const
+/** Defending second-rank shield: raised forward-and-up at 45° to bridge the gap between crouched front and overhead ranks. */
+const SHIELD_FRONT_HIGH = {
+  height: .72,
+  forward: .44,
+  tilt: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 4),
+} as const
 const SHIELD_POSE = { side: 0.36, height: 0.12, forward: 0.26 }
 
 export interface EquipmentPoseState {
@@ -36,8 +42,8 @@ export interface EquipmentPoseState {
   /** Measured selected handle cross-section, sampled once on attachment. */
   swordGripSections?: WeaponGripSections
   shieldRaised?: boolean
-  /** Battle-formation shield: crouched front, standing front, or overhead through every action. */
-  shieldPose?: 'crouchFront' | 'front' | 'overhead'
+  /** Battle-formation shield: crouched front, standing front, 45° forward-up, or overhead through every action. */
+  shieldPose?: 'crouchFront' | 'front' | 'frontHigh' | 'overhead'
   lance: boolean
   mounted: boolean
   /** Ground Orbit aim relative to saddle heading; pelvis and legs keep +Z. */
@@ -1038,9 +1044,14 @@ export class CharacterEquipmentPose {
       this.shieldBodyDelta.copy(this.root.matrixWorld).invert().multiply(this.shieldBody.matrixWorld).multiply(this.shieldBindInverse)
       this.shieldBodyRotation.setFromRotationMatrix(this.shieldBodyDelta)
       if (state.shieldRaised && state.shieldPose === 'overhead') {
-        // Testudo rear ranks: the board lies flat above the head, its face turned to the sky.
+        // Testudo / circle rear ranks: the board lies flat above the head, its face turned to the sky.
         this.target.set(.1, this.hipsY + SHIELD_OVERHEAD.height, SHIELD_OVERHEAD.forward).applyMatrix4(this.shieldBodyDelta)
         this.shieldHandRotation.copy(this.shieldBodyRotation).multiply(SHIELD_OVERHEAD.tilt).multiply(this.shieldL)
+        this.left.solve(this.target, this.shieldHandRotation, this.frames.shieldLeft, this.shieldBodyRotation)
+      } else if (state.shieldRaised && state.shieldPose === 'frontHigh') {
+        // Defending second rank: arm raised forward-up at 45° to cover above the crouched front rank.
+        this.target.set(.11, this.hipsY + SHIELD_FRONT_HIGH.height, SHIELD_FRONT_HIGH.forward).applyMatrix4(this.shieldBodyDelta)
+        this.shieldHandRotation.copy(this.shieldBodyRotation).multiply(SHIELD_FRONT_HIGH.tilt).multiply(this.shieldL)
         this.left.solve(this.target, this.shieldHandRotation, this.frames.shieldLeft, this.shieldBodyRotation)
       } else if (state.shieldRaised && (state.action === 'idle' || state.shieldPose === 'front' || state.shieldPose === 'crouchFront')) {
         this.target.set(.12, this.hipsY + .38, this.selectedSource?.rig === 'varangian63' ? .52 : .46).applyMatrix4(this.shieldBodyDelta)

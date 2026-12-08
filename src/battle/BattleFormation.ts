@@ -6,7 +6,7 @@
 export type BattleFormationKind = 'testudo' | 'circle' | 'wedge'
 /** Why a group cannot form a battle formation; the menu greys the option out with this reason. */
 export type BattleFormationUnavailable = 'empty' | 'mixed' | 'ranged' | 'air' | 'too_many_cavalry'
-export type BattleShieldPose = 'crouchFront' | 'front' | 'overhead'
+export type BattleShieldPose = 'crouchFront' | 'front' | 'frontHigh' | 'overhead'
 
 export interface BattleFormationTraits {
   mounted: boolean
@@ -333,7 +333,8 @@ function circleGapDistance(seat: BattleFormationSeat, row: number, pool: readonl
 /**
  * Shield pose by formation and mode:
  * - Circle (always defending) and defending Testudo (`defending = true`):
- *   row 0 crouches with shield forward, row 1 stands with shield forward, row 2+ lifts shield overhead.
+ *   row 0 crouches with shield forward, row 1 stands with shield angled 45° forward-up,
+ *   row 2+ lifts shield overhead.
  * - Attacking / moving Testudo (`defending = false`):
  *   row 0 stands with shield forward, row 1+ lifts shield overhead.
  */
@@ -342,7 +343,7 @@ export function battleShieldPose(kind: BattleFormationKind, slot: BattleFormatio
   if ((kind !== 'testudo' && kind !== 'circle') || !shield) return null
   if (kind === 'circle' || defending) {
     if (slot.row === 0) return 'crouchFront'
-    if (slot.row === 1) return 'front'
+    if (slot.row === 1) return 'frontHigh'
     return 'overhead'
   }
   return slot.row === 0 ? 'front' : 'overhead'

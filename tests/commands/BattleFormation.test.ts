@@ -134,12 +134,12 @@ describe('Battle formation shapes', () => {
       expect(len).toBeGreaterThan(0)
       expect(slot.facing!.x * (slot.lateral / len) + slot.facing!.z * (-slot.back / len)).toBeCloseTo(1)
     }
-    // Circle and defending testudo: row 0 crouchFront, row 1 front, row 2+ overhead.
+    // Circle and defending testudo: row 0 crouchFront, row 1 frontHigh (45° forward-up), row 2+ overhead.
     expect(battleShieldPose('circle', { row: 0, column: 0, lateral: 0, back: 0 }, true)).toBe('crouchFront')
-    expect(battleShieldPose('circle', { row: 1, column: 0, lateral: 0, back: 0 }, true)).toBe('front')
+    expect(battleShieldPose('circle', { row: 1, column: 0, lateral: 0, back: 0 }, true)).toBe('frontHigh')
     expect(battleShieldPose('circle', { row: 2, column: 0, lateral: 0, back: 0 }, true)).toBe('overhead')
     expect(battleShieldPose('testudo', { row: 0, column: 0, lateral: 0, back: 0 }, true, true)).toBe('crouchFront')
-    expect(battleShieldPose('testudo', { row: 1, column: 0, lateral: 0, back: 0 }, true, true)).toBe('front')
+    expect(battleShieldPose('testudo', { row: 1, column: 0, lateral: 0, back: 0 }, true, true)).toBe('frontHigh')
     expect(battleShieldPose('testudo', { row: 2, column: 0, lateral: 0, back: 0 }, true, true)).toBe('overhead')
     // Attacking testudo stays standing front on row 0 and overhead from row 1+.
     expect(battleShieldPose('testudo', { row: 0, column: 0, lateral: 0, back: 0 }, true, false)).toBe('front')
@@ -334,7 +334,7 @@ describe('Live battle formations', () => {
     runtime.create(11, 'testudo', 'roman_heavy_infantry', block.map(actor => ({ actor, traits: foot({ shield: true }) })),
       new Vector3(), new Vector3(0, 0, 1))
     expect(block.filter(actor => actor.battleFormation?.shieldPose === 'crouchFront')).toHaveLength(4)
-    expect(block.filter(actor => actor.battleFormation?.shieldPose === 'front')).toHaveLength(4)
+    expect(block.filter(actor => actor.battleFormation?.shieldPose === 'frontHigh')).toHaveLength(4)
     expect(block.filter(actor => actor.battleFormation?.shieldPose === 'overhead')).toHaveLength(4)
     runtime.command('roman_heavy_infantry', 'attack')
     expect(block.filter(actor => actor.battleFormation?.shieldPose === 'crouchFront')).toHaveLength(0)
