@@ -185,8 +185,12 @@ export function deployOutpostRampartArchers(
   }
 }
 
-/** Career fallback uses the rear of the same decks, leaving firing gaps and the gate guard intact. */
-export function deployOutpostRampartGarrison(specs: NpcSpawnSpec[], defenderFaction: CampaignFaction): OutpostRampartDeployment {
+/**
+ * Career fallback uses the rear of the same decks, leaving firing gaps and the gate guard intact.
+ * `melee: false` keeps every foot melee defender on the ground (they plug the gate instead).
+ */
+export function deployOutpostRampartGarrison(specs: NpcSpawnSpec[], defenderFaction: CampaignFaction,
+  options: { melee?: boolean } = {}): OutpostRampartDeployment {
   const archers = deployOutpostRampartArchers(specs, defenderFaction)
   if (archers.eligibleCount > 0) return archers
   const onFoot = specs.filter(spec => spec.characterFaction === defenderFaction && spec.tier !== 4
@@ -203,6 +207,7 @@ export function deployOutpostRampartGarrison(specs: NpcSpawnSpec[], defenderFact
     })
     return { assignments, eligibleCount: ranged.length, overflowCount: ranged.length - assignments.length }
   }
+  if (options.melee === false) return { assignments: [], eligibleCount: 0, overflowCount: 0 }
   const melee = onFoot.filter(spec => spec.aiType === AIType.MELEE).sort((a, b) => {
     const spear = (spec: NpcSpawnSpec) => spec.presetId?.endsWith('_spearman') ? 0 : 1
     return spear(a) - spear(b)

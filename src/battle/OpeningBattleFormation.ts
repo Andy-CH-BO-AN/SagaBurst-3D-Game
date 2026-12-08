@@ -4,6 +4,7 @@ import {
   battleFormationAvailability,
   battleFormationRank,
   battleFormationRows,
+  corridorColumns,
   type BattleFormationKind,
   type BattleFormationTraits,
 } from './BattleFormation'
@@ -42,6 +43,8 @@ export interface OpenBattleFormationRequest<A> {
   leader?: () => BattleFormationLeader | null
   /** Stand everyone directly on his seat (a fresh deployment) instead of marching there. */
   snap?: boolean
+  /** Widest the block may stand, in metres (a gateway it plugs). */
+  maxWidth?: number
 }
 
 /** Mounted and flying units never join an opening testudo/wedge of foot soldiers, nor the reverse. */
@@ -56,10 +59,15 @@ export function openingFormationMembers<A>(actors: readonly A[], traitsOf: (acto
   return 'kind' in availability ? { kind: availability.kind, members } : null
 }
 
+/** How many ranks deep `traits` stand in a block at most `maxWidth` metres wide. */
+export function openingFormationRows(kind: BattleFormationKind, traits: readonly BattleFormationTraits[], maxWidth = Infinity): number {
+  return battleFormationRows(kind, traits.map(entry => battleFormationRank(kind, entry)), corridorColumns(kind, maxWidth)).length
+}
+
 /** The block centre that puts the middle of the front rank on `front` (or of the rear rank, for `rank` 'rear'). */
 export function openingFormationCenter(kind: BattleFormationKind, traits: readonly BattleFormationTraits[],
-  point: { x: number; z: number }, forward: { x: number; z: number }, rank: 'front' | 'rear' = 'front'): { x: number; z: number } {
-  const rows = battleFormationRows(kind, traits.map(entry => battleFormationRank(kind, entry))).length
+  point: { x: number; z: number }, forward: { x: number; z: number }, rank: 'front' | 'rear' = 'front', maxWidth = Infinity): { x: number; z: number } {
+  const rows = openingFormationRows(kind, traits, maxWidth)
   const centreBack = (rows - 1) * BATTLE_FORMATION[kind].rowSpacing / 2 * (rank === 'front' ? 1 : -1)
   const length = Math.hypot(forward.x, forward.z) || 1
   return { x: point.x - forward.x / length * centreBack, z: point.z - forward.z / length * centreBack }
@@ -88,11 +96,11 @@ export class OpeningBattleFormations<A extends OpeningFormationActor> {
     const forward = new THREE.Vector3(request.forward.x, 0, request.forward.z).normalize()
     const { at } = request
     const point = 'center' in at ? at.center
-      : openingFormationCenter(kind, members.map(this.traitsOf), 'front' in at ? at.front : at.rear, forward, 'front' in at ? 'front' : 'rear')
+      : openingFormationCenter(kind, members.map(this.traitsOf), 'front' in at ? at.front : at.rear, forward, 'front' in at ? 'front' : 'rear', request.maxWidth)
     const center = new THREE.Vector3(point.x, (point as { y?: number }).y ?? 0, point.z)
     this.ids.set(request.key, this.nextId)
     this.runtime.create(this.nextId--, kind, request.key, members.map(actor => ({ actor, traits: this.traitsOf(actor) })),
-      center, forward, request.leader)
+      center, forward, request.leader, request.maxWidth)
     this.runtime.command(request.key, ORDER[request.mode])
     if (request.snap) {
       for (const { actor, position, heading } of this.runtime.seatsOf(request.key)) {
@@ -119,8 +127,43 @@ export class OpeningBattleFormations<A extends OpeningFormationActor> {
 
   dissolve(key: string): boolean { return this.runtime.dissolve(key) }
 
+  /** Where `key`'s advance or charge heads while its soldiers see no enemy ahead. */
+  setFallbackGoal(key: string, goal: { x: number; z: number } | null): void { this.runtime.setFallbackGoal(key, goal) }
+
   /** Once per frame after the actors' own updates. */
   update(dt: number): void { this.runtime.update(dt) }
 
   clear(): void { this.runtime.clear(); this.ids.clear() }
+}
+
+/** Riders who can ride in a wedge: mounted, not flying, not shooting. */
+export function isWedgeRider(traits: BattleFormationTraits): boolean {
+  return traits.mounted && !traits.flying && !traits.ranged
+}
+
+/**
+ * Splits `riders` into side-by-side wedges of at most `perWedge` (along the line they stand in,
+ * across `forward`) and opens each at its riders' centre. Returns the keys opened.
+ */
+export function openRiderWedges<A extends OpeningFormationActor>(formations: OpeningBattleFormations<A>, keyPrefix: string,
+  riders: readonly A[], forward: { x: number; z: number }, mode: OpeningFormationMode,
+  options: { perWedge?: number; snap?: boolean; fallbackGoal?: { x: number; z: number } } = {}): string[] {
+  const living = riders.filter(rider => !rider.dead)
+  if (!living.length) return []
+  const perWedge = Math.min(options.perWedge ?? BATTLE_FORMATION.wedge.maxMembers, BATTLE_FORMATION.wedge.maxMembers)
+  const groups = Math.ceil(living.length / perWedge), size = Math.ceil(living.length / groups)
+  const right = { x: forward.z, z: -forward.x }
+  const across = (rider: A) => rider.combatPosition.x * right.x + rider.combatPosition.z * right.z
+  const ordered = [...living].sort((a, b) => across(a) - across(b))
+  const keys: string[] = []
+  for (let group = 0; group < groups; group++) {
+    const members = ordered.slice(group * size, (group + 1) * size)
+    if (!members.length) continue
+    const center = members.reduce((sum, rider) => ({ x: sum.x + rider.combatPosition.x / members.length, z: sum.z + rider.combatPosition.z / members.length }), { x: 0, z: 0 })
+    const key = `${keyPrefix}:${group}`
+    if (formations.open({ key, actors: members, at: { center }, forward, mode, snap: options.snap }) !== 'wedge') { formations.dissolve(key); continue }
+    if (options.fallbackGoal) formations.setFallbackGoal(key, options.fallbackGoal)
+    keys.push(key)
+  }
+  return keys
 }

@@ -86,6 +86,8 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
   private refillAt: number | null = null
   private retargetIn = 0
   private goal: THREE.Vector3 | null = null
+  /** Where an advance heads while no soldier sees an enemy ahead (a breach, a camp); null holds still. */
+  fallbackGoal: THREE.Vector3 | null = null
   /** The anchor's current speed, ramped toward what the order asks for so the block never lurches. */
   private speed = 0
   /** When the front rank last touched an enemy; the march resumes only after a quiet spell. */
@@ -103,9 +105,12 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
   constructor(readonly id: number, readonly kind: BattleFormationKind, readonly target: K,
     center: THREE.Vector3, forward: THREE.Vector3,
     /** This formation's own leader on Follow (an AI unit, a vehicle); absent follows the runtime's leader. */
-    readonly leader?: () => BattleFormationLeader | null) {
+    readonly leader?: () => BattleFormationLeader | null,
+    /** Widest the block may ever stand (a gate it plugs); the passage it measures may narrow it further. */
+    private readonly maxWidth = Infinity) {
     this.anchor = center.clone()
     this.heading = Math.atan2(forward.x, forward.z)
+    this.columns = corridorColumns(kind, maxWidth)
   }
 
   join(actor: A, traits: BattleFormationTraits): void {
@@ -174,7 +179,8 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
         }
       } else {
         if (this.wall) { this.wall = null; this.refillAt = this.elapsed }
-        const measured = measureCorridorWidth(navigation, obstacles, this.anchor, this.heading, speed > 0 ? BATTLE_FORMATION.corridorLookahead : 0)
+        const measured = Math.min(this.maxWidth,
+          measureCorridorWidth(navigation, obstacles, this.anchor, this.heading, speed > 0 ? BATTLE_FORMATION.corridorLookahead : 0))
         const columns = this.corridor.update(corridorColumns(this.kind, measured), dt)
         if (columns !== this.columns) { this.columns = columns; this.refillAt = this.elapsed }
       }
@@ -211,7 +217,7 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     this.retargetIn -= dt
     if (this.retargetIn <= 0) {
       this.retargetIn = BATTLE_FORMATION.retargetSeconds
-      this.goal = this.pickGoal()
+      this.goal = this.pickGoal() ?? this.fallbackGoal?.clone() ?? null
       this.route = null
     }
     if (!this.goal) return this.halt()
@@ -576,9 +582,9 @@ export class BattleFormationRuntime<A extends BattleFormationActor = BattleForma
    * `leader` gives this formation its own Follow leader instead of the runtime's (the player).
    */
   create(id: number, kind: BattleFormationKind, target: K, members: readonly { actor: A; traits: BattleFormationTraits }[],
-    center: THREE.Vector3, forward: THREE.Vector3, leader?: () => BattleFormationLeader | null): void {
+    center: THREE.Vector3, forward: THREE.Vector3, leader?: () => BattleFormationLeader | null, maxWidth = Infinity): void {
     this.remove(target)
-    const formation = new LiveBattleFormation<A, K>(id, kind, target, center, forward, leader)
+    const formation = new LiveBattleFormation<A, K>(id, kind, target, center, forward, leader, maxWidth)
     for (const { actor, traits } of members) formation.join(actor, traits)
     formation.relayout()
     this.formations.push(formation)
@@ -612,6 +618,12 @@ export class BattleFormationRuntime<A extends BattleFormationActor = BattleForma
     }
     formation.mode = order === 'attack' ? 'advance' : order === 'defend' ? 'hold' : order
     return 'accepted'
+  }
+
+  /** Where `target`'s advance or charge heads while its soldiers see no enemy ahead. */
+  setFallbackGoal(target: K, goal: { x: number; z: number } | null): void {
+    const formation = this.find(target)
+    if (formation) formation.fallbackGoal = goal ? new THREE.Vector3(goal.x, 0, goal.z) : null
   }
 
   dissolve(target: K): boolean {

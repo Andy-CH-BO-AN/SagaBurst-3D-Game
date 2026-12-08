@@ -68,6 +68,14 @@
 - HUD：`FourGateDefenseHUD` 只在此任務存在並取代 TownScene 左上文字面板，不攔截輸入；資料只來自 `CommanderFourGateDefenseController.hudSource()` 唯讀快照，經 `FourGateDefenseHudModel` 轉成字串。每門守軍固定取部署時 `sectors[]` 的 `wallActorIds`＋`cavalryActorIds`（依 Actor ID 去重，**不隨玩家調動改歸屬**），中央機動隊、塔樓弓手與巨鷹只計入總兵力；敵軍沿用 `remainingEnemies`（未生成者不算死亡）；城門「開啟」與「已攻破」分開，攻城車狀態直接讀 `MobileSiegeRampController.state`。
 - 玩家命令與 Dismiss receipt 原子鏡像到 mission／Siege checkpoint；`fourGateDefense` parser 保留完整騎手與原坐騎資源（空軍不進地面 parser）。結算經 `snapshotActiveMission` 把最後一幀與軍功／Tier 5 勝場同次保存，保存成功才清場並重建 Home Town。正式任務隔離 ambient 敵軍。
 
+## Game 開場陣形
+
+`Game` 的 `OpeningBattleFormations` 不存檔、不需玩家下令；玩家接管者（`officialPlayerOwnsActor`）不入陣，陣中成員的任務命令改對整陣下達。
+- 前哨防守 I–III 與恐怖前哨（新部署、非客機）：`planOutpostGateTestudo` 把守方步戰近戰排成一個龜甲陣堵在門內（寬度不超過門洞），其他地面守軍退到陣後；弓兵仍上城牆，`deployOutpostRampartGarrison(..., { melee: false })` 不再把近戰放上城牆。破門命令照常散陣。
+- 前哨救援：`MountedMissionMarchController` 的 `wedges` 讓每隊近戰騎兵以錐形陣跟在隊長身後行軍，衝鋒令改為整陣 Charge；已衝鋒的續讀不結陣。
+- 騎兵清剿：友軍近戰騎兵開場分成每陣至多 30 騎的錐形陣進攻，`_issueMigratedFieldCharge` 改令整陣 Charge。
+- 遭遇鐵騎／鐵騎破陣：敵方騎兵分陣結錐形陣，依 `heavyTacticalOrder` 由守位、進攻轉為整陣 Charge（同一命令只下一次，避免重設衝鋒）。
+
 ## Siege 任務 AI
 
 - 各隊只攻自己的門，不改走別門；只有敵方致命攻擊破門才釋放該門 AI 步兵與 cavalry reserve（含同場 reload），其他門繼續守位。部署 finalizer 只在原生 formation 仍有效時沿用快取目的地。

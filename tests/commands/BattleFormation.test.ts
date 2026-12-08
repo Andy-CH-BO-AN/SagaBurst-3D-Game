@@ -164,6 +164,18 @@ describe('Live battle formations', () => {
     expect(seats.size).toBe(4)
   })
 
+  it('never stands a block wider than its cap, even on open ground (a testudo plugging a gate)', () => {
+    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
+    const soldiers = Array.from({ length: 40 }, (_, i) => new Soldier(`s${i}`, false, i - 20, 0))
+    runtime.create(6, 'testudo', 'roman_heavy_infantry', soldiers.map(actor => ({ actor, traits: foot({ shield: true }) })),
+      new Vector3(), new Vector3(0, 0, 1), undefined, 4)
+    runtime.command('roman_heavy_infantry', 'defend')
+    runtime.update(.1)
+    const xs = soldiers.map(actor => actor.seatPosition.x)
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThanOrEqual(4)
+    expect(new Set(soldiers.map(actor => `${actor.seatPosition.x.toFixed(2)},${actor.seatPosition.z.toFixed(2)}`)).size).toBe(40)
+  })
+
   it('advances toward the nearest enemy a soldier reports, turning at most 30° a second', () => {
     const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
     const soldiers = [new Soldier('a', false, -1, 0), new Soldier('b', false, 1, 0)]

@@ -200,7 +200,9 @@ export function createCareerVeteranOutpostSpawnPlan(
   if (wave === 'initial') {
     positionVeteranOutpostRoster(planned, data.outpostFaction)
     if (options.deployRampartGarrison !== false) {
-      deployOutpostRampartGarrison(planned.map(({ spec }) => spec), data.outpostFaction)
+      // Defending, the foot melee hold the gate in a testudo rather than the rampart.
+      deployOutpostRampartGarrison(planned.map(({ spec }) => spec), data.outpostFaction,
+        { melee: data.missionKind !== 'veteran-outpost-defense' })
     }
   } else {
     planned.forEach(({ spec, unit }, index) => {
