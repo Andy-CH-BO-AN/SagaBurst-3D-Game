@@ -1,6 +1,8 @@
 import { gatehouseLocal } from '../../src/town/TownGatehouse'
 import { SpatialGrid } from '../../src/world/SpatialGrid'
-import { commanderFourGateGarrisonSlots, fourGateReserveTrooperLoadout } from '../../src/career/CommanderFourGateDefenseRoster'
+import { commanderFourGateGarrisonSlots, createCommanderFourGateDefenseRoster, fourGateReserveTrooperLoadout } from '../../src/career/CommanderFourGateDefenseRoster'
+import { planTownSiegeRamps, TOWN_SIEGE_MIN_WORLD_EDGE_INSET } from '../../src/career/TownFourGateSiegePolicy'
+import { TOWN_PLAYABLE_WORLD_BOUND } from '../../src/town/TownBounds'
 import type { Player } from '../../src/player/Player'
 import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
 import { describe, expect, it, onTestFinished } from 'vitest'
@@ -79,6 +81,28 @@ describe('Siege deployment and shared rule ownership', () => {
       // Two staggered spear ranks cover the center and both edges of the portal.
       for (const lane of [-6.8, -3.1, 0, 3.1, 6.8]) expect(front.some(point => Math.abs(point.x - lane) < 1.2)).toBe(true)
     }
+  })
+
+  it('starts every gate\'s vehicles and vanguard equally far out, even at the off-centre east gate', () => {
+    const depth = (gateId: string, x: number, z: number) => {
+      const gate = TOWN_GATES.find(g => g.id === gateId)!
+      return (x - gate.x) * Math.sin(gate.yaw) + (z - gate.z) * Math.cos(gate.yaw)
+    }
+    const ramps = planTownSiegeRamps(getTownRampartLayout(), [], () => false, 'world-edge')
+    expect(ramps).toHaveLength(8)
+    // Vehicle rears line up; a longer terrain ramp only moves its own deck nearer the wall.
+    const rearDepths = ramps.map(r => depth(r.gateId, r.start.x, r.start.z) + r.surface.length)
+    // The east gate is 35-50 m nearer the border; it spends its spare edge reserve, keeping the minimum.
+    expect(Math.max(...rearDepths) - Math.min(...rearDepths)).toBeLessThanOrEqual(TOWN_SIEGE_MIN_WORLD_EDGE_INSET)
+    expect(ramps.every(r => Math.max(Math.abs(r.clearance.min.x), Math.abs(r.clearance.max.x)) <= TOWN_PLAYABLE_WORLD_BOUND - TOWN_SIEGE_MIN_WORLD_EDGE_INSET)).toBe(true)
+    const roster = createCommanderFourGateDefenseRoster('four-gate-depth', 'viking')
+    const front = new Map<string, number>()
+    for (const spec of roster.vanguard) {
+      const gateId = roster.gateByActorId.get(spec.actorId!)!
+      front.set(gateId, Math.max(front.get(gateId) ?? 0, depth(gateId, spec.x, spec.z)))
+      expect(Math.max(Math.abs(spec.x), Math.abs(spec.z))).toBeLessThan(TOWN_PLAYABLE_WORLD_BOUND - TOWN_SIEGE_MIN_WORLD_EDGE_INSET)
+    }
+    expect(Math.max(...front.values()) - Math.min(...front.values())).toBeLessThanOrEqual(TOWN_SIEGE_MIN_WORLD_EDGE_INSET)
   })
 
   it('equips reserve riders according to their identity without replacing the Merchant’s native weapons', () => {
