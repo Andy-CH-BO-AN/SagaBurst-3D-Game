@@ -8,7 +8,7 @@ import { townAssaultRequiredActorIds, townEagleRoster } from './TownEagleGarriso
 import { addCareerItem, availableCareerItem, canAllocateCareerItemToPlayer, careerItemTotal, normalizeCareerInventory } from '../career/CareerInventory'
 import { canonicalCareerMountId, cloneCareerProfile, ownsCareerHorse, purchaseCareerContent, type CareerPurchaseResult, type CareerProfile, type CareerRank, type CareerMountId } from '../career/CareerProfile'
 import { PLAYER_MOUNT_IDS, type PlayerMountId } from '../battle/BattleConfig'
-import { WEAPONS } from '../rpg/WeaponDatabase'
+import { defaultRangerMeleeWeaponId, T4_RANGER_BOW_RANGED_ID, WEAPONS } from '../rpg/WeaponDatabase'
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import type { NPC } from '../world/NPC'
 import { MountType, type Mount } from '../world/Mount'
@@ -64,11 +64,15 @@ export function townMilitaryEquipment(faction: CharacterFaction, actor: TownRole
   // The deployment officer is a T5 heavy cavalry commander; its resident record stays an infantry-squad member.
   const presetId = (role === 'deployment' ? `${faction}_heavy_cavalry` : `${faction}_${kind}`) as UnitPresetId
   const patrolCaptain = typeof actor !== 'string' && actor.duty === 'patrol' && actor.patrolLeader
-  const tier = typeof actor !== 'string' && (actor.duty === 'eagle_garrison' || actor.duty === 'watchtower_guard') ? 3 : role === 'captain' || role === 'commander' || role === 'hr-officer' || role === 'deployment' || patrolCaptain ? 3 : TOWN_RULES.garrisonTier
-  const level: 1 | 2 | 3 | 4 = role === 'captain' || role === 'commander' || role === 'hr-officer' || role === 'deployment' || patrolCaptain ? 4 : tier
+  const rangerGuard = typeof actor !== 'string' && (actor.duty === 'eagle_garrison' || actor.duty === 'watchtower_guard')
+  const tier = rangerGuard || role === 'captain' || role === 'commander' || role === 'hr-officer' || role === 'deployment' || patrolCaptain ? 3 : TOWN_RULES.garrisonTier
+  const level: 1 | 2 | 3 | 4 = rangerGuard || role === 'captain' || role === 'commander' || role === 'hr-officer' || role === 'deployment' || patrolCaptain ? 4 : tier
   const base = UNIT_PRESETS[presetId].tierLoadouts[tier]
   // Town owns mount placement; only standard hero equipment comes from the T4 catalog.
-  return { presetId, tier, level, loadout: role === 'deployment' ? resolveT5UnitLoadout(presetId) : level === 4
+  // Eagle and watchtower guards fight as T4 rangers. Their xongkoro is a separate mount, not this loadout.
+  return { presetId, tier: rangerGuard ? 4 as const : tier, level, loadout: rangerGuard
+    ? { ...resolveT4UnitLoadout(`${faction}_archer`), mountId: null }
+    : role === 'deployment' ? resolveT5UnitLoadout(presetId) : level === 4
     ? { ...(role === 'commander' ? careerCommanderLoadout(faction) : resolveT4UnitLoadout(presetId)), mountId: base.mountId } : { ...base } }
 }
 /** Native-token baseline of the deployment officer: the T4 officer weapon and shield its saved tokens were issued as, plus its
@@ -460,6 +464,7 @@ export interface TownHeroProfile {
   mountOverride: UnitLoadout['mountId']
   /** Display and identity tier; the resident's legacy NPC tier stays 4 for every hero. */
   characterTier: 4 | 5
+  specialCombatProfile?: 'maki-ranger'
 }
 function townDeploymentHeroProfile(faction: CharacterFaction): TownHeroProfile {
   const presetId: UnitPresetId = `${faction}_heavy_cavalry`, { visualAssetId, combatProfileId } = getT5ProfileForPreset(presetId, faction)
@@ -475,12 +480,18 @@ export function townActorHeroProfile(faction: CharacterFaction, spec: TownActorS
   if (spec.role === 'deployment') return townDeploymentHeroProfile(faction)
   if (spec.role === 'captain' || spec.role === 'commander' || spec.role === 'hr-officer') return { ...townCaptainProfile(faction), characterTier: 4 }
   if (spec.duty === 'patrol' && spec.patrolLeader) return townPatrolCaptainProfile(faction)
+  if (spec.duty === 'eagle_garrison' || spec.duty === 'watchtower_guard') {
+    const profile = T4_UNIT_PROFILES[`${faction}_archer`]
+    return { visualAssetId: profile.visualAssetId, combatProfileId: profile.combatProfileId,
+      mountOverride: null, characterTier: 4, specialCombatProfile: 'maki-ranger' }
+  }
   return undefined
 }
 /** Hero bodies and on-demand gear a Town must load before it spawns this faction's officers. */
 export function townOfficerPreload(faction: CharacterFaction): { heroAssets: HeroAssetId[]; equipmentIds: string[] } {
   const { meleeWeaponId, shieldId } = resolveT5UnitLoadout(`${faction}_heavy_cavalry`)
-  return { heroAssets: [townDeploymentHeroProfile(faction).visualAssetId, townPatrolCaptainProfile(faction).visualAssetId],
-    equipmentIds: [meleeWeaponId, shieldId].filter((id): id is string => Boolean(id)) }
+  const ranger = T4_UNIT_PROFILES[`${faction}_archer`]
+  return { heroAssets: [townDeploymentHeroProfile(faction).visualAssetId, townPatrolCaptainProfile(faction).visualAssetId, ranger.visualAssetId],
+    equipmentIds: [meleeWeaponId, shieldId, defaultRangerMeleeWeaponId(faction), T4_RANGER_BOW_RANGED_ID].filter((id): id is string => Boolean(id)) }
 }
 

@@ -30,11 +30,11 @@ import { acceptsCareerMissionStat, careerMissionCommandMeritPolicy, type ActiveC
 import type { PersonalActorCheckpoint } from './CareerPersonalSquadMission'
 import type { CareerProfile } from './CareerProfile'
 import { advanceCommanderCavalryEscort, COMMANDER_CAVALRY_ESCORT, commanderCavalryEscortAssignments, commanderCavalryEscortTarget, createCommanderCavalryEscort, isCommanderCavalryEscorting } from './CommanderCavalryEscort'
-import { planCommanderFourGateDefenseDeployment } from './CommanderFourGateDefenseDeployment'
-import { COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, FOUR_GATE_RESERVE_SQUAD, commanderArcherScreenSide, commanderArcherScreenTarget, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
+import { FOUR_GATE_SIEGE_ESCORT_CLEARANCE, planCommanderFourGateDefenseDeployment } from './CommanderFourGateDefenseDeployment'
+import { COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, FOUR_GATE_RESERVE_SQUAD, commanderArcherScreenSide, commanderArcherScreenTarget, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, createCommanderFourGateCurtainArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
 import { TOWN_SIEGE_WORLD_EDGE_INSET, townSiegeRampId, withinTownSiegeSector, type TownSiegeRampPlacement } from './TownFourGateSiegePolicy'
 import { advanceCommanderFourGateDefenseCombat, advanceCommanderFourGateDefensePreparation, skipCommanderFourGateDefensePreparation, COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS, fourGateRemainingTargets, fourGateTargetsAccounted, recordNativeTownGuardCombat, resolveCommanderFourGateDefenseOutcome } from './CommanderFourGateDefenseState'
-import { advanceCommanderInfantryEscort, COMMANDER_INFANTRY_ESCORT, CommanderInfantryWings, commanderInfantryEscortAssignments, commanderInfantryEscortTarget, commanderInfantryWingTarget, createCommanderInfantryEscort, isCommanderInfantryEscorting, moveCommanderInfantryEscort } from './CommanderInfantryEscort'
+import { advanceCommanderInfantryEscort, CommanderInfantryWings, commanderInfantryEscortAssignments, commanderInfantryEscortTarget, commanderInfantryWingTarget, createCommanderInfantryEscort, isCommanderInfantryEscorting, moveCommanderInfantryEscort } from './CommanderInfantryEscort'
 import type { CommanderTownResident } from './CommanderTownMissionController'
 import { TownFourGateSiege, type TownFourGateSiegeOptions, type TownSiegeNavigation, type TownSiegeWorld } from './TownFourGateSiege'
 
@@ -205,7 +205,8 @@ export class CommanderFourGateDefenseController {
     if (cached && cached.every(g => g.npcs.length === g.ids.length)) return cached
     // 城牆（wall）與城門地面守軍（cavalry sector）合併為該門原始守軍，依 Actor ID 去重。
     return this.gateRosterCache = this.deployment.sectors.map(sector => {
-      const ids = [...new Set([...sector.wallActorIds, ...sector.cavalryActorIds])]
+      const curtain = this.deployment!.curtainArcherIds.get(sector.gateId) ?? []
+      const ids = [...new Set([...sector.wallActorIds, ...sector.cavalryActorIds, ...curtain])]
       return { gateId: sector.gateId, ids, npcs: ids.map(id => this.actorsById.get(id)).filter((npc): npc is NPC => Boolean(npc)) }
     })
   }
@@ -236,7 +237,7 @@ export class CommanderFourGateDefenseController {
         const npc = nativeById.get(spec.id)!.npc
         return { ranged: npc.hasActiveRangedWeapon,
           spear: npc.meleeWeaponId ? WEAPONS[npc.meleeWeaponId]?.combatKind === 'lance' : false }
-      })
+      }, obstacle => this.context.world.siegeDockPassages?.isRailObstacle(obstacle) ?? false)
     this.roster = createCommanderFourGateDefenseRoster(active.id, this.readProfile().faction === 'roman' ? 'viking' : 'roman',
       this.enemyRosterVersion)
     const targetIds = new Set(active.targetActorIds)
@@ -287,11 +288,7 @@ export class CommanderFourGateDefenseController {
         : rangedIds.has(npc.combatantId) ? 'ranged' : 'siege-infantry', allowMountedRamps: true, approach: 'world-edge',
       // Retain the existing rear room for the escort rows. The swept corridor keeps the
       // 50m clip near the wall (a full sweep proved illegal against real Town obstacles at west:left).
-      escortClearance: {
-        rear: COMMANDER_INFANTRY_ESCORT.requiredRearClearance, halfWidth: COMMANDER_CAVALRY_ESCORT.halfWidth,
-        releaseDistance: COMMANDER_CAVALRY_ESCORT.clearanceEndDistance, bodyRadius: COMMANDER_CAVALRY_ESCORT.bodyRadius,
-        lateralOffset: COMMANDER_CAVALRY_ESCORT.lateralOffset,
-      },
+      escortClearance: FOUR_GATE_SIEGE_ESCORT_CLEARANCE,
       externalMovementOwns: npc => this.infantryWings.has(npc.combatantId) || this.isEscorting(npc),
       registerHit: this.context.registerHit, unregisterHit: this.context.unregisterHit, blockers: this.context.blockers,
     }, this.state!.siege)
@@ -433,7 +430,8 @@ export class CommanderFourGateDefenseController {
   private spawnGarrison(active: ActiveCareerMission): void {
     const sectorIds = new Set(this.deployment!.sectors.flatMap(s => [...s.wallActorIds, ...s.cavalryActorIds]))
     const officialIds = new Set(active.officialSquad?.actorIds)
-    for (const spec of createCommanderFourGateGarrison(active.id, this.readProfile().faction)) {
+    for (const spec of [...createCommanderFourGateGarrison(active.id, this.readProfile().faction),
+      ...createCommanderFourGateCurtainArchers(active.id, this.readProfile().faction)]) {
       const id = spec.actorId!, saved = this.state!.actors[id], station = this.deployment!.stations.get(id)!
       spec.x = station.x; spec.z = station.z
       const npc = trackNpcSpawn(this.actorFactory.npc(spec, id, this.events.emit, { y: station.y }))
@@ -452,7 +450,7 @@ export class CommanderFourGateDefenseController {
       npc.setMissionCombatTarget(null)
       this.reinforcements.push(npc); this.actorsById.set(id, npc); this.invalidateFieldNpcCache()
       if (sectorIds.has(id) && !npc.dead) this.fourGateSiege?.register(npc)
-      if (this.state!.siege?.playerCommandedActorIds.includes(id) || saved && this.isPlayerCommanded(npc)) {
+      if (!isAutonomousTownGuard(id) && (this.state!.siege?.playerCommandedActorIds.includes(id) || saved && this.isPlayerCommanded(npc))) {
         this.playerIssuedCommands.add(id); this.fourGateSiege?.notifyPlayerOrder(npc)
         if (saved?.order === 'follow') this.assignOfficialFollow(npc)
       }

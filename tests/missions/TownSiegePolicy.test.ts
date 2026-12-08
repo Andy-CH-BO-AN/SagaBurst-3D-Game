@@ -1,12 +1,15 @@
-import { gatehouseLocal } from '../../src/town/TownGatehouse'
+import { GATEHOUSE_SHELL, gatehouseLocal } from '../../src/town/TownGatehouse'
 import { SpatialGrid } from '../../src/world/SpatialGrid'
-import { commanderFourGateGarrisonSlots, fourGateReserveTrooperLoadout } from '../../src/career/CommanderFourGateDefenseRoster'
+import { commanderFourGateCurtainArcherIds, commanderFourGateGarrisonSlots, fourGateReserveTrooperLoadout } from '../../src/career/CommanderFourGateDefenseRoster'
 import type { Player } from '../../src/player/Player'
 import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
 import { describe, expect, it, onTestFinished } from 'vitest'
 
 import { type TownSiegeAttackerRole } from '../../src/career/TownFourGateSiege'
-import { planCommanderFourGateDefenseDeployment } from '../../src/career/CommanderFourGateDefenseDeployment'
+import { FOUR_GATE_SIEGE_ESCORT_CLEARANCE, planCommanderFourGateDefenseDeployment } from '../../src/career/CommanderFourGateDefenseDeployment'
+import { officialCommandIsPlayerControlled } from '../../src/career/CareerCommandAuthority'
+import { planTownSiegeRamps, townSiegeFrame } from '../../src/career/TownFourGateSiegePolicy'
+import { isAutonomousTownGuard } from '../../src/town/TownNativeGuardIdentity'
 import { AIType, NPC, Faction } from '../../src/world/NPC'
 import { Vector3 } from 'three'
 import { AvailableBreachEntrances } from '../../src/navigation/AvailableBreachEntrances'
@@ -46,8 +49,34 @@ describe('Siege deployment and shared rule ownership', () => {
     const catalog = getCommanderMissionDefinition(mission.templateId)!
     const spears = new Set([...roster.filter(actor => actor.unitKind === 'spearman').map(actor => actor.id),
       ...commanderFourGateGarrisonSlots(mission.id).filter(slot => slot.role === 'spear').map(slot => slot.actorId)])
-    expect(catalog.friendlyCombatants).toBe(deployment.stations.size + mission.fourGateDefense!.autonomousActorIds!.length + 1)
-    expect([...deployment.stations.keys()].sort()).toEqual([...mission.friendlyActorIds].sort())
+    const stationed = new Set(deployment.stations.keys())
+    const autonomous = mission.fourGateDefense!.autonomousActorIds!
+    expect(catalog.friendlyCombatants).toBe(new Set([...stationed, ...autonomous]).size + 1)
+    expect([...stationed].filter(id => !isAutonomousTownGuard(id)).sort()).toEqual([...mission.friendlyActorIds].sort())
+    const curtain = commanderFourGateCurtainArcherIds(mission.id)
+    const docks = planTownSiegeRamps(layout, [], () => false, 'world-edge', FOUR_GATE_SIEGE_ESCORT_CLEARANCE)
+    expect(curtain.every(id => autonomous.includes(id) && isAutonomousTownGuard(id)
+      && !officialCommandIsPlayerControlled(mission.officialSquad!, id)
+      && deployment.stations.get(id)?.kind === 'wall')).toBe(true)
+    expect(deployment.sectors.every(sector => sector.wallActorIds.every(id => !curtain.includes(id)))).toBe(true)
+    for (const gate of TOWN_GATES) {
+      const frame = townSiegeFrame(gate.id)
+      const along = (point: { x: number; z: number }) =>
+        (point.x - frame.gate.x) * frame.tangent.x + (point.z - frame.gate.z) * frame.tangent.z
+      const dockCenters = docks.filter(dock => dock.gateId === gate.id).map(dock => along(dock.deckConnection))
+      const posts = curtain.filter(id => id.includes(`:${gate.id}:curtain:`)).map(id => {
+        const station = deployment.stations.get(id)!
+        expect(Math.abs(gatehouseLocal(gate, station).x)).toBeGreaterThan(GATEHOUSE_SHELL.footOuter + .5)
+        const lateral = along(station)
+        expect(dockCenters.every(center => Math.abs(lateral - center) >= 4.4)).toBe(true)
+        return station
+      })
+      const laterals = posts.map(station => along(station))
+      expect(laterals.some(lateral => lateral > 0) && laterals.some(lateral => lateral < 0)).toBe(true)
+      for (let i = 1; i < posts.length; i++) {
+        expect(Math.hypot(posts[i].x - posts[i - 1].x, posts[i].z - posts[i - 1].z)).toBeGreaterThan(2)
+      }
+    }
     expect(reserve.actorIds.every(id => deployment.stations.get(id)?.kind === 'reserve')).toBe(true)
     for (const [index, sector] of deployment.sectors.entries()) {
       expect(sector.wallActorIds).toEqual(official[index * 2].actorIds)

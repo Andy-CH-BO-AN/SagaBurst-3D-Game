@@ -6,6 +6,7 @@ import { TOWN_GATES, townGatePoint, type TownGateId } from '../town/TownLayout'
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import { AIType, Faction } from '../world/NPC'
 import { createTownSiegeCrewSlots, TOWN_SIEGE_WORLD_EDGE_INSET, type TownSiegeCrewSlot } from './TownFourGateSiegePolicy'
+import { TOWN_AUTONOMOUS_GUARD_IDS } from '../town/TownNativeGuardIdentity'
 import { isCivilian, townRosterIdentity, type TownActorSpec } from '../town/TownRules'
 import { townMerchantLoadout } from '../town/TownMerchantEquipment'
 import type { OfficialCommandSquad } from './CareerCommandAuthority'
@@ -14,7 +15,7 @@ import { COMMANDER_TOWN_GATE_ORDER, commanderGateDefenseSlots } from './Commande
 export const COMMANDER_FOUR_GATE_DEFENSE_ID = 'commander-four-gate-defense'
 export const COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION = 4 as const
 export type CommanderEnemyRosterVersion = typeof COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION
-export const COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION = 3 as const
+export const COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION = 4 as const
 export const FOUR_GATE_SQUAD_SIZE = 50
 export const FOUR_GATE_RESERVE_SQUAD = 10
 const FLANK_INFANTRY = { melee: 15, spear: 10 } as const
@@ -22,6 +23,8 @@ export const COMMANDER_FOUR_GATE_DEFENSE_ENEMIES = TOWN_GATES.length * (110 + 2 
 export const COMMANDER_FOUR_GATE_DEFENSE_ARCHERS_PER_GATE = 30
 export const COMMANDER_FOUR_GATE_DEFENSE_VANGUARD_PER_GATE = 25
 export const COMMANDER_FOUR_GATE_GARRISON_PER_GATE = { archer: 10, infantry: 10, spear: 5 } as const
+/** Uncommanded T3 archers spread along each curtain. They are not squad members. */
+export const COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL = 20
 export const COMMANDER_FOUR_GATE_DEFENSE_INFANTRY_PER_RAMP = 10
 export const COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS = 180
 
@@ -200,6 +203,28 @@ export function prepareFourGateGroundResident(spec: TownActorSpec, company: Grou
   return { ...spec, mounted: false, garrison: undefined, tier, y: undefined,
     unitKind: role === 'spear' ? 'spearman' : role,
     role: role === 'spear' ? 'spearman_infantry' : role === 'ranged' ? 'ranged_infantry' : 'melee_infantry' }
+}
+
+export function commanderFourGateCurtainArcherIds(missionId: string): string[] {
+  const ids: string[] = []
+  for (const gate of TOWN_GATES) for (let slot = 1; slot <= COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL; slot++) {
+    ids.push(`${missionId}:${gate.id}:curtain:archer:${slot}`)
+  }
+  return ids
+}
+
+/** Permanent eagle and watchtower guards, plus this mission's curtain archers. */
+export function fourGateAutonomousActorIds(missionId: string): string[] {
+  return [...TOWN_AUTONOMOUS_GUARD_IDS, ...commanderFourGateCurtainArcherIds(missionId)]
+}
+
+export function createCommanderFourGateCurtainArchers(missionId: string, faction: CharacterFaction): NpcSpawnSpec[] {
+  return commanderFourGateCurtainArcherIds(missionId).map(actorId => {
+    const gate = TOWN_GATES.find(gate => actorId.includes(`:${gate.id}:curtain:`))!
+    return { actorId, ...townGatePoint(gate, 0, 20), faction: Faction.TOWN, characterFaction: faction,
+      aiType: AIType.RANGED, name: `${gate.id} curtain archer T3`, tier: 3, characterTier: 3,
+      cavalry: false, respawnEnabled: false, ...fourGateFootLoadout(faction, 'archer', 3) }
+  })
 }
 
 export function createCommanderFourGateGarrison(missionId: string, faction: CharacterFaction): NpcSpawnSpec[] {
