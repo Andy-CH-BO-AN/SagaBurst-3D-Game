@@ -125,6 +125,7 @@ import {
   isEligibleMeleeCavalry,
   isTargetInForwardCone,
   findCavalryChargeTarget,
+  layeredStepSuppressesCharge,
   CAVALRY_PASSTHROUGH_DURATION,
 } from '../movement/ContinuousCavalryCharge'
 
@@ -3923,7 +3924,8 @@ export class NPC {
         const speed = this.mount ? this.mount.baseSpeed : CHASE_SPEED
         const moveDir = this._tmpMoveDir.set(Math.sin(currentYaw), 0, Math.cos(currentYaw))
         const endpoint = this._tmpFaceDir.copy(this.combatPosition).addScaledVector(moveDir, speed * (dt + 0.15))
-        if (!findBlockingObstacleAlongPath(this.combatPosition, endpoint, this._movementObstacleRadius(), this._movementObstacleHeight(), 0, obstacles)) {
+        if (!this._chargeLeavesWallWalk(endpoint)
+          && !findBlockingObstacleAlongPath(this.combatPosition, endpoint, this._movementObstacleRadius(), this._movementObstacleHeight(), 0, obstacles)) {
           this._moveByDirection(
             moveDir,
             speed,
@@ -4005,7 +4007,7 @@ export class NPC {
     if (rtNav) chargeRuntimeSpan(rtNav, 'chaseNavMs', rtNavStart, rtNavCovered, _collector)
     const layeredStep = chaseNavigation.step
     let navigationRoute = chaseNavigation.route
-    this.layeredCombatMovement = Boolean(layeredStep?.confirmedLayeredStep)
+    this.layeredCombatMovement = layeredStepSuppressesCharge(Boolean(layeredStep?.confirmedLayeredStep), this._sharesWallWalk(targetInfo.position))
 
     // A normal walkable route always wins over obstacle combat.
     if (navigationRoute !== 'unreachable') {
@@ -4593,7 +4595,7 @@ export class NPC {
         const chargeDir = this._tmpMoveDir.set(Math.sin(currentYaw), 0, Math.cos(currentYaw))
         const speed = this.mount ? this.mount.baseSpeed : CHASE_SPEED
         const endpoint = this._tmpFaceDir.copy(this.combatPosition).addScaledVector(chargeDir, speed * (dt + 0.15))
-        if (!findBlockingObstacleAlongPath(this.combatPosition, endpoint, this._movementObstacleRadius(), this._movementObstacleHeight(), 0, obstacles)) {
+        if (!this._chargeLeavesWallWalk(endpoint) && !findBlockingObstacleAlongPath(this.combatPosition, endpoint, this._movementObstacleRadius(), this._movementObstacleHeight(), 0, obstacles)) {
           this._moveByDirection(
             chargeDir,
             speed,
@@ -5609,6 +5611,31 @@ export class NPC {
     if (!nav) return true
     return hasOutpostMeleeConnection(nav, this.combatPosition, targetPos, targetBodyBaseOffset,
       this._movementObstacleHeight(), this.fallObstacles, this._meleeTargetSupportPosition)
+  }
+
+  /** Rider and target share one continuous wall walk: no ramp, stair or tower level between them. */
+  private _sharesWallWalk(targetPos: THREE.Vector3): boolean {
+    const world = this._activeNavigationWorld
+    const town = world?.townNav
+    if (town) {
+      return town.isElevated(this.combatPosition) && town.isElevated(targetPos)
+        && !town.rampAt(this.combatPosition) && !town.rampAt(targetPos)
+        && town.watchtower?.sameLevel(this.combatPosition, targetPos) !== false
+    }
+    const outpost = world?.outpostNav
+    if (!outpost) return false
+    const layer = outpost.getNavLayer(this.combatPosition)
+    return isRampartLayer(layer) && outpost.getNavLayer(targetPos) === layer
+  }
+
+  /** A straight ride-through on a wall walk must not carry the rider off it
+   * (e.g. through a ramp opening in the inner rail); the next frame re-steers. */
+  private _chargeLeavesWallWalk(endpoint: THREE.Vector3): boolean {
+    const world = this._activeNavigationWorld
+    const town = world?.townNav
+    if (town) return town.isElevated(this.combatPosition) && !town.isElevated(endpoint)
+    const outpost = world?.outpostNav
+    return Boolean(outpost && isRampartLayer(outpost.getNavLayer(this.combatPosition)) && !isRampartLayer(outpost.getNavLayer(endpoint)))
   }
 
   private _isRampartMeleeThreat(targetPos: THREE.Vector3, targetBodyBaseOffset = 0): boolean {
