@@ -80,6 +80,24 @@ describe('siege checkpoint ownership', () => {
       personalActors: { 'personal:survivor': { status: 'reserve', hp: 1 } } })).toBeUndefined()
   })
 
+  it('keeps each gate reserve phase across a save and refuses the previous enemy roster without rewriting it', () => {
+    const profile = createFourGateDefenseProfile('ATTACKING'), storage = new MemoryStorage(), store = new CareerProfileStore(storage)
+    const state = profile.activeMission!.fourGateDefense!
+    state.reserves = { ...state.reserves, north: 'following', east: 'charging' }
+    expect(store.save(profile)).toBe(true)
+    expect(store.load()!.activeMission!.fourGateDefense!.reserves).toEqual({ north: 'following', south: 'waiting', east: 'charging', west: 'waiting' })
+
+    const previous = JSON.parse(storage.getItem(CAREER_STORAGE_KEY)!)
+    previous.activeMission.fourGateDefense.enemyRosterVersion = 4
+    const bytes = JSON.stringify(previous)
+    storage.setItem(CAREER_STORAGE_KEY, bytes)
+    expect(store.loadChecked().profile).toBeNull()
+    expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(bytes)
+    const career = store.rejectedFourGateCareer()
+    expect(career).not.toBeNull()
+    expect(career!.activeMission).toBeUndefined()
+  })
+
   it('fails closed on a same-size forged Commander target roster without deleting the corrupt saved mission', () => {
     const profile = createFourGateDefenseProfile(), storage = new MemoryStorage(), store = new CareerProfileStore(storage)
     const raw = profile

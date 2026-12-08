@@ -104,19 +104,24 @@ export function allocateTownSiegeCrews(slots: readonly TownSiegeCrewSlot[]): Tow
 }
 
 /** Preview/default mission plan: T5 is an existing hero profile, never UnitTier=5. */
+/** The attacker's foot hero: T4 assault infantry, or the T5 leader with the T5 blade. */
+export function townSiegeHeroInfantry(faction: CharacterFaction, t5: boolean) {
+  const presetId = faction === 'roman' ? 'roman_heavy_infantry' as const : 'viking_berserker' as const
+  const visualAssetId = t5 ? `${faction}-hero-t5` as const : T4_UNIT_PROFILES[presetId].visualAssetId
+  const loadout = { ...resolveT4UnitLoadout(presetId), mountId: null, rangedWeaponId: null,
+    ...(t5 ? { meleeWeaponId: faction === 'roman' ? 'sword_t5' : 'axe_t5' } : {}) }
+  return { faction: Faction.ENEMY, characterFaction: faction, aiType: AIType.MELEE,
+    tier: 4 as const, characterTier: t5 ? 5 as const : 4 as const, heroArchetype: t5 ? 'commander' as const : 'captain' as const,
+    cavalry: false, respawnEnabled: false, presetId, loadout, visualAssetId,
+    combatProfileId: HERO_COMBAT_PROFILE_BY_ASSET[visualAssetId] }
+}
+
 export function createTownSiegeCrewSlots(faction: CharacterFaction): TownSiegeCrewSlot[] {
-  const presetId = faction === 'roman' ? 'roman_heavy_infantry' : 'viking_berserker'
-  const profile = T4_UNIT_PROFILES[presetId]
   return TOWN_GATES.flatMap(gate => ([-1, 1] as const).flatMap(side => Array.from({ length: 10 }, (_, slot) => {
-    const t5 = slot === 9, visualAssetId = t5 ? `${faction}-hero-t5` as const : profile.visualAssetId
-    const loadout = { ...resolveT4UnitLoadout(presetId), mountId: null, rangedWeaponId: null,
-      ...(t5 ? { meleeWeaponId: faction === 'roman' ? 'sword_t5' : 'axe_t5' } : {}) }
+    const t5 = slot === 9
     return { gateId: gate.id, side, role: slot < 4 ? 'pusher' as const : 'assault' as const, spec: {
-      actorId: `${townSiegeRampId(gate.id, side)}:crew:${slot}`, x: 0, z: 0, faction: Faction.ENEMY,
-      characterFaction: faction, aiType: AIType.MELEE, name: `${gate.id} ${side < 0 ? 'left' : 'right'} ${t5 ? 'T5' : 'T4'}`,
-      tier: 4 as const, characterTier: t5 ? 5 as const : 4 as const, heroArchetype: t5 ? 'commander' as const : 'captain' as const,
-      cavalry: false, respawnEnabled: false, presetId, loadout, visualAssetId,
-      combatProfileId: HERO_COMBAT_PROFILE_BY_ASSET[visualAssetId],
+      actorId: `${townSiegeRampId(gate.id, side)}:crew:${slot}`, x: 0, z: 0,
+      name: `${gate.id} ${side < 0 ? 'left' : 'right'} ${t5 ? 'T5' : 'T4'}`, ...townSiegeHeroInfantry(faction, t5),
     } }
   })))
 }

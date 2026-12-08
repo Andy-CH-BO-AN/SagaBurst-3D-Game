@@ -61,6 +61,10 @@
   - `CommanderInfantryEscort`：護車步兵（ID `<mission>:<gate>:<left|right>:escort:infantry:<n>`，不是 Crew、不乘車、不改推車速度）跟在槍騎後方，不因距離城門釋放，只在本車 DOCKED／毀棄／停滯／全組死亡時保存 receipt，再經 `TownFourGateSiege.resumeExternalMovement` 入城。
   - `commanderArcherScreenTarget` 把攻方弓兵排在車前兩側、不擋車道。
   - 每門增援在左右兩車外側，與原護衛並排；命中不取消隨車推進，該車接牆、毀棄或停駛後交回入城導航，優先使用該車已開通的入口。
+- 攻方預備隊（`CommanderFourGateReserve`）：每門 40 名步兵（T5 隊長、8 名 T4 突擊步兵、T3 槍兵／刀盾／弓兵，ID `<mission>:<gate>:reserve:<role>:<n>`），不參與城門消耗戰。`state.reserves` 依門保存 `waiting → following → charging`，只前進不回退，且在任何士兵依新階段行動前先保存；保存失敗維持原階段重試。
+  - `waiting`：在先鋒後方結龜甲陣，以本門攻城車的推進速度（無車推進時用自身行軍速度）走到門外的等待點後原地守住。
+  - `following`：本門城門非關閉或任一攻城橋接牆後，隊長循城鎮導航走向城鎮中心正門，其餘成員 Follow me 跟隨隊長；有成員交戰或隊長附近出現敵人就停下原地應戰，安靜一段時間後再走，落後者過多時等隊伍收攏。隊長陣亡由名冊順序中下一位存活者接手（先 T4），不另存隊長 ID。
+  - `charging`：隊長接近正門後全隊交回 Gate AI 衝鋒（城內者不再經城門入口）。三個階段的 runtime 動作在讀檔後依保存的階段重新套用；在 `charging` 前由 `externalMovementOwns` 排除 Siege 路線與破城命令。
 - 開場陣形（`OpeningBattleFormations`，只在 TownScene 提供 `formationNavigation` 時成立；不存檔，reload 後依現況重結、已散陣者不重結）：
   - 守方每門兩個城牆龜甲陣（依站位在門左右分組，塔樓 `tower` 弓兵不入陣；陣心對準該側攻城車的接牆點，即以 siege 同一套 `planTownSiegeRamps` 算出的 `deckConnection`，無法規劃時才以站位置中）與一個地面圓陣（前排在拒馬線後）；玩家接管者不入陣。城鎮中心守軍另結一個面向大門的防禦龜甲陣，玩家不能把他們調出。廣場騎兵以列隊站位防守，不進這個開場陣形。`TownFourGateSiege` 的 `beforeBreach` 在該區破城命令前處理陣形：攻城車接牆（敵軍登城）時兩個城牆陣改下 Attack，保持龜甲陣、舉盾擋箭，沿城牆走道往士兵回報的最近敵人平移，陣端貼近即停、由座位上的士兵接戰（不離開量測到的直線城牆）；城門被毀時地面圓陣只解開鎖定、不衝鋒；城牆走道上的座位（`BattleFormationSeatState.rampart`）保留城牆值勤（town／outpost rampart duty），陣中弓兵照常以弓箭射程選敵、從座位越過城垛射擊，其他座位才解除值勤；陣形中的盾牌姿勢在所有更新路徑（含準備階段的 town travel 與分層 siege step）都同步給動畫。盾牌耐久歸零後該兵視為無盾，龜甲與圓陣在同一次陣形更新把他調到仍持盾者後面，不再站前排。持弓又持盾的兵在收弓改近戰後視為盾兵，同一次更新加入前排；再拉開弓則回到弓兵排。
   - 攻方每車的護車步兵與外側增援各結一陣，以車尾線上的虛擬 leader 跟車；先鋒步兵每門一陣，以兩車推進速度朝城門前進，到門前、任一車接牆／停擺或城門非關閉即散陣 Charge。陣中成員由 `externalMovementOwns` 排除 route 搶令；散陣後依原收據／釋放流程交回 Gate AI。
