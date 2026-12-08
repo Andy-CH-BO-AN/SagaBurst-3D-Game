@@ -1449,6 +1449,7 @@ export class NPC {
     if (this.mount) this.mount.finishControlledFrame(dt, obstacles)
     else this._updateFootPhysics(previousPosition, dt, obstacles)
     this._updateMovementStamina(dt)
+    this._syncBattleShield()
     this.updateTownPeace(dt, distance, false, false, this.mount?.movementSpeed ?? this.visualMovementSpeed, 0, inFrustum)
     if (probe) chargeTownTravel(probe, travelStarted, peaceBefore)
   }

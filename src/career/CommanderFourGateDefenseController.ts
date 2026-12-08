@@ -318,6 +318,12 @@ export class CommanderFourGateDefenseController {
         lateralOffset: COMMANDER_CAVALRY_ESCORT.lateralOffset,
       },
       externalMovementOwns: npc => this.infantryWings.has(npc.combatantId) || this.isEscorting(npc) || this.inVanguardTestudo(npc),
+      // Enemies on the wall break up that gate's wall testudos; a fallen gate breaks up its ground testudo.
+      // Their soldiers then take the sector's breach orders like everyone else.
+      beforeBreach: event => {
+        const keys = event.kind === 'wall' ? [`wall:${event.gateId}:-1`, `wall:${event.gateId}:1`] : [`ground:${event.gateId}`]
+        for (const key of keys) this.openingFormations?.dissolve(key)
+      },
       registerHit: this.context.registerHit, unregisterHit: this.context.unregisterHit, blockers: this.context.blockers,
     }, this.state!.siege)
     this.fourGateSiege.prepare(this.roster!.crew)

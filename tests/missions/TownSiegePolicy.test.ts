@@ -130,6 +130,18 @@ describe('Siege deployment and shared rule ownership', () => {
     expect(actors.get('north:auto')!.tacticalOrder).toBe('defend')
     expect(h.siege.policy.gates.get('east')!.cavalryEventHandled).toBe(true)
   })
+  it('lets the mission break up a sector\'s blocks before its breach orders, so their soldiers answer the breach', () => {
+    const held = Object.assign(new ActorDouble('east:testudo'), { tacticalOrder: 'defend' as NPC['tacticalOrder'], missionCombatTarget: null })
+    held.assignFormationTarget(-9000, new Vector3())
+    const broken: string[] = []
+    const h = preparedTownSiege({ sectors: [{ gateId: 'east', wallActorIds: [], cavalryActorIds: [held.combatantId] }],
+      beforeBreach: event => { broken.push(`${event.gateId}:${event.kind}`); held.setTacticalOrder('defend') } })
+    onTestFinished(() => h.siege.dispose())
+    h.siege.register(asNpc(held))
+    h.world.gates.get('east')!.destroy()
+    expect(broken).toEqual(['east:cavalry'])
+    expect([held.tacticalOrder, held.missionCombatTarget]).toEqual(['charge', undefined])
+  })
   it('admits only rostered ground attackers to convoy detours and returns gate movement when vehicle front clears', () => {
     const convoy = new SiegeConvoy()
     onTestFinished(() => convoy.dispose())
