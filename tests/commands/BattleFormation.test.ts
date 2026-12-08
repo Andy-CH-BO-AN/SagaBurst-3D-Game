@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   assignBattleFormation,
   battleFormationAvailability,
+  battleFormationRank,
   battleFormationRows,
   battleShieldPose,
   CorridorWidth,
@@ -27,6 +28,9 @@ describe('Battle formation shapes', () => {
     expect(battleFormationAvailability([foot(), rider()])).toEqual({ unavailable: 'mixed' })
     expect(battleFormationAvailability([foot({ ranged: true }), foot({ ranged: true })])).toEqual({ unavailable: 'ranged' })
     expect(battleFormationAvailability([rider({ flying: true })])).toEqual({ unavailable: 'air' })
+    // An archer carrying a shield is still an archer: rear ranks, and alone they cannot form a testudo.
+    expect(battleFormationRank('testudo', foot({ shield: true, ranged: true }))).toBe(battleFormationRank('testudo', foot({ ranged: true })))
+    expect(battleFormationAvailability([foot({ shield: true, ranged: true })])).toEqual({ unavailable: 'ranged' })
   })
 
   it('refills a fallen front-rank shield from the rank behind in the same column, never with an archer', () => {

@@ -151,7 +151,7 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     this.seated = true
     for (const member of this.members) {
       member.slot = slots.get(member.key)!
-      member.seat.shieldPose = battleShieldPose(this.kind, member.slot, member.traits.shield)
+      member.seat.shieldPose = battleShieldPose(this.kind, member.slot, member.traits.shield && !member.traits.ranged)
     }
   }
 
