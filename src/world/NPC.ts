@@ -2133,6 +2133,18 @@ export class NPC {
     this.state = AIState.CHASE
   }
 
+  /** Stands the soldier directly onto his opening battle-formation seat without walking there. */
+  snapToBattleFormationSeat(position: THREE.Vector3, heading: number): void {
+    this.group.position.copy(position)
+    this.group.rotation.y = heading
+    if (this.formationTarget) {
+      this.formationTarget.position.copy(position)
+      this.formationTarget.facing.set(Math.sin(heading), 0, Math.cos(heading))
+      this.formationTarget.reached = true
+    }
+    this.state = AIState.IDLE
+  }
+
   /** Nearest enemy for a battle-formation seat, rescanned every few frames; the target in weapon reach, or null. */
   private _battleFormationContact(player: Player, allNPCs: NPC[], hostileNpcGrid: SpatialGrid<NPC> | null,
     playerBodyBaseOffset: number): NpcTargetInfo | null {

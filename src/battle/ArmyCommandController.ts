@@ -10,7 +10,7 @@ import type { TacticalOrder } from './TacticalOrder'
 import { armyHudCountSummary, armyHudUnitSummary, armyHudUnitType, countArmyHudRoster, type ArmyHudRoster } from './ArmyCommandHudRoster'
 import { ArmyCommandUI, type ArmyCommandHudEntry, type ArmyCommandHudOrder } from '../ui/ArmyCommandUI'
 import type { FormationCommandAssignment, FormationController, FormationPlacementKind } from './FormationController'
-import { battleFormationUnavailableLabel } from './BattleFormation'
+import { battleFormationUnavailableLabel, type BattleFormationKind } from './BattleFormation'
 import type { InventoryManager } from '../rpg/InventoryManager'
 import {
   isSquadCommandTarget,
@@ -100,7 +100,7 @@ export function tacticalOrderLabel(order: TacticalOrder | 'mixed'): string {
 
 export class ArmyCommandController {
   /** Scene observers receive only accepted commands with actual eligible recipients. */
-  onAccepted?: (event: { order: TacticalOrder | 'dismiss'; target: ArmyCommandTarget; participantCount: number }) => void
+  onAccepted?: (event: { order: TacticalOrder | 'dismiss'; target: ArmyCommandTarget; participantCount: number; battleKind?: BattleFormationKind }) => void
   onNavigation?: (event: 'selected' | 'back' | 'mode', target?: ArmyCommandTarget) => void
   private readonly faction: CharacterFaction
   private readonly shortcuts: readonly ArmyCommandShortcut[]
@@ -274,8 +274,8 @@ export class ArmyCommandController {
           for (const npc of result.participants) npc.releaseOutpostRampartGarrison?.()
           this._setFormationDesiredOrders(this.selectedTarget, result.participants, result.commandId)
           this.onCommandIssued?.('formation', this.selectedTarget ?? undefined, kind)
-          if (result.participants.length) this.onAccepted?.({ order: 'formation', target, participantCount: result.participants.length })
           const battle = kind !== 'gather' ? this.formation.battleFormationOf(target)?.kind : undefined
+          if (result.participants.length) this.onAccepted?.({ order: 'formation', target, participantCount: result.participants.length, battleKind: battle })
           this.ui.showFeedback(`${this._targetLabel(this.selectedTarget)} → ${battle === 'testudo' ? '龜甲陣' : battle === 'circle' ? '圓陣' : battle === 'wedge' ? '錐形陣' : '集合'}`)
           this._closeSubmenu()
         } else {

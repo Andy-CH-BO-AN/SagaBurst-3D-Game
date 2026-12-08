@@ -13,11 +13,13 @@ import {
   type BattleFormationSeatState,
   type BattleFormationTraits,
 } from '../../src/battle/BattleFormation'
-import { BattleFormationRuntime, type BattleFormationActor } from '../../src/battle/BattleFormationRuntime'
+import { BattleFormationRuntime } from '../../src/battle/BattleFormationRuntime'
+import { OpeningBattleFormations, type OpeningFormationActor } from '../../src/battle/OpeningBattleFormation'
 import type { TacticalOrder } from '../../src/battle/TacticalOrder'
 import type { NavigationWorld } from '../../src/navigation/NavigationWorld'
 import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
 import { getTownRampartLayout } from '../../src/town/TownRamparts'
+import { resolveEntityCollision, type EntityCollisionBody } from '../../src/world/Terrain'
 
 const foot = (extra: Partial<BattleFormationTraits> = {}): BattleFormationTraits =>
   ({ mounted: false, flying: false, shield: false, ranged: false, lance: false, ...extra })
@@ -121,6 +123,11 @@ describe('Battle formation shapes', () => {
     ]
     const circle = assignBattleFormation('circle', seats)
     expect(circle.rows.length).toBeGreaterThanOrEqual(3)
+    // Every head count (including casualty shrink down to 1) must seat every soldier without dropping anyone.
+    for (let n = 1; n <= 40; n++) {
+      const sized = assignBattleFormation('circle', Array.from({ length: n }, (_, i) => ({ id: `c${i}`, rank: 0 })))
+      expect(sized.slots.size).toBe(n)
+    }
     // Outer rings hold shields, inner rings hold unshielded melee, innermost holds archers.
     const maxShieldRow = Math.max(...Array.from({ length: 24 }, (_, i) => circle.slots.get(`s${String(i).padStart(2, '0')}`)!.row))
     const minMeleeRow = Math.min(...Array.from({ length: 4 }, (_, i) => circle.slots.get(`m${i}`)!.row))
@@ -147,15 +154,17 @@ describe('Battle formation shapes', () => {
   })
 })
 
-class Soldier implements BattleFormationActor {
+class Soldier implements OpeningFormationActor {
   dead = false
   readonly combatPosition: Vector3
+  readonly group: { readonly position: Vector3; readonly rotation: { y: number } }
   tacticalOrder: TacticalOrder
   battleFormation: BattleFormationSeatState | null = null
   readonly seatPosition = new Vector3()
   readonly seatFacing = new Vector3(0, 0, 1)
   constructor(readonly name: string, readonly isMounted: boolean, x: number, z: number, order: TacticalOrder = 'attack') {
     this.combatPosition = new Vector3(x, 0, z)
+    this.group = { position: this.combatPosition, rotation: { y: 0 } }
     this.tacticalOrder = order
   }
   holdBattleFormationSeat(seat: BattleFormationSeatState, position: Vector3, facing: Vector3): void {
@@ -340,5 +349,42 @@ describe('Live battle formations', () => {
     expect(block.filter(actor => actor.battleFormation?.shieldPose === 'crouchFront')).toHaveLength(0)
     expect(block.filter(actor => actor.battleFormation?.shieldPose === 'front')).toHaveLength(4)
     expect(block.filter(actor => actor.battleFormation?.shieldPose === 'overhead')).toHaveLength(8)
+  })
+
+  it('opens an explicit circle formation anchored behind its front rim', () => {
+    const soldiers = Array.from({ length: 12 }, (_, i) => new Soldier(`g${i}`, false, 0, 0, 'defend'))
+    const formations = new OpeningBattleFormations<Soldier>(() => null, [], () => foot({ shield: true }))
+    const kind = formations.open({
+      key: 'ground:north',
+      kind: 'circle',
+      actors: soldiers,
+      at: { front: { x: 0, z: 10 } },
+      forward: { x: 0, z: 1 },
+      mode: 'defend',
+      snap: true,
+    })
+    expect(kind).toBe('circle')
+    expect(soldiers.every(actor => actor.battleFormation?.kind === 'circle')).toBe(true)
+    // Frontmost soldier stands at z ≈ 10 (never spilling past the front line toward the gate).
+    expect(Math.max(...soldiers.map(actor => actor.seatPosition.z))).toBeCloseTo(10, 1)
+  })
+
+  it('lets a moving battle-formation soldier push aside a seated teammate without affecting enemy collisions', () => {
+    const body = (x: number, formationId?: number, formationMoving?: boolean): EntityCollisionBody => ({
+      position: new Vector3(x, 0, 0), radius: 0.5, height: 2.3, bottomOffset: 0, pushWeight: 1, formationId, formationMoving,
+    })
+    const mover = body(0, 7, true)
+    const seated = body(0.5, 7, false)
+    resolveEntityCollision(mover, seated, [])
+    // Seated mate absorbs >90% of the push so the moving mate passes smoothly into his seat.
+    expect(Math.abs(mover.position.x)).toBeLessThan(0.06)
+    expect(seated.position.x - 0.5).toBeGreaterThan(0.44)
+
+    // Enemy (no matching formationId) keeps symmetric 50/50 push.
+    const moverVsEnemy = body(0, 7, true)
+    const enemy = body(0.5, undefined, false)
+    resolveEntityCollision(moverVsEnemy, enemy, [])
+    expect(moverVsEnemy.position.x).toBeCloseTo(-0.25)
+    expect(enemy.position.x).toBeCloseTo(0.75)
   })
 })

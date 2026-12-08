@@ -4,6 +4,7 @@ import {
   battleFormationAvailability,
   battleFormationRank,
   battleFormationRows,
+  circleRings,
   corridorColumns,
   type BattleFormationKind,
   type BattleFormationTraits,
@@ -22,6 +23,7 @@ import type { ObstacleData } from '../world/Terrain'
 /** An actor that can be stood straight onto its seat at deployment. */
 export interface OpeningFormationActor extends BattleFormationActor {
   readonly group: { readonly position: THREE.Vector3; readonly rotation: { y: number } }
+  snapToBattleFormationSeat?(position: THREE.Vector3, heading: number): void
 }
 
 export type OpeningFormationMode = 'attack' | 'defend' | 'follow'
@@ -29,6 +31,8 @@ export type OpeningFormationMode = 'attack' | 'defend' | 'follow'
 export interface OpenBattleFormationRequest<A> {
   /** Caller-owned identity; opening the same key again replaces that formation. */
   key: string
+  /** Optional explicit infantry shape (e.g. 'circle'); omitted defaults to testudo/wedge from member traits. */
+  kind?: BattleFormationKind
   actors: readonly A[]
   /**
    * Where the block stands: its centre, `front` (the middle of its front rank) or `rear` (the middle
@@ -64,11 +68,13 @@ export function openingFormationRows(kind: BattleFormationKind, traits: readonly
   return battleFormationRows(kind, traits.map(entry => battleFormationRank(kind, entry)), corridorColumns(kind, maxWidth)).length
 }
 
-/** The block centre that puts the middle of the front rank on `front` (or of the rear rank, for `rank` 'rear'). */
+/** The block centre that puts the middle of the front rank (or circle rim) on `front` (or `rear`). */
 export function openingFormationCenter(kind: BattleFormationKind, traits: readonly BattleFormationTraits[],
   point: { x: number; z: number }, forward: { x: number; z: number }, rank: 'front' | 'rear' = 'front', maxWidth = Infinity): { x: number; z: number } {
-  const rows = openingFormationRows(kind, traits, maxWidth)
-  const centreBack = (rows - 1) * BATTLE_FORMATION[kind].rowSpacing / 2 * (rank === 'front' ? 1 : -1)
+  const halfDepth = kind === 'circle'
+    ? (circleRings(traits.length)[0]?.radius ?? 0)
+    : (openingFormationRows(kind, traits, maxWidth) - 1) * BATTLE_FORMATION[kind].rowSpacing / 2
+  const centreBack = halfDepth * (rank === 'front' ? 1 : -1)
   const length = Math.hypot(forward.x, forward.z) || 1
   return { x: point.x - forward.x / length * centreBack, z: point.z - forward.z / length * centreBack }
 }
@@ -92,7 +98,8 @@ export class OpeningBattleFormations<A extends OpeningFormationActor> {
   open(request: OpenBattleFormationRequest<A>): BattleFormationKind | null {
     const formed = openingFormationMembers(request.actors, this.traitsOf, actor => !actor.dead)
     if (!formed) return null
-    const { kind, members } = formed
+    const kind: BattleFormationKind = request.kind === 'circle' && formed.kind === 'testudo' ? 'circle' : formed.kind
+    const { members } = formed
     const forward = new THREE.Vector3(request.forward.x, 0, request.forward.z).normalize()
     const { at } = request
     const point = 'center' in at ? at.center
@@ -104,8 +111,11 @@ export class OpeningBattleFormations<A extends OpeningFormationActor> {
     this.runtime.command(request.key, ORDER[request.mode])
     if (request.snap) {
       for (const { actor, position, heading } of this.runtime.seatsOf(request.key)) {
-        actor.group.position.copy(position)
-        actor.group.rotation.y = heading
+        if (actor.snapToBattleFormationSeat) actor.snapToBattleFormationSeat(position, heading)
+        else {
+          actor.group.position.copy(position)
+          actor.group.rotation.y = heading
+        }
       }
     }
     return kind

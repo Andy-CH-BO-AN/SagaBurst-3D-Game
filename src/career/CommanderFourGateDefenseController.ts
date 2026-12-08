@@ -314,7 +314,8 @@ export class CommanderFourGateDefenseController {
       attackerActorIds: this.roster!.ground.filter(spec => this.roster!.gateByActorId.get(spec.actorId!) === sector.gateId).map(spec => spec.actorId!) }))
     this.fourGateSiege = new TownFourGateSiege({ createRamp: this.context.createRamp, world: this.context.world,
       navigation: this.navigation, grid: new SpatialGrid<NPC>(), actors: () => this.fieldNpcs,
-      sectors, acceptsOrders: npc => !this.playerIssuedCommands.has(npc.combatantId) && !this.civilianCommandOwns(npc),
+      sectors, acceptsOrders: npc => !this.playerIssuedCommands.has(npc.combatantId) && !this.civilianCommandOwns(npc)
+        && this.deployment?.stations.get(npc.combatantId)?.kind !== 'cavalry',
       attackerRole: npc => cavalryIds.has(npc.combatantId) ? 'gate-cavalry'
         : rangedIds.has(npc.combatantId) ? 'ranged' : 'siege-infantry', allowMountedRamps: true, approach: 'world-edge',
       // Retain the existing rear room for the escort rows. The swept corridor keeps the
@@ -322,11 +323,19 @@ export class CommanderFourGateDefenseController {
       escortClearance: FOUR_GATE_ESCORT_CLEARANCE,
       externalMovementOwns: npc => this.infantryWings.has(npc.combatantId) || this.isEscorting(npc) || this.inVanguardTestudo(npc),
       // Enemies on the wall: that gate's wall testudos attack as testudos, shields up against the arrows,
-      // and so keep out of the sector's breach orders. A fallen gate: its ground testudo charges (a
-      // testudo breaks up on Charge), and its soldiers then take the sector's charge with the rest.
+      // and so keep out of the sector's breach orders. A fallen gate: ground infantry behind the gate
+      // stay in their defensive circle (never charging) and unlock combat targeting to fight the breach.
       beforeBreach: event => {
-        if (event.kind === 'wall') for (const side of [-1, 1]) this.openingFormations?.command(`wall:${event.gateId}:${side}`, 'attack')
-        else this.openingFormations?.command(`ground:${event.gateId}`, 'charge')
+        if (event.kind === 'wall') {
+          for (const side of [-1, 1]) this.openingFormations?.command(`wall:${event.gateId}:${side}`, 'attack')
+          return
+        }
+        const sector = this.deployment?.sectors.find(s => s.gateId === event.gateId)
+        if (!sector) return
+        for (const id of sector.cavalryActorIds) {
+          const npc = this.actorsById.get(id)
+          if (npc && !npc.dead && !this.isPlayerCommanded(npc)) npc.setMissionCombatTarget(undefined)
+        }
       },
       registerHit: this.context.registerHit, unregisterHit: this.context.unregisterHit, blockers: this.context.blockers,
     }, this.state!.siege)
@@ -551,9 +560,9 @@ export class CommanderFourGateDefenseController {
       if (!this.isPlayerCommanded(npc) && this.state.actors[npc.combatantId]?.order === 'defend'
         && !this.state.actors[npc.combatantId]?.formation && !npc.isTownRampartGarrisonActive) this.returnPlayerCommand(npc)
     }
-    // Formations are not saved: before the assault they form again on every load (straight onto their
-    // seats on a fresh deployment); a battle already under way keeps everyone where they were saved.
-    if (!this.state.attackStarted) this.formDefenderTestudos(previous.phase === 'DEPLOYING')
+    // Formations are not saved: before the assault they snap straight onto their seats so defenders
+    // start already formed up; a battle already under way keeps everyone where they were saved.
+    if (!this.state.attackStarted) this.formDefenderTestudos(true)
   }
 
   /** Formations stand only in a scene that gives them its navigation (the Town scene does). */
@@ -604,7 +613,7 @@ export class CommanderFourGateDefenseController {
           at: { center: { x: station.x, y: station.y, z: station.z } } })
       }
       const ground = sector.cavalryActorIds.map(free).filter((npc): npc is NPC => Boolean(npc))
-      formations.open({ key: `ground:${sector.gateId}`, actors: ground, forward, mode: 'defend', snap,
+      formations.open({ key: `ground:${sector.gateId}`, kind: 'circle', actors: ground, forward, mode: 'defend', snap,
         at: { front: townGatePoint(gate, 0, FOUR_GATE_GROUND_FRONT + DEFENDER_TESTUDO_BARRICADE_GAP) } })
     }
   }
@@ -785,7 +794,7 @@ export class CommanderFourGateDefenseController {
         npc.activateTownRampartGarrison('defend', true)
         if (gate.wallEventHandled) { npc.releaseOutpostRampartGarrison(); npc.setTacticalOrder('attack') }
         npc.setMissionCombatTarget(undefined)
-      } else if (gate.cavalryEventHandled) { npc.setMissionCombatTarget(undefined); npc.setTacticalOrder('charge') }
+      } else if (gate.cavalryEventHandled) { npc.setMissionCombatTarget(undefined) }
     }
     this.fourGateSiege!.setGrid(grid)
     this.fourGateSiege!.update(dt)
