@@ -893,31 +893,38 @@ export class CommanderFourGateDefenseController {
       leader.setTacticalOrder('defend')
     }
     const position = leader.combatPosition, radius = FOUR_GATE_RESERVE.contactRadius
-    let followers = 0, straggling = 0, fighting = false
+    // Only ground the column can reach: archers on a wall walk or gate tower overhead do not stop it.
+    const level = FOUR_GATE_RESERVE.contactHeight
+    const near = (p: THREE.Vector3) => Math.abs(p.y - position.y) <= level && (p.x - position.x) ** 2 + (p.z - position.z) ** 2 <= radius ** 2
+    const player = this.player()
+    const fighting = !player.dead && near(player.position)
+      || grid.getNearbyInto(position, radius, this.reserveNearby).some(other => !other.dead
+        && combatAllegiancesHostile(leader, other) && near(other.combatPosition))
+      || members.some(npc => npc !== leader && npc.isFollowCombatActive)
+    if (fighting) march.quiet = 0
+    else march.quiet += dt
+    // The whole company answers contact together, and closes back on its leader only once it has gone quiet.
+    const regroup = march.quiet >= FOUR_GATE_RESERVE.quietSeconds
+    let followers = 0, straggling = 0
     for (const npc of members) {
       if (npc === leader) continue
+      const slot = followers++
+      if (fighting) {
+        const order = npc.hasActiveRangedWeapon ? 'attack' : 'charge'
+        if (npc.tacticalOrder !== order && !npc.isFollowCombatActive) npc.setTacticalOrder(order)
+        continue
+      }
       let offset = this.reserveFollowOffsets.get(npc.combatantId)
       if (npc.activeFollowTarget !== leader || !offset) {
+        if (!regroup) { straggling++; continue }
         // A compact six-file block, so the whole column stays within a short reach of its leader.
-        offset = returnFollowLocalOffset(followers, members.length - 1)
+        offset = returnFollowLocalOffset(slot, members.length - 1)
         this.reserveFollowOffsets.set(npc.combatantId, offset)
-        npc.assignFollowTarget(leader, followers, offset)
+        npc.assignFollowTarget(leader, slot, offset)
       }
-      followers++
-      if (npc.isFollowCombatActive) { fighting = true; continue }
       followSlotWorldPosition(position, leader.group.rotation.y, offset, this.reserveSlot)
       if (npc.combatPosition.distanceToSquared(this.reserveSlot) > FOUR_GATE_RESERVE.straggleDistance ** 2) straggling++
     }
-    if (!fighting) {
-      // Only ground the column can reach: archers on a wall walk or gate tower overhead do not stop it.
-      const level = FOUR_GATE_RESERVE.contactHeight
-      const near = (p: THREE.Vector3) => Math.abs(p.y - position.y) <= level && (p.x - position.x) ** 2 + (p.z - position.z) ** 2 <= radius ** 2
-      const player = this.player()
-      fighting = !player.dead && near(player.position)
-        || grid.getNearbyInto(position, radius, this.reserveNearby).some(other => !other.dead
-          && combatAllegiancesHostile(leader, other) && near(other.combatPosition))
-    }
-    march.quiet = fighting ? 0 : march.quiet + dt
     const share = followers ? straggling / followers : 0
     march.straggling = share > FOUR_GATE_RESERVE.straggleHalt || march.straggling && share > FOUR_GATE_RESERVE.straggleResume
     const commandId = RESERVE_MARCH_COMMAND_ID - TOWN_GATES.findIndex(gate => gate.id === gateId)
