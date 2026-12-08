@@ -16,6 +16,8 @@ export interface BattleFormationTraits {
   /** A unit whose role is ranged (bows, javelins); its melee sidearm does not make it a line fighter. */
   ranged: boolean
   lance: boolean
+  /** Normal riding speed of the soldier's mount (m/s); a wedge moves at its slowest rider's pace. */
+  speed?: number
 }
 
 export const BATTLE_FORMATION = {

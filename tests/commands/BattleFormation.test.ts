@@ -196,6 +196,20 @@ describe('Live battle formations', () => {
     expect(centre.x).toBeLessThan(1.6 * 4 + .01)
   })
 
+  it('rides a wedge at its slowest mount\'s own speed rather than a fixed slow pace', () => {
+    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
+    const riders = [new Soldier('c0', true, 0, 0), new Soldier('c1', true, 2, -3), new Soldier('c2', true, -2, -3)]
+    runtime.create(5, 'wedge', 'roman_lancer', riders.map((actor, i) => ({ actor, traits: rider({ speed: i === 2 ? 10.5 : 12 }) })),
+      new Vector3(), new Vector3(0, 0, 1))
+    runtime.command('roman_lancer', 'attack')
+    riders[0].battleFormation!.target = { x: 0, z: 200 }
+    runtime.update(1)
+    runtime.update(1) // Ramped up to 90% of the armoured horse's 10.5 m/s.
+    const before = riders[0].seatPosition.z
+    runtime.update(1)
+    expect(riders[0].seatPosition.z - before).toBeCloseTo(10.5 * .9)
+  })
+
   it('ignores enemies behind, and holds still while the front rank fights until two quiet seconds pass', () => {
     const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
     const soldiers = [new Soldier('a', false, -1, 0), new Soldier('b', false, 1, 0)]

@@ -47,6 +47,7 @@ export function battleFormationTraitsOf(npc: NPC): BattleFormationTraits {
     shield: Boolean(npc.shieldId),
     ranged: Boolean(npc.rangedWeaponId) && !npc.shieldId,
     lance: npc.isUsingLance,
+    speed: npc.mount?.baseSpeed,
   }
 }
 

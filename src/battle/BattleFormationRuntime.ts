@@ -60,10 +60,28 @@ interface Member<A extends BattleFormationActor> {
 }
 
 /** Paces in m/s. Soldiers off their seat may close in a little faster than the anchor moves. */
-const PACE = {
-  testudo: { advance: 1.6, follow: 4.2, hold: 4.8, catchUp: 1.4, cohesion: 2.5, acceleration: 1.6 },
-  wedge: { advance: 6, follow: 8, hold: 8, catchUp: 2.5, cohesion: 6, acceleration: 5 },
-} as const
+interface Pace { advance: number; follow: number; charge: number; hold: number; catchUp: number; cohesion: number; acceleration: number }
+
+const PACE: Record<BattleFormationKind, Pace> = {
+  testudo: { advance: 1.6, follow: 4.2, charge: 1.6, hold: 4.8, catchUp: 1.4, cohesion: 2.5, acceleration: 1.6 },
+  /** Fallback only: a wedge rides at its slowest mount's own speed (see `wedgePace`). */
+  wedge: { advance: 12, follow: 12, charge: 14, hold: 12, catchUp: 2.5, cohesion: 6, acceleration: 5 },
+}
+
+/**
+ * A wedge rides at its riders' normal speed: the slowest mount's base speed, less a little
+ * headroom so riders off their seats can still close up. A charge goes half again as fast, which
+ * riders reach by sprinting; as their stamina runs out the block eases back to their gallop.
+ */
+const WEDGE_HEADROOM = .9
+const WEDGE_CHARGE = 1.5
+
+function wedgePace(speeds: readonly number[]): Pace {
+  const fallback = PACE.wedge
+  if (speeds.length === 0) return fallback
+  const slowest = Math.min(...speeds)
+  return { ...fallback, advance: slowest * WEDGE_HEADROOM, follow: slowest * WEDGE_HEADROOM, hold: slowest, charge: slowest * WEDGE_CHARGE }
+}
 
 /** Anchor route following: steer at the first route point at least this far ahead (m). */
 const ROUTE_LOOKAHEAD = 3
@@ -156,13 +174,13 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     }
     if (this.members.length < before) this.refillAt ??= this.elapsed + BATTLE_FORMATION.refillDelaySeconds
 
-    const pace = PACE[this.kind]
+    const pace = this.pace()
     let speed = 0
     if (this.mode === 'hold' || this.mode === 'follow' && (!leader || leader.dead)) this.halt()
     if (this.mode === 'follow' && leader && !leader.dead) {
       speed = this.followLeader(dt, leader, navigation, pace.follow)
     } else if (this.mode === 'advance' || this.mode === 'charge') {
-      speed = this.advance(dt, navigation, this.mode === 'charge' ? Infinity : pace.advance)
+      speed = this.advance(dt, navigation, this.mode === 'charge' ? pace.charge : pace.advance)
     }
     // Measure on the march, and once where the formation first stands (a wall walk is narrow from the start).
     // Standing still, only the ground under the block counts: the passage ahead (a gate it guards,
@@ -265,7 +283,7 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     const length = Math.hypot(dx, dz)
     if (length < 1e-6) return this.ramp(0, dt)
     // Slow down smoothly as the block stretches, rather than halting outright (which reads as a stutter).
-    const wanted = Math.min(maxSpeed, distance * 1.5, maxSpeed === Infinity ? 14 : maxSpeed) * this.cohesionScale()
+    const wanted = Math.min(maxSpeed, distance * 1.5) * this.cohesionScale()
     const speed = this.ramp(wanted, dt)
     const step = Math.min(length, speed * dt)
     this.anchor.x += dx / length * step
@@ -303,6 +321,12 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     return route.index < points.length ? points[route.index] : goal
   }
 
+  /** Movement pace: fixed for a testudo, the riders' own mount speed for a wedge. */
+  private pace(): Pace {
+    if (this.kind !== 'wedge') return PACE[this.kind]
+    return wedgePace(this.members.flatMap(member => member.traits.speed ? [member.traits.speed] : []))
+  }
+
   /** The anchor stands still: the next march ramps up from rest. */
   private halt(): number {
     this.speed = 0
@@ -311,14 +335,14 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
 
   /** Moves the anchor's speed toward `wanted` at the formation's acceleration; returns the new speed. */
   private ramp(wanted: number, dt: number): number {
-    const change = PACE[this.kind].acceleration * dt
+    const change = this.pace().acceleration * dt
     this.speed = wanted > this.speed ? Math.min(wanted, this.speed + change) : Math.max(wanted, this.speed - change * 2)
     return this.speed
   }
 
   /** 1 while the block is tight, easing to 0 as soldiers trail their seats by the cohesion distance. */
   private cohesionScale(): number {
-    const lag = this.averageLag(), limit = PACE[this.kind].cohesion
+    const lag = this.averageLag(), limit = this.pace().cohesion
     return Math.min(1, Math.max(0, (limit - lag) / (limit / 2)))
   }
 
@@ -390,10 +414,10 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     return this.members.map(member => ({ actor: member.actor, position: this.seatWorld(member, forward, right), heading: this.heading }))
   }
 
-  private placeSeats(anchorSpeed: number, pace: (typeof PACE)[BattleFormationKind], dt: number): void {
+  private placeSeats(anchorSpeed: number, pace: Pace, dt: number): void {
     const forward = scratch.forward.set(Math.sin(this.heading), 0, Math.cos(this.heading))
     const right = scratch.right.set(forward.z, 0, -forward.x)
-    const speedLimit = anchorSpeed > 0 ? Math.min(anchorSpeed + pace.catchUp, 14) : pace.hold
+    const speedLimit = anchorSpeed > 0 ? anchorSpeed + pace.catchUp : pace.hold
     const sprint = this.mode === 'charge'
     for (const member of this.members) {
       const { actor, seat } = member
