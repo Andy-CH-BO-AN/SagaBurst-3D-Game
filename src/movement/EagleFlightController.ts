@@ -27,6 +27,22 @@ const approach = (value: number, target: number, step: number): number => value 
 const angleDelta = (a: number, b: number): number => Math.atan2(Math.sin(a - b), Math.cos(a - b))
 
 /**
+ * Battle deployment starts in cruise. A grounded eagle can leave the ground only
+ * where it could also land, so a spawn on a slope or an elevated spawn whose
+ * footprint is not a pad stays in the landed phase for the whole fight.
+ * Authored altitude above cruise is kept; a spawn on the terrain is raised to cruise.
+ */
+export function deployBattleEagle(position: THREE.Vector3, yaw: number, flight: EagleFlightController,
+  terrainHeight: (x: number, z: number) => number = getTerrainHeight): void {
+  const ground = terrainHeight(position.x, position.z)
+  const floor = ground + XONGKORO.aiCruiseHeight
+  if (position.y < floor - 2) position.y = floor
+  const speed = XONGKORO.cruiseSpeed
+  flight.restore({ phase: 'cruise', yaw, pitch: 0, bank: 0, speed,
+    velocity: { x: Math.sin(yaw) * speed, y: 0, z: Math.cos(yaw) * speed } })
+}
+
+/**
  * Fixed-wing movement shared by human steering and AI intent; no actor speed modifiers.
  * `intent.vertical` only replaces the ground roll and the final pad glide with a
  * flapping lift/settle; it reuses the existing takeoff/landing phases and snapshots.
@@ -93,12 +109,15 @@ export class EagleFlightController {
       this.speed = 0
       this.retreating = this.blocked = false; this.climbStall = 0; this.climbFrom = -Infinity
       this.takeoffCooldown = Math.max(0, this.takeoffCooldown - dt)
-      if (!this.intent.takeoff || !this.canLand(position, obstacles, terrainHeight, bound)) return
+      // Flight altitude, above a pad or a wall. A landing footprint is what keeps a
+      // grounded eagle on the ground; requiring one here parks an elevated battle spawn.
+      const airborneStart = position.y - terrainHeight(position.x, position.z) > 20
+      if (!this.intent.takeoff || (!airborneStart && !this.canLand(position, obstacles, terrainHeight, bound))) return
       // A vertical lift needs its whole climb, body and wings, before leaving the ground.
-      if (this.intent.vertical && (this.takeoffCooldown > 0 || !this.climbClear(position, obstacles, terrainHeight))) return
-      this.phase = 'takeoff'
-      this.speed = this.intent.vertical ? 0 : XONGKORO.minimumSpeed
-      this.pitch = this.intent.vertical ? 0 : Math.max(XONGKORO.takeoffPitch, this.intent.pitch)
+      if (!airborneStart && this.intent.vertical && (this.takeoffCooldown > 0 || !this.climbClear(position, obstacles, terrainHeight))) return
+      this.phase = airborneStart ? 'cruise' : 'takeoff'
+      this.speed = !airborneStart && this.intent.vertical ? 0 : XONGKORO.minimumSpeed
+      this.pitch = airborneStart ? 0 : this.intent.vertical ? 0 : Math.max(XONGKORO.takeoffPitch, this.intent.pitch)
     }
     const steps = Math.max(1, Math.ceil(dt * XONGKORO.sprintSpeed / XONGKORO.collisionStep))
     const step = dt / steps
