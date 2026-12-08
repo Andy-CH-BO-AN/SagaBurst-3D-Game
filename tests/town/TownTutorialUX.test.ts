@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Vector3 } from 'three'
 import { createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
 import { createCareerTutorialState, recordCareerTutorialOperation, recordCareerTutorialPurchase, CAREER_TUTORIAL_OPERATIONS } from '../../src/career/CareerTutorialState'
+import { createCareerCaptainTutorialConfig } from '../../src/career/CareerTutorialLaunch'
+import { getUnitPreset } from '../../src/battle/UnitPresetCatalog'
 import { startCareerTutorial } from '../../src/career/CareerTutorial'
 import { TownTutorialController, type TownTutorialHost } from '../../src/town/TownTutorialController'
 import { getTownCommandWatchtowerLayout } from '../../src/town/TownCommandWatchtowerLayout'
@@ -365,6 +367,31 @@ describe('TownTutorialUX', () => {
     expect(dom.body.children).toHaveLength(2) // One HUD, one existing MissionGuide.
     reentry.dispose()
     expect(dom.body.children).toHaveLength(0)
+  })
+
+  it('splits Captain tutorial infantry into squad 1 for testudo and circle steps before defend', () => {
+    const profile = createCareerProfile('roman')
+    profile.tutorial = createCareerTutorialState('captain')
+    profile.tutorial.captain.status = 'active'
+
+    const config = createCareerCaptainTutorialConfig(profile)
+    const squad1 = (config.squadAssignments ?? []).filter(entry => entry.squadId === 1)
+    const squad2 = (config.squadAssignments ?? []).filter(entry => entry.squadId === 2)
+    expect(squad1.length).toBeGreaterThan(0)
+    expect(squad2.length).toBeGreaterThan(0)
+    expect(squad1.every(entry => !getUnitPreset(entry.presetId).tierLoadouts[2].mountId)).toBe(true)
+    expect(squad2.every(entry => Boolean(getUnitPreset(entry.presetId).tierLoadouts[2].mountId))).toBe(true)
+    expect([...squad1, ...squad2].reduce((sum, entry) => sum + entry.count, 0)).toBe(30)
+
+    expect(recordCareerTutorialOperation(profile, 'captain', 'hud')).toBe(true)
+    expect(recordCareerTutorialOperation(profile, 'captain', 'selected')).toBe(true)
+    expect(recordCareerTutorialOperation(profile, 'captain', 'formation')).toBe(true)
+    expect(profile.tutorial.captain.step).toBe('testudo')
+    expect(recordCareerTutorialOperation(profile, 'captain', 'defend')).toBe(false)
+    expect(recordCareerTutorialOperation(profile, 'captain', 'testudo')).toBe(true)
+    expect(profile.tutorial.captain.step).toBe('circle')
+    expect(recordCareerTutorialOperation(profile, 'captain', 'circle')).toBe(true)
+    expect(profile.tutorial.captain.step).toBe('defend')
   })
 
 })

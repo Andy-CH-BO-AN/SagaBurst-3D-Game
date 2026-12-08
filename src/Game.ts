@@ -2213,6 +2213,10 @@ export class Game {
     }
     this.armyCommandController.onAccepted = event => {
       if (this.tutorialLaunch?.stage !== 'captain' || event.target !== 'squad:1' || event.participantCount <= 0) return
+      if (event.order === 'formation') {
+        this.tutorialScene?.operation(event.battleKind === 'testudo' ? 'testudo' : event.battleKind === 'circle' ? 'circle' : 'formation')
+        return
+      }
       this.tutorialScene?.operation(event.order)
     }
     this.armyCommandController.onNavigation = (event, target) => {

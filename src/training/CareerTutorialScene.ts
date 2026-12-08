@@ -120,13 +120,36 @@ const CAPTAIN_STEPS: Record<string, TutorialStepSpec> = {
   },
   formation: {
     icon: 'formation',
-    title: '部署部隊列陣',
+    title: '部署部隊集合',
     flow: [
       { key: '1', label: '第 1 隊' },
       { key: '4', label: '列陣' },
+      { key: '1', label: '集合' },
       { key: 'E / 左鍵', label: '地面確認' },
     ],
     note: 'Q 取消不算完成',
+  },
+  testudo: {
+    icon: 'shield',
+    title: '結成龜甲陣',
+    flow: [
+      { key: '1', label: '第 1 隊' },
+      { key: '4', label: '列陣' },
+      { key: '2', label: '龜甲陣' },
+      { key: 'E / 左鍵', label: '地面確認' },
+    ],
+    note: '防禦三層舉盾 · 受傷 ×0.7 · 推進仍維持盾陣',
+  },
+  circle: {
+    icon: 'shield',
+    title: '結成圓陣',
+    flow: [
+      { key: '1', label: '第 1 隊' },
+      { key: '4', label: '列陣' },
+      { key: '3', label: '圓陣' },
+      { key: 'E / 左鍵', label: '地面確認' },
+    ],
+    note: '360° 往外防禦 · 受傷 ×0.5 · 按攻擊／衝鋒即解散',
   },
   defend: {
     icon: 'shield',

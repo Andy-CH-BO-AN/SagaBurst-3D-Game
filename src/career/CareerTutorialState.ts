@@ -40,7 +40,7 @@ export interface CareerTutorialState {
 export const CAREER_TUTORIAL_OPERATIONS: Readonly<Record<CareerTutorialStageId, readonly (readonly string[])[]>> = {
   recruit: [['look', 'movement'], ['equipment'], ['melee-hit-1', 'melee-hit-2'], ['shield'], ['bow-hit'], ['cat-mounted'], ['horse-mounted'], ['mount-impact'], ['dismounted']],
   town: [['report'], ['weapon'], ['duel-intro'], ['duel'], ['missions'], ['horse-intro'], ['horse'], ['horse-use']],
-  captain: [['hud'], ['selected'], ['formation'], ['defend'], ['attack'], ['charge'], ['back']],
+  captain: [['hud'], ['selected'], ['formation'], ['testudo'], ['circle'], ['defend'], ['attack'], ['charge'], ['back']],
   hr: [['recruited'], ['follow']],
   commander: [['tower-entrance'], ['tower-ramp'], ['tower-top'], ['all'], ['defend'], ['squad'], ['formation']],
 }

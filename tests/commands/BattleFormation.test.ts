@@ -13,7 +13,8 @@ import {
   type BattleFormationSeatState,
   type BattleFormationTraits,
 } from '../../src/battle/BattleFormation'
-import { BattleFormationRuntime, type BattleFormationActor } from '../../src/battle/BattleFormationRuntime'
+import { BattleFormationRuntime } from '../../src/battle/BattleFormationRuntime'
+import { OpeningBattleFormations, type OpeningFormationActor } from '../../src/battle/OpeningBattleFormation'
 import type { TacticalOrder } from '../../src/battle/TacticalOrder'
 import type { NavigationWorld } from '../../src/navigation/NavigationWorld'
 import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
@@ -147,15 +148,17 @@ describe('Battle formation shapes', () => {
   })
 })
 
-class Soldier implements BattleFormationActor {
+class Soldier implements OpeningFormationActor {
   dead = false
   readonly combatPosition: Vector3
+  readonly group: { readonly position: Vector3; readonly rotation: { y: number } }
   tacticalOrder: TacticalOrder
   battleFormation: BattleFormationSeatState | null = null
   readonly seatPosition = new Vector3()
   readonly seatFacing = new Vector3(0, 0, 1)
   constructor(readonly name: string, readonly isMounted: boolean, x: number, z: number, order: TacticalOrder = 'attack') {
     this.combatPosition = new Vector3(x, 0, z)
+    this.group = { position: this.combatPosition, rotation: { y: 0 } }
     this.tacticalOrder = order
   }
   holdBattleFormationSeat(seat: BattleFormationSeatState, position: Vector3, facing: Vector3): void {
@@ -340,5 +343,23 @@ describe('Live battle formations', () => {
     expect(block.filter(actor => actor.battleFormation?.shieldPose === 'crouchFront')).toHaveLength(0)
     expect(block.filter(actor => actor.battleFormation?.shieldPose === 'front')).toHaveLength(4)
     expect(block.filter(actor => actor.battleFormation?.shieldPose === 'overhead')).toHaveLength(8)
+  })
+
+  it('opens an explicit circle formation anchored behind its front rim', () => {
+    const soldiers = Array.from({ length: 12 }, (_, i) => new Soldier(`g${i}`, false, 0, 0, 'defend'))
+    const formations = new OpeningBattleFormations<Soldier>(() => null, [], () => foot({ shield: true }))
+    const kind = formations.open({
+      key: 'ground:north',
+      kind: 'circle',
+      actors: soldiers,
+      at: { front: { x: 0, z: 10 } },
+      forward: { x: 0, z: 1 },
+      mode: 'defend',
+      snap: true,
+    })
+    expect(kind).toBe('circle')
+    expect(soldiers.every(actor => actor.battleFormation?.kind === 'circle')).toBe(true)
+    // Frontmost soldier stands at z ≈ 10 (never spilling past the front line toward the gate).
+    expect(Math.max(...soldiers.map(actor => actor.seatPosition.z))).toBeCloseTo(10, 1)
   })
 })
