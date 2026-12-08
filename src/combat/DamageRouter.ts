@@ -8,6 +8,7 @@ import type { Mount } from '../world/Mount'
 import type { Player } from '../player/Player'
 import type { HpBar } from '../ui/HpBar'
 import { weaponShieldImpact } from './ShieldBlocking'
+import { battleFormationDamageMultiplier } from '../battle/BattleFormation'
 import { armorBreakPenetration } from '../rpg/SkillManager'
 import { aiParryChance } from './ReactiveGuard'
 import type { DamageReceiver } from './DamageReceiver'
@@ -150,6 +151,9 @@ export function damageNpc(
   if (context?.method === 'projectile' && context.contact?.headshot) damage *= HEADSHOT_DAMAGE_MULTIPLIER
   const intercepted = damageInterceptor?.npc?.(npc, damage, context)
   if (intercepted) return intercepted
+  if (context?.method !== 'fall' && npc.battleFormation) {
+    damage *= battleFormationDamageMultiplier(npc.battleFormation.kind)
+  }
   const requestedDamage = damage
   const shield = shieldDamage(npc, damage, context), finalDamage = shield.damage
 

@@ -12,11 +12,11 @@ export type CareerMissionVoiceCue = 'missionAccepted' | 'follow' | 'return' | 'd
 /** `formation` is the battle-formation shout (shield wall); `gather` forms the plain block. */
 export type AudioCommand = 'attack' | 'defend' | 'formation' | 'gather' | 'charge'
 
-/** The shout for an issued order: Formation → 集合 says gather, 兵陣 the shield-wall call; Follow has none here. */
+/** The shout for an issued order: Formation → 集合 says gather, 兵陣/圓陣 the shield-wall call; Follow has none here. */
 export function commanderCommandVoice(order: 'attack' | 'defend' | 'charge' | 'formation' | 'follow',
-  formation?: 'gather' | 'battle'): AudioCommand | null {
+  formation?: 'gather' | 'battle' | 'circle'): AudioCommand | null {
   if (order === 'follow') return null
-  return order === 'formation' && formation !== 'battle' ? 'gather' : order
+  return order === 'formation' && formation !== 'battle' && formation !== 'circle' ? 'gather' : order
 }
 
 /** A world point on the ground plane, for panning a recorded one-shot. */

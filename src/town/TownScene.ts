@@ -2383,7 +2383,7 @@ export class TownScene {
     return true
   }
 
-  private onPlayerCommandIssued(order: TacticalOrder, target: ArmyCommandTarget, formation?: 'gather' | 'battle'): void {
+  private onPlayerCommandIssued(order: TacticalOrder, target: ArmyCommandTarget, formation?: 'gather' | 'battle' | 'circle'): void {
     if (target === 'squad:personal' || target === 'all') this.personalSquad?.resumeCommand(order)
     for (const npc of this.commandActors) {
       if (this.profile.activeMission?.officialSquad?.actorIds.includes(npc.combatantId)

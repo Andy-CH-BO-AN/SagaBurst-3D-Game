@@ -245,6 +245,16 @@ function addLeg(
   return { hip, knee, ankle, foot, side, forwardBendSign: -1 }
 }
 
+/** Combat crouch behind a raised front shield (testudo / circle defending front rank). */
+export function applyCharacterCrouchPose(rig: CharacterRig): void {
+  for (const leg of [rig.leftLeg, rig.rightLeg]) {
+    const lead = leg.side < 0
+    setRigRotation(leg.hip, (lead ? -0.95 : -0.55) * leg.forwardBendSign, 0, leg.side * 0.14)
+    setRigRotation(leg.knee, (lead ? 1.45 : 1.35) * leg.forwardBendSign, 0, 0)
+    setRigRotation(leg.ankle, (lead ? -0.50 : -0.75) * leg.forwardBendSign, 0, 0)
+  }
+}
+
 export function applyCharacterMountedPose(rig: CharacterRig, mounted: boolean, kind: MountedPoseKind = 'BLACK_CAT'): void {
   for (const leg of [rig.leftLeg, rig.rightLeg]) {
     if (!mounted) {

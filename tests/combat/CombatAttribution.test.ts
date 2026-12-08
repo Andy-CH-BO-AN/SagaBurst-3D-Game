@@ -71,6 +71,12 @@ function mockNpc(options: {
       if (hp <= 0) { dead = true; mount = null }
       return true
     },
+    takeFallDamage(amount: number) {
+      if (dead) return false
+      hp = Math.max(0, hp - amount)
+      if (hp <= 0) { dead = true; mount = null }
+      return true
+    },
     dismountFromMount: vi.fn(() => { mount = null }),
   } as unknown as NPC
 }
@@ -503,3 +509,37 @@ it('protects HR mounts from the real Town damage caller during defense preparati
     expect(targetMount.currentHp).toBe(100)
 
   })
+
+it('scales combat damage by formation multiplier (testudo 0.7, circle 0.5) without reducing fall damage', () => {
+  const seat = (kind: 'testudo' | 'circle' | 'wedge') => ({
+    commandId: 1,
+    kind,
+    shieldPose: null,
+    meleeOnly: false,
+    rampart: false,
+    sprint: false,
+    contact: false,
+    target: null,
+    velocity: { x: 0, z: 0 },
+  })
+  const source: CombatDamageContext['source'] = {
+    actorId: 'attacker',
+    actorType: 'npc',
+    allegiance: Faction.ENEMY,
+    characterFaction: 'viking',
+    isMounted: false,
+  }
+  const testudoNpc = mockNpc({ maxHp: 200 })
+  testudoNpc.battleFormation = seat('testudo')
+  expect(damageNpc(testudoNpc, 100, { source, method: 'melee' }).appliedDamage).toBeCloseTo(70)
+
+  const circleNpc = mockNpc({ maxHp: 200 })
+  circleNpc.battleFormation = seat('circle')
+  expect(damageNpc(circleNpc, 100, { source, method: 'projectile' }).appliedDamage).toBeCloseTo(50)
+  // Fall damage is never reduced by formation.
+  expect(damageNpc(circleNpc, 40, { source, method: 'fall' }).appliedDamage).toBeCloseTo(40)
+
+  const wedgeNpc = mockNpc({ maxHp: 200 })
+  wedgeNpc.battleFormation = seat('wedge')
+  expect(damageNpc(wedgeNpc, 100, { source, method: 'melee' }).appliedDamage).toBeCloseTo(100)
+})

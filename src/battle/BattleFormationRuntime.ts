@@ -64,6 +64,7 @@ interface Pace { advance: number; follow: number; charge: number; hold: number; 
 
 const PACE: Record<BattleFormationKind, Pace> = {
   testudo: { advance: 1.6, follow: 4.2, charge: 1.6, hold: 4.8, catchUp: 1.4, cohesion: 2.5, acceleration: 1.6 },
+  circle: { advance: 1.6, follow: 4.2, charge: 1.6, hold: 4.8, catchUp: 1.4, cohesion: 2.5, acceleration: 1.6 },
   /** Fallback only: a wedge rides at its slowest mount's own speed (see `wedgePace`). */
   wedge: { advance: 12, follow: 12, charge: 14, hold: 12, catchUp: 2.5, cohesion: 6, acceleration: 5 },
 }
@@ -93,7 +94,7 @@ const ROUTE_GOAL_DRIFT = 3
 const SEAT_VELOCITY_SMOOTHING = .2
 const SEAT_JUMP = 1
 
-const scratch = { right: new THREE.Vector3(), forward: new THREE.Vector3(), point: new THREE.Vector3(), seat: new THREE.Vector3() }
+const scratch = { right: new THREE.Vector3(), forward: new THREE.Vector3(), facing: new THREE.Vector3(), point: new THREE.Vector3(), seat: new THREE.Vector3() }
 
 class LiveBattleFormation<A extends BattleFormationActor, K extends string = ArmyCommandTarget> {
   mode: BattleFormationMode = 'hold'
@@ -132,10 +133,18 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
   }
 
   join(actor: A, traits: BattleFormationTraits): void {
-    const seat: BattleFormationSeatState = { commandId: this.id, shieldPose: null, meleeOnly: this.kind === 'wedge' && traits.ranged, rampart: false,
+    const seat: BattleFormationSeatState = { commandId: this.id, kind: this.kind, shieldPose: null, meleeOnly: this.kind === 'wedge' && traits.ranged, rampart: false,
       sprint: false, contact: false, target: null, velocity: { x: 0, z: 0 } }
     this.members.push({ actor, key: String(this.nextKey++), traits, seat, restore: actor.tacticalOrder === 'formation' ? 'defend' : actor.tacticalOrder,
       slot: { row: 0, column: 0, lateral: 0, back: 0 }, placed: false, lastSeat: null })
+  }
+
+  /** Updates each member's shield pose for the current mode (hold = 3-tier crouch/stand/overhead). */
+  syncShieldPoses(): void {
+    const defending = this.mode === 'hold'
+    for (const member of this.members) {
+      member.seat.shieldPose = battleShieldPose(this.kind, member.slot, member.traits.shield && !member.traits.ranged, defending)
+    }
   }
 
   /** Seats everyone for the current head count and corridor. */
@@ -143,7 +152,10 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     const forward = { x: Math.sin(this.heading), z: Math.cos(this.heading) }
     const seats = this.seated
       ? this.members.map(member => ({ id: member.key, rank: battleFormationRank(this.kind, member.traits),
-        previous: { row: member.slot.row, lateral: member.slot.lateral } }))
+        previous: {
+          row: member.slot.row,
+          lateral: this.kind === 'circle' ? slotAngle(member.slot) : member.slot.lateral,
+        } }))
       : initialBattleFormationSeats(this.kind, this.members.map(member => ({ id: member.key,
         rank: battleFormationRank(this.kind, member.traits), x: member.actor.combatPosition.x, z: member.actor.combatPosition.z })), forward)
     const { rows, slots } = assignBattleFormation(this.kind, seats, this.columns, this.wall ?? undefined)
@@ -151,8 +163,8 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     this.seated = true
     for (const member of this.members) {
       member.slot = slots.get(member.key)!
-      member.seat.shieldPose = battleShieldPose(this.kind, member.slot, member.traits.shield && !member.traits.ranged)
     }
+    this.syncShieldPoses()
   }
 
   /** False once the formation has dissolved. */
@@ -165,7 +177,7 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
       if (actor.dead || placed && actor.battleFormation !== seat) this.members.splice(i, 1)
     }
     if (this.members.length === 0) return false
-    if (this.kind === 'testudo' && this.members.every(member => member.traits.ranged)) { this.dissolve(); return false }
+    if ((this.kind === 'testudo' || this.kind === 'circle') && this.members.every(member => member.traits.ranged)) { this.dissolve(); return false }
     if (this.kind === 'wedge' && (this.mode === 'advance' || this.mode === 'charge')
       && this.members.some(member => member.seat.contact)) {
       // The first rider to strike breaks the wedge into a free melee.
@@ -437,11 +449,14 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     return position
   }
 
-  /** Every member's seat and the block's heading, for standing soldiers straight onto their seats. */
+  /** Every member's seat and heading, for standing soldiers straight onto their seats. */
   seats(): { actor: A; position: THREE.Vector3; heading: number }[] {
     const forward = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
     const right = new THREE.Vector3(forward.z, 0, -forward.x)
-    return this.members.map(member => ({ actor: member.actor, position: this.seatWorld(member, forward, right), heading: this.heading }))
+    return this.members.map(member => {
+      const facing = seatFacing(forward, right, member.slot, new THREE.Vector3())
+      return { actor: member.actor, position: this.seatWorld(member, forward, right), heading: Math.atan2(facing.x, facing.z) }
+    })
   }
 
   private placeSeats(anchorSpeed: number, pace: Pace, dt: number): void {
@@ -452,13 +467,26 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     for (const member of this.members) {
       const { actor, seat } = member
       const position = this.seatWorld(member, forward, right)
+      const facing = seatFacing(forward, right, member.slot, scratch.facing)
       seat.sprint = sprint
       seat.rampart = this.wall !== null && member.slot.row < this.wall.rows
       this.trackSeatVelocity(member, position, dt, speedLimit)
-      actor.holdBattleFormationSeat(seat, position, forward, speedLimit)
+      actor.holdBattleFormationSeat(seat, position, facing, speedLimit)
       member.placed ||= actor.battleFormation === seat
     }
   }
+}
+
+function slotAngle(slot: BattleFormationSlot): number {
+  let angle = Math.atan2(slot.lateral, -slot.back)
+  if (angle < 0) angle += Math.PI * 2
+  return angle
+}
+
+function seatFacing(forward: THREE.Vector3, right: THREE.Vector3, slot: BattleFormationSlot, out: THREE.Vector3): THREE.Vector3 {
+  if (!slot.facing) return out.copy(forward)
+  return out.set(right.x * slot.facing.x + forward.x * slot.facing.z, 0,
+    right.z * slot.facing.x + forward.z * slot.facing.z).normalize()
 }
 
 function seatPosition(anchor: THREE.Vector3, forward: THREE.Vector3, right: THREE.Vector3, slot: BattleFormationSlot, out: THREE.Vector3): THREE.Vector3 {
@@ -664,7 +692,7 @@ export class BattleFormationRuntime<A extends BattleFormationActor = BattleForma
 
   /**
    * Attack advances, Defend holds and Follow trails the leader. Charge sends a wedge in formed;
-   * a testudo breaks up so its soldiers can take the charge order on their own ('dissolved').
+   * a testudo breaks up on Charge, and a circle is defend-only (Attack, Charge and Follow break it up).
    */
   command(target: K, order: 'attack' | 'charge' | 'defend' | 'follow'): 'accepted' | 'dissolved' | 'none' {
     const formation = this.find(target)
@@ -673,7 +701,12 @@ export class BattleFormationRuntime<A extends BattleFormationActor = BattleForma
       this.dissolve(target)
       return 'dissolved'
     }
+    if (formation.kind === 'circle' && order !== 'defend') {
+      this.dissolve(target)
+      return 'dissolved'
+    }
     formation.mode = order === 'attack' ? 'advance' : order === 'defend' ? 'hold' : order
+    formation.syncShieldPoses()
     return 'accepted'
   }
 

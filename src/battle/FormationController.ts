@@ -36,8 +36,8 @@ import {
 } from './BattleFormation'
 import { BattleFormationRuntime, type BattleFormationLeader, type BattleFormationMode } from './BattleFormationRuntime'
 
-/** Formation → 1 gathers the plain block; 2 forms the battle formation (testudo or wedge). */
-export type FormationPlacementKind = 'gather' | 'battle'
+/** Formation → 1 gathers the plain block; 2 forms testudo/wedge ('battle'); 3 forms infantry circle ('circle'). */
+export type FormationPlacementKind = 'gather' | 'battle' | 'circle'
 
 /** What the soldier brings to a battle formation, read from his current kit. */
 export function battleFormationTraitsOf(npc: NPC): BattleFormationTraits {
@@ -825,9 +825,11 @@ export class FormationController {
 
   /** The battle formation being placed, or null for a gather. */
   private placementBattleKind(participants: readonly NPC[]): BattleFormationKind | null {
-    if (this.placementKind !== 'battle') return null
+    if (this.placementKind === 'gather') return null
     const availability = battleFormationAvailability(participants.map(battleFormationTraitsOf))
-    return 'kind' in availability ? availability.kind : null
+    if (!('kind' in availability)) return null
+    if (this.placementKind === 'circle') return availability.kind === 'testudo' ? 'circle' : null
+    return availability.kind
   }
 
   /** A gather of only ranged soldiers stands more open. */
