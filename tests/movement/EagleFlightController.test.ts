@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { Box3, Euler, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
-import { EagleFlightController, parseEagleFlightSnapshot, type EagleFlightIntent } from '../../src/movement/EagleFlightController'
+import { deployBattleEagle, EagleFlightController, parseEagleFlightSnapshot, type EagleFlightIntent } from '../../src/movement/EagleFlightController'
 import { Player } from '../../src/player/Player'
 import { Mount, MountState } from '../../src/world/Mount'
 import type { CombatActorRef } from '../../src/combat/CombatAttribution'
@@ -119,6 +119,33 @@ describe('Eagle flight boarding clearance', () => {
     assert.equal(flight.snapshot().phase, 'takeoff')
     assert.equal(eagle.flight, flight)
     assert.equal(eagle.currentHp, 127)
+  })
+
+  it('custom aerial spawn already above the ground flies when that spot is not a landing pad', () => {
+    const flight = new EagleFlightController()
+    const position = new Vector3(0, 40, 0)
+    const rotation = new Euler(0, Math.PI / 2, 0, 'YXZ')
+    flight.yaw = Math.PI / 2
+    flight.setIntent({ yaw: Math.PI / 2, pitch: 0, takeoff: true })
+    flight.update(position, rotation, .1, [rearWall], 3000, () => 0)
+    expect(flight.phase).toBe('cruise')
+    expect(position.y).toBeGreaterThan(30)
+  })
+
+  it('captain deployment lifts a grounded eagle into cruise and an elevated aerial spawn keeps its altitude', () => {
+    const flat = () => 0
+    const grounded = new EagleFlightController()
+    const onGround = new Vector3(12, 0, -40)
+    deployBattleEagle(onGround, Math.PI, grounded, flat)
+    expect(grounded.phase).toBe('cruise')
+    expect(grounded.speed).toBeGreaterThan(0)
+    expect(onGround.y).toBeGreaterThan(10)
+
+    const elevated = new EagleFlightController()
+    const authored = new Vector3(-49, 40, -202)
+    deployBattleEagle(authored, 0, elevated, flat)
+    expect(elevated.phase).toBe('cruise')
+    expect(authored.y).toBe(40)
   })
 
   it('still blocks takeoff when an explicitly requested heading puts the wings into a wall', () => {

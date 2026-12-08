@@ -2547,6 +2547,7 @@ export class Game {
       const variant = horseVariantForStableKey(stableKey)
       const mount = trackNpcSpawn(new Mount(this.scene, mountTypeFromId(spec.loadout?.mountId), spec.x, spec.z, spec.spawnY, variant))
       npc.mountVehicle(mount)
+      if (mount.isFlyingMount) mount.beginDeployedFlight()
       this.mounts.push(mount)
       this._aimTargetRegistry.registerMount(mount)
     }
@@ -3169,6 +3170,8 @@ export class Game {
         const controlled = officialPlayerOwnsActor(mission.officialSquad, npc.combatantId)
         const restoreOrder = !mission.officialSquad?.actorIds.includes(npc.combatantId) || controlled
         if (actor) restoreCommandActor(npc, restoreOrder ? actor : { ...actor, order: undefined, formation: undefined }, this.careerVeteranActorMounts.get(npc.combatantId) ?? undefined)
+        // A saved flight is the battle as it was. A fresh eagle was only parked on its pad.
+        if (npc.mount?.isFlyingMount && !actor?.mount?.flight) npc.mount.beginDeployedFlight()
         // The persisted one-shot trigger is authoritative over an older actor checkpoint.
         // This intentionally restores Charge without replaying the voice/horn.
         if (this.felineMissionId && npc.faction === Faction.ENEMY && mission.commanderMission?.felineChargeTriggered) {

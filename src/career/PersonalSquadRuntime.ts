@@ -723,6 +723,8 @@ export class PersonalSquadRuntime {
         const npc = standby ? this.spawnMember(member, slot, undefined, index, eaglePad)
           : this.spawnMember(member, deployment, boardAtHome ? eaglePad : undefined, index, returningHome ? eaglePad : undefined)
         restore?.(npc)
+        // Field eagles join the fight in cruise. A saved flight, including a landed one, stays as it was.
+        if (!this.hasHR && !saved?.mount?.flight) npc.mount?.beginDeployedFlight?.()
         // HR standby holds its slot until Follow releases it; no other order reaches it.
         if ((!restore || revision !== this.commandRevision) && !this.isStandby(member.id)) this.applyCommand(npc, index)
         this.holdDeadPlayerFollow(npc, index)
