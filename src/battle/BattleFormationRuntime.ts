@@ -209,8 +209,7 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
   }
 
   private advance(dt: number, navigation: NavigationWorld | null, maxSpeed: number): number {
-    // On the battlements Attack holds the wall: the front rank and archers fight from their seats.
-    if (this.wall) return this.halt()
+    if (this.wall) return this.advanceAlongWall(dt, Math.min(maxSpeed, PACE[this.kind].advance))
     // The front rank in contact locks the block: no march, no turning, until it has been quiet a while.
     if (this.members.some(member => member.slot.row === 0 && member.seat.contact)) this.frontContactAt = this.elapsed
     if (this.elapsed - this.frontContactAt < BATTLE_FORMATION.engagedQuietSeconds) return this.halt()
@@ -231,6 +230,37 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     // Wheel in place through a sharp turn rather than sliding sideways.
     if (remaining > Math.PI / 3) return this.halt()
     return this.stepToward(dt, this.goal, navigation, maxSpeed, false)
+  }
+
+  /**
+   * On the battlements Attack keeps the block square to the wall, shields up, and slides it along
+   * the walkway toward the nearest enemy a soldier reports (one who climbed onto the wall comes from
+   * the side), until its end is level with him; the soldiers there fight from their seats. Anyone in
+   * contact holds the block until it has been quiet a while; it never leaves the measured stretch.
+   */
+  private advanceAlongWall(dt: number, maxSpeed: number): number {
+    const { line, columns } = this.wall!
+    if (this.members.some(member => member.seat.contact)) this.frontContactAt = this.elapsed
+    if (this.elapsed - this.frontContactAt < BATTLE_FORMATION.engagedQuietSeconds) return this.halt()
+    let goal: { x: number; z: number } | null = null, best = Infinity
+    for (const { seat } of this.members) {
+      const target = seat.target
+      if (!target) continue
+      const distance = Math.hypot(target.x - this.anchor.x, target.z - this.anchor.z)
+      if (distance < best) { best = distance; goal = target }
+    }
+    if (!goal) return this.halt()
+    const half = (columns - 1) * BATTLE_FORMATION.testudo.columnSpacing / 2
+    const offset = (goal.x - this.anchor.x) * line.axis.x + (goal.z - this.anchor.z) * line.axis.z
+    const gap = Math.abs(offset) - half - WALL_ADVANCE_REACH
+    const along = (this.anchor.x - line.base.x) * line.axis.x + (this.anchor.z - line.base.z) * line.axis.z
+    const room = offset > 0 ? line.right - half - along : along - (half - line.left)
+    if (gap <= 0 || room <= 0) return this.halt()
+    const speed = this.ramp(maxSpeed * this.cohesionScale(), dt)
+    const step = Math.min(gap, room, speed * dt) * Math.sign(offset)
+    this.anchor.x += line.axis.x * step
+    this.anchor.z += line.axis.z * step
+    return speed
   }
 
   /**
@@ -436,6 +466,8 @@ interface WallLine {
 
 interface WallWalk { surface: WalkRampSurface; y: number; heightAt(x: number, z: number): number | null }
 
+/** A wall testudo stops sliding once its end stands this close to the enemy along the wall (m). */
+const WALL_ADVANCE_REACH = 1.2
 const WALL_PROBE_STEP = .65
 const WALL_PROBE_REACH = 40
 
