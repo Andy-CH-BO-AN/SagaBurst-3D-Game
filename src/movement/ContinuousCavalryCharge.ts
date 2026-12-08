@@ -36,6 +36,16 @@ export function isEligibleMeleeCavalry(
 }
 
 /**
+ * A confirmed layered step (stair, ramp, gate transfer) must reach its exact
+ * waypoint, so it keeps the rider out of the ride-through charge. A wall walk
+ * shared with the target is open riding ground: the rider keeps galloping and
+ * striking instead of reining in for a foot soldier's stationary swing.
+ */
+export function layeredStepSuppressesCharge(confirmedLayeredStep: boolean, sharesWallWalk: boolean): boolean {
+  return confirmedLayeredStep && !sharesWallWalk
+}
+
+/**
  * Checks whether a target position lies within the forward hemisphere of the cavalry.
  */
 export function isTargetInForwardCone(

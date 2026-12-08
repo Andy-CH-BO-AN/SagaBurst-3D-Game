@@ -1271,6 +1271,11 @@ export class Game {
       const townFaction = isRomanTownBattle ? 'roman' : 'viking'
       await preloadArchitectureStatues()
       const townWorld = new TownWorld(townFaction, this.scene, Faction.TOWN)
+      // Same layered wall navigation as the Career Town: inner ramps, rampart walk,
+      // gatehouse decks and the command watchtower, so troops can fight on the walls.
+      this.navigationWorld.setTownRamparts(townWorld.fortifications.rampartLayout)
+      this.navigationWorld.townNav!.setSiegeGates(townWorld.gates)
+      this.navigationWorld.townNav!.setWatchtower(townWorld.commandWatchtower)
       terrainMesh = townWorld.terrainMesh
       obstacles = townWorld.obstacles
       obstacleMeshes = [townWorld.terrainMesh, townWorld.fortifications.root]
