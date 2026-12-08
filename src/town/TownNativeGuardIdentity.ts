@@ -7,11 +7,17 @@ export const TOWN_AUTONOMOUS_GUARD_IDS = [
 const AUTONOMOUS_GUARD_IDS = new Set(TOWN_AUTONOMOUS_GUARD_IDS)
 const EAGLE_RIDER_IDS = new Set(TOWN_EAGLE_RIDER_IDS)
 const ENEMY_TOWN_PREFIX = 'enemy-town:'
+/** Mission curtain archers: `<mission>:<gate>:curtain:archer:<1-20>`. Not part of the permanent Town set. */
+const CURTAIN_ARCHER_ID = /:(?:north|south|east|west):curtain:archer:(?:[1-9]|1\d|20)$/
 const canonicalGuardId = (actorId: string) =>
   actorId.startsWith(ENEMY_TOWN_PREFIX) ? actorId.slice(ENEMY_TOWN_PREFIX.length) : actorId
+export function isCommanderFourGateCurtainArcher(actorId: string): boolean {
+  return CURTAIN_ARCHER_ID.test(canonicalGuardId(actorId))
+}
 /** Hot per-frame Town ownership check: no string allocation for ordinary IDs. */
 export function isAutonomousTownGuard(actorId: string): boolean {
-  return AUTONOMOUS_GUARD_IDS.has(canonicalGuardId(actorId))
+  const id = canonicalGuardId(actorId)
+  return AUTONOMOUS_GUARD_IDS.has(id) || CURTAIN_ARCHER_ID.test(id)
 }
 /** Native Town eagle garrison riders (巨鷹隊), independent of live mount or flight state. */
 export function isTownEagleRider(actorId: string): boolean {

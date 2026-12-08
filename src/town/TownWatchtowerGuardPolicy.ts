@@ -8,7 +8,7 @@ export function townWatchtowerGuardRoster(layout: CommandWatchtowerLayout = getT
   const posts = getTownWatchtowerGuardStations(layout)
   return TOWN_WATCHTOWER_ARCHER_IDS.map((id, index) => {
     const { x, y, z, yaw } = posts[index]
-    return { id, role: 'archer_infantry', unitKind: 'archer', duty: 'watchtower_guard', tier: 3,
+    return { id, role: 'archer_infantry', unitKind: 'archer', duty: 'watchtower_guard', tier: 4,
       mounted: false, training: false, assaultObjective: true, index, x, y, z, yaw }
   })
 }

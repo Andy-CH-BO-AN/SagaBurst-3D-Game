@@ -1,13 +1,13 @@
 import type { BattleStatsSnapshot } from '../combat/BattleStatsTracker'
 import type { CombatEvent } from '../combat/CombatAttribution'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../town/TownBounds'
-import { isTownEagleRider, TOWN_AUTONOMOUS_GUARD_IDS } from '../town/TownNativeGuardIdentity'
+import { isTownEagleRider } from '../town/TownNativeGuardIdentity'
 import { parseCaptainEagleCheckpoint, type CaptainEagleCheckpoint } from './CaptainEagleCheckpoint'
 import { parseCommandActorCheckpoint } from './CareerCommandAuthority'
 import type { CareerMissionOutcome, CareerMissionPhase } from './CareerMissionState'
 import type { PersonalActorCheckpoint, PersonalActorPosition } from './CareerPersonalSquadMission'
 import { parseCommanderCavalryEscort, type CommanderCavalryEscortCheckpoint } from './CommanderCavalryEscort'
-import { COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, fourGateAutonomousActorIds, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
 import { parseCommanderInfantryEscort, type CommanderInfantryEscortCheckpoint } from './CommanderInfantryEscort'
 import { parseTownFourGateSiegeCheckpoint, type TownFourGateSiegeCheckpoint } from './TownFourGateSiegeCheckpoint'
 
@@ -58,8 +58,8 @@ export function recordNativeTownGuardCombat(stats: NativeTownGuardCombatStats, e
   if (event.type === 'actor_killed' && event.target.targetType === 'npc') stats.kills++
 }
 
-export function createCommanderFourGateDefenseState(): CommanderFourGateDefenseState {
-  return { version: 1, rosterVersion: COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, enemyRosterVersion: COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, autonomousActorIds: [...TOWN_AUTONOMOUS_GUARD_IDS], phase: 'DEPLOYING', combatElapsedSeconds: 0, preparationRemainingSeconds: COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS,
+export function createCommanderFourGateDefenseState(missionId: string = COMMANDER_FOUR_GATE_DEFENSE_ID): CommanderFourGateDefenseState {
+  return { version: 1, rosterVersion: COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, enemyRosterVersion: COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, autonomousActorIds: fourGateAutonomousActorIds(missionId), phase: 'DEPLOYING', combatElapsedSeconds: 0, preparationRemainingSeconds: COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS,
     deploymentComplete: false, attackStarted: false, registeredTargetActorIds: [], actors: {} }
 }
 
@@ -172,9 +172,10 @@ export function parseCommanderFourGateDefenseState(value: unknown,
   const rosterVersion = raw.rosterVersion
   if (rosterVersion !== COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION) return undefined
   const autonomousActorIds = raw.autonomousActorIds ?? []
-  if (!ids(autonomousActorIds, TOWN_AUTONOMOUS_GUARD_IDS.length)
-    || (autonomousActorIds.length !== TOWN_AUTONOMOUS_GUARD_IDS.length
-        || autonomousActorIds.some(id => !TOWN_AUTONOMOUS_GUARD_IDS.includes(id)))) return undefined
+  const expectedAutonomous = fourGateAutonomousActorIds(context.missionId)
+  const autonomousSet = new Set(autonomousActorIds)
+  if (!ids(autonomousActorIds, expectedAutonomous.length) || autonomousSet.size !== expectedAutonomous.length
+    || expectedAutonomous.some(id => !autonomousSet.has(id))) return undefined
   const nativeCombatStats = raw.nativeCombatStats
   if (nativeCombatStats !== undefined && (!nativeCombatStats || typeof nativeCombatStats !== 'object'
     || !finite(nativeCombatStats.damageDealt, Number.MAX_SAFE_INTEGER)

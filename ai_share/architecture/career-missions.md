@@ -51,11 +51,11 @@
 ### Commander V 四門守城
 
 - `CommanderFourGateDefenseState` 只接受現行守方與攻方 roster 版本（`COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION`、`COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION`，見 `CommanderFourGateDefenseRoster.ts`）；舊版進行中存檔依規則拒讀。現行 checkpoint 驗證精確任務名冊，戰前／戰中 Actor 與坐騎資源由四門任務保存。
-- 守方：Commander V 由原生指揮名冊建立任務專用編制。奇數隊指揮城牆步兵、偶數隊指揮城門地面步兵，沿用 wall／cavalry sector 的接戰事件與玩家命令優先權；0 號中央機動隊（居民、原生幹部與 T3 槍騎）獨立於四門接戰與和平居民移動流程。兩種自主守衛（`autonomousActorIds`，保存完整 checkpoint 與 `nativeCombatStats`，不發玩家指揮軍功）與私兵沿用原有權限。
+- 守方：Commander V 由原生指揮名冊建立任務專用編制。奇數隊指揮城牆步兵、偶數隊指揮城門地面步兵，沿用 wall／cavalry sector 的接戰事件與玩家命令優先權；0 號中央機動隊（居民、原生幹部與 T3 槍騎）獨立於四門接戰與和平居民移動流程。自主守衛（`autonomousActorIds`，保存完整 checkpoint 與 `nativeCombatStats`，不發玩家指揮軍功）包含永久巨鷹與指揮塔，以及每門 20 名任務城垛弓兵（`<mission>:<gate>:curtain:archer:<n>`，T3 弓）。城垛弓兵不進官方小隊、不進 `wallActorIds`，接牆與龜甲不會把他們調離城垛，玩家也不能指揮。私兵沿用原有權限。
 - 城鎮中心在生成前依實體樓板、碰撞與導航連通分配站位；維京機動騎兵離開長屋時先沿地面導航進入中央走道，再通過門洞。四門模式由 TownWorld 建立獨立碰撞的拒馬段，留開城門道路、樓梯與巨鷹淨空。
 - 階段：DEPLOYING 等待本城／HR／坐騎 → 保存 PREPARING 後準備 → 零秒保存 SPAWNING 才部署敵軍 → 全部就緒並保存 ATTACKING 才進攻。勝利：消滅全部目標，或有效戰鬥達時限且守方仍有人。時間、傷亡、命令、護航收據與勝利原因都在現行 checkpoint。
 - 新任務一律滿編滿血進場：`freshCommanderFourGateDefenseEntry` 不帶入小鎮當下的 Player／坐騎／居民／HR 傷勢。
-- 部署：`CommanderFourGateDefenseDeployment` 依真實 walk surfaces 與實體障礙選站；城門地面槍兵以錯列覆蓋門洞，近戰與遠程在後方及兩側。拒馬靠近門內，保留門扇與騎乘通行淨空。城牆弓兵優先佔 gatehouse gallery，配置避開巨鷹 pads 與進場走廊。
+- 部署：`CommanderFourGateDefenseDeployment` 依真實 walk surfaces 與實體障礙選站；城門地面槍兵以錯列覆蓋門洞，近戰與遠程在後方及兩側。拒馬靠近門內，保留門扇與騎乘通行淨空。城牆弓兵優先佔 gatehouse gallery，配置避開巨鷹 pads 與進場走廊。城垛弓兵先佔外牆射線，兩側按開闊城垛長度比例散開，排除城門塔樓（含連廊）與攻城接牆點上的龜甲佔位；官方城牆隊再使用剩下的站位。
 - 攻方護航：
   - `CommanderCavalryEscort`：槍騎沿車尾 formation 掩護，不成為 Crew、不改投射物防護；到達釋放距離（`COMMANDER_CAVALRY_ESCORT.releaseDistance`）或本車毀棄／停滯／無推手／全組死亡時，**原子保存** release receipt 與 Charge 後交回 Gate AI，保存失敗維持 escort。
   - `CommanderInfantryEscort`：護車步兵（ID `<mission>:<gate>:<left|right>:escort:infantry:<n>`，不是 Crew、不乘車、不改推車速度）跟在槍騎後方，不因距離城門釋放，只在本車 DOCKED／毀棄／停滯／全組死亡時保存 receipt，再經 `TownFourGateSiege.resumeExternalMovement` 入城。
@@ -65,7 +65,7 @@
   - 守方每門兩個城牆陣（依站位在門左右分組，塔樓 `tower` 弓兵不入陣；陣心對準該側攻城車的接牆點，即以 siege 同一套 `planTownSiegeRamps` 算出的 `deckConnection`，無法規劃時才以站位置中）與一個地面陣（前排在拒馬線後）；玩家接管者不入陣。`TownFourGateSiege` 的 `beforeBreach` 在該區破城命令前處理陣形：攻城車接牆（敵軍登城）時兩個城牆陣改下 Attack，保持龜甲陣、舉盾擋箭，沿城牆走道往士兵回報的最近敵人平移，陣端貼近即停、由座位上的士兵接戰（不離開量測到的直線城牆）；城門被毀時地面陣下 Charge（龜甲陣遇 Charge 即散陣），陣員再隨該區一起衝鋒；城牆走道上的座位（`BattleFormationSeatState.rampart`）保留城牆值勤（town／outpost rampart duty），陣中弓兵照常以弓箭射程選敵、從座位越過城垛射擊，其他座位才解除值勤；陣形中的盾牌姿勢在所有更新路徑（含準備階段的 town travel 與分層 siege step）都同步給動畫。
   - 攻方每車的護車步兵與外側增援各結一陣，以車尾線上的虛擬 leader 跟車；先鋒步兵每門一陣，以兩車推進速度朝城門前進，到門前、任一車接牆／停擺或城門非關閉即散陣 Charge。陣中成員由 `externalMovementOwns` 排除 route 搶令；散陣後依原收據／釋放流程交回 Gate AI。
   - `TownFourGateSiege` 的臨時 movement owner 排除 route／convoy 搶令；同一護車命令只刷新 formation 目標並保留受阻恢復狀態。ATTACKING checkpoint 缺任一 escort 收據即拒讀；`infantryEscort` checkpoint 嚴格驗證完整編組；已釋放者 reload 後不歸隊。
-- HUD：`FourGateDefenseHUD` 只在此任務存在並取代 TownScene 左上文字面板，不攔截輸入；資料只來自 `CommanderFourGateDefenseController.hudSource()` 唯讀快照，經 `FourGateDefenseHudModel` 轉成字串。每門守軍固定取部署時 `sectors[]` 的 `wallActorIds`＋`cavalryActorIds`（依 Actor ID 去重，**不隨玩家調動改歸屬**），中央機動隊、塔樓弓手與巨鷹只計入總兵力；敵軍沿用 `remainingEnemies`（未生成者不算死亡）；城門「開啟」與「已攻破」分開，攻城車狀態直接讀 `MobileSiegeRampController.state`。
+- HUD：`FourGateDefenseHUD` 只在此任務存在並取代 TownScene 左上文字面板，不攔截輸入；資料只來自 `CommanderFourGateDefenseController.hudSource()` 唯讀快照，經 `FourGateDefenseHudModel` 轉成字串。每門守軍固定取部署時 `sectors[]` 的 `wallActorIds`＋`cavalryActorIds`＋該門城垛弓兵（依 Actor ID 去重，**不隨玩家調動改歸屬**），中央機動隊、指揮塔弓手與巨鷹只計入總兵力；敵軍沿用 `remainingEnemies`（未生成者不算死亡）；城門「開啟」與「已攻破」分開，攻城車狀態直接讀 `MobileSiegeRampController.state`。
 - 玩家命令與 Dismiss receipt 原子鏡像到 mission／Siege checkpoint；`fourGateDefense` parser 保留完整騎手與原坐騎資源（空軍不進地面 parser）。結算經 `snapshotActiveMission` 把最後一幀與軍功／Tier 5 勝場同次保存，保存成功才清場並重建 Home Town。正式任務隔離 ambient 敵軍。
 
 ## Game 開場陣形

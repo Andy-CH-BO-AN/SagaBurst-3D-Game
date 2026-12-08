@@ -30,7 +30,7 @@
 - 地面門洞通行依實際門扇開關／摧毀；摧毀門扇不移除上層。
 - 城牆分層導航（`NavigationWorld.setTownRamparts` 加上門與指揮瞭望塔）由 Career `TownScene` 與自訂戰鬥 `roman_town`／`viking_town` 地圖（`Game`）共用，兩者的坡道、走道、門樓與 NPC 城牆戰鬥行為一致。
 - 同一段城牆走道上的近戰騎兵與目標之間沒有坡道、樓梯或塔樓高度差時，不受分層移動限制，照地面一樣連續衝鋒；直線衝過頭時不會衝出走道。
-- `TownCommandWatchtowerLayout` 定義永久指揮塔與入口 footprint，`TownWorld` 驗證道路、障礙與巨鷹走廊後建立；`TownWatchtowerNavigation` 共用真實 WalkRampSurface。`TownWatchtowerGuardPolicy` 計算塔頂固定站位，`townAuthoredRoster()` 永久加入 `watchtower-archer:*`（獨立 `watchtower_guard` duty），**不加入四門分配、HR、平民或任何指揮 preset**。
+- `TownCommandWatchtowerLayout` 定義永久指揮塔與入口 footprint，`TownWorld` 驗證道路、障礙與巨鷹走廊後建立；`TownWatchtowerNavigation` 共用真實 WalkRampSurface。`TownWatchtowerGuardPolicy` 計算塔頂固定站位，`townAuthoredRoster()` 永久加入 `watchtower-archer:*`（獨立 `watchtower_guard` duty），**不加入四門分配、HR、平民或任何指揮 preset**。指揮塔弓兵與巨鷹騎士是 T4 遊俠（maki 身體與遊俠武器）；巨鷹仍騎 xongkoro，不進四門小隊。巨鷹裝備帳冊裡仍寫著舊 T3 弓兵武器的原生引用，讀取時視為現行遊俠武器。
 - `TownGarrison` 為既有居民增加站崗位置，不改 `TownDefenseRoster` 的身份或分隊。固定遠程以實際武器射程警戒；Attack／Defend 留守，Follow／Formation／Charge 交出駐軍權。保存的正式 IDs 不重抽；一般 reload 保留原位置與命令，不推導歷史城牆站位。
 
 ## 巨鷹設施

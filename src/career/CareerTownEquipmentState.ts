@@ -1,5 +1,5 @@
 import { PLAYER_MOUNT_IDS } from '../battle/BattleConfig'
-import type { UnitLoadout } from '../battle/UnitPresetCatalog'
+import { UNIT_PRESETS, type UnitLoadout } from '../battle/UnitPresetCatalog'
 import { ARMORS } from '../rpg/ArmorDatabase'
 import { defaultRangerMeleeWeaponId, T4_RANGER_BOW_RANGED_ID, WEAPONS } from '../rpg/WeaponDatabase'
 import { TOWN_COMMANDER_MOUNT_ID, townCommanderSpec } from '../town/TownCommanderIdentity'
@@ -157,6 +157,8 @@ export function parseTownEquipment(value: unknown): CareerTownEquipment | undefi
     const state: CareerTownEquipmentState = { version: 2, actors: {}, nativeReserve: [] }
     const native = new Map(townNativeItems(faction).map(item => [item.nativeId, item]))
     const claimed = new Set<string>()
+    const previousArcher = UNIT_PRESETS[`${faction}_archer`].tierLoadouts[3]
+    const eagleIds = new Set(townEquipmentActorSpecs(faction).filter(spec => spec.eagle).map(spec => spec.id))
     for (const [actorId, entry] of Object.entries(raw.actors)) {
       const squadId = townEquipmentSquadForActor(actorId)
         ?? (townEquipmentActorSpecs(faction).some(spec => spec.id === actorId && spec.eagle) ? 'autonomous' : undefined)
@@ -172,6 +174,10 @@ export function parseTownEquipment(value: unknown): CareerTownEquipment | undefi
         if (rawRef.source === 'native') {
           const source = native.get(rawRef.nativeId as string)
           if (actorId === 'merchant' && slot === 'shield' && itemId === 'paladin_shield_t4' && source?.nativeId === `${faction}/merchant/shield`) {
+            itemId = source.itemId
+          }
+          // Eagle riders now carry the T4 ranger kit. A native ref that still names their previous T3 archer weapon is the same slot.
+          if (eagleIds.has(actorId) && source && (slot === 'melee' || slot === 'ranged') && itemId === previousArcher[slotKeys[slot]]) {
             itemId = source.itemId
           }
           if (!source || source.itemId !== itemId || source.slot !== slot || source.squadId !== squadId || claimed.has(source.nativeId)) throw new Error('Invalid native equipment owner')

@@ -3,10 +3,13 @@ import { COMBAT_BALANCE } from '../combat/CombatBalance'
 import { COMMANDER_TOWN_GATE_ORDER } from './CommanderTownRoster'
 import type { TownSiegeSectorRoster } from './TownFourGateSiege'
 import { TOWN_CITY, TOWN_GATES, TOWN_GARRISON_EAGLE_SITES, TOWN_PRIVATE_EAGLE_SITES, townGatePoint, type TownGateId } from '../town/TownLayout'
-import { surfaceBox, townRampartHeight, type TownRampartLayout } from '../town/TownRamparts'
-import { commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, FOUR_GATE_RESERVE_SQUAD } from './CommanderFourGateDefenseRoster'
+import { surfaceBox, TOWN_RAMPART, townRampartHeight, type TownRampartLayout } from '../town/TownRamparts'
+import { COMMANDER_CAVALRY_ESCORT } from './CommanderCavalryEscort'
+import { COMMANDER_INFANTRY_ESCORT } from './CommanderInfantryEscort'
+import { COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL, commanderFourGateCurtainArcherIds, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, FOUR_GATE_RESERVE_SQUAD, FOUR_GATE_SQUAD_SIZE } from './CommanderFourGateDefenseRoster'
 import { FOUR_GATE_GROUND_FRONT } from '../town/TownGateBarricades'
-import { gatehousePoint } from '../town/TownGatehouse'
+import { GATEHOUSE_SHELL, gatehouseLocal, gatehousePoint } from '../town/TownGatehouse'
+import { planTownSiegeRamps, townSiegeFrame, type TownSiegeEscortClearance, type TownSiegeRampPlacement } from './TownFourGateSiegePolicy'
 import type { TownActorSpec } from '../town/TownRules'
 import { eagleLandingFootprint } from '../world/EagleLanding'
 import { EAGLE_APPROACH, eagleApproachDistance } from '../world/EagleApproach'
@@ -25,6 +28,17 @@ export interface CommanderFourGateDefenseEquipment {
 export interface CommanderFourGateDefenseDeployment {
   sectors: TownSiegeSectorRoster[]
   stations: Map<string, Station>
+  /** Uncommanded curtain archers, keyed by the wall they stand on. Not members of sectors. */
+  curtainArcherIds: ReadonlyMap<TownGateId, readonly string[]>
+}
+
+/** Same escort envelope the four-gate siege uses when it docks the ramps. */
+export const FOUR_GATE_SIEGE_ESCORT_CLEARANCE: TownSiegeEscortClearance = {
+  rear: COMMANDER_INFANTRY_ESCORT.requiredRearClearance,
+  halfWidth: COMMANDER_CAVALRY_ESCORT.halfWidth,
+  releaseDistance: COMMANDER_CAVALRY_ESCORT.clearanceEndDistance,
+  bodyRadius: COMMANDER_CAVALRY_ESCORT.bodyRadius,
+  lateralOffset: COMMANDER_CAVALRY_ESCORT.lateralOffset,
 }
 
 type OccupiedStation = { station: Station; radius: number }
@@ -204,10 +218,97 @@ class StationOccupancy {
   }
 }
 
+/** Along-wall half-length of one wall testudo: at most half a gate squad, five files on a 10m wall. */
+const CURTAIN_TESTUDO_HALF = (() => {
+  const rows = Math.max(2, Math.floor((TOWN_RAMPART.width - 1.5) / 1.5))
+  const columns = Math.ceil(FOUR_GATE_SQUAD_SIZE / 2 / rows)
+  return columns * 1.3 / 2 + FOOT_RADIUS * 2
+})()
+const CURTAIN_LATERAL = 3.8
+const CURTAIN_SAMPLE_STEP = 1.2
+
+function alongWall(frame: ReturnType<typeof townSiegeFrame>, point: { x: number; z: number }): number {
+  return (point.x - frame.gate.x) * frame.tangent.x + (point.z - frame.gate.z) * frame.tangent.z
+}
+
+/** Exterior parapet samples that stay off the gatehouse, the docked testudo, stairs and corners. */
+function curtainSamples(gateId: TownGateId, layout: TownRampartLayout, obstacles: readonly ObstacleData[],
+  docks: readonly TownSiegeRampPlacement[]): GateStation[] {
+  const frame = townSiegeFrame(gateId), gate = frame.gate
+  const blocked = docks.filter(dock => dock.gateId === gateId).map(dock => alongWall(frame, dock.deckConnection))
+  const stairs = layout.ramps.filter(ramp => ramp.gateId === gateId).map(ramp => alongWall(frame, ramp.connection))
+  const stairGap = TOWN_RAMPART.rampWidth / 2 + FOOT_RADIUS + .8
+  const spans = layout.wallSpans.filter(span => span.gateId === gateId), reach = CURTAIN_LATERAL + FOOT_RADIUS
+  const gateBand = spans.reduce((box, { surface }) => box.union(surfaceBox(surface)), new THREE.Box3()).expandByScalar(reach)
+  gateBand.min.y = -Infinity; gateBand.max.y = Infinity
+  const gateDecks = layout.decks.filter(deck => gateBand.intersectsBox(deck.box))
+  const stations: GateStation[] = []
+  for (const { surface } of spans) {
+    const band = surfaceBox(surface).expandByScalar(reach)
+    band.min.y = -Infinity; band.max.y = Infinity
+    const decks = gateDecks.filter(deck => band.intersectsBox(deck.box))
+    const supportHeight = (x: number, z: number) => townRampartHeight({ decks }, x, z)
+    for (let along = .8; along < surface.length - .4; along += CURTAIN_SAMPLE_STEP) {
+      const x = surface.startX + surface.dirX * along + surface.dirZ * CURTAIN_LATERAL
+      const z = surface.startZ + surface.dirZ * along - surface.dirX * CURTAIN_LATERAL
+      if (Math.abs(gatehouseLocal(gate, { x, z }).x) <= GATEHOUSE_SHELL.footOuter + .5) continue
+      if (layout.corners.some(corner => Math.hypot(x - corner.x, z - corner.z) < 8)) continue
+      const lateral = alongWall(frame, { x, z })
+      if (blocked.some(center => Math.abs(lateral - center) < CURTAIN_TESTUDO_HALF)) continue
+      if (stairs.some(center => Math.abs(lateral - center) < stairGap)) continue
+      const y = supportHeight(x, z)
+      if (y === null) continue
+      if ([[FOOT_RADIUS, 0], [-FOOT_RADIUS, 0], [0, FOOT_RADIUS], [0, -FOOT_RADIUS]].some(([dx, dz]) => {
+        const h = supportHeight(x + dx, z + dz)
+        return h === null || Math.abs(h - y) > .4
+      })) continue
+      const station: GateStation = { gateId, kind: 'wall', x, y, z, yaw: gate.yaw }
+      if (!clearStation(station, FOOT_RADIUS, 2.3, obstacles) || !clearOutwardShot(station, frame.outward, obstacles)) continue
+      stations.push(station)
+    }
+  }
+  return stations
+}
+
+function placeEvenPosts(gateId: TownGateId, samples: readonly GateStation[], count: number, occupied: StationOccupancy): GateStation[] {
+  if (samples.length < count) throw new Error(`Not enough ${gateId} curtain posts`)
+  const used = new Set<number>(), picks: number[] = []
+  for (let i = 0; i < count; i++) {
+    let index = Math.min(samples.length - 1, Math.floor((i + .5) * samples.length / count))
+    if (used.has(index) || !occupied.isClear(samples[index], FOOT_RADIUS)) {
+      let found = -1
+      for (let delta = 1; delta < samples.length && found < 0; delta++) {
+        for (const next of [index + delta, index - delta]) {
+          if (next < 0 || next >= samples.length || used.has(next) || !occupied.isClear(samples[next], FOOT_RADIUS)) continue
+          found = next; break
+        }
+      }
+      if (found < 0) throw new Error(`No clear ${gateId} curtain post`)
+      index = found
+    }
+    used.add(index); picks.push(index)
+    occupied.add(samples[index], FOOT_RADIUS)
+  }
+  return picks.sort((a, b) => a - b).map(index => samples[index])
+}
+
+/** Share the twenty posts between the two flanks in proportion to open parapet, so a short flank is not left empty. */
+function placeCurtainArchers(gateId: TownGateId, samples: readonly GateStation[], occupied: StationOccupancy): GateStation[] {
+  const frame = townSiegeFrame(gateId)
+  const left = samples.filter(sample => alongWall(frame, sample) < 0)
+  const right = samples.filter(sample => alongWall(frame, sample) > 0)
+  const total = left.length + right.length
+  if (total < COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL) throw new Error(`Not enough ${gateId} curtain posts`)
+  const leftCount = Math.round(COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL * left.length / total)
+  return [...placeEvenPosts(gateId, left, leftCount, occupied),
+    ...placeEvenPosts(gateId, right, COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL - leftCount, occupied)]
+}
+
 /** Keep the two gate release sectors in lockstep with the accepted command roster. */
 export function planCommanderFourGateDefenseDeployment(missionId: string, roster: readonly TownActorSpec[],
   layout: TownRampartLayout, obstacles: readonly ObstacleData[],
-  equipment: (actor: TownActorSpec) => CommanderFourGateDefenseEquipment): CommanderFourGateDefenseDeployment {
+  equipment: (actor: TownActorSpec) => CommanderFourGateDefenseEquipment,
+  isPassageRail: (obstacle: ObstacleData) => boolean = () => false): CommanderFourGateDefenseDeployment {
   const byId = new Map(roster.map(actor => [actor.id, actor]))
   if (byId.size !== roster.length) throw new Error('Duplicate native Town actor identity')
   const squads = commanderFourGateMissionSquads(missionId)
@@ -227,6 +328,15 @@ export function planCommanderFourGateDefenseDeployment(missionId: string, roster
       return
     }
     throw new Error(`No legal ${gateId} defense station for ${id}`)
+  }
+  const docks = planTownSiegeRamps(layout, obstacles, isPassageRail, 'world-edge', FOUR_GATE_SIEGE_ESCORT_CLEARANCE)
+  const curtainArcherIds = new Map<TownGateId, readonly string[]>()
+  for (const gateId of COMMANDER_TOWN_GATE_ORDER) {
+    const ids = commanderFourGateCurtainArcherIds(missionId).filter(id => id.includes(`:${gateId}:curtain:`))
+    const posts = placeCurtainArchers(gateId, curtainSamples(gateId, layout, obstacles, docks), occupied)
+    if (posts.length !== ids.length) throw new Error(`Incomplete curtain deployment: ${gateId}`)
+    ids.forEach((id, index) => stations.set(id, posts[index]))
+    curtainArcherIds.set(gateId, ids)
   }
   const sectors = COMMANDER_TOWN_GATE_ORDER.map((gateId, index): TownSiegeSectorRoster => {
     const wallActorIds = squads[index * 2].actorIds, cavalryActorIds = squads[index * 2 + 1].actorIds
@@ -264,5 +374,5 @@ export function planCommanderFourGateDefenseDeployment(missionId: string, roster
     if (cavalryActorIds.some(id => !stations.has(id))) throw new Error('Incomplete ground deployment: ' + gateId)
     return { gateId, wallActorIds, cavalryActorIds }
   })
-  return { sectors, stations }
+  return { sectors, stations, curtainArcherIds }
 }

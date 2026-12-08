@@ -1,6 +1,5 @@
-import { TOWN_AUTONOMOUS_GUARD_IDS } from '../town/TownNativeGuardIdentity'
 import { BRIDGEHEAD_ENEMIES, BRIDGEHEAD_FRIENDLIES, BRIDGEHEAD_FRIENDLY_SQUADS, BRIDGEHEAD_SQUAD_SIZE, bridgeheadEnemySquadsPerRole } from '../battle/BridgeheadRosterConfig'
-import { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, FOUR_GATE_SQUAD_SIZE, commanderFourGateMissionSquads, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS, commanderFourGateDefenseActorIds } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL, COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, FOUR_GATE_SQUAD_SIZE, commanderFourGateMissionSquads, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS, commanderFourGateDefenseActorIds, fourGateAutonomousActorIds } from './CommanderFourGateDefenseRoster'
 import { COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS, createCommanderFourGateDefenseState } from './CommanderFourGateDefenseState'
 import { COMMANDER_IRON_LEGION_ID, COMMANDER_IRON_LEGION_KIND, ironLegionEnemyActorIds, ironLegionVanguardActorId } from './HeavyCavalryMissions'
 export { COMMANDER_IRON_LEGION_ID, COMMANDER_IRON_LEGION_KIND } from './HeavyCavalryMissions'
@@ -119,8 +118,8 @@ export const COMMANDER_MISSION_CATALOG: readonly CommanderMissionDefinition[] = 
   entry(COMMANDER_BRIDGEHEAD_ID, 'commander-bridgehead-battle', 'Commander IV · Bridgehead Battle · 橋頭決戰',
     `目標：用 ${BRIDGEHEAD_PREPARATION_SECONDS} 秒在北岸部署 ${BRIDGEHEAD_FRIENDLY_SQUADS} 隊（每隊 ${BRIDGEHEAD_SQUAD_SIZE} 人，共 ${BRIDGEHEAD_FRIENDLIES} 名步兵），守住石橋，擊退渡河進攻的 ${BRIDGEHEAD_ENEMIES} 名敵方騎兵。利用橋面狹窄限制騎兵衝鋒。`, BRIDGEHEAD_FRIENDLIES, BRIDGEHEAD_ENEMIES),
   entry(COMMANDER_FOUR_GATE_DEFENSE_ID, 'commander-four-gate-defense', 'Commander V · Four-Gate Town Defense · 四門總攻守城戰',
-    `目標：守住所屬城鎮。${COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS} 秒準備後，${COMMANDER_FOUR_GATE_DEFENSE_ENEMIES} 名敵軍與八台攻城坡道車會從四門同時進攻。守住 ${COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS / 60} 分鐘（且除巨鷹部隊外守方仍有人存活）或提前全殲敵軍即獲勝。每門有各 ${FOUR_GATE_SQUAD_SIZE} 名城牆與地面步兵，地面部隊部署在拒馬後方。[0] 指揮城鎮中心的 ${FOUR_GATE_SQUAD_SIZE} 名機動騎兵，[9] 指揮最多 30 名私兵。`,
-    commanderFourGateMissionSquads('count').reduce((total, squad) => total + squad.actorIds.length, 1 + TOWN_AUTONOMOUS_GUARD_IDS.length), COMMANDER_FOUR_GATE_DEFENSE_ENEMIES),
+    `目標：守住所屬城鎮。${COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS} 秒準備後，${COMMANDER_FOUR_GATE_DEFENSE_ENEMIES} 名敵軍與八台攻城坡道車會從四門同時進攻。守住 ${COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS / 60} 分鐘（且除巨鷹部隊外守方仍有人存活）或提前全殲敵軍即獲勝。每門有各 ${FOUR_GATE_SQUAD_SIZE} 名城牆與地面步兵，地面部隊部署在拒馬後方。每面城牆另有 ${COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL} 名不受指揮的 T3 弓兵，散佈在城垛上，避開龜甲陣與城門塔樓。指揮塔弓兵與巨鷹騎士是 T4 遊俠。[0] 指揮城鎮中心的 ${FOUR_GATE_SQUAD_SIZE} 名機動騎兵，[9] 指揮最多 30 名私兵。`,
+    commanderFourGateMissionSquads('count').reduce((total, squad) => total + squad.actorIds.length, 1 + fourGateAutonomousActorIds('count').length), COMMANDER_FOUR_GATE_DEFENSE_ENEMIES),
   entry(COMMANDER_FELINE_CAVALRY_ID, 'commander-six-feline-cavalry', 'Commander VI · Six Feline Cavalry · 六貓騎兵團',
     `目標：率領 ${FELINE_GROUP_TEXT}，迎戰 ${FELINE_ENEMY_TOTAL} 名戰馬騎兵（T4 ${felineTierTotal(FELINE_ENEMY_GROUPS, 4)}、T5 ${felineTierTotal(FELINE_ENEMY_GROUPS, 5)}）。${CHARGE_TRIGGER_TEXT}`, FELINE_FRIENDLY_TOTAL, FELINE_ENEMY_TOTAL),
   entry(COMMANDER_IRON_LEGION_ID, COMMANDER_IRON_LEGION_KIND, 'Commander VII · Iron Legion · 鐵甲軍團決戰',
@@ -238,7 +237,7 @@ export function createCommanderMission(profile: CareerProfile, templateId: strin
       ...(templateId === COMMANDER_FELINE_CAVALRY_ID ? { felineVanguardActorId: felineVanguardActorId(id), felineChargeTriggered: false } : {}),
       ...(templateId === COMMANDER_IRON_LEGION_ID ? { felineVanguardActorId: ironLegionVanguardActorId(id), felineChargeTriggered: false } : {}) },
     ...(templateId === COMMANDER_FOUR_GATE_DEFENSE_ID ? {
-      fourGateDefense: createCommanderFourGateDefenseState(),
+      fourGateDefense: createCommanderFourGateDefenseState(id),
       civilianActorIds: townRosterIdentity().filter(actor => isCivilian(actor.role)).map(actor => actor.id),
     } : {}),
     ...(templateId === COMMANDER_BRIDGEHEAD_ID ? {
