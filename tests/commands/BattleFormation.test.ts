@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   assignBattleFormation,
   battleFormationAvailability,
+  battleFormationRank,
   battleFormationRows,
   battleShieldPose,
   CorridorWidth,
@@ -27,6 +28,9 @@ describe('Battle formation shapes', () => {
     expect(battleFormationAvailability([foot(), rider()])).toEqual({ unavailable: 'mixed' })
     expect(battleFormationAvailability([foot({ ranged: true }), foot({ ranged: true })])).toEqual({ unavailable: 'ranged' })
     expect(battleFormationAvailability([rider({ flying: true })])).toEqual({ unavailable: 'air' })
+    // An archer carrying a shield is still an archer: rear ranks, and alone they cannot form a testudo.
+    expect(battleFormationRank('testudo', foot({ shield: true, ranged: true }))).toBe(battleFormationRank('testudo', foot({ ranged: true })))
+    expect(battleFormationAvailability([foot({ shield: true, ranged: true })])).toEqual({ unavailable: 'ranged' })
   })
 
   it('refills a fallen front-rank shield from the rank behind in the same column, never with an archer', () => {
@@ -194,6 +198,20 @@ describe('Live battle formations', () => {
     const centre = soldiers[0].seatPosition.clone().add(soldiers[1].seatPosition).multiplyScalar(.5)
     expect(centre.x).toBeGreaterThan(1)
     expect(centre.x).toBeLessThan(1.6 * 4 + .01)
+  })
+
+  it('rides a wedge at its slowest mount\'s own speed rather than a fixed slow pace', () => {
+    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
+    const riders = [new Soldier('c0', true, 0, 0), new Soldier('c1', true, 2, -3), new Soldier('c2', true, -2, -3)]
+    runtime.create(5, 'wedge', 'roman_lancer', riders.map((actor, i) => ({ actor, traits: rider({ speed: i === 2 ? 10.5 : 12 }) })),
+      new Vector3(), new Vector3(0, 0, 1))
+    runtime.command('roman_lancer', 'attack')
+    riders[0].battleFormation!.target = { x: 0, z: 200 }
+    runtime.update(1)
+    runtime.update(1) // Ramped up to 90% of the armoured horse's 10.5 m/s.
+    const before = riders[0].seatPosition.z
+    runtime.update(1)
+    expect(riders[0].seatPosition.z - before).toBeCloseTo(10.5 * .9)
   })
 
   it('ignores enemies behind, and holds still while the front rank fights until two quiet seconds pass', () => {

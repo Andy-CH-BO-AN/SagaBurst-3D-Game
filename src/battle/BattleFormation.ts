@@ -13,9 +13,14 @@ export interface BattleFormationTraits {
   mounted: boolean
   flying: boolean
   shield: boolean
-  /** A unit whose role is ranged (bows, javelins); its melee sidearm does not make it a line fighter. */
+  /**
+   * Carries a ranged weapon (bow, javelins): an archer, even with a shield or a melee sidearm.
+   * Archers stand in the testudo's rear ranks and never lift a shield there (both hands are on the bow).
+   */
   ranged: boolean
   lance: boolean
+  /** Normal riding speed of the soldier's mount (m/s); a wedge moves at its slowest rider's pace. */
+  speed?: number
 }
 
 export const BATTLE_FORMATION = {

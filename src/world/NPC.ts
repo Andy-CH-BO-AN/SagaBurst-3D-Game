@@ -5368,9 +5368,15 @@ export class NPC {
     const limitSpeed = this.mount
       ? Math.min(this.mount.baseSpeed, target.speedLimit ?? Infinity)
       : target.speedLimit ?? FORMATION_MOVE_SPEED
-    const baseSpeed = marchSpeed > 0 ? Math.min(limitSpeed, marchSpeed) : limitSpeed
+    // A charging wedge's seats can outrun a mount's normal gallop: a rider with stamina sprints and
+    // asks for half the pace (the sprint doubles it), so he matches his seat instead of overshooting.
+    const sprintToSeat = marchSpeed > limitSpeed && Boolean(this.battleFormation?.sprint) && this.stamina > 0
+      && (this.chargeSprintLatched || this.stamina >= STAMINA_SPRINT_MIN)
+    const baseSpeed = marchSpeed > 0
+      ? sprintToSeat ? marchSpeed / SPRINT_MULTIPLIER : Math.min(limitSpeed, marchSpeed)
+      : limitSpeed
     this._moveByDirection(moveDir, followCatchUp ? baseSpeed * 1.15 : baseSpeed, dt,
-      followSprint || this.missionMovement || Boolean(this.battleFormation?.sprint), marching ? Infinity : layeredStep?.tower
+      followSprint || this.missionMovement || Boolean(this.battleFormation?.sprint) && (!marching || sprintToSeat), marching ? Infinity : layeredStep?.tower
         ? Math.hypot(this._tmpNavigationTarget.x - this.combatPosition.x, this._tmpNavigationTarget.z - this.combatPosition.z) : distance)
     if (layeredNav && isStairLayer(npcLayer)) {
       const stair = layeredNav.getStair(layerSide(npcLayer)!)

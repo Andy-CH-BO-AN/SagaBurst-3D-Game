@@ -45,8 +45,10 @@ export function battleFormationTraitsOf(npc: NPC): BattleFormationTraits {
     mounted: npc.isMounted || Boolean(npc.mount),
     flying: Boolean(npc.mount?.isFlyingMount),
     shield: Boolean(npc.shieldId),
-    ranged: Boolean(npc.rangedWeaponId) && !npc.shieldId,
+    // Anyone carrying a bow or javelins is an archer, shield or not: he stands with the archers.
+    ranged: Boolean(npc.rangedWeaponId),
     lance: npc.isUsingLance,
+    speed: npc.mount?.baseSpeed,
   }
 }
 
