@@ -266,7 +266,7 @@ export class CommanderFourGateDefenseController {
     this.deployment = planCommanderFourGateDefenseDeployment(active.id, native.map(r => r.spec),
       this.context.world.fortifications.rampartLayout, this.context.world.obstacles, spec => {
         const npc = nativeById.get(spec.id)!.npc
-        return { ranged: npc.hasActiveRangedWeapon,
+        return { ranged: npc.hasActiveRangedWeapon, bow: npc.rangedCombatKind === 'bow',
           spear: npc.meleeWeaponId ? WEAPONS[npc.meleeWeaponId]?.combatKind === 'lance' : false }
       })
     this.roster = createCommanderFourGateDefenseRoster(active.id, this.readProfile().faction === 'roman' ? 'viking' : 'roman',

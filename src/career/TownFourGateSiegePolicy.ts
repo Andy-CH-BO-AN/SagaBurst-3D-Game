@@ -13,6 +13,21 @@ import { getTerrainHeight,getWalkRampHeight,type ObstacleData,type WalkRampSurfa
 
 export const TOWN_SIEGE_DOCK_INWARD = TOWN_RAMPART.inward - TOWN_RAMPART.width / 2 + .9
 export const TOWN_SIEGE_WORLD_EDGE_INSET = 50
+/** Edge reserve a gate near the border may keep at least; compact testudo blocks still fit behind it. */
+export const TOWN_SIEGE_MIN_WORLD_EDGE_INSET = 10
+const townGateEdgeRoom = (gateId: TownGateId) => {
+  const gate = TOWN_GATES.find(g => g.id === gateId)!
+  return TOWN_PLAYABLE_WORLD_BOUND - Math.max(Math.abs(Math.sin(gate.yaw) * gate.x), Math.abs(Math.cos(gate.yaw) * gate.z))
+}
+/**
+ * The Town sits off-centre, so a fixed world-edge reserve starts the near-border gate's
+ * attack much closer to its wall. Each gate spends its own reserve down to the same
+ * gate-relative depth as the gate with the most room.
+ */
+export function townSiegeWorldEdgeInset(gateId: TownGateId) {
+  const deepest = Math.max(...TOWN_GATES.map(g => townGateEdgeRoom(g.id)))
+  return Math.max(TOWN_SIEGE_MIN_WORLD_EDGE_INSET, TOWN_SIEGE_WORLD_EDGE_INSET - (deepest - townGateEdgeRoom(gateId)))
+}
 export type TownSiegeApproach = 'near-wall' | 'world-edge'
 /** Optional mounted escort envelope behind the complete vehicle, including body radius. */
 export interface TownSiegeEscortClearance {
@@ -149,7 +164,7 @@ function placementAt(layout: TownRampartLayout, gateId: TownGateId, side: -1 | 1
       surface.startX = dock.x - inward.x * (SIEGE_RAMP.platformLength + length)
       surface.startZ = dock.z - inward.z * (SIEGE_RAMP.platformLength + length)
       surface.startY = siegeRampRearHeightAt(p, surface.startX, surface.startZ)
-      const frontBound = TOWN_PLAYABLE_WORLD_BOUND - TOWN_SIEGE_WORLD_EDGE_INSET - Math.max(8, rearClearance + 2) - SIEGE_RAMP.platformLength - length
+      const frontBound = TOWN_PLAYABLE_WORLD_BOUND - townSiegeWorldEdgeInset(gateId) - Math.max(8, rearClearance + 2) - SIEGE_RAMP.platformLength - length
       p.start.copy(dock)
       if (inward.x) p.start.x = -inward.x * frontBound
       else p.start.z = -inward.z * frontBound

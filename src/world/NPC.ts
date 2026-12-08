@@ -5768,7 +5768,9 @@ export class NPC {
     let threatSq = target && !target.isDead && target.npc && !target.npc.dead
       && combatAllegiancesHostile(this, target.npc) && this._isRangedMeleeThreat(target.position)
       ? this.combatPosition.distanceToSquared(target.position) : Infinity
-    if (!player.dead && combatAllegiancesHostile(this, player)
+    // The same rule as player targeting: a Player without a combat owner is not a Town foe,
+    // so a commander standing among his archers never makes them draw their swords.
+    if (!player.dead && this.targetsPlayer
       && this._isRangedMeleeThreat(player.combatPosition, !player.isMounted ? player.bodyBaseOffset ?? 0 : 0)) {
       threatSq = Math.min(threatSq, this.combatPosition.distanceToSquared(player.combatPosition))
     }
