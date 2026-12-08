@@ -36,7 +36,7 @@ import type { PersonalActorCheckpoint } from './CareerPersonalSquadMission'
 import type { CareerProfile } from './CareerProfile'
 import { advanceCommanderCavalryEscort, COMMANDER_CAVALRY_ESCORT, commanderCavalryEscortAssignments, commanderCavalryEscortTarget, createCommanderCavalryEscort, isCommanderCavalryEscorting } from './CommanderCavalryEscort'
 import { planCommanderFourGateDefenseDeployment } from './CommanderFourGateDefenseDeployment'
-import { COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, FOUR_GATE_RESERVE_SQUAD, commanderArcherScreenSide, commanderArcherScreenTarget, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, createCommanderFourGateCurtainArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, FOUR_GATE_RESERVE_SQUAD, commanderArcherScreenSide, commanderArcherScreenTarget, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, createCommanderFourGateCurtainArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, createCommanderFourGateHallTroops, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
 import { planTownSiegeRamps, TOWN_SIEGE_WORLD_EDGE_INSET, townSiegeFrame, townSiegeRampId, withinTownSiegeSector, type TownSiegeEscortClearance, type TownSiegeRampPlacement } from './TownFourGateSiegePolicy'
 import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import { advanceCommanderFourGateDefenseCombat, advanceCommanderFourGateDefensePreparation, skipCommanderFourGateDefensePreparation, COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS, fourGateRemainingTargets, fourGateTargetsAccounted, recordNativeTownGuardCombat, resolveCommanderFourGateDefenseOutcome } from './CommanderFourGateDefenseState'
@@ -55,6 +55,8 @@ export interface CommanderFourGateDefenseContext {
   unregisterHit: TownFourGateSiegeOptions['unregisterHit']
   /** Routes the opening testudos' blocks (and finds the wall walks they form on); without it they hold in place. */
   formationNavigation?: () => NavigationWorld | null
+  /** Walkable town-center floor. The hall testudo stands on it. */
+  townCenterFloorY?: number
 }
 
 /** Shelter/muster cells plus everything the siege adapter routes through. */
@@ -269,7 +271,8 @@ export class CommanderFourGateDefenseController {
         const npc = nativeById.get(spec.id)!.npc
         return { ranged: npc.hasActiveRangedWeapon, bow: npc.rangedCombatKind === 'bow',
           spear: npc.meleeWeaponId ? WEAPONS[npc.meleeWeaponId]?.combatKind === 'lance' : false }
-      }, obstacle => this.context.world.siegeDockPassages?.isRailObstacle(obstacle) ?? false)
+      }, obstacle => this.context.world.siegeDockPassages?.isRailObstacle(obstacle) ?? false,
+      this.readProfile().faction, this.context.townCenterFloorY)
     this.roster = createCommanderFourGateDefenseRoster(active.id, this.readProfile().faction === 'roman' ? 'viking' : 'roman',
       this.enemyRosterVersion)
     const targetIds = new Set(active.targetActorIds)
@@ -468,7 +471,7 @@ export class CommanderFourGateDefenseController {
         if (saved?.order === 'follow') this.assignOfficialFollow(npc)
       }
       if (spec.duty === 'watchtower_guard') npc.activateTownRampartGarrison()
-      if (station?.kind === 'reserve' && isCivilian(spec.role) && npc.meleeWeaponId) npc.armTownCivilian(npc.meleeWeaponId)
+      if (station?.kind === 'hall' && isCivilian(spec.role) && !npc.rangedWeaponId && npc.meleeWeaponId) npc.armTownCivilian(npc.meleeWeaponId)
       npc.setMissionCombatTarget(null)
     }
     for (const sector of this.deployment!.sectors) this.groups.push({ id: sector.gateId,
@@ -482,7 +485,8 @@ export class CommanderFourGateDefenseController {
     const sectorIds = new Set(this.deployment!.sectors.flatMap(s => [...s.wallActorIds, ...s.cavalryActorIds]))
     const officialIds = new Set(active.officialSquad?.actorIds)
     for (const spec of [...createCommanderFourGateGarrison(active.id, this.readProfile().faction),
-      ...createCommanderFourGateCurtainArchers(active.id, this.readProfile().faction)]) {
+      ...createCommanderFourGateCurtainArchers(active.id, this.readProfile().faction),
+      ...createCommanderFourGateHallTroops(active.id, this.readProfile().faction)]) {
       const id = spec.actorId!, saved = this.state!.actors[id], station = this.deployment!.stations.get(id)!
       spec.x = station.x; spec.z = station.z
       const npc = trackNpcSpawn(this.actorFactory.npc(spec, id, this.events.emit, { y: station.y }))
@@ -576,9 +580,10 @@ export class CommanderFourGateDefenseController {
 
   /**
    * Each gate's wall squad stands as two testudos along the battlements, one on either side of the
-   * gate where a siege vehicle docks; its ground squad forms one testudo behind the barricades, facing
-   * the gate. Archers in the gate towers keep their sheltered posts, and anyone the player has taken
-   * command of stays with the player's orders.
+   * gate where a siege vehicle docks; its ground squad forms a circle behind the barricades, facing
+   * the gate. The town-center company forms one defensive testudo facing the door. Plaza cavalry keep
+   * the ranks planned for the square. Archers in the gate towers keep their sheltered posts, and anyone
+   * the player has taken command of stays with the player's orders.
    */
   private formDefenderTestudos(snap: boolean): void {
     const formations = this.formations
@@ -618,6 +623,10 @@ export class CommanderFourGateDefenseController {
       formations.open({ key: `ground:${sector.gateId}`, kind: 'circle', actors: ground, forward, mode: 'defend', snap,
         at: { front: townGatePoint(gate, 0, FOUR_GATE_GROUND_FRONT + DEFENDER_TESTUDO_BARRICADE_GAP) } })
     }
+    const hall = this.deployment.hall
+    const company = hall.actorIds.map(free).filter((npc): npc is NPC => Boolean(npc))
+    formations.open({ key: 'hall', actors: company, forward: hall.forward, mode: 'defend', snap, maxWidth: hall.maxWidth,
+      at: { center: hall.center } })
   }
 
   /**
@@ -790,7 +799,11 @@ export class CommanderFourGateDefenseController {
       if (npc.formationCommandId === -4801 && !npc.isFormationTargetReached(-4801)) continue
       this.nativeReturns.delete(id)
       npc.setTacticalOrder('defend')
-      if (station.kind === 'reserve') { npc.setMissionCombatTarget(null); continue }
+      if (station.kind !== 'wall' && station.kind !== 'cavalry') {
+        npc.setTacticalOrder('defend')
+        npc.setMissionCombatTarget(station.kind === 'hall' ? undefined : null)
+        continue
+      }
       const gate = this.fourGateSiege!.policy.gates.get(station.gateId)!
       if (station.kind === 'wall') {
         npc.activateTownRampartGarrison('defend', true)
@@ -1086,7 +1099,7 @@ export class CommanderFourGateDefenseController {
     const station = this.deployment?.stations.get(id)
     if (!station || npc.mount?.isFlyingMount) return
     this.playerIssuedCommands.delete(id); this.fourGateSiege?.notifyPlayerReturn(npc)
-    const gate = station.kind === 'reserve' ? undefined : this.fourGateSiege?.policy.gates.get(station.gateId)
+    const gate = station.kind === 'wall' || station.kind === 'cavalry' ? this.fourGateSiege?.policy.gates.get(station.gateId) : undefined
     const released = station.kind === 'cavalry' ? gate?.cavalryEventHandled : station.kind === 'wall' && gate?.wallEventHandled
     npc.setMissionCombatTarget(this.combatEnabled && (station.kind === 'wall' || released) ? undefined : null)
     if (this.combatEnabled && released) npc.setTacticalOrder(station.kind === 'cavalry' ? 'charge' : 'attack')

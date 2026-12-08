@@ -16,7 +16,7 @@ export function officialCommandHudLabel(
 ): string | typeof resolveCommanderTownTargetLabel | typeof resolveCommanderFourGateTargetLabel | undefined {
   if (!authority) return undefined
   if (authority.type === 'mission-official') {
-    if (authority.squads?.some(squad => squad.squadId === FOUR_GATE_RESERVE_SQUAD && squad.actorIds.includes('merchant'))) {
+    if (authority.squads?.some(squad => squad.squadId === FOUR_GATE_RESERVE_SQUAD && squad.actorIds.some(id => id.includes(':reserve:lancer:')))) {
       return resolveCommanderFourGateTargetLabel
     }
     const gates = authority.squads?.find(squad => squad.squadId === 8)?.actorIds.includes('hr-officer')

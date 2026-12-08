@@ -12,7 +12,7 @@ import { defaultRangerMeleeWeaponId, T4_RANGER_BOW_RANGED_ID, WEAPONS } from '..
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import type { NPC } from '../world/NPC'
 import { MountType, type Mount } from '../world/Mount'
-import { heavyT4Variant, resolveT4UnitLoadout, T4_UNIT_PROFILES } from '../battle/T4HeroCatalog'
+import { HEAVY_T4_HERO, heavyT4Variant, resolveT4UnitLoadout, T4_UNIT_PROFILES } from '../battle/T4HeroCatalog'
 import { getT5ProfileForPreset, resolveT5UnitLoadout } from '../battle/T5HeroCatalog'
 import type { HeroCombatProfileId } from '../battle/HeroCombatProfile'
 import type { HeroAssetId } from '../world/HeroAssetCatalog'
@@ -491,7 +491,9 @@ export function townActorHeroProfile(faction: CharacterFaction, spec: TownActorS
 export function townOfficerPreload(faction: CharacterFaction): { heroAssets: HeroAssetId[]; equipmentIds: string[] } {
   const { meleeWeaponId, shieldId } = resolveT5UnitLoadout(`${faction}_heavy_cavalry`)
   const ranger = T4_UNIT_PROFILES[`${faction}_archer`]
-  return { heroAssets: [townDeploymentHeroProfile(faction).visualAssetId, townPatrolCaptainProfile(faction).visualAssetId, ranger.visualAssetId],
-    equipmentIds: [meleeWeaponId, shieldId, defaultRangerMeleeWeaponId(faction), T4_RANGER_BOW_RANGED_ID].filter((id): id is string => Boolean(id)) }
+  const heavy = HEAVY_T4_HERO[faction]
+  const hallShield = faction === 'roman' ? 'centurion_aquila_shield_t4' : 'viking_dragonward_shield_t4'
+  return { heroAssets: [townDeploymentHeroProfile(faction).visualAssetId, townPatrolCaptainProfile(faction).visualAssetId, ranger.visualAssetId, heavy.visualAssetId],
+    equipmentIds: [meleeWeaponId, shieldId, defaultRangerMeleeWeaponId(faction), T4_RANGER_BOW_RANGED_ID, hallShield, 'spear_t4'].filter((id): id is string => Boolean(id)) }
 }
 

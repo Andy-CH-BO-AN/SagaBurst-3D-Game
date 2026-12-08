@@ -71,8 +71,8 @@ import { sellTownNativeProducts, townNativeSaleGate, townNativeSaleStock, type T
 import { canStartCareerTutorial } from '../career/CareerTutorial'
 import { createCareerVeteranOutpostLaunch } from '../career/CareerVeteranOutpost'
 import { acceptCaptainCavalryCommand, acceptCavalrySweep, CAVALRY_SWEEP_BANDITS, SWEEP_YAW, sweepPlayerSpawn } from '../career/CavalrySweep'
-import { commanderFourGateGroundResidents, fourGateFootLoadout, fourGateReserveTrooperLoadout, FOUR_GATE_RESERVE_SQUAD } from '../career/CommanderFourGateDefenseRoster'
-import { configureFourGateReserveExit, fourGateScenePopulation } from './FourGateScenePopulation'
+import { commanderFourGateGroundResidents, fourGateFootLoadout, fourGateHallCivilianLoadout, fourGateReserveTrooperLoadout, FOUR_GATE_RESERVE_SQUAD } from '../career/CommanderFourGateDefenseRoster'
+import { fourGateScenePopulation } from './FourGateScenePopulation'
 import { CommanderFourGateDefenseController } from '../career/CommanderFourGateDefenseController'
 import { TOWN_PERSONAL_CRITICAL_MIN_SECONDS, townPersonalCheckpointDue } from './TownPersonalCheckpointCadence'
 import { acceptCommanderMission as acceptCommanderCareerMission, COMMANDER_BRIDGEHEAD_ID, COMMANDER_FELINE_CAVALRY_ID, COMMANDER_IRON_LEGION_ID, COMMANDER_LAST_STAND_ID, getCommanderMissionAvailability, getCommanderMissionDefinition, isCommanderTownMission } from '../career/CommanderMissionCatalog'
@@ -532,11 +532,7 @@ export class TownScene {
     this.navigation.sync(this.world.obstacles)
     const siege = profile.activeMission?.kind === 'commander-four-gate-defense' ? profile.activeMission : undefined
     if (!siege) assignTownCivilianHomes(population, this.world.airspaceObstacles, this.navigation)
-    const residents = siege ? fourGateScenePopulation(siege.id, population, this.world, this.navigation) : population
-    if (siege) {
-      const reserve = siege.officialSquad!.squads!.find(squad => squad.squadId === FOUR_GATE_RESERVE_SQUAD)!
-      configureFourGateReserveExit(this.world, this.navigation, reserve.actorIds)
-    }
+    const residents = siege ? fourGateScenePopulation(siege.id, population, this.world) : population
     this.residentRoster = careerTownSceneRoster(profile, residents)
     const residentIds = new Set(this.residentRoster.map(entry => entry.spec.id))
     this.event = new TownEvent(context.missionOnlyResidents ? this.residentRoster.map(entry => entry.spec)
@@ -784,7 +780,7 @@ export class TownScene {
               ramp.surface.topY - ramp.surface.startY) + ramp.bridgeSurface.length + 8)
           },
           unregisterHit: ramp => { this.siegeHitTargets.delete(ramp.damageable) },
-          formationNavigation: () => this.navigation }, undefined, false)
+          formationNavigation: () => this.navigation, townCenterFloorY: this.world.civicFloorY('town-center') }, undefined, false)
       : new CommanderTownMissionController(missionActors, this.residents, () => this.player, () => this.profile,
         p => this.commit(p), this.navigation, undefined, { obstacles: this.world.obstacles,
           otherThreats: () => [...this.mission.ambientBandits, ...(this.outskirts?.actors ?? []), ...(this.enemyEaglePatrol?.actors ?? [])]
@@ -1074,6 +1070,8 @@ export class TownScene {
         const foot = ground.get(spec.id)
         const infantryEquipment = foot ? fourGateFootLoadout(residentArmyFaction, foot.role, foot.tier) : undefined
         const reserveRider = reserve.has(spec.id), recruit = reserveRider && spec.unitKind === 'lancer'
+        const hallCivilian = Boolean(fourGate && spec.role === 'civilian')
+        const hallMerchant = Boolean(fourGate && spec.role === 'merchant')
         const wallDefender = fourGate && !reserveRider && !foot && spec.duty !== 'eagle_garrison'
         const lancerPreset = `${residentArmyFaction}_lancer` as const
         const preset = infantryEquipment?.presetId ?? (recruit ? lancerPreset : military?.presetId)
@@ -1086,8 +1084,10 @@ export class TownScene {
           ? resolveTownActorEquipment(this.profile, residentArmyFaction, spec.id) : undefined
         const nativeLoadout = careerEquipment?.loadout ?? (spec.role === 'merchant' ? townMerchantLoadout() : civilian || spec.role === 'commander' ? townDefaultActorLoadout(residentArmyFaction, spec) : ranger ? { meleeWeaponId: defaultRangerMeleeWeaponId(residentArmyFaction), rangedWeaponId: T4_RANGER_BOW_RANGED_ID, shieldId: null, mountId: null, reversibleRangedSwitch: true } : military!.loadout)
         let loadout = infantryEquipment?.loadout ?? (wallDefender ? { ...nativeLoadout, mountId: null } : nativeLoadout)
-        if (reserveRider) {
-          if (civilian || recruit) loadout = fourGateReserveTrooperLoadout(residentArmyFaction, spec.role === 'merchant' ? 'merchant' : civilian ? 'civilian' : 'recruit')
+        if (hallCivilian) loadout = fourGateHallCivilianLoadout(residentArmyFaction)
+        else if (hallMerchant) loadout = townMerchantLoadout()
+        else if (reserveRider) {
+          if (recruit) loadout = fourGateReserveTrooperLoadout(residentArmyFaction)
           else {
             const nativeMount = loadout.mountId ?? (spec.role === 'ranger' ? 'black-cat' : hero?.mountOverride)
             loadout = { ...loadout, mountId: nativeMount && nativeMount !== 'xongkoro' ? nativeMount : 'horse' }

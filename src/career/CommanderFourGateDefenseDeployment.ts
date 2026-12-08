@@ -2,11 +2,14 @@ import * as THREE from 'three'
 import { COMBAT_BALANCE } from '../combat/CombatBalance'
 import { COMMANDER_TOWN_GATE_ORDER } from './CommanderTownRoster'
 import type { TownSiegeSectorRoster } from './TownFourGateSiege'
-import { TOWN_CITY, TOWN_GATES, TOWN_GARRISON_EAGLE_SITES, TOWN_PRIVATE_EAGLE_SITES, townGatePoint, type TownGateId } from '../town/TownLayout'
+import { TOWN_CENTER, TOWN_CITY, TOWN_GATES, TOWN_GARRISON_EAGLE_SITES, TOWN_PRIVATE_EAGLE_SITES, townGatePoint, type TownGateId } from '../town/TownLayout'
+import { architectureSpec } from '../town/architecture/ArchitectureSpecs'
+import type { CharacterFaction } from '../world/CharacterVisuals'
 import { surfaceBox, TOWN_RAMPART, townRampartHeight, type TownRampartLayout } from '../town/TownRamparts'
 import { COMMANDER_CAVALRY_ESCORT } from './CommanderCavalryEscort'
 import { COMMANDER_INFANTRY_ESCORT } from './CommanderInfantryEscort'
-import { COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL, commanderFourGateCurtainArcherIds, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, FOUR_GATE_RESERVE_SQUAD, FOUR_GATE_SQUAD_SIZE } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL, commanderFourGateCurtainArcherIds, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, fourGateHallDefenderIds, FOUR_GATE_RESERVE_SQUAD, FOUR_GATE_SQUAD_SIZE } from './CommanderFourGateDefenseRoster'
+import { planFourGateHallTestudo, planFourGatePlazaCavalry } from './FourGateMuster'
 import { FOUR_GATE_GROUND_FRONT } from '../town/TownGateBarricades'
 import { GATEHOUSE_SHELL, gatehouseLocal, gatehousePoint } from '../town/TownGatehouse'
 import { planTownSiegeRamps, townSiegeFrame, type TownSiegeEscortClearance, type TownSiegeRampPlacement } from './TownFourGateSiegePolicy'
@@ -18,7 +21,7 @@ import { findBlockingProjectileObstacleAlongPath, getTerrainHeight, getWalkRampH
 interface StationPose { x: number; y: number; z: number; yaw: number }
 /** `tower`: an archer post inside a gate tower or its gallery, already sheltered by the gatehouse. */
 type GateStation = StationPose & { gateId: TownGateId; kind: 'wall' | 'cavalry'; tower?: true }
-type Station = GateStation | (StationPose & { kind: 'reserve' })
+type Station = GateStation | (StationPose & { kind: 'reserve' | 'hall' })
 export interface CommanderFourGateDefenseEquipment {
   ranged: boolean
   /** A bow: long enough reach for the gate tower windows and gallery. Javelins hold the wall's own firing gaps. */
@@ -30,6 +33,8 @@ export interface CommanderFourGateDefenseDeployment {
   stations: Map<string, Station>
   /** Uncommanded curtain archers, keyed by the wall they stand on. Not members of sectors. */
   curtainArcherIds: ReadonlyMap<TownGateId, readonly string[]>
+  /** Uncommanded town-center company, faced at the door. Not members of a command squad. */
+  hall: { actorIds: readonly string[]; center: { x: number; y: number; z: number }; forward: { x: number; z: number }; maxWidth: number }
 }
 
 /** Same escort envelope the four-gate siege uses when it docks the ramps. */
@@ -308,18 +313,20 @@ function placeCurtainArchers(gateId: TownGateId, samples: readonly GateStation[]
 export function planCommanderFourGateDefenseDeployment(missionId: string, roster: readonly TownActorSpec[],
   layout: TownRampartLayout, obstacles: readonly ObstacleData[],
   equipment: (actor: TownActorSpec) => CommanderFourGateDefenseEquipment,
-  isPassageRail: (obstacle: ObstacleData) => boolean = () => false): CommanderFourGateDefenseDeployment {
+  isPassageRail: (obstacle: ObstacleData) => boolean = () => false,
+  faction: CharacterFaction = 'roman', hallFloorY?: number): CommanderFourGateDefenseDeployment {
   const byId = new Map(roster.map(actor => [actor.id, actor]))
   if (byId.size !== roster.length) throw new Error('Duplicate native Town actor identity')
   const squads = commanderFourGateMissionSquads(missionId)
   const added = new Map(commanderFourGateGarrisonSlots(missionId).map(member => [member.actorId, member]))
   const stations = new Map<string, Station>(), occupied = new StationOccupancy()
   const reserve = squads.find(squad => squad.squadId === FOUR_GATE_RESERVE_SQUAD)!
-  for (const id of reserve.actorIds) {
-    const actor = byId.get(id)
-    if (!actor || actor.y === undefined || actor.yaw === undefined) throw new Error('Missing Town Center reserve post: ' + id)
-    stations.set(id, { kind: 'reserve', x: actor.x, y: actor.y, z: actor.z, yaw: actor.yaw })
-  }
+  const plaza = planFourGatePlazaCavalry(faction, reserve.actorIds)
+  reserve.actorIds.forEach((id, index) => stations.set(id, { kind: 'reserve', ...plaza[index] }))
+  const floorY = hallFloorY ?? getTerrainHeight(TOWN_CENTER.x, TOWN_CENTER.z) + architectureSpec(faction, 'town-center').floorY
+  const hallIds = fourGateHallDefenderIds(missionId)
+  const hall = planFourGateHallTestudo(faction, hallIds, floorY)
+  for (const [id, post] of hall.posts) stations.set(id, { kind: 'hall', ...post })
   const assign = (id: string, candidates: Iterator<GateStation>, gateId: TownGateId) => {
     for (let candidate = candidates.next(); !candidate.done; candidate = candidates.next()) {
       const station = candidate.value
@@ -374,5 +381,5 @@ export function planCommanderFourGateDefenseDeployment(missionId: string, roster
     if (cavalryActorIds.some(id => !stations.has(id))) throw new Error('Incomplete ground deployment: ' + gateId)
     return { gateId, wallActorIds, cavalryActorIds }
   })
-  return { sectors, stations, curtainArcherIds }
+  return { sectors, stations, curtainArcherIds, hall: { actorIds: hallIds, center: hall.center, forward: hall.forward, maxWidth: hall.maxWidth } }
 }
