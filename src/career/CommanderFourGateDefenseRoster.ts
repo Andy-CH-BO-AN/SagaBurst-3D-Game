@@ -1,21 +1,20 @@
 import type { NpcSpawnSpec } from '../battle/BattleSpawner'
-import { resolveT4UnitLoadout, T4_UNIT_PROFILES } from '../battle/T4HeroCatalog'
+import { HEAVY_T4_HERO, resolveT4UnitLoadout, T4_UNIT_PROFILES } from '../battle/T4HeroCatalog'
 import { UNIT_PRESETS, type UnitPresetId } from '../battle/UnitPresetCatalog'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../town/TownBounds'
-import { TOWN_GATES, townGatePoint, type TownGateId } from '../town/TownLayout'
+import { TOWN_CENTER, TOWN_GATES, townGatePoint, type TownGateId } from '../town/TownLayout'
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import { AIType, Faction } from '../world/NPC'
 import { createTownSiegeCrewSlots, TOWN_SIEGE_WORLD_EDGE_INSET, townSiegeWorldEdgeInset, type TownSiegeCrewSlot } from './TownFourGateSiegePolicy'
 import { TOWN_AUTONOMOUS_GUARD_IDS } from '../town/TownNativeGuardIdentity'
 import { isCivilian, townRosterIdentity, type TownActorSpec } from '../town/TownRules'
-import { townMerchantLoadout } from '../town/TownMerchantEquipment'
 import type { OfficialCommandSquad } from './CareerCommandAuthority'
 import { COMMANDER_TOWN_GATE_ORDER, commanderGateDefenseSlots } from './CommanderTownRoster'
 
 export const COMMANDER_FOUR_GATE_DEFENSE_ID = 'commander-four-gate-defense'
 export const COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION = 4 as const
 export type CommanderEnemyRosterVersion = typeof COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION
-export const COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION = 4 as const
+export const COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION = 6 as const
 export const FOUR_GATE_SQUAD_SIZE = 50
 export const FOUR_GATE_RESERVE_SQUAD = 10
 const FLANK_INFANTRY = { melee: 15, spear: 10 } as const
@@ -107,7 +106,8 @@ export const FOUR_GATE_OFFICER_IDS = [
   'hr-officer', 'deployment', 'ranger', 'eagle-trainer',
 ] as const
 
-const reserveNativeIds = () => new Set<string>([
+/** Civilians, the merchant and the native officers leave the gate squads. */
+const excludedFromGateSquads = () => new Set<string>([
   ...townRosterIdentity().filter(actor => isCivilian(actor.role)).map(actor => actor.id),
   ...FOUR_GATE_OFFICER_IDS,
 ])
@@ -137,17 +137,35 @@ function groundCompanySlots(): GroundCompany[] {
 
 /** Foot replacements retain the native training/Patrol identity in the accepted mission. */
 export function commanderFourGateGroundResidents(): Map<string, GroundCompany> {
-  const slots = groundCompanySlots(), reserveNative = reserveNativeIds()
+  const slots = groundCompanySlots(), excluded = excludedFromGateSquads()
   return new Map(commanderGateDefenseSlots().filter(squad => squad.squadId % 2 === 0)
-    .flatMap(squad => squad.actorIds.filter(id => !reserveNative.has(id)).map((id, i) => [id, slots[i]] as const)))
+    .flatMap(squad => squad.actorIds.filter(id => !excluded.has(id)).map((id, i) => [id, slots[i]] as const)))
 }
 
+/** T3 lancers who fill the plaza cavalry after the civilians and the merchant leave it. */
 export function commanderFourGateReserveRecruits(missionId: string): string[] {
-  return Array.from({ length: FOUR_GATE_SQUAD_SIZE - reserveNativeIds().size }, (_, i) => `${missionId}:reserve:lancer:${i + 1}`)
+  return Array.from({ length: FOUR_GATE_SQUAD_SIZE - FOUR_GATE_OFFICER_IDS.length }, (_, i) => `${missionId}:reserve:lancer:${i + 1}`)
+}
+
+export const FOUR_GATE_HALL_SWORDS = 19
+export const FOUR_GATE_HALL_SPEARS = 10
+
+/** Mission-spawned T4 heavy infantry who stand in the town-center testudo. */
+export function commanderFourGateHallTroopIds(missionId: string): string[] {
+  return [
+    ...Array.from({ length: FOUR_GATE_HALL_SWORDS }, (_, i) => `${missionId}:hall:sword:${i + 1}`),
+    ...Array.from({ length: FOUR_GATE_HALL_SPEARS }, (_, i) => `${missionId}:hall:spear:${i + 1}`),
+  ]
+}
+
+/** Civilians and the merchant, then the heavy infantry. None of them are squad members. */
+export function fourGateHallDefenderIds(missionId: string): string[] {
+  return [...townRosterIdentity().filter(actor => isCivilian(actor.role)).map(actor => actor.id),
+    ...commanderFourGateHallTroopIds(missionId)]
 }
 
 export function commanderFourGateGarrisonSlots(missionId: string): CommanderFourGateGarrisonSlot[] {
-  const native = commanderGateDefenseSlots(), reserveNative = reserveNativeIds()
+  const native = commanderGateDefenseSlots(), reserveNative = excludedFromGateSquads()
   return COMMANDER_TOWN_GATE_ORDER.flatMap((gateId, index) => {
     const nativeGroundCount = native[index * 2 + 1].actorIds.filter(id => !reserveNative.has(id)).length
     const wall = (['archer', 'infantry', 'spear'] as const).flatMap(role =>
@@ -162,14 +180,14 @@ export function commanderFourGateGarrisonSlots(missionId: string): CommanderFour
 }
 
 export function commanderFourGateMissionSquads(missionId: string): OfficialCommandSquad[] {
-  const garrison = commanderFourGateGarrisonSlots(missionId), reserveNative = reserveNativeIds()
+  const garrison = commanderFourGateGarrisonSlots(missionId), excluded = excludedFromGateSquads()
   const squads = commanderGateDefenseSlots().map(squad => {
     const gateId = COMMANDER_TOWN_GATE_ORDER[Math.floor((squad.squadId - 1) / 2)]
     const post = squad.squadId % 2 === 0 ? 'ground' : 'wall'
-    return { ...squad, actorIds: [...squad.actorIds.filter(id => !reserveNative.has(id)),
+    return { ...squad, actorIds: [...squad.actorIds.filter(id => !excluded.has(id)),
       ...garrison.filter(slot => slot.gateId === gateId && slot.post === post).map(slot => slot.actorId)] }
   })
-  squads.push({ squadId: FOUR_GATE_RESERVE_SQUAD, actorIds: [...reserveNative, ...commanderFourGateReserveRecruits(missionId)] })
+  squads.push({ squadId: FOUR_GATE_RESERVE_SQUAD, actorIds: [...FOUR_GATE_OFFICER_IDS, ...commanderFourGateReserveRecruits(missionId)] })
   const ids = squads.flatMap(squad => squad.actorIds)
   if (squads.some(squad => squad.actorIds.length !== FOUR_GATE_SQUAD_SIZE) || new Set(ids).size !== ids.length) {
     throw new Error('Invalid four-gate defense army')
@@ -189,13 +207,33 @@ export function fourGateFootLoadout(faction: CharacterFaction, role: CommanderFo
   return { presetId, loadout: { ...UNIT_PRESETS[presetId].tierLoadouts[tier], mountId: null } }
 }
 
-/** Mission-only kit: reserve riders (civilians and T3 recruits) share the T4 Spear and the faction's heavy-class
- * (Centurion / Dragon Oathguard) T4 shield on a horse; the Merchant retains his personal weapons. */
-export function fourGateReserveTrooperLoadout(faction: CharacterFaction, role: 'civilian' | 'merchant' | 'recruit') {
-  if (role === 'merchant') return townMerchantLoadout('horse')
+/** Plaza officers wearing the heavy T4 body carry that body's signature shield. */
+export function fourGateReserveOfficerShield(combatProfileId: string | undefined): string | undefined {
+  if (combatProfileId === 'centurion') return 'centurion_aquila_shield_t4'
+  if (combatProfileId === 'dragon-oathguard') return 'viking_dragonward_shield_t4'
+  return undefined
+}
+
+/** Plaza T3 lancers: the faction lancer's T3 horse with the T4 spear and the heavy-class shield. */
+export function fourGateReserveTrooperLoadout(faction: CharacterFaction) {
   const lancer = UNIT_PRESETS[`${faction}_lancer`].tierLoadouts[3]
   return { ...lancer, meleeWeaponId: resolveT4UnitLoadout(`${faction}_lancer`).meleeWeaponId,
     shieldId: resolveT4UnitLoadout(`${faction}_heavy_cavalry`).shieldId }
+}
+
+/** A civilian keeps that T4 spear and heavy shield, on foot, and adds the T4 bow. */
+export function fourGateHallCivilianLoadout(faction: CharacterFaction) {
+  const { mountId: _mount, ...kit } = fourGateReserveTrooperLoadout(faction)
+  return { ...kit, mountId: null, rangedWeaponId: resolveT4UnitLoadout(`${faction}_archer`).rangedWeaponId }
+}
+
+/** T4 heavy-class foot. Roman ranks carry the centurion aquila; Viking ranks carry the dragonward. */
+export function fourGateHallHeavyLoadout(faction: CharacterFaction, role: 'sword' | 'spear') {
+  const presetId: UnitPresetId = role === 'spear' ? `${faction}_spearman` : faction === 'roman' ? 'roman_heavy_infantry' : 'viking_berserker'
+  const loadout = { ...resolveT4UnitLoadout(presetId), mountId: null }
+  loadout.shieldId = faction === 'roman' ? 'centurion_aquila_shield_t4' : 'viking_dragonward_shield_t4'
+  const hero = HEAVY_T4_HERO[faction]
+  return { presetId, loadout, visualAssetId: hero.visualAssetId, combatProfileId: hero.combatProfileId }
 }
 
 export function prepareFourGateGroundResident(spec: TownActorSpec, company: GroundCompany): TownActorSpec {
@@ -215,7 +253,7 @@ export function commanderFourGateCurtainArcherIds(missionId: string): string[] {
 
 /** Permanent eagle and watchtower guards, plus this mission's curtain archers. */
 export function fourGateAutonomousActorIds(missionId: string): string[] {
-  return [...TOWN_AUTONOMOUS_GUARD_IDS, ...commanderFourGateCurtainArcherIds(missionId)]
+  return [...TOWN_AUTONOMOUS_GUARD_IDS, ...commanderFourGateCurtainArcherIds(missionId), ...fourGateHallDefenderIds(missionId)]
 }
 
 export function createCommanderFourGateCurtainArchers(missionId: string, faction: CharacterFaction): NpcSpawnSpec[] {
@@ -224,6 +262,17 @@ export function createCommanderFourGateCurtainArchers(missionId: string, faction
     return { actorId, ...townGatePoint(gate, 0, 20), faction: Faction.TOWN, characterFaction: faction,
       aiType: AIType.RANGED, name: `${gate.id} curtain archer T3`, tier: 3, characterTier: 3,
       cavalry: false, respawnEnabled: false, ...fourGateFootLoadout(faction, 'archer', 3) }
+  })
+}
+
+export function createCommanderFourGateHallTroops(missionId: string, faction: CharacterFaction): NpcSpawnSpec[] {
+  return commanderFourGateHallTroopIds(missionId).map(actorId => {
+    const role = actorId.includes(':hall:spear:') ? 'spear' as const : 'sword' as const
+    const hero = fourGateHallHeavyLoadout(faction, role)
+    return { actorId, x: TOWN_CENTER.x, z: TOWN_CENTER.z, faction: Faction.TOWN, characterFaction: faction,
+      aiType: AIType.MELEE, name: role === 'spear' ? 'Hall Spear T4' : 'Hall Sword T4', tier: 4, characterTier: 4,
+      heroArchetype: 'captain' as const, cavalry: false, respawnEnabled: false, presetId: hero.presetId, loadout: hero.loadout,
+      visualAssetId: hero.visualAssetId, combatProfileId: hero.combatProfileId }
   })
 }
 

@@ -243,7 +243,8 @@ export function parseCareerProfile(value: unknown): CareerProfile | null {
   if (raw.activeMission !== undefined && !activeMission) return null
   const savedMission = raw.activeMission as Partial<ActiveCareerMission> | undefined
   if (savedMission?.prisonBreak && !activeMission?.prisonBreak) return null
-  // Never silently turn a rejected in-flight Commander V checkpoint into a peaceful Town.
+  // A rejected in-flight Commander V checkpoint stays on the bytes. Leaving it is an
+  // explicit career-entry action, never a silent parse.
   if ((savedMission?.kind === 'commander-four-gate-defense' || savedMission?.templateId === COMMANDER_FOUR_GATE_DEFENSE_ID)
     && !activeMission?.fourGateDefense) return null
   if ((savedMission?.kind === HEAVY_FIELD_KIND || (typeof savedMission?.templateId === 'string' && isHeavyFieldMissionId(savedMission.templateId)))
@@ -375,6 +376,20 @@ export function parseCareerProfile(value: unknown): CareerProfile | null {
   return profile
 }
 
+/** The enlistment with a rejected four-gate battle removed. Null when the save
+ * already reads, or when dropping that battle still does not produce a current profile. */
+export function careerWithoutRejectedFourGateMission(value: unknown): CareerProfile | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  if (parseCareerProfile(value)) return null
+  const raw = value as Record<string, unknown>
+  const mission = raw.activeMission
+  if (!mission || typeof mission !== 'object' || Array.isArray(mission)) return null
+  const saved = mission as Record<string, unknown>
+  if (saved.kind !== 'commander-four-gate-defense' && saved.templateId !== COMMANDER_FOUR_GATE_DEFENSE_ID) return null
+  const { activeMission: _mission, ...rest } = raw
+  return parseCareerProfile(rest)
+}
+
 /** Last stored bytes parsed per Storage. parseCareerProfile is a pure function of the bytes, so
  * identical bytes reuse its result; the cached profile is never handed out or mutated. */
 const parsedStoredBytes = new WeakMap<Storage, { bytes: string; profile: CareerProfile | null }>()
@@ -404,6 +419,31 @@ export class CareerProfileStore {
     const result = this.loadChecked()
     if (result.error) console.warn('[CareerProfileStore]', result.error)
     return result.profile
+  }
+
+  /** Readable career behind a rejected four-gate battle. Does not write. */
+  rejectedFourGateCareer(): CareerProfile | null {
+    try {
+      const raw = this.storage.getItem(CAREER_STORAGE_KEY)
+      if (raw === null) return null
+      return careerWithoutRejectedFourGateMission(JSON.parse(raw))
+    } catch { return null }
+  }
+
+  /** Explicitly end that unreadable battle and keep the enlistment. Other unreadable bytes stay untouched. */
+  abandonRejectedFourGateMission(): CareerProfile | null {
+    const next = this.rejectedFourGateCareer()
+    if (!next || next.activeMission) return null
+    try {
+      const serialized = JSON.stringify(cloneCareerProfile(next))
+      const stored = parseCareerProfile(JSON.parse(serialized))
+      if (!stored || stored.activeMission) return null
+      this.storage.setItem(CAREER_STORAGE_KEY, serialized)
+      parsedStoredBytes.set(this.storage, { bytes: serialized, profile: stored })
+      return structuredClone(stored)
+    } catch {
+      return null
+    }
   }
 
   save(profile: CareerProfile): boolean {

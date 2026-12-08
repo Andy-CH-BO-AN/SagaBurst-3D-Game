@@ -71,7 +71,6 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
   const status = document.createElement('p'); form.append(status); document.body.append(form)
   const button = (label: string, action: () => void) => { const b = document.createElement('button'); b.textContent = label; b.className = 'town-button'; b.onclick = () => { if (open) action() }; form.append(b); return b }
   button('返回主選單', leave)
-  if (loaded.error) { status.textContent = loaded.error; return }
   const start = async (profile: CareerProfile): Promise<boolean> => {
     if (!open) return false
     const generation = ++routeGeneration
@@ -385,6 +384,18 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
       back.onclick = () => { if (current()) { sessionStorage.removeItem(TOWN_ENTRY_KEY); loading.remove(); leave() } }; loading.append(back)
       return false
     }
+  }
+  if (loaded.error) {
+    status.textContent = loaded.error
+    if (store.rejectedFourGateCareer()) {
+      status.textContent = '這場四門守城與目前版本不合，原生涯資料已保留。離開任務會結束這一戰，角色與軍功仍在。'
+      button('離開任務', () => {
+        const next = store.abandonRejectedFourGateMission()
+        if (!next) { status.textContent = '離開任務尚未保存，請重試。'; return }
+        void start(next)
+      })
+    }
+    return
   }
   const showCreator = (replacement?: CareerProfile): void => {
     if (!open) return

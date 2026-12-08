@@ -1,6 +1,6 @@
 import { GATEHOUSE_SHELL, gatehouseLocal } from '../../src/town/TownGatehouse'
 import { SpatialGrid } from '../../src/world/SpatialGrid'
-import { commanderFourGateCurtainArcherIds, commanderFourGateGarrisonSlots, createCommanderFourGateDefenseRoster, fourGateReserveTrooperLoadout } from '../../src/career/CommanderFourGateDefenseRoster'
+import { commanderFourGateCurtainArcherIds, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, createCommanderFourGateDefenseRoster, fourGateHallCivilianLoadout, fourGateHallDefenderIds, fourGateHallHeavyLoadout, fourGateReserveOfficerShield, fourGateReserveTrooperLoadout } from '../../src/career/CommanderFourGateDefenseRoster'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../../src/town/TownBounds'
 import type { Player } from '../../src/player/Player'
 import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
@@ -10,7 +10,7 @@ import { type TownSiegeAttackerRole } from '../../src/career/TownFourGateSiege'
 import { FOUR_GATE_SIEGE_ESCORT_CLEARANCE, planCommanderFourGateDefenseDeployment } from '../../src/career/CommanderFourGateDefenseDeployment'
 import { officialCommandIsPlayerControlled } from '../../src/career/CareerCommandAuthority'
 import { planTownSiegeRamps, TOWN_SIEGE_MIN_WORLD_EDGE_INSET, townSiegeFrame } from '../../src/career/TownFourGateSiegePolicy'
-import { isAutonomousTownGuard } from '../../src/town/TownNativeGuardIdentity'
+import { isAutonomousTownGuard, isCommanderFourGateHallTrooper } from '../../src/town/TownNativeGuardIdentity'
 import { AIType, NPC, Faction } from '../../src/world/NPC'
 import { Vector3 } from 'three'
 import { AvailableBreachEntrances } from '../../src/navigation/AvailableBreachEntrances'
@@ -20,9 +20,12 @@ import { getCommanderMissionDefinition, createCommanderMission } from '../../src
 import { createCareerProfile } from '../../src/career/CareerProfile'
 import { careerRankFixture } from '../helpers/careerRankFixture'
 import { fourGateNativeSpecs } from '../helpers/fourGateDefenseRuntime'
-import { TOWN_GATES } from '../../src/town/TownLayout'
+import { TOWN_CENTER, TOWN_GATES, TOWN_PLAZA } from '../../src/town/TownLayout'
 import { FOUR_GATE_GROUND_FRONT } from '../../src/town/TownGateBarricades'
 import { getTownRampartLayout, townRampartHeight } from '../../src/town/TownRamparts'
+import { planFourGateHallTestudo, planFourGatePlazaCavalry } from '../../src/career/FourGateMuster'
+import { architectureSpec, townPlazaLayout } from '../../src/town/architecture/ArchitectureSpecs'
+import { townMerchantLoadout } from '../../src/town/TownMerchantEquipment'
 
 import { getTerrainHeight, getWalkRampHeight } from '../../src/world/Terrain'
 import { SiegeConvoy } from '../../src/campaign/SiegeConvoy'
@@ -58,7 +61,8 @@ describe('Siege deployment and shared rule ownership', () => {
       ...commanderFourGateGarrisonSlots(mission.id).filter(slot => slot.role === 'archer').map(slot => slot.actorId)])
     const javelins = new Set(roster.filter(actor => actor.unitKind === 'ranged').map(actor => actor.id))
     expect(catalog.friendlyCombatants).toBe(new Set([...stationed, ...autonomous]).size + 1)
-    expect([...stationed].filter(id => !isAutonomousTownGuard(id)).sort()).toEqual([...mission.friendlyActorIds].sort())
+    const uncommanded = new Set(autonomous)
+    expect([...stationed].filter(id => !uncommanded.has(id)).sort()).toEqual([...mission.friendlyActorIds].sort())
     const curtain = commanderFourGateCurtainArcherIds(mission.id)
     const docks = planTownSiegeRamps(layout, [], () => false, 'world-edge', FOUR_GATE_SIEGE_ESCORT_CLEARANCE)
     expect(curtain.every(id => autonomous.includes(id) && isAutonomousTownGuard(id)
@@ -84,6 +88,13 @@ describe('Siege deployment and shared rule ownership', () => {
       }
     }
     expect(reserve.actorIds.every(id => deployment.stations.get(id)?.kind === 'reserve')).toBe(true)
+    const hall = fourGateHallDefenderIds(mission.id)
+    const commanded = new Set(official.flatMap(squad => squad.actorIds))
+    expect(hall.every(id => !commanded.has(id) && deployment.stations.get(id)?.kind === 'hall'
+      && !officialCommandIsPlayerControlled(mission.officialSquad!, id))).toBe(true)
+    expect(hall.filter(isCommanderFourGateHallTrooper).every(isAutonomousTownGuard)).toBe(true)
+    expect(reserve.actorIds.some(id => id === 'merchant' || id.startsWith('civilian-'))).toBe(false)
+    expect(reserve.actorIds.some(id => id.includes(':reserve:lancer:')) && reserve.actorIds.includes('commander')).toBe(true)
     for (const [index, sector] of deployment.sectors.entries()) {
       expect(sector.wallActorIds).toEqual(official[index * 2].actorIds)
       expect(sector.cavalryActorIds).toEqual(official[index * 2 + 1].actorIds)
@@ -133,17 +144,48 @@ describe('Siege deployment and shared rule ownership', () => {
     expect(Math.max(...front.values()) - Math.min(...front.values())).toBeLessThanOrEqual(TOWN_SIEGE_MIN_WORLD_EDGE_INSET)
   })
 
-  it('equips reserve riders according to their identity without replacing the Merchant’s native weapons', () => {
+  it('equips plaza lancers alike, and keeps the merchant’s weapons when civilians add a T4 bow', () => {
     for (const faction of ['roman', 'viking'] as const) {
-      const civilian = fourGateReserveTrooperLoadout(faction, 'civilian')
-      const recruit = fourGateReserveTrooperLoadout(faction, 'recruit')
-      const merchant = fourGateReserveTrooperLoadout(faction, 'merchant')
-      const kit = { mountId: 'horse', meleeWeaponId: 'spear_t4',
+      const lancer = fourGateReserveTrooperLoadout(faction)
+      const civilian = fourGateHallCivilianLoadout(faction)
+      const kit = { meleeWeaponId: 'spear_t4',
         shieldId: faction === 'roman' ? 'centurion_aquila_shield_t4' : 'viking_dragonward_shield_t4' }
-      expect(civilian).toMatchObject(kit)
-      expect(recruit).toMatchObject(kit)
-      expect(merchant).toMatchObject({ mountId: 'horse', meleeWeaponId: 'sword_t5',
+      expect(lancer).toMatchObject({ ...kit, mountId: 'horse' })
+      expect(civilian).toMatchObject({ ...kit, mountId: null, rangedWeaponId: 'maki-ranger-bow-ranged' })
+      expect(townMerchantLoadout()).toMatchObject({ mountId: null, meleeWeaponId: 'sword_t5',
         secondaryMeleeWeaponId: 'axe_t5', shieldId: 'byzantine_eagle_shield_t5', rangedWeaponId: null })
+      const hallShield = faction === 'roman' ? 'centurion_aquila_shield_t4' : 'viking_dragonward_shield_t4'
+      expect(fourGateHallHeavyLoadout(faction, 'sword').loadout).toMatchObject({ shieldId: hallShield, mountId: null })
+      expect(fourGateHallHeavyLoadout(faction, 'spear').loadout).toMatchObject({ shieldId: hallShield, mountId: null })
+      expect(fourGateReserveOfficerShield(faction === 'roman' ? 'centurion' : 'dragon-oathguard')).toBe(hallShield)
+      expect(fourGateReserveOfficerShield(faction === 'roman' ? 'praetorian' : 'varangian')).toBeUndefined()
+    }
+  })
+
+  it('finds a plaza block and a door-facing hall block for both civic halls', () => {
+    for (const faction of ['roman', 'viking'] as const) {
+      const reserve = commanderFourGateMissionSquads(`muster-${faction}`).find(squad => squad.squadId === 10)!.actorIds
+      const plaza = planFourGatePlazaCavalry(faction, reserve)
+      const props = townPlazaLayout(faction)
+      expect(plaza.every(post => post.x >= TOWN_PLAZA.minX && post.x <= TOWN_PLAZA.maxX
+        && post.z >= TOWN_PLAZA.minZ && post.z <= TOWN_PLAZA.maxZ
+        && props.every(prop => Math.hypot(prop.x - post.x, prop.z - post.z) > prop.radius))).toBe(true)
+      const interior = architectureSpec(faction, 'town-center').interior!
+      const hall = planFourGateHallTestudo(faction, fourGateHallDefenderIds(`muster-${faction}`), 1)
+      let front = -Infinity
+      for (const post of hall.posts.values()) {
+        const localX = post.x - TOWN_CENTER.x, localZ = post.z - TOWN_CENTER.z
+        front = Math.max(front, localZ)
+        expect(localX).toBeGreaterThan(interior.minX)
+        expect(localX).toBeLessThan(interior.maxX)
+        expect(localZ).toBeGreaterThan(interior.minZ)
+        expect(localZ).toBeLessThan(interior.maxZ)
+      }
+      // The block stands in the hall, not packed into the doorway.
+      const mid = (interior.minZ + interior.maxZ) / 2
+      const centerZ = hall.center.z - TOWN_CENTER.z
+      expect(Math.abs(centerZ - mid)).toBeLessThan(Math.abs(centerZ - interior.maxZ))
+      expect(front).toBeLessThan(interior.maxZ - 3)
     }
   })
 

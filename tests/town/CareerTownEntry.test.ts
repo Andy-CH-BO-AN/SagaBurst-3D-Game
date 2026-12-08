@@ -3,12 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { acceptCaptainFrontline } from '../../src/career/CaptainBattleLaunch'
 import { acceptCareerOutpostRelief } from '../../src/career/CareerOutpostMission'
 import { createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
-import { CareerProfileStore } from '../../src/career/CareerProfileStore'
+import { CAREER_STORAGE_KEY, CareerProfileStore } from '../../src/career/CareerProfileStore'
+import { COMMANDER_FOUR_GATE_DEFENSE_ID } from '../../src/career/CommanderFourGateDefenseRoster'
 import { enterCareerTown } from '../../src/town/CareerTownEntry'
 import { showCommanderRetirementEnding } from '../../src/town/TownRetirementUI'
 import { TownScene } from '../../src/town/TownScene'
 import { HorseAssetLoadError } from '../../src/world/HorseAssetRegistry'
-import { CAREER_STORAGE_KEY } from '../../src/career/CareerProfileStore'
 import { MemoryStorage } from '../helpers/memoryStorage'
 import { claimCareerMission } from '../../src/career/CareerProfile'
 import { acceptHeavyFieldMission } from '../../src/career/HeavyFieldMission'
@@ -75,6 +75,53 @@ function settledTownDefeatProfile(): CareerProfile {
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); factionViews.length = 0 })
 
 describe('Town load failure recovery', () => {
+  it('leaves an unreadable four-gate battle from the career entry and keeps the enlistment', async () => {
+    const local = new MemoryStorage(), body = element()
+    vi.stubGlobal('localStorage', local); vi.stubGlobal('sessionStorage', new MemoryStorage())
+    vi.stubGlobal('document', { body, createElement: (tag: string) => element(tag) })
+    vi.stubGlobal('location', { search: '?nolock' }); vi.stubGlobal('window', {})
+    const store = new CareerProfileStore(local)
+    const profile = createCareerProfile('roman')
+    profile.totalMerit = 200; profile.availableMerit = 40
+    expect(store.save(profile)).toBe(true)
+    const rejected = { ...store.load()!, activeMission: { kind: 'commander-four-gate-defense', templateId: COMMANDER_FOUR_GATE_DEFENSE_ID, id: 'stuck-gate' } }
+    const bytes = JSON.stringify(rejected)
+    local.setItem(CAREER_STORAGE_KEY, bytes)
+    expect(store.loadChecked().profile).toBeNull()
+    expect(store.save(profile)).toBe(false)
+    expect(local.getItem(CAREER_STORAGE_KEY)).toBe(bytes)
+    vi.mocked(TownScene.create).mockResolvedValue({ start: vi.fn() } as unknown as TownScene)
+    enterCareerTown(element() as unknown as HTMLElement, vi.fn(), vi.fn())
+    const leaveMission = findText(body, '離開任務')
+    expect(leaveMission).toBeDefined()
+    expect(findText(body, '返回主選單')).toBeDefined()
+    leaveMission!.onclick!()
+    await Promise.resolve()
+    expect(local.getItem(CAREER_STORAGE_KEY)).not.toBe(bytes)
+    const resumed = store.load()!
+    expect(resumed.activeMission).toBeUndefined()
+    expect(resumed.totalMerit).toBe(200)
+    expect(resumed.availableMerit).toBe(40)
+    const started = vi.mocked(TownScene.create).mock.calls[0][1]
+    expect(started.activeMission).toBeUndefined()
+    expect(started.totalMerit).toBe(200)
+  })
+
+  it('does not offer to leave a mission when the career bytes themselves are unreadable', () => {
+    const local = new MemoryStorage(), body = element()
+    vi.stubGlobal('localStorage', local); vi.stubGlobal('sessionStorage', new MemoryStorage())
+    vi.stubGlobal('document', { body, createElement: (tag: string) => element(tag) })
+    vi.stubGlobal('location', { search: '?nolock' }); vi.stubGlobal('window', {})
+    const store = new CareerProfileStore(local)
+    const bytes = JSON.stringify({ ...createCareerProfile('roman'), version: 1 })
+    local.setItem(CAREER_STORAGE_KEY, bytes)
+    enterCareerTown(element() as unknown as HTMLElement, vi.fn(), vi.fn())
+    expect(findText(body, '離開任務')).toBeUndefined()
+    expect(findText(body, '返回主選單')).toBeDefined()
+    expect(store.abandonRejectedFourGateMission()).toBeNull()
+    expect(local.getItem(CAREER_STORAGE_KEY)).toBe(bytes)
+  })
+
   it('shows a retryable horse-load error without recovering the mission or altering its saved state, and retries only once', async () => {
     const local = new MemoryStorage(), body = element()
     vi.stubGlobal('localStorage', local); vi.stubGlobal('sessionStorage', new MemoryStorage())

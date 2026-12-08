@@ -33,6 +33,10 @@ export interface BattleFormationActor {
   battleFormation: BattleFormationSeatState | null
   holdBattleFormationSeat(seat: BattleFormationSeatState, position: THREE.Vector3, facing: THREE.Vector3, speedLimit: number): void
   setTacticalOrder(order: TacticalOrder): void
+  /** Working shield. Absent keeps the traits captured when the formation opened. A broken shield is false. */
+  readonly shieldActive?: boolean
+  /** Bow or javelin in hand. Absent keeps the traits captured when the formation opened. */
+  readonly formationRanged?: boolean
 }
 
 /** Who the formation follows on Follow me: the player. */
@@ -147,6 +151,21 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     }
   }
 
+  /** A broken shield leaves the front. Sheathing a bow joins the melee ranks; drawing it returns him to the archers. */
+  private kitChanged(): boolean {
+    let changed = false
+    for (const member of this.members) {
+      const shield = member.actor.shieldActive
+      const ranged = member.actor.formationRanged
+      const nextShield = shield === undefined ? member.traits.shield : shield
+      const nextRanged = ranged === undefined ? member.traits.ranged : ranged
+      if (nextShield === member.traits.shield && nextRanged === member.traits.ranged) continue
+      member.traits = { ...member.traits, shield: nextShield, ranged: nextRanged }
+      changed = true
+    }
+    return changed
+  }
+
   /** Seats everyone for the current head count and corridor. */
   relayout(): void {
     const forward = { x: Math.sin(this.heading), z: Math.cos(this.heading) }
@@ -177,6 +196,7 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
       if (actor.dead || placed && actor.battleFormation !== seat) this.members.splice(i, 1)
     }
     if (this.members.length === 0) return false
+    if (this.kind !== 'wedge' && this.kitChanged()) this.refillAt = this.elapsed
     if ((this.kind === 'testudo' || this.kind === 'circle') && this.members.every(member => member.traits.ranged)) { this.dissolve(); return false }
     if (this.kind === 'wedge' && (this.mode === 'advance' || this.mode === 'charge')
       && this.members.some(member => member.seat.contact)) {
@@ -443,7 +463,7 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
   private seatWorld(member: Member<A>, forward: THREE.Vector3, right: THREE.Vector3): THREE.Vector3 {
     const { actor, slot } = member
     const position = seatPosition(this.anchor, forward, right, slot, new THREE.Vector3())
-    position.y = !this.wall ? surfaceHeight(position.x, position.z, actor.combatPosition.y)
+    position.y = !this.wall ? (raisedFloorHeight(this.anchor) ?? surfaceHeight(position.x, position.z, actor.combatPosition.y))
       : slot.row < this.wall.rows ? this.wall.line.heightAt(position.x, position.z) ?? this.wall.line.y
         : getTerrainHeight(position.x, position.z)
     return position
@@ -492,6 +512,17 @@ function seatFacing(forward: THREE.Vector3, right: THREE.Vector3, slot: BattleFo
 function seatPosition(anchor: THREE.Vector3, forward: THREE.Vector3, right: THREE.Vector3, slot: BattleFormationSlot, out: THREE.Vector3): THREE.Vector3 {
   return out.set(anchor.x + right.x * slot.lateral - forward.x * slot.back, anchor.y,
     anchor.z + right.z * slot.lateral - forward.z * slot.back)
+}
+
+/**
+ * Town-center floors sit a short step above the ground. A formation opened on
+ * that floor keeps every seat there: dropping the feet onto the terrain puts
+ * them inside the foundation, which shoves the company out through the door.
+ * Wall walks are higher and use their own surface.
+ */
+function raisedFloorHeight(anchor: THREE.Vector3): number | null {
+  const rise = anchor.y - getTerrainHeight(anchor.x, anchor.z)
+  return rise > .35 && rise < 2 ? anchor.y : null
 }
 
 /** Ground height, or a walkway / ramp surface level with the soldier. */
