@@ -869,9 +869,10 @@ export class CommanderFourGateDefenseController {
         .filter(ramp => ramp?.controller.assigned)
       const pace = ramps.length ? Math.max(...ramps.map(ramp => ramp!.controller.currentSpeed)) : FOUR_GATE_RESERVE.marchSpeed
       const step = Math.min(remaining, pace * dt)
+      // Heading from before the step: the final step lands on the point and leaves no direction.
+      testudo.group.rotation.y = Math.atan2(stop.x - position.x, stop.z - position.z)
       position.x += (stop.x - position.x) / remaining * step
       position.z += (stop.z - position.z) / remaining * step
-      testudo.group.rotation.y = Math.atan2(stop.x - position.x, stop.z - position.z)
       return false
     }
     // Tried once per session; a testudo that broke up leaves its soldiers holding where they stand.
