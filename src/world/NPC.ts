@@ -224,6 +224,12 @@ const NPC_DETOUR_STUCK_SECONDS = 0.75
 const NPC_DETOUR_FOOT_PROGRESS_DISTANCE = 0.25
 const NPC_DETOUR_MOUNTED_PROGRESS_DISTANCE = 0.45
 const NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES = 24
+/** A blocked melee pursuit first takes a hostile it can walk straight to within this reach. */
+const NPC_ADJACENT_RETARGET_RANGE = 8
+/** Same-floor tolerance; anyone higher or lower than this is the layered route's problem. */
+const NPC_ADJACENT_RETARGET_MAX_RISE = 1.2
+/** Chase frames between adjacent scans while a blocked pursuit keeps hacking a structure. */
+const NPC_ADJACENT_RETARGET_INTERVAL_FRAMES = 12
 const RANGED_TRAJECTORY_SEGMENT_LENGTH = 3.0
 const RANGED_TRAJECTORY_MAX_SEGMENTS = 16
 export const RANGED_AI_LAUNCH_HEIGHT = 1.25
@@ -811,6 +817,8 @@ export class NPC {
   private readonly _attackSight = new RangedSightReuse()
   private readonly _chaseBlockerReuse = new RangedValueReuse<ObstacleData | null>()
   private _chaseRangedScanFrames = 0
+  private _adjacentRetargetFrames = 0
+  private readonly _adjacentRetargetCandidates: NPC[] = []
   private _chaseRangedScanStaggered = false
   private _lastControlledDirX = 0
   private _lastControlledDirZ = 0
@@ -2940,6 +2948,60 @@ export class NPC {
     return true
   }
 
+  /**
+   * A blocked pursuit never breaks a structure while a hostile it can walk
+   * straight to stands beside it: the unreachable target is deferred and the
+   * nearest such hostile becomes the target instead.
+   */
+  private _trySwitchToAdjacentReachableTarget(
+    player: Player,
+    allNPCs: NPC[],
+    hostileNpcGrid: SpatialGrid<NPC> | null,
+    obstacles: ObstacleData[],
+    blockedTarget: NPC | Player | null,
+  ): boolean {
+    if (this.missionCombatTarget !== undefined) return false
+    if (this._adjacentRetargetFrames > 0) { this._adjacentRetargetFrames--; return false }
+    this._adjacentRetargetFrames = NPC_ADJACENT_RETARGET_INTERVAL_FRAMES
+    const origin = this.combatPosition
+    const radius = this._movementObstacleRadius(), height = this._movementObstacleHeight()
+    const walkable = (position: THREE.Vector3): boolean => Math.abs(position.y - origin.y) <= NPC_ADJACENT_RETARGET_MAX_RISE
+      && findBlockingObstacleAlongPath(origin, position, radius, height, 0, obstacles) === null
+    let bestIsPlayer = false
+    let bestNpc: NPC | null = null
+    let bestDistSq = NPC_ADJACENT_RETARGET_RANGE * NPC_ADJACENT_RETARGET_RANGE
+
+    if (this.targetsPlayer && blockedTarget !== player && player.targetable && !player.dead
+      && this.combatTargetAllowed?.(player) !== false && this._pursuitTargetAllowed(player)) {
+      const position = this._getPlayerPosition(player, this._tmpTargetPosition)
+      const distSq = origin.distanceToSquared(position)
+      if (distSq <= bestDistSq && walkable(position)) { bestIsPlayer = true; bestDistSq = distSq }
+    }
+    const candidates = hostileNpcGrid
+      ? hostileNpcGrid.getNearbyInto(origin, NPC_ADJACENT_RETARGET_RANGE, this._adjacentRetargetCandidates)
+      : allNPCs
+    for (const candidate of candidates) {
+      if (candidate === this || candidate === blockedTarget || candidate.dead || !combatAllegiancesHostile(this, candidate)
+        || this.combatTargetAllowed?.(candidate) === false || !this._pursuitTargetAllowed(candidate)) continue
+      const distSq = origin.distanceToSquared(candidate.combatPosition)
+      if (distSq >= bestDistSq || !walkable(candidate.combatPosition)) continue
+      bestIsPlayer = false
+      bestNpc = candidate
+      bestDistSq = distSq
+    }
+    this._adjacentRetargetCandidates.length = 0
+    if (!bestIsPlayer && bestNpc === null) return false
+
+    if (blockedTarget) this._deferUnreachableTarget(blockedTarget)
+    this._cachedTargetIsPlayer = bestIsPlayer
+    this._cachedTargetNpc = bestNpc
+    this._adjacentRetargetFrames = 0
+    this._clearObstacleDetour()
+    this._clearNavigationPath()
+    this._clearSiegeFallback()
+    return true
+  }
+
   private _getPlayerPosition(player: Player, out: THREE.Vector3): THREE.Vector3 {
     if (player.isMounted && player.currentMount && !player.currentMount.isFlyingMount) {
       return out.copy(player.currentMount.group.position)
@@ -4078,6 +4140,13 @@ export class NPC {
       this._clearSiegeFallback()
     }
     const pursuitGate = this._readyPursuitGate(layeredStep, obstacles)
+    // Someone to fight right here beats breaking a structure toward a target that cannot be reached.
+    if (navigationRoute === 'unreachable' && !pursuitGate && !this.hasSiegeObstacle && !this.hasActiveRangedWeapon
+      && this._trySwitchToAdjacentReachableTarget(player, allNPCs, hostileNpcGrid, obstacles,
+        targetInfo.isPlayer ? player : targetInfo.npc ?? null)) {
+      this.state = AIState.CHASE
+      return
+    }
     let siegeObstacle = pursuitGate ?? (navigationRoute === 'unreachable'
       ? (this._getActiveSiegeObstacle(targetInfo.position, obstacles)
          ?? (layeredNav && isCrossLayer ? this._getActiveSiegeObstacle(this._tmpNavigationTarget, obstacles) : null))
