@@ -1,4 +1,4 @@
-import { Vector3 } from 'three'
+import { Box3, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 import {
   assignBattleFormation,
@@ -13,13 +13,15 @@ import {
   type BattleFormationSeatState,
   type BattleFormationTraits,
 } from '../../src/battle/BattleFormation'
-import { BattleFormationRuntime } from '../../src/battle/BattleFormationRuntime'
+import { BattleFormationRuntime, measureCorridorWidth } from '../../src/battle/BattleFormationRuntime'
+import { NavigationGrid } from '../../src/navigation/NavigationGrid'
 import { OpeningBattleFormations, type OpeningFormationActor } from '../../src/battle/OpeningBattleFormation'
 import type { TacticalOrder } from '../../src/battle/TacticalOrder'
 import type { NavigationWorld } from '../../src/navigation/NavigationWorld'
 import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
 import { getTownRampartLayout } from '../../src/town/TownRamparts'
-import { claimFlatTerrainOverride, releaseFlatTerrainOverride, resolveEntityCollision, type EntityCollisionBody } from '../../src/world/Terrain'
+import { claimFlatTerrainOverride, releaseFlatTerrainOverride, resolveEntityCollision, type EntityCollisionBody, type ObstacleData } from '../../src/world/Terrain'
+import type { DamageableObstacle } from '../../src/world/DamageableObstacle'
 
 const foot = (extra: Partial<BattleFormationTraits> = {}): BattleFormationTraits =>
   ({ mounted: false, flying: false, shield: false, ranged: false, lance: false, ...extra })
@@ -194,6 +196,20 @@ function attackingWedge(runtime: BattleFormationRuntime<Soldier>): Soldier[] {
   return riders
 }
 
+type Block = [minX: number, minZ: number, maxX: number, maxZ: number]
+
+/** Open ground (2 m cells) with trees and other obstacles (walls, barricades), and no town or outpost layers. */
+function groundWorld(trees: readonly Block[], others: readonly Block[] = []): { navigation: NavigationWorld; obstacles: ObstacleData[] } {
+  const grid = new NavigationGrid({ minX: -50, maxX: 50, minZ: -50, maxZ: 50 })
+  const obstacle = ([minX, minZ, maxX, maxZ]: Block, tree: boolean): ObstacleData => ({
+    box: new Box3(new Vector3(minX, 0, minZ), new Vector3(maxX, 6, maxZ)), isBarricade: !tree,
+    damageable: tree ? { kind: 'tree' } as DamageableObstacle : undefined,
+  })
+  const obstacles = [...trees.map(block => obstacle(block, true)), ...others.map(block => obstacle(block, false))]
+  for (const { box } of obstacles) grid.setBlockedBox(box, true)
+  return { navigation: { grid, townNav: null, outpostNav: null } as unknown as NavigationWorld, obstacles }
+}
+
 describe('Live battle formations', () => {
   it('breaks a testudo up on Charge', () => {
     const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
@@ -300,6 +316,39 @@ describe('Live battle formations', () => {
     runtime.update(.1)
     const seats = new Set(soldiers.map(actor => `${actor.seatPosition.x.toFixed(2)},${actor.seatPosition.z.toFixed(2)}`))
     expect(seats.size).toBe(4)
+  })
+
+  it('narrows for a gate or a gap between barricades, but not for a tree beside the path at any heading', () => {
+    const beside = groundWorld([[2.2, 4.6, 3, 5.4]])
+    expect(measureCorridorWidth(beside.navigation, beside.obstacles, new Vector3(), 0)).toBe(Infinity)
+    // Marching at 45°, a tree on a cell corner (2×2 cells) is crossed corner to corner, about 5.7 m.
+    const diagonal = groundWorld([[1.72, -2.52, 2.52, -1.72]])
+    expect(measureCorridorWidth(diagonal.navigation, diagonal.obstacles, new Vector3(), Math.PI / 4, 0)).toBe(Infinity)
+    const gate = groundWorld([], [[-50, 9.6, -3, 10.4], [3, 9.6, 50, 10.4]])
+    expect(measureCorridorWidth(gate.navigation, gate.obstacles, new Vector3(), 0)).toBeLessThanOrEqual(6)
+    const barricades = groundWorld([], [[-6.5, 9.6, -2.5, 10.4], [2.5, 9.6, 6.5, 10.4]])
+    expect(measureCorridorWidth(barricades.navigation, barricades.obstacles, new Vector3(), 0)).toBeLessThanOrEqual(5)
+  })
+
+  it('keeps a wedge at full width past a tree, easing aside only the rider whose seat it covers', () => {
+    // A tree on the line the wedge is centred on, covering the right-hand seat of its middle rank.
+    const { navigation, obstacles } = groundWorld([[2.2, -.4, 3, .4]])
+    const runtime = new BattleFormationRuntime<Soldier>(() => navigation, obstacles)
+    const riders = Array.from({ length: 9 }, (_, i) => new Soldier(`c${i}`, true, i - 4, -i))
+    runtime.create(3, 'wedge', 'roman_lancer', riders.map(actor => ({ actor, traits: rider({ speed: 12 }) })),
+      new Vector3(), new Vector3(0, 0, 1))
+    runtime.command('roman_lancer', 'defend')
+    const rank = (z: number) => riders.filter(actor => Math.abs(actor.seatPosition.z - z) < .01).map(actor => actor.seatPosition.x).sort((a, b) => a - b)
+    runtime.update(.1)
+    // The seat eases aside rather than jumping (which would read as a re-seat and halt the rider).
+    expect(rank(0)[2]).toBeGreaterThan(2.6 - .5)
+    for (let i = 0; i < 10; i++) runtime.update(.1)
+    // Rows of 1-3-5 riders 2.6 m apart: the back rank keeps its full width.
+    expect(rank(-3.4).map(x => x.toFixed(1))).toEqual(['-5.2', '-2.6', '0.0', '2.6', '5.2'])
+    const middle = rank(0)
+    expect(middle.slice(0, 2).map(x => x.toFixed(1))).toEqual(['-2.6', '0.0'])
+    expect(navigation.grid.isBlocked(navigation.grid.worldToCell({ x: middle[2], z: 0 })!)).toBe(false)
+    expect(middle[2] - middle[1]).toBeGreaterThanOrEqual(1.3)
   })
 
   it('never stands a block wider than its cap, even on open ground (a testudo plugging a gate)', () => {
