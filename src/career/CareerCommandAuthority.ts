@@ -51,11 +51,15 @@ const validId = (value: unknown): value is string => typeof value === 'string' &
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const nonnegative = (value: unknown): number => finite(value) ? Math.max(0, value) : 0
 const orders: readonly TacticalOrder[] = ['follow', 'attack', 'charge', 'defend', 'formation']
+const savedStatus = (value: unknown): PersonalActorCheckpoint['status'] =>
+  value === 'reserve' || value === 'deployed' || value === 'dead' || value === 'exited' ? value : 'reserve'
 function parsePosition(value: unknown): PersonalActorPosition | undefined {
   if (!value || typeof value !== 'object') return undefined
   const raw = value as Partial<PersonalActorPosition>
-  return finite(raw.x) && finite(raw.z) && finite(raw.yaw)
-    ? { x: raw.x, z: raw.z, yaw: raw.yaw, ...(finite(raw.y) ? { y: raw.y } : {}) } : undefined
+  if (!finite(raw.x) || !finite(raw.z) || !finite(raw.yaw)) return undefined
+  const point: PersonalActorPosition = { x: raw.x, z: raw.z, yaw: raw.yaw }
+  if (finite(raw.y)) point.y = raw.y
+  return point
 }
 
 /** Official actor IDs use the same actor state schema without HR membership restrictions. */
@@ -67,16 +71,14 @@ export function parseCommandActorCheckpoint(value: unknown): PersonalActorCheckp
   if (raw.fall == null && raw.formation == null && raw.boarding == null && raw.eaglePadId == null
     && raw.outpostRampartGarrison == null && raw.townRampartGarrison == null
     && (raw.mount == null || raw.mount.flight == null)) {
-    const status = raw.status && ['reserve', 'deployed', 'dead', 'exited'].includes(raw.status) ? raw.status : 'reserve'
+    // Same keys in the same order as the full parser, assigned rather than spread.
+    const parsed: PersonalActorCheckpoint = { status: savedStatus(raw.status) }
     const position = parsePosition(raw.position)
-    const parsed: PersonalActorCheckpoint = {
-      status,
-      ...(position ? { position } : {}),
-      ...(finite(raw.hp) ? { hp: nonnegative(raw.hp) } : {}),
-      ...(finite(raw.ammo) ? { ammo: Math.floor(nonnegative(raw.ammo)) } : {}),
-      ...(finite(raw.shieldImpact) ? { shieldImpact: nonnegative(raw.shieldImpact) } : {}),
-      ...(raw.order && orders.includes(raw.order) ? { order: raw.order } : {}),
-    }
+    if (position) parsed.position = position
+    if (finite(raw.hp)) parsed.hp = nonnegative(raw.hp)
+    if (finite(raw.ammo)) parsed.ammo = Math.floor(nonnegative(raw.ammo))
+    if (finite(raw.shieldImpact)) parsed.shieldImpact = nonnegative(raw.shieldImpact)
+    if (raw.order && orders.includes(raw.order)) parsed.order = raw.order
     if (raw.mount && finite(raw.mount.hp)) {
       const mountPoint = parsePosition(raw.mount.position)
       if (mountPoint) parsed.mount = {
@@ -86,7 +88,7 @@ export function parseCommandActorCheckpoint(value: unknown): PersonalActorCheckp
     }
     return parsed
   }
-  const status = raw.status && ['reserve', 'deployed', 'dead', 'exited'].includes(raw.status) ? raw.status : 'reserve'
+  const status = savedStatus(raw.status)
   const point = parsePosition(raw.position)
   const mountPoint = parsePosition(raw.mount?.position)
   const formationPoint = parsePosition(raw.formation?.position)
