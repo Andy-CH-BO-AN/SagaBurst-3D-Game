@@ -12,7 +12,7 @@ export default defineConfig(env => mergeConfig(viteConfig(env), {
     reporters: ['default', './tests/tooling/vitest-budget-reporter.mjs'],
     maxWorkers: 2,
     allowOnly: false,
-    // Deadlock protection; the reporter independently enforces the leaf budget, including cleanup.
+    // Deadlock protection; the reporter independently enforces 100ms including cleanup.
     testTimeout: 5000,
   },
 }))

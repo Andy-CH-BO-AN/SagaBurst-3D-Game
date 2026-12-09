@@ -143,9 +143,54 @@ export function getTownRampartLayout(): TownRampartLayout {
   layout.gatehouses = TOWN_GATES.map(gate => getTownGatehouse(gate, floors.get(gate.id)!, (x, z) => townRampartHeight(layout, x, z)))
   return layout
 }
-export function townRampartHeight(layout: Pick<TownRampartLayout, 'decks'>, x: number, z: number): number | null {
-  for (const deck of layout.decks) { const y = getWalkRampHeight(deck.surface, x, z); if (y !== null) return y }
+const CELL = 8
+
+/** Height queries for one fixed deck list. Decks are tested in list order, so the
+ * first surface that contains the point matches a straight scan of that list. */
+export function rampartHeightIndex(decks: readonly TownWalkway[]): (x: number, z: number) => number | null {
+  const cells = new Map<string, number[]>()
+  decks.forEach((deck, index) => {
+    const box = deck.box
+    const x0 = Math.floor(box.min.x / CELL), x1 = Math.floor(box.max.x / CELL)
+    const z0 = Math.floor(box.min.z / CELL), z1 = Math.floor(box.max.z / CELL)
+    for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) {
+      const key = `${cx},${cz}`
+      const list = cells.get(key)
+      if (list) list.push(index)
+      else cells.set(key, [index])
+    }
+  })
+  return (x, z) => {
+    const list = cells.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`)
+    if (!list) return null
+    for (const index of list) {
+      const y = getWalkRampHeight(decks[index].surface, x, z)
+      if (y !== null) return y
+    }
+    return null
+  }
+}
+
+const deckCells = new WeakMap<object, { count: number; query?: (x: number, z: number) => number | null }>()
+
+function linearRampartHeight(decks: readonly { surface: WalkRampSurface }[], x: number, z: number): number | null {
+  for (const deck of decks) { const y = getWalkRampHeight(deck.surface, x, z); if (y !== null) return y }
   return null
+}
+
+/** First deck in list order whose walk surface contains the point. A repeated query
+ * of an unchanged deck list uses a grid; the first query, and every list that is
+ * still growing, stays a straight scan so the answer cannot depend on a stale index. */
+export function townRampartHeight(layout: Pick<TownRampartLayout, 'decks'>, x: number, z: number): number | null {
+  const decks = layout.decks
+  if (decks.length < 48) return linearRampartHeight(decks, x, z)
+  let entry = deckCells.get(layout)
+  if (!entry || entry.count !== decks.length) {
+    deckCells.set(layout, { count: decks.length })
+    return linearRampartHeight(decks, x, z)
+  }
+  if (!entry.query) entry.query = rampartHeightIndex(decks)
+  return entry.query(x, z)
 }
 /** Exact sloped slab shared by visuals and projectile volumes, with no solid wall below it. */
 export function slabGeometry(s: WalkRampSurface, thickness = .35, base?: ObstacleData['solidBelow']): THREE.BufferGeometry {

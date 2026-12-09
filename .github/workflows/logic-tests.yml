@@ -22,7 +22,7 @@ on:
 # Read-only token permissions are inherited from caller CI workflow.
 jobs:
   # One job, one execution. All PRs and pushes run the full logic suite under
-  # the 600 case limit and the per-leaf budget in tests/tooling/budget.cjs.
+  # the 600 cases hard limit and 100ms per-leaf budget.
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 30

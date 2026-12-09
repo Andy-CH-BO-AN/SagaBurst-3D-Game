@@ -62,6 +62,30 @@ function parsePosition(value: unknown): PersonalActorPosition | undefined {
 export function parseCommandActorCheckpoint(value: unknown): PersonalActorCheckpoint | undefined {
   if (!value || typeof value !== 'object') return undefined
   const raw = value as Partial<PersonalActorCheckpoint>
+  // The four-gate roster is thousands of actors with only a pose, hp and sometimes a mount.
+  // Skipping the absent flight, fall and formation parsers keeps that record identical.
+  if (raw.fall == null && raw.formation == null && raw.boarding == null && raw.eaglePadId == null
+    && raw.outpostRampartGarrison == null && raw.townRampartGarrison == null
+    && (raw.mount == null || raw.mount.flight == null)) {
+    const status = raw.status && ['reserve', 'deployed', 'dead', 'exited'].includes(raw.status) ? raw.status : 'reserve'
+    const position = parsePosition(raw.position)
+    const parsed: PersonalActorCheckpoint = {
+      status,
+      ...(position ? { position } : {}),
+      ...(finite(raw.hp) ? { hp: nonnegative(raw.hp) } : {}),
+      ...(finite(raw.ammo) ? { ammo: Math.floor(nonnegative(raw.ammo)) } : {}),
+      ...(finite(raw.shieldImpact) ? { shieldImpact: nonnegative(raw.shieldImpact) } : {}),
+      ...(raw.order && orders.includes(raw.order) ? { order: raw.order } : {}),
+    }
+    if (raw.mount && finite(raw.mount.hp)) {
+      const mountPoint = parsePosition(raw.mount.position)
+      if (mountPoint) parsed.mount = {
+        armorImpactRemaining: finite(raw.mount.armorImpactRemaining) ? Math.min(50, nonnegative(raw.mount.armorImpactRemaining)) : undefined,
+        hp: nonnegative(raw.mount.hp), mounted: raw.mount.mounted === true, position: mountPoint,
+      }
+    }
+    return parsed
+  }
   const status = raw.status && ['reserve', 'deployed', 'dead', 'exited'].includes(raw.status) ? raw.status : 'reserve'
   const point = parsePosition(raw.position)
   const mountPoint = parsePosition(raw.mount?.position)
