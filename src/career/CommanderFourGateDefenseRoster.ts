@@ -5,20 +5,21 @@ import { TOWN_PLAYABLE_WORLD_BOUND } from '../town/TownBounds'
 import { TOWN_CENTER, TOWN_GATES, townGatePoint, type TownGateId } from '../town/TownLayout'
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import { AIType, Faction } from '../world/NPC'
-import { createTownSiegeCrewSlots, TOWN_SIEGE_WORLD_EDGE_INSET, townSiegeWorldEdgeInset, type TownSiegeCrewSlot } from './TownFourGateSiegePolicy'
+import { createTownSiegeCrewSlots, TOWN_SIEGE_WORLD_EDGE_INSET, townSiegeHeroInfantry, townSiegeWorldEdgeInset, type TownSiegeCrewSlot } from './TownFourGateSiegePolicy'
+import { FOUR_GATE_RESERVE_COMPANY, FOUR_GATE_RESERVE_SIZE, type FourGateReserveRole } from './CommanderFourGateReserve'
 import { TOWN_AUTONOMOUS_GUARD_IDS } from '../town/TownNativeGuardIdentity'
 import { isCivilian, townRosterIdentity, type TownActorSpec } from '../town/TownRules'
 import type { OfficialCommandSquad } from './CareerCommandAuthority'
 import { COMMANDER_TOWN_GATE_ORDER, commanderGateDefenseSlots } from './CommanderTownRoster'
 
 export const COMMANDER_FOUR_GATE_DEFENSE_ID = 'commander-four-gate-defense'
-export const COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION = 4 as const
+export const COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION = 5 as const
 export type CommanderEnemyRosterVersion = typeof COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION
 export const COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION = 6 as const
 export const FOUR_GATE_SQUAD_SIZE = 50
 export const FOUR_GATE_RESERVE_SQUAD = 10
 const FLANK_INFANTRY = { melee: 15, spear: 10 } as const
-export const COMMANDER_FOUR_GATE_DEFENSE_ENEMIES = TOWN_GATES.length * (110 + 2 * (FLANK_INFANTRY.melee + FLANK_INFANTRY.spear))
+export const COMMANDER_FOUR_GATE_DEFENSE_ENEMIES = TOWN_GATES.length * (110 + 2 * (FLANK_INFANTRY.melee + FLANK_INFANTRY.spear) + FOUR_GATE_RESERVE_SIZE)
 export const COMMANDER_FOUR_GATE_DEFENSE_ARCHERS_PER_GATE = 30
 export const COMMANDER_FOUR_GATE_DEFENSE_VANGUARD_PER_GATE = 25
 export const COMMANDER_FOUR_GATE_GARRISON_PER_GATE = { archer: 10, infantry: 10, spear: 5 } as const
@@ -30,8 +31,10 @@ export const COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS = 180
 export interface CommanderFourGateDefenseSlot {
   actorId: string
   gateId: TownGateId
-  role: 'pusher' | 'assault' | 'lancer' | 'archer' | 'infantry' | 'vanguard' | 'flank-melee' | 'flank-spear'
+  role: 'pusher' | 'assault' | 'lancer' | 'archer' | 'infantry' | 'vanguard' | 'flank-melee' | 'flank-spear' | 'reserve'
   tier: 3 | 4 | 5
+  /** Only for `reserve`: the soldier's place in that gate's reserve company. */
+  reserveRole?: FourGateReserveRole
   /** Stable authored role slot, not a position in a saved NPC array. */
   slot: number
   side?: -1 | 1
@@ -67,6 +70,10 @@ export function commanderFourGateDefenseSlots(missionId: string,
     for (let slot = 1; slot <= COMMANDER_FOUR_GATE_DEFENSE_VANGUARD_PER_GATE; slot++) {
       slots.push({ actorId: `${missionId}:${gate.id}:vanguard:t3:${slot}`, gateId: gate.id, role: 'vanguard', tier: 3, slot })
     }
+    // Reserve company in command-succession order: the captain, then the T4 assault infantry.
+    for (const { role, count, tier } of FOUR_GATE_RESERVE_COMPANY) for (let slot = 1; slot <= count; slot++) {
+      slots.push({ actorId: `${missionId}:${gate.id}:reserve:${role}:${slot}`, gateId: gate.id, role: 'reserve', reserveRole: role, tier, slot })
+    }
   }
   return slots
 }
@@ -99,6 +106,35 @@ function vanguard(slot: CommanderFourGateDefenseSlot, faction: CharacterFaction)
   return { actorId: slot.actorId, x: point.x, z: point.z, faction: Faction.ENEMY, characterFaction: faction,
     aiType: AIType.MELEE, name: `${gateLabel} Vanguard T3`, tier: 3, characterTier: 3,
     cavalry: false, respawnEnabled: false, presetId, loadout: { ...UNIT_PRESETS[presetId].tierLoadouts[3], mountId: null } }
+}
+
+/** Reserve company index of a slot, in succession order (0 is the captain). */
+function reserveIndex(slot: CommanderFourGateDefenseSlot): number {
+  let index = 0
+  for (const company of FOUR_GATE_RESERVE_COMPANY) {
+    if (company.role === slot.reserveRole) return index + slot.slot - 1
+    index += company.count
+  }
+  throw new Error(`Unknown reserve role ${slot.reserveRole}`)
+}
+
+/** Reserve company: mustered on the gate lane behind the vanguard, eight files across. */
+function reserve(slot: CommanderFourGateDefenseSlot, faction: CharacterFaction): NpcSpawnSpec {
+  const gate = TOWN_GATES.find(gate => gate.id === slot.gateId)!, role = slot.reserveRole!
+  const gateCoordinate = Math.max(Math.abs(Math.sin(gate.yaw) * gate.x), Math.abs(Math.cos(gate.yaw) * gate.z))
+  const index = reserveIndex(slot), file = index % 8, rank = Math.floor(index / 8)
+  const fromEdge = Math.max(4, townSiegeWorldEdgeInset(gate.id) + 4 - rank * 2.5)
+  const point = townGatePoint(gate, (file - 3.5) * 1.6, -(TOWN_PLAYABLE_WORLD_BOUND - fromEdge - gateCoordinate))
+  const gateLabel = `${gate.id[0].toUpperCase()}${gate.id.slice(1)}`
+  const base = { actorId: slot.actorId, x: point.x, z: point.z }
+  if (role === 'captain' || role === 'assault') {
+    return { ...base, ...townSiegeHeroInfantry(faction, role === 'captain'),
+      name: `${gateLabel} Reserve ${role === 'captain' ? 'Captain T5' : 'Assault T4'}` }
+  }
+  const footRole = role === 'spear' ? 'spear' : role === 'archer' ? 'archer' : 'melee'
+  return { ...base, faction: Faction.ENEMY, characterFaction: faction, aiType: role === 'archer' ? AIType.RANGED : AIType.MELEE,
+    name: `${gateLabel} Reserve ${role === 'spear' ? 'Spearman' : role === 'archer' ? 'Archer' : 'Infantry'} T3`, tier: 3, characterTier: 3,
+    cavalry: false, respawnEnabled: false, ...fourGateFootLoadout(faction, footRole, 3) }
 }
 
 export const FOUR_GATE_OFFICER_IDS = [
@@ -329,6 +365,8 @@ export function createCommanderFourGateDefenseRoster(missionId: string, faction:
   enemyVersion: CommanderEnemyRosterVersion = COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION): {
   crew: TownSiegeCrewSlot[]; cavalry: NpcSpawnSpec[]; archers: NpcSpawnSpec[]; infantry: NpcSpawnSpec[]; vanguard: NpcSpawnSpec[]
   flanks: { slot: CommanderFourGateDefenseSlot; formationSlot: number; spec: NpcSpawnSpec }[]
+  /** Each gate's reserve company, in command-succession order. */
+  reserve: NpcSpawnSpec[]
   ground: NpcSpawnSpec[]; all: NpcSpawnSpec[]; gateByActorId: Map<string, TownGateId>
 } {
   const slots = commanderFourGateDefenseSlots(missionId, enemyVersion)
@@ -350,7 +388,9 @@ export function createCommanderFourGateDefenseRoster(missionId: string, faction:
     spec: { ...infantry(slot, faction), name: `${slot.gateId} ${slot.role === 'flank-spear' ? 'Spearman' : 'Infantry'} T3`,
       ...fourGateFootLoadout(faction, slot.role === 'flank-spear' ? 'spear' : 'melee', 3) },
   }))
-  const ground = [...crew.map(slot => slot.spec), ...cavalry, ...archers, ...infantryTroops, ...vanguardTroops, ...flanks.map(({ spec }) => spec)]
-  return { crew, cavalry, archers, flanks, infantry: infantryTroops, vanguard: vanguardTroops, ground, all: [...ground],
+  const reserveTroops = slots.filter(slot => slot.role === 'reserve').map(slot => reserve(slot, faction))
+  const ground = [...crew.map(slot => slot.spec), ...cavalry, ...archers, ...infantryTroops, ...vanguardTroops, ...flanks.map(({ spec }) => spec),
+    ...reserveTroops]
+  return { crew, cavalry, archers, flanks, infantry: infantryTroops, vanguard: vanguardTroops, reserve: reserveTroops, ground, all: [...ground],
     gateByActorId: new Map(slots.map(slot => [slot.actorId, slot.gateId])) }
 }

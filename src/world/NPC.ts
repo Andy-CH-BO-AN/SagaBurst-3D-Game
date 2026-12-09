@@ -888,6 +888,8 @@ export class NPC {
   get hasFormationTarget(): boolean { return this.formationTarget !== null }
   get activeFollowTarget(): NPC | Player | null { return this.followTarget }
   get activeFollowSlotIndex(): number { return this.followSlotIndex }
+  /** A follower that broke off to fight a nearby enemy and will rejoin its leader afterwards. */
+  get isFollowCombatActive(): boolean { return this.tacticalOrder === 'follow' && this.followCombatActive }
   get activeFollowLocalOffset(): THREE.Vector3 { return this.followLocalOffset.clone() }
   get combatFormationCheckpoint(): FormationCheckpoint | undefined {
     const target = this.formationTarget

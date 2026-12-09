@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { NpcSpawnSpec } from '../battle/BattleSpawner'
-import { officialFollowLocalOffset, returnFollowLocalOffset } from '../battle/FollowOrder'
+import { followSlotWorldPosition, officialFollowLocalOffset, returnFollowLocalOffset } from '../battle/FollowOrder'
 import { BattleStatsTracker, type BattleStatsSnapshot } from '../combat/BattleStatsTracker'
 import { CombatEventStream } from '../combat/CombatAttribution'
 import { XONGKORO } from '../movement/XongkoroConfig'
@@ -8,7 +8,9 @@ import type { NavigationWorld } from '../navigation/NavigationWorld'
 import type { Player } from '../player/Player'
 import { WEAPONS } from '../rpg/WeaponDatabase'
 import type { TownCavalryPatrolController } from '../town/TownCavalryPatrolController'
-import { TOWN_GATES, townGatePoint, type TownGateId } from '../town/TownLayout'
+import { TOWN_CENTER, TOWN_CITY, TOWN_GATES, townGatePoint, type TownGateId } from '../town/TownLayout'
+import { architectureLocalToWorld, architectureSpec } from '../town/architecture/ArchitectureSpecs'
+import { combatAllegiancesHostile } from '../combat/CombatFaction'
 import { FOUR_GATE_GROUND_FRONT } from '../town/TownGateBarricades'
 import { BATTLE_FORMATION } from '../battle/BattleFormation'
 import type { BattleFormationLeader } from '../battle/BattleFormationRuntime'
@@ -40,6 +42,7 @@ import { COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_
 import { planTownSiegeRamps, TOWN_SIEGE_WORLD_EDGE_INSET, townSiegeFrame, townSiegeRampId, withinTownSiegeSector, type TownSiegeEscortClearance, type TownSiegeRampPlacement } from './TownFourGateSiegePolicy'
 import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import { advanceCommanderFourGateDefenseCombat, advanceCommanderFourGateDefensePreparation, skipCommanderFourGateDefensePreparation, COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS, fourGateRemainingTargets, fourGateTargetsAccounted, recordNativeTownGuardCombat, resolveCommanderFourGateDefenseOutcome } from './CommanderFourGateDefenseState'
+import { FOUR_GATE_RESERVE, fourGateReserveBreached, fourGateReserveLeader, nextFourGateReservePhase, type FourGateReserve } from './CommanderFourGateReserve'
 import { advanceCommanderInfantryEscort, COMMANDER_INFANTRY_ESCORT, CommanderInfantryWings, commanderInfantryEscortAssignments, commanderInfantryEscortTarget, commanderInfantryWingTarget, createCommanderInfantryEscort, isCommanderInfantryEscorting, moveCommanderInfantryEscort } from './CommanderInfantryEscort'
 import type { CommanderTownResident } from './CommanderTownMissionController'
 import { TownFourGateSiege, type TownFourGateSiegeOptions, type TownSiegeNavigation, type TownSiegeWorld } from './TownFourGateSiege'
@@ -76,6 +79,8 @@ const FOUR_GATE_ESCORT_CLEARANCE: TownSiegeEscortClearance = {
 const WING_TESTUDO = { behind: 16, outside: 12 } as const
 /** A gate's vanguard marches in testudo between its two vehicles until its leader point stands this far outside the gate (m). */
 const VANGUARD_TESTUDO_GATE_STANDOFF = 8
+/** Formation command ids of each gate's reserve captain marching on the town center. */
+const RESERVE_MARCH_COMMAND_ID = -5100
 
 export class CommanderFourGateDefenseController {
   readonly events = new CombatEventStream()
@@ -136,6 +141,17 @@ export class CommanderFourGateDefenseController {
   private readonly freshAttackerIds = new Set<string>()
   /** Each gate's marching vanguard testudo: its members and the point it follows. */
   private readonly vanguards = new Map<TownGateId, { key: string; members: NPC[]; position: THREE.Vector3; group: { rotation: { y: number } } }>()
+  /** Each gate's reserve testudo while it closes on and waits before its gate. */
+  private readonly reserveTestudos = new Map<TownGateId, { key: string; position: THREE.Vector3; group: { rotation: { y: number } } }>()
+  /** Runtime-only march state of a following reserve; a reload starts quiet and re-checks contact. */
+  private readonly reserveMarches = new Map<TownGateId, { quiet: number; straggling: boolean; leaderId: string }>()
+  /** Gates whose current reserve phase has already been applied to its soldiers this session. */
+  private readonly reservePhaseApplied = new Map<TownGateId, string>()
+  private readonly reserveNearby: NPC[] = []
+  /** Each reserve follower's slot behind its leader, fixed when he is told to follow. */
+  private readonly reserveFollowOffsets = new Map<string, THREE.Vector3>()
+  private readonly reserveSlot = new THREE.Vector3()
+  private reserveDoor?: THREE.Vector3
 
   constructor(private readonly actorFactory: CareerActorFactory, private readonly residents: readonly CommanderTownResident[],
     private readonly player: () => Player, private readonly readProfile: () => CareerProfile,
@@ -325,7 +341,8 @@ export class CommanderFourGateDefenseController {
       // Retain the existing rear room for the escort rows. The swept corridor keeps the
       // 50m clip near the wall (a full sweep proved illegal against real Town obstacles at west:left).
       escortClearance: FOUR_GATE_ESCORT_CLEARANCE,
-      externalMovementOwns: npc => this.infantryWings.has(npc.combatantId) || this.isEscorting(npc) || this.inVanguardTestudo(npc),
+      externalMovementOwns: npc => this.infantryWings.has(npc.combatantId) || this.isEscorting(npc) || this.inVanguardTestudo(npc)
+        || this.reserveOwns(npc),
       // Enemies on the wall: that gate's wall testudos attack as testudos, shields up against the arrows,
       // and so keep out of the sector's breach orders. A fallen gate: ground infantry behind the gate
       // stay in their defensive circle (never charging) and unlock combat targeting to fight the breach.
@@ -381,10 +398,10 @@ export class CommanderFourGateDefenseController {
       spec.x = target.x; spec.z = target.z
     }
     const occupied = this.roster.crew.map(slot => new THREE.Vector3(slot.spec.x, 0, slot.spec.z))
-    for (const spec of [...this.roster.cavalry, ...this.roster.infantry, ...this.roster.archers, ...this.roster.vanguard]) {
+    for (const spec of [...this.roster.cavalry, ...this.roster.infantry, ...this.roster.archers, ...this.roster.vanguard, ...this.roster.reserve]) {
       const saved = this.state.actors[spec.actorId!]
       if (saved?.position) { spec.x = saved.position.x; spec.z = saved.position.z; continue }
-      if (this.roster.vanguard.includes(spec)) this.freshAttackerIds.add(spec.actorId!)
+      if (this.roster.vanguard.includes(spec) || this.roster.reserve.includes(spec)) this.freshAttackerIds.add(spec.actorId!)
       // Escort slots are planned with the complete vehicle+mounted rear envelope;
       // do not scatter them through the unrelated archer muster search.
       if (this.state.cavalryEscort && this.roster.cavalry.includes(spec) || this.roster.infantry.includes(spec)) {
@@ -763,6 +780,206 @@ export class CommanderFourGateDefenseController {
     }
   }
 
+  /** A reserve soldier answers to his gate's reserve, not the siege AI, until the company charges. */
+  private reserveOwns(npc: NPC): boolean {
+    if (!npc.combatantId.includes(':reserve:')) return false
+    const gateId = this.roster?.gateByActorId.get(npc.combatantId)
+    return gateId !== undefined && this.state !== undefined && this.state.reserves[gateId].phase !== 'charging'
+  }
+
+  private reserveIdsByGate?: Map<TownGateId, string[]>
+  /** One gate's reserve in command-succession order. */
+  private reserveIdsOf(gateId: TownGateId): string[] {
+    if (!this.reserveIdsByGate) {
+      this.reserveIdsByGate = new Map(TOWN_GATES.map(gate => [gate.id, [] as string[]]))
+      for (const spec of this.roster!.reserve) this.reserveIdsByGate.get(this.roster!.gateByActorId.get(spec.actorId!)!)!.push(spec.actorId!)
+    }
+    return this.reserveIdsByGate.get(gateId)!
+  }
+
+  /** Ground just past the foot of the town-center ramp, where a reserve column aims its march. */
+  private reserveDoorPoint(): THREE.Vector3 {
+    if (this.reserveDoor) return this.reserveDoor
+    const { entrance } = architectureSpec(this.readProfile().faction, 'town-center')
+    const local = architectureLocalToWorld(TOWN_CENTER, entrance.x, entrance.z + entrance.approach + 3)
+    const requested = new THREE.Vector3(local.x, 0, local.z)
+    const cell = this.navigation.grid.findNearestWalkableCell(requested, 4)
+    const point = cell ? this.navigation.grid.cellToWorld(cell) : requested
+    point.y = getTerrainHeight(point.x, point.z)
+    return this.reserveDoor = point
+  }
+
+  /**
+   * Each gate's reserve: a testudo that closes on its gate behind the army and waits there. Once the
+   * gate is breached and its wall and ground squads are both down, the captain leads the company to
+   * the town center (Follow me), and within reach of the door the whole company charges. A company
+   * that has waited out its limit charges straight from its waiting point. Every change of phase or
+   * arrival is saved before any soldier acts on it.
+   */
+  private updateReserves(dt: number, grid: SpatialGrid<NPC>): void {
+    const siege = this.fourGateSiege, state = this.state
+    if (!siege || !state || !this.roster || !this.deployment) return
+    const door = this.reserveDoorPoint()
+    const alive = (id: string) => { const npc = this.actorsById.get(id); return Boolean(npc && !npc.dead) }
+    const commit = (gateId: TownGateId, reserve: FourGateReserve): boolean => {
+      const previous = state.reserves
+      state.reserves = { ...previous, [gateId]: reserve }
+      if (this.autoSave === false || this.saveProgress(true)) return true
+      state.reserves = previous
+      return false
+    }
+    for (const gate of TOWN_GATES) {
+      const ids = this.reserveIdsOf(gate.id)
+      const leaderId = fourGateReserveLeader(ids, alive), leader = leaderId ? this.actorsById.get(leaderId)! : null
+      const reserve = state.reserves[gate.id], sector = this.deployment.sectors.find(s => s.gateId === gate.id)!
+      const next = nextFourGateReservePhase(reserve.phase, {
+        breached: fourGateReserveBreached(siege.policy.gates.get(gate.id)!),
+        wallCleared: !sector.wallActorIds.some(alive), groundCleared: !sector.cavalryActorIds.some(alive),
+        waitedSeconds: reserve.arrivedAt === null ? null : state.combatElapsedSeconds - reserve.arrivedAt,
+        leaderDoorDistance: leader ? Math.hypot(leader.combatPosition.x - door.x, leader.combatPosition.z - door.z) : null })
+      if (next !== reserve.phase && !commit(gate.id, { ...reserve, phase: next })) continue
+      if (!leader) continue
+      const members = ids.flatMap(id => { const npc = this.actorsById.get(id); return npc && !npc.dead ? [npc] : [] })
+      const current = state.reserves[gate.id]
+      if (current.phase === 'waiting') {
+        // The wait limit runs from the moment the testudo stands at its point (or broke up short of it).
+        if (this.holdReserveTestudo(gate.id, members, dt) && current.arrivedAt === null) {
+          commit(gate.id, { ...current, arrivedAt: state.combatElapsedSeconds })
+        }
+      }
+      else if (current.phase === 'following') this.leadReserve(gate.id, leader, members, door, dt, grid)
+      else if (this.reservePhaseApplied.get(gate.id) !== 'charging') this.chargeReserve(gate.id, members)
+    }
+  }
+
+  /**
+   * The testudo marches at its vehicles' pace (its own when none is pushed) and holds before the gate.
+   * True once it stands at its waiting point, or has broken up and holds wherever its soldiers are.
+   */
+  private holdReserveTestudo(gateId: TownGateId, members: readonly NPC[], dt: number): boolean {
+    this.reservePhaseApplied.set(gateId, 'waiting')
+    const formations = this.formations, key = `reserve:${gateId}`, testudo = this.reserveTestudos.get(gateId)
+    if (testudo) {
+      if (!formations?.has(key)) { this.reserveTestudos.delete(gateId); return true }
+      const gate = TOWN_GATES.find(g => g.id === gateId)!, { outward } = townSiegeFrame(gateId), { position } = testudo
+      const stop = { x: gate.x + outward.x * FOUR_GATE_RESERVE.gateStandoff, z: gate.z + outward.z * FOUR_GATE_RESERVE.gateStandoff }
+      const remaining = Math.hypot(stop.x - position.x, stop.z - position.z)
+      if (remaining < .05) return true
+      const ramps = ([-1, 1] as const).map(side => this.fourGateSiege!.ramps.get(townSiegeRampId(gateId, side)))
+        .filter(ramp => ramp?.controller.assigned)
+      const pace = ramps.length ? Math.max(...ramps.map(ramp => ramp!.controller.currentSpeed)) : FOUR_GATE_RESERVE.marchSpeed
+      const step = Math.min(remaining, pace * dt)
+      // Heading from before the step: the final step lands on the point and leaves no direction.
+      testudo.group.rotation.y = Math.atan2(stop.x - position.x, stop.z - position.z)
+      position.x += (stop.x - position.x) / remaining * step
+      position.z += (stop.z - position.z) / remaining * step
+      return false
+    }
+    // Tried once per session; a testudo that broke up leaves its soldiers holding where they stand.
+    if (!formations || this.attackerFormationKeys.has(key) || !members.length) return this.attackerFormationKeys.has(key)
+    this.attackerFormationKeys.add(key)
+    const { inward } = townSiegeFrame(gateId)
+    const center = members.reduce((sum, npc) => sum.add(npc.group.position), new THREE.Vector3()).divideScalar(members.length).setY(0)
+    const position = center.clone().addScaledVector(new THREE.Vector3(inward.x, 0, inward.z), BATTLE_FORMATION.followDistance)
+    const group = { rotation: { y: Math.atan2(inward.x, inward.z) } }
+    const leader: BattleFormationLeader = { combatPosition: position, group, dead: false }
+    for (const npc of members) { npc.setTacticalOrder('defend'); npc.missionMovement = false; npc.setMissionCombatTarget(null); npc.assignSiegeObstacle(null) }
+    const kind = formations.open({ key, actors: members, forward: { x: inward.x, z: inward.z }, mode: 'follow', leader: () => leader,
+      snap: members.every(npc => this.freshAttackerIds.has(npc.combatantId)), at: { center } })
+    if (kind) this.reserveTestudos.set(gateId, { key, position, group })
+    return !kind
+  }
+
+  /**
+   * Follow me: the company trails its leader (the captain, or the next in line once he falls). The
+   * leader marches on the town-center door but stops to fight while anyone is in contact, resumes
+   * after a quiet spell, and waits for stragglers so the column arrives together.
+   */
+  private leadReserve(gateId: TownGateId, leader: NPC, members: readonly NPC[], door: THREE.Vector3, dt: number,
+    grid: SpatialGrid<NPC>): void {
+    let march = this.reserveMarches.get(gateId)
+    if (this.reservePhaseApplied.get(gateId) !== 'following' || !march) {
+      this.reservePhaseApplied.set(gateId, 'following')
+      this.dissolveReserveTestudo(gateId)
+      for (const npc of members) { npc.missionMovement = false; npc.setMissionCombatTarget(undefined); npc.assignSiegeObstacle(null) }
+      march = { quiet: 0, straggling: false, leaderId: '' }
+      this.reserveMarches.set(gateId, march)
+    }
+    if (march.leaderId !== leader.combatantId) {
+      // A new leader stops where he is; the column closes on him before marching on.
+      march.leaderId = leader.combatantId; march.quiet = 0
+      leader.setTacticalOrder('defend')
+    }
+    const position = leader.combatPosition, radius = FOUR_GATE_RESERVE.contactRadius
+    // Only ground the column can reach: archers on a wall walk or gate tower overhead do not stop it.
+    const level = FOUR_GATE_RESERVE.contactHeight
+    const near = (p: THREE.Vector3) => Math.abs(p.y - position.y) <= level && (p.x - position.x) ** 2 + (p.z - position.z) ** 2 <= radius ** 2
+    const player = this.player()
+    const fighting = !player.dead && near(player.position)
+      || grid.getNearbyInto(position, radius, this.reserveNearby).some(other => !other.dead
+        && combatAllegiancesHostile(leader, other) && near(other.combatPosition))
+      || members.some(npc => npc !== leader && npc.isFollowCombatActive)
+    if (fighting) march.quiet = 0
+    else march.quiet += dt
+    // The whole company answers contact together, and closes back on its leader only once it has gone quiet.
+    const regroup = march.quiet >= FOUR_GATE_RESERVE.quietSeconds
+    let followers = 0, straggling = 0
+    for (const npc of members) {
+      if (npc === leader) continue
+      const slot = followers++
+      if (fighting) {
+        const order = npc.hasActiveRangedWeapon ? 'attack' : 'charge'
+        if (npc.tacticalOrder !== order && !npc.isFollowCombatActive) npc.setTacticalOrder(order)
+        continue
+      }
+      let offset = this.reserveFollowOffsets.get(npc.combatantId)
+      if (npc.activeFollowTarget !== leader || !offset) {
+        if (!regroup) { straggling++; continue }
+        // A compact six-file block, so the whole column stays within a short reach of its leader.
+        offset = returnFollowLocalOffset(slot, members.length - 1)
+        this.reserveFollowOffsets.set(npc.combatantId, offset)
+        npc.assignFollowTarget(leader, slot, offset)
+      }
+      followSlotWorldPosition(position, leader.group.rotation.y, offset, this.reserveSlot)
+      if (npc.combatPosition.distanceToSquared(this.reserveSlot) > FOUR_GATE_RESERVE.straggleDistance ** 2) straggling++
+    }
+    const share = followers ? straggling / followers : 0
+    march.straggling = share > FOUR_GATE_RESERVE.straggleHalt || march.straggling && share > FOUR_GATE_RESERVE.straggleResume
+    const commandId = RESERVE_MARCH_COMMAND_ID - TOWN_GATES.findIndex(gate => gate.id === gateId)
+    if (fighting) {
+      // Stopped by contact, the leader goes at it rather than standing off an enemy who holds too.
+      if (leader.tacticalOrder !== 'charge') leader.setTacticalOrder('charge')
+    } else if (march.quiet >= FOUR_GATE_RESERVE.quietSeconds && !march.straggling) {
+      if (leader.formationCommandId !== commandId) {
+        const facing = new THREE.Vector3(door.x - position.x, 0, door.z - position.z)
+        leader.assignFormationTarget(commandId, door.clone(), facing.lengthSq() > 1e-6 ? facing.normalize() : new THREE.Vector3(0, 0, 1),
+          undefined, 'defend')
+      }
+    } else if (leader.formationCommandId === commandId || leader.tacticalOrder === 'charge') leader.setTacticalOrder('defend')
+  }
+
+  /** At the door the company is handed to the siege AI, exactly as a released vanguard is. */
+  private chargeReserve(gateId: TownGateId, members: readonly NPC[]): void {
+    this.reservePhaseApplied.set(gateId, 'charging')
+    this.dissolveReserveTestudo(gateId)
+    this.reserveMarches.delete(gateId)
+    for (const npc of members) {
+      npc.missionMovement = false; npc.setMissionCombatTarget(undefined)
+      npc.setTacticalOrder(npc.hasActiveRangedWeapon ? 'attack' : 'charge')
+      // Inside the walls already: no gate entrance to route through. A straggler outside still takes one.
+      const p = npc.combatPosition
+      if (p.x > TOWN_CITY.minX && p.x < TOWN_CITY.maxX && p.z > TOWN_CITY.minZ && p.z < TOWN_CITY.maxZ) npc.campaignBreachCompleted = true
+      this.fourGateSiege?.resumeExternalMovement(npc)
+    }
+  }
+
+  private dissolveReserveTestudo(gateId: TownGateId): void {
+    const testudo = this.reserveTestudos.get(gateId)
+    if (!testudo) return
+    this.reserveTestudos.delete(gateId)
+    this.formations?.dissolve(testudo.key)
+  }
+
 
   setPreparationElapsed(seconds: number): void { this.preparationElapsed = seconds }
 
@@ -835,6 +1052,7 @@ export class CommanderFourGateDefenseController {
     this.infantryWings.update(siege.ramps, id => this.actorsById.get(id), (npc, rampId) => siege.resumeExternalMovement(npc, rampId),
       rampId => this.formations?.has(`wing:${rampId}`) ?? false)
     this.updateVanguardTestudos(dt)
+    this.updateReserves(dt, grid)
     this.openingFormations?.update(dt)
   }
 
@@ -1001,6 +1219,8 @@ export class CommanderFourGateDefenseController {
     for (const npc of this.fieldNpcs) {
       if (npc.dead) continue
       if (this.isEscorting(npc) || this.infantryWings.has(npc.combatantId) || this.inVanguardTestudo(npc)) { npc.setMissionCombatTarget(null); continue }
+      // The reserve's own update applies its phase (testudo, column or charge) on the next frame.
+      if (this.reserveOwns(npc)) continue
       const station = this.deployment?.stations.get(npc.combatantId)
       const cavalryHeld = station?.kind === 'cavalry' && !this.fourGateSiege?.policy.gates.get(station.gateId)?.cavalryEventHandled
         && !this.playerIssuedCommands.has(npc.combatantId)
@@ -1235,7 +1455,8 @@ export class CommanderFourGateDefenseController {
     // Reload can then retain those orders without replaying the start or gate events.
     if (state.attackStarted && !active.fourGateDefense?.attackStarted) {
       for (const npc of this.enemies) if (!npc.siegeTransport && !npc.dead) {
-        const order = this.isEscorting(npc) || this.infantryWings.has(npc.combatantId) ? 'defend' : npc.hasActiveRangedWeapon ? 'attack' : 'charge'
+        const order = this.isEscorting(npc) || this.infantryWings.has(npc.combatantId) || this.reserveOwns(npc) ? 'defend'
+          : npc.hasActiveRangedWeapon ? 'attack' : 'charge'
         state.actors[npc.combatantId].order = order
         const ground = state.siege?.actors[npc.combatantId]
         if (ground) ground.order = order
@@ -1288,6 +1509,9 @@ export class CommanderFourGateDefenseController {
   private disposeAttackers(): void {
     for (const key of this.attackerFormationKeys) this.openingFormations?.dissolve(key)
     this.attackerFormationKeys.clear(); this.freshAttackerIds.clear(); this.vanguards.clear()
+    this.reserveTestudos.clear(); this.reserveMarches.clear(); this.reservePhaseApplied.clear(); this.reserveDoor = undefined
+    this.reserveFollowOffsets.clear()
+    this.reserveIdsByGate = undefined
     this.spawnBatch?.cancel(); this.spawnBatch = undefined
     this.fourGateSiege?.dispose(); this.fourGateSiege = undefined
     for (const npc of this.enemies) { this.actorsById.delete(npc.combatantId); this.actorMounts.delete(npc.combatantId); npc.dispose() }

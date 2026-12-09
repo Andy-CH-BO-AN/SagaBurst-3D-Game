@@ -9,6 +9,7 @@ import type { PersonalActorCheckpoint, PersonalActorPosition } from './CareerPer
 import { parseCommanderCavalryEscort, type CommanderCavalryEscortCheckpoint } from './CommanderCavalryEscort'
 import { COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, fourGateAutonomousActorIds, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
 import { parseCommanderInfantryEscort, type CommanderInfantryEscortCheckpoint } from './CommanderInfantryEscort'
+import { createFourGateReserves, parseFourGateReserves, type FourGateReserves } from './CommanderFourGateReserve'
 import { parseTownFourGateSiegeCheckpoint, type TownFourGateSiegeCheckpoint } from './TownFourGateSiegeCheckpoint'
 
 export const COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS = 15 * 60
@@ -39,6 +40,8 @@ export interface CommanderFourGateDefenseState {
   cavalryEscort?: CommanderCavalryEscortCheckpoint
   /** Created with attacker deployment and retained until settlement. */
   infantryEscort?: CommanderInfantryEscortCheckpoint
+  /** Each gate's attacker reserve: still before its gate, following its captain, or charging. */
+  reserves: FourGateReserves
   /** Independent actor and mount HP/flight state; a dead mount does not kill its rider. */
   actors: Record<string, PersonalActorCheckpoint>
   player?: CaptainEagleCheckpoint['player']
@@ -60,7 +63,7 @@ export function recordNativeTownGuardCombat(stats: NativeTownGuardCombatStats, e
 
 export function createCommanderFourGateDefenseState(missionId: string = COMMANDER_FOUR_GATE_DEFENSE_ID): CommanderFourGateDefenseState {
   return { version: 1, rosterVersion: COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, enemyRosterVersion: COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, autonomousActorIds: fourGateAutonomousActorIds(missionId), phase: 'DEPLOYING', combatElapsedSeconds: 0, preparationRemainingSeconds: COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS,
-    deploymentComplete: false, attackStarted: false, registeredTargetActorIds: [], actors: {} }
+    deploymentComplete: false, attackStarted: false, registeredTargetActorIds: [], reserves: createFourGateReserves(), actors: {} }
 }
 
 /** Persist SPAWNING before creating any enemy or ramp. Native readiness starts the clock;
@@ -227,8 +230,10 @@ export function parseCommanderFourGateDefenseState(value: unknown,
     if (registered && !actor || actor && !registered || dead.has(target.actorId) && !actor
       || actor && !['deployed', 'dead'].includes(actor.status) || actor && (actor.status === 'dead') !== dead.has(target.actorId)
       || actor && target.role === 'lancer' && !actor.mount
-      || actor && (target.role === 'infantry' || target.role.startsWith('flank-')) && actor.mount) return undefined
+      || actor && (target.role === 'infantry' || target.role === 'reserve' || target.role.startsWith('flank-')) && actor.mount) return undefined
   }
+  const reserves = parseFourGateReserves(raw.reserves, raw.attackStarted, combatElapsedSeconds)
+  if (!reserves) return undefined
   const nativeReady = raw.phase !== 'DEPLOYING'
   if (nativeReady && defenders.some(id => !actors[id])) return undefined
   if (garrisonIds.some(id => actors[id] && (!['deployed', 'dead'].includes(actors[id].status) || actors[id].mount))) return undefined
@@ -296,6 +301,6 @@ export function parseCommanderFourGateDefenseState(value: unknown,
     ...(nativeCombatStats ? { nativeCombatStats: { ...nativeCombatStats } } : {}),
     combatElapsedSeconds, ...(raw.victoryReason ? { victoryReason: raw.victoryReason } : {}),
     deploymentComplete: raw.deploymentComplete, attackStarted: raw.attackStarted,
-    registeredTargetActorIds: [...raw.registeredTargetActorIds], actors, ...(siege ? { siege } : {}),
+    registeredTargetActorIds: [...raw.registeredTargetActorIds], reserves, actors, ...(siege ? { siege } : {}),
     ...(cavalryEscort ? { cavalryEscort } : {}), ...(infantryEscort ? { infantryEscort } : {}), ...(player ? { player } : {}) }
 }
