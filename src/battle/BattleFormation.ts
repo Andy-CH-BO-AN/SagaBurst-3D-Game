@@ -33,7 +33,7 @@ export const BATTLE_FORMATION = {
   wedge: {
     columnSpacing: 2.6, rowSpacing: 3.4, maxMembers: 50, rowWidths: [1, 3, 5, 7, 9, 11, 9, 7, 5, 3, 1],
     /** Front rank this close (m) to the enemy it rides at: the wedge opens and every rider charges. */
-    releaseDistance: 30,
+    releaseDistance: 10,
     /** A released rider has ridden through once he is this far (m) past that enemy along the charge. */
     throughDistance: 8,
     /** The released charge regroups after this long (s) even if some riders are still fighting. */
