@@ -75,6 +75,8 @@ interface Member<A extends BattleFormationActor> {
   released: boolean
   /** Seat position last frame, to derive the seat's velocity; null until first placed. */
   lastSeat: THREE.Vector3 | null
+  /** Metres right of his seat this soldier is stepping, to pass a tree; eased, never jumped. */
+  aside: number
 }
 
 /** Paces in m/s. Soldiers off their seat may close in a little faster than the anchor moves. */
@@ -155,7 +157,7 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     const seat: BattleFormationSeatState = { commandId: this.id, kind: this.kind, shieldPose: null, meleeOnly: this.kind === 'wedge' && traits.ranged, rampart: false,
       contact: false, target: null, velocity: { x: 0, z: 0 } }
     this.members.push({ actor, key: String(this.nextKey++), traits, seat, restore: actor.tacticalOrder === 'formation' ? 'defend' : actor.tacticalOrder,
-      slot: { row: 0, column: 0, lateral: 0, back: 0 }, placed: false, released: false, lastSeat: null })
+      slot: { row: 0, column: 0, lateral: 0, back: 0 }, placed: false, released: false, lastSeat: null, aside: 0 })
   }
 
   /** Updates each member's shield pose for the current mode (hold = 3-tier crouch/stand/overhead). */
@@ -257,7 +259,7 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
       }
     }
     if (this.refillAt !== null && this.elapsed >= this.refillAt) { this.refillAt = null; this.relayout() }
-    this.placeSeats(speed, pace, dt)
+    this.placeSeats(speed, pace, dt, navigation, obstacles)
     return true
   }
 
@@ -609,19 +611,34 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     })
   }
 
-  private placeSeats(anchorSpeed: number, pace: Pace, dt: number): void {
+  private placeSeats(anchorSpeed: number, pace: Pace, dt: number, navigation: NavigationWorld | null,
+    obstacles: readonly ObstacleData[]): void {
     const forward = scratch.forward.set(Math.sin(this.heading), 0, Math.cos(this.heading))
     const right = scratch.right.set(forward.z, 0, -forward.x)
     const speedLimit = anchorSpeed > 0 ? anchorSpeed + pace.catchUp : pace.hold
-    for (const member of this.members) {
+    // On open ground a soldier whose seat runs onto a tree steps round it alone; the block keeps its shape.
+    const ground = navigation && !this.wall && raisedFloorHeight(this.anchor) === null ? groundProbe(navigation, obstacles) : null
+    const positions = this.members.map(member => this.seatWorld(member, forward, right))
+    const lead = anchorSpeed * TREE_STEP_ASIDE_LEAD_SECONDS
+    const rate = Math.max(TREE_STEP_ASIDE_MIN_RATE, anchorSpeed) * dt
+    const spacing = BATTLE_FORMATION[this.kind].columnSpacing
+    this.members.forEach((member, index) => {
       const { actor, seat } = member
-      const position = this.seatWorld(member, forward, right)
+      const position = positions[index]
+      const wanted = ground && position.y - getTerrainHeight(position.x, position.z) < .3
+        ? treeStepAside(ground, positions, index, forward, right, lead, member.slot.lateral, spacing) : 0
+      // Lining up on a wall re-seats everyone at once; no step round a tree carries onto the walkway.
+      member.aside = this.wall ? 0 : member.aside + Math.max(-rate, Math.min(rate, wanted - member.aside))
+      if (member.aside !== 0) {
+        position.addScaledVector(right, member.aside)
+        position.y = surfaceHeight(position.x, position.z, actor.combatPosition.y)
+      }
       const facing = seatFacing(forward, right, member.slot, scratch.facing)
       seat.rampart = this.wall !== null && member.slot.row < this.wall.rows
       this.trackSeatVelocity(member, position, dt, speedLimit)
       actor.holdBattleFormationSeat(seat, position, facing, speedLimit)
       member.placed ||= actor.battleFormation === seat
-    }
+    })
   }
 }
 
@@ -758,10 +775,11 @@ export function measureCorridorWidth(navigation: NavigationWorld | null, obstacl
   anchor: THREE.Vector3, heading: number, lookahead: number = BATTLE_FORMATION.corridorLookahead): number {
   const forward = { x: Math.sin(heading), z: Math.cos(heading) }
   const right = { x: forward.z, z: -forward.x }
+  const probe = navigation ? groundProbe(navigation, obstacles) : null
   let width = Infinity
   for (let along = 0; along <= lookahead; along += 2.5) {
     const point = scratch.point.set(anchor.x + forward.x * along, anchor.y, anchor.z + forward.z * along)
-    width = Math.min(width, builtWidthAt(navigation, obstacles, point) ?? groundWidthAt(navigation, point, right))
+    width = Math.min(width, builtWidthAt(navigation, obstacles, point) ?? groundWidthAt(probe, point, right))
   }
   return width
 }
@@ -794,20 +812,96 @@ function builtWidthAt(navigation: NavigationWorld | null, obstacles: readonly Ob
   return null
 }
 
-function groundWidthAt(navigation: NavigationWorld | null, point: THREE.Vector3, right: { x: number; z: number }): number {
-  if (!navigation) return Infinity
+/**
+ * A clump of trees no wider than this (m) across the march is not a passage edge: the soldiers
+ * whose seats it covers step round it and the rest keep their places. Every other obstacle — the
+ * walls either side of a gate, a barricade, the map edge — still narrows the formation. Wide
+ * enough for a tree whose footprint covers 2×2 grid cells, crossed corner to corner.
+ */
+const TREE_CLUMP_SPAN = 6
+/** A soldier starts stepping aside this long (s) before his seat reaches a tree. */
+const TREE_STEP_ASIDE_LEAD_SECONDS = .5
+/** Slowest sideways pace (m/s) of a seat stepping round a tree, or back. */
+const TREE_STEP_ASIDE_MIN_RATE = 4
+
+/** The navigation grid, and which of its blocked cells are trees. */
+interface GroundProbe {
+  grid: NavigationWorld['grid']
+  trees: Set<number>
+}
+
+function groundProbe(navigation: NavigationWorld, obstacles: readonly ObstacleData[]): GroundProbe {
   const grid = navigation.grid
-  const blocked = (offset: number) => {
-    const cell = grid.worldToCell({ x: point.x + right.x * offset, z: point.z + right.z * offset })
-    return !cell || grid.isBlocked(cell)
+  const trees = new Set<number>()
+  for (const obstacle of obstacles) {
+    if (obstacle.damageable?.kind !== 'tree' || obstacle.navigationPassable) continue
+    const [x0, x1, z0, z1] = grid.boxCellRange(obstacle.navigationBox ?? obstacle.box)
+    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) trees.add(z * grid.width + x)
   }
+  return { grid, trees }
+}
+
+/** 'tree' for a cell only trees block, 'blocked' for any other obstacle or off the map. */
+function groundAt(probe: GroundProbe, x: number, z: number): 'open' | 'tree' | 'blocked' {
+  const cell = probe.grid.worldToCell({ x, z })
+  if (!cell) return 'blocked'
+  if (!probe.grid.isBlocked(cell)) return 'open'
+  return probe.trees.has(cell.z * probe.grid.width + cell.x) ? 'tree' : 'blocked'
+}
+
+function groundWidthAt(probe: GroundProbe | null, point: THREE.Vector3, right: { x: number; z: number }): number {
+  if (!probe) return Infinity
+  const at = (offset: number) => groundAt(probe, point.x + right.x * offset, point.z + right.z * offset)
   // A probe that starts inside an obstacle says nothing about the passage.
-  if (blocked(0)) return Infinity
-  const step = grid.cellSize / 2
-  let left = 0, rightClear = 0
-  while (rightClear < CORRIDOR_PROBE_HALF_WIDTH && !blocked(rightClear + step)) rightClear += step
-  while (left < CORRIDOR_PROBE_HALF_WIDTH && !blocked(-(left + step))) left += step
+  if (at(0) !== 'open') return Infinity
+  const step = probe.grid.cellSize / 2
+  const clearTo = (side: 1 | -1): number => {
+    let clear = 0
+    while (clear < CORRIDOR_PROBE_HALF_WIDTH) {
+      const next = at(side * (clear + step))
+      if (next === 'open') { clear += step; continue }
+      if (next === 'blocked') break
+      // A tree: look past it. A clump wider than a few trees, or one against a wall, bounds the passage.
+      let end = clear + step, ground = at(side * (end + step))
+      while (ground === 'tree' && end - clear < TREE_CLUMP_SPAN) { end += step; ground = at(side * (end + step)) }
+      if (ground !== 'open') break
+      clear = end + step
+    }
+    return clear
+  }
+  const rightClear = clearTo(1), left = clearTo(-1)
   return rightClear >= CORRIDOR_PROBE_HALF_WIDTH && left >= CORRIDOR_PROBE_HALF_WIDTH ? Infinity : left + rightClear
+}
+
+/**
+ * How far right (m, negative is left) the soldier at `positions[index]` steps to pass a tree his
+ * seat reaches within `lead` metres: the nearest open ground at least half a file from every
+ * other seat, a tie going outward from the centre line. 0 when no tree is in the way, or when
+ * the obstacle is not a tree (nothing to step round) or no such ground is near.
+ */
+function treeStepAside(probe: GroundProbe, positions: readonly THREE.Vector3[], index: number,
+  forward: THREE.Vector3, right: THREE.Vector3, lead: number, lateral: number, spacing: number): number {
+  const seat = positions[index]
+  const gap = spacing / 2
+  const first = lateral >= 0 ? 1 : -1
+  const step = probe.grid.cellSize / 4
+  for (let along = 0; along <= lead + 1e-6; along += probe.grid.cellSize / 2) {
+    const x = seat.x + forward.x * along, z = seat.z + forward.z * along
+    const ground = groundAt(probe, x, z)
+    if (ground === 'open') continue
+    if (ground === 'blocked') return 0
+    const fits = (offset: number) => {
+      if (groundAt(probe, x + right.x * offset, z + right.z * offset) !== 'open') return false
+      const sx = seat.x + right.x * offset, sz = seat.z + right.z * offset
+      return positions.every((other, i) => i === index || Math.hypot(other.x - sx, other.z - sz) >= gap)
+    }
+    for (let offset = step; offset <= TREE_CLUMP_SPAN; offset += step) {
+      if (fits(first * offset)) return first * offset
+      if (fits(-first * offset)) return -first * offset
+    }
+    return 0
+  }
+  return 0
 }
 
 /** Live battle formations of one command controller. */
