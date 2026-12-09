@@ -164,6 +164,27 @@ function placementAt(layout: TownRampartLayout, gateId: TownGateId, side: -1 | 1
     // fit inside the real border with two metres beyond the reserved footprint.
     // Journey length is independent of this finite articulated ramp's length.
     let legal = false
+    // One chassis step rechecks almost the same metre marks. Key those marks by
+    // their offset from this journey's start and measure each once.
+    const lateralX = inward.z * SIEGE_RAMP.halfWidth, lateralZ = -inward.x * SIEGE_RAMP.halfWidth
+    const offset = 80, capacity = 800
+    const rear = new Float64Array(capacity), ground = new Float64Array(capacity)
+    const rearSeen = new Uint8Array(capacity), groundSeen = new Uint8Array(capacity)
+    const terrainAt = (step: number, samples: Float64Array, seen: Uint8Array, read: (x: number, z: number) => number) => {
+      const index = step + offset
+      if (index >= 0 && index < capacity && index === (index | 0)) {
+        if (seen[index]) return samples[index]
+        const height = read(p.start.x + inward.x * step, p.start.z + inward.z * step)
+        seen[index] = 1
+        samples[index] = height
+        return height
+      }
+      return read(p.start.x + inward.x * step, p.start.z + inward.z * step)
+    }
+    const rearAt = (step: number) => terrainAt(step, rear, rearSeen, (x, z) => Math.max(
+      getTerrainHeight(x, z), getTerrainHeight(x + lateralX, z + lateralZ), getTerrainHeight(x - lateralX, z - lateralZ)) + .04)
+    const groundAt = (step: number) => terrainAt(step, ground, groundSeen, getTerrainHeight)
+    const dockGround = getTerrainHeight(p.dock.x - inward.x * (SIEGE_RAMP.platformLength / 2), p.dock.z - inward.z * (SIEGE_RAMP.platformLength / 2))
     for (length = 24; length <= 40; length += 2) {
       surface.length = length
       surface.startX = dock.x - inward.x * (SIEGE_RAMP.platformLength + length)
@@ -173,18 +194,20 @@ function placementAt(layout: TownRampartLayout, gateId: TownGateId, side: -1 | 1
       p.start.copy(dock)
       if (inward.x) p.start.x = -inward.x * frontBound
       else p.start.z = -inward.z * frontBound
-      p.start.y = siegeRampDeckHeightAt(p, p.start.x, p.start.z)
+      rearSeen.fill(0); groundSeen.fill(0)
+      p.start.y = groundAt(0 - SIEGE_RAMP.platformLength / 2) + p.dock.y - dockGround
       const travel = Math.hypot(p.start.x - dock.x, p.start.z - dock.z)
+      const body = SIEGE_RAMP.platformLength + length
       legal = true
       for (let step = 0; step <= Math.ceil(travel); step++) {
-        const distance = Math.min(step, travel), x = p.start.x + inward.x * distance, z = p.start.z + inward.z * distance
-        const rx = x - inward.x * (length + SIEGE_RAMP.platformLength), rz = z - inward.z * (length + SIEGE_RAMP.platformLength)
-        const low = siegeRampRearHeightAt(p, rx, rz), high = siegeRampDeckHeightAt(p, x, z)
+        const distance = Math.min(step, travel)
+        const low = rearAt(distance - body), high = groundAt(distance - SIEGE_RAMP.platformLength / 2) + p.dock.y - dockGround
         // Small headroom covers terrain between the one-metre sweep samples.
         if (high <= low || (high - low) / length > SIEGE_RAMP.maxSlope - .01) { legal = false; break }
+        const rearOrigin = distance - body
         for (let along = 1; along < length; along += 1) {
           const rampY = low + (high - low) * along / length
-          if (rampY < siegeRampRearHeightAt(p, rx + inward.x * along, rz + inward.z * along) - .05) { legal = false; break }
+          if (rampY < rearAt(rearOrigin + along) - .05) { legal = false; break }
         }
         if (!legal) break
       }

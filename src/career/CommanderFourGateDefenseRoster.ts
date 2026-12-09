@@ -41,8 +41,13 @@ export interface CommanderFourGateDefenseSlot {
 }
 
 /** Saved identity is named by gate, vehicle, role and authored slot. Array reordering is harmless. */
+const defenseSlotCache = new Map<string, CommanderFourGateDefenseSlot[]>()
+
 export function commanderFourGateDefenseSlots(missionId: string,
   _enemyVersion: CommanderEnemyRosterVersion = COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION): CommanderFourGateDefenseSlot[] {
+  const cacheKey = `${missionId}\0${_enemyVersion}`
+  const cached = defenseSlotCache.get(cacheKey)
+  if (cached) return cached
   const slots: CommanderFourGateDefenseSlot[] = []
   for (const gate of TOWN_GATES) {
     for (const side of [-1, 1] as const) {
@@ -75,6 +80,7 @@ export function commanderFourGateDefenseSlots(missionId: string,
       slots.push({ actorId: `${missionId}:${gate.id}:reserve:${role}:${slot}`, gateId: gate.id, role: 'reserve', reserveRole: role, tier, slot })
     }
   }
+  defenseSlotCache.set(cacheKey, slots)
   return slots
 }
 

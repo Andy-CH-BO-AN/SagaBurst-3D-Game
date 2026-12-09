@@ -137,7 +137,7 @@ const point = (value: PersonalActorPosition | undefined): boolean => !!value && 
 function actorCheckpoint(value: unknown): PersonalActorCheckpoint | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const raw = value as PersonalActorCheckpoint
-  if (!['reserve', 'deployed', 'dead', 'exited'].includes(raw.status) || !finite(raw.hp)
+  if (raw.status !== 'reserve' && raw.status !== 'deployed' && raw.status !== 'dead' && raw.status !== 'exited' || !finite(raw.hp)
     || (raw.status === 'dead') !== (raw.hp === 0) || !point(raw.position)
     || raw.ammo !== undefined && !finite(raw.ammo) || raw.shieldImpact !== undefined && !finite(raw.shieldImpact)
     || raw.mount && (!finite(raw.mount.hp) || typeof raw.mount.mounted !== 'boolean' || !point(raw.mount.position)
@@ -213,11 +213,14 @@ export function parseCommanderFourGateDefenseState(value: unknown,
   const defenders = [...context.friendlyActorIds, ...autonomousActorIds]
   const garrisonIds = commanderFourGateGarrisonSlots(context.missionId).map(slot => slot.actorId)
   const allowed = new Set([...defenders, ...targets, ...(context.personalActorIds ?? [])])
-  if (Object.keys(raw.actors).length > allowed.size || [...allowed].some(id => !safeId(id))) return undefined
+  const savedIds = Object.keys(raw.actors)
+  if (savedIds.length > allowed.size) return undefined
+  for (const id of allowed) if (!safeId(id)) return undefined
   const actors: CommanderFourGateDefenseState['actors'] = {}
-  for (const [id, saved] of Object.entries(raw.actors)) {
+  const savedActors = raw.actors as Record<string, unknown>
+  for (const id of savedIds) {
     if (!allowed.has(id)) return undefined
-    const actor = actorCheckpoint(saved)
+    const actor = actorCheckpoint(savedActors[id])
     if (!actor) return undefined
     actors[id] = actor
   }
@@ -228,7 +231,7 @@ export function parseCommanderFourGateDefenseState(value: unknown,
     const actor = actors[target.actorId]
     const registered = registeredIds.has(target.actorId)
     if (registered && !actor || actor && !registered || dead.has(target.actorId) && !actor
-      || actor && !['deployed', 'dead'].includes(actor.status) || actor && (actor.status === 'dead') !== dead.has(target.actorId)
+      || actor && actor.status !== 'deployed' && actor.status !== 'dead' || actor && (actor.status === 'dead') !== dead.has(target.actorId)
       || actor && target.role === 'lancer' && !actor.mount
       || actor && (target.role === 'infantry' || target.role === 'reserve' || target.role.startsWith('flank-')) && actor.mount) return undefined
   }
@@ -236,7 +239,7 @@ export function parseCommanderFourGateDefenseState(value: unknown,
   if (!reserves) return undefined
   const nativeReady = raw.phase !== 'DEPLOYING'
   if (nativeReady && defenders.some(id => !actors[id])) return undefined
-  if (garrisonIds.some(id => actors[id] && (!['deployed', 'dead'].includes(actors[id].status) || actors[id].mount))) return undefined
+  if (garrisonIds.some(id => actors[id] && (actors[id].status !== 'deployed' && actors[id].status !== 'dead' || actors[id].mount))) return undefined
   const siege = raw.siege === undefined ? undefined : parseTownFourGateSiegeCheckpoint(raw.siege, targets.size + context.friendlyActorIds.length)
   if (raw.siege !== undefined && !siege || raw.deploymentComplete && !siege) return undefined
   const cavalryEscort = raw.cavalryEscort === undefined ? undefined : parseCommanderCavalryEscort(raw.cavalryEscort, context.missionId)
@@ -265,11 +268,14 @@ export function parseCommanderFourGateDefenseState(value: unknown,
   }
   if (siege) {
     if (siege.faction === context.faction || Object.keys(siege.actors).some(id => !allowed.has(id))) return undefined
+    // One pass over the roster: each vehicle's pusher/assault seats by gate and side.
+    const crewRoles = new Map<string, string>()
+    for (const slot of slots) if (slot.role === 'pusher' || slot.role === 'assault')
+      crewRoles.set(slot.actorId, `${slot.gateId}:${slot.side}:${slot.role}`)
     for (const ramp of siege.ramps) {
-      const crew = slots.filter(slot => slot.gateId === ramp.assignment.gateId && slot.side === ramp.assignment.side)
-      const pushers = crew.filter(slot => slot.role === 'pusher').map(slot => slot.actorId)
-      const assault = crew.filter(slot => slot.role === 'assault').map(slot => slot.actorId)
-      if (ramp.assignment.pusherIds.some(id => !pushers.includes(id)) || ramp.assignment.assaultIds.some(id => !assault.includes(id))) return undefined
+      const { gateId, side, pusherIds, assaultIds } = ramp.assignment
+      if (pusherIds.some(id => crewRoles.get(id) !== `${gateId}:${side}:pusher`)
+        || assaultIds.some(id => crewRoles.get(id) !== `${gateId}:${side}:assault`)) return undefined
     }
     for (const [id, actor] of Object.entries(siege.actors)) {
       if (!actors[id] || actors[id].hp !== actor.hp || actors[id].status !== actor.status) return undefined
@@ -292,7 +298,7 @@ export function parseCommanderFourGateDefenseState(value: unknown,
     const blocksDefeat = (actor: PersonalActorCheckpoint | undefined): boolean =>
       living(actor) && !(actor!.mount?.flight && actor!.mount.hp > 0 && actor!.mount.mounted)
     const allySurvives = player?.dead === false
-      || defenders.some(id => !isTownEagleRider(id) && blocksDefeat(actors[id]))
+      || defenders.some(id => blocksDefeat(actors[id]) && !isTownEagleRider(id))
       || (context.personalActorIds ?? []).some(id => blocksDefeat(actors[id] ?? context.personalActors?.[id]))
     if (raw.victoryReason === 'elimination' ? enemiesRemaining !== 0
       : enemiesRemaining === 0 || combatElapsedSeconds < COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS || !allySurvives) return undefined
