@@ -30,7 +30,22 @@ export const BATTLE_FORMATION = {
   testudo: { columnSpacing: 1.3, rowSpacing: 1.5, minColumns: 4, maxColumns: 30, maxRows: 8 },
   /** Concentric outward-facing rings: same inter-soldier spacing as the testudo. */
   circle: { columnSpacing: 1.3, rowSpacing: 1.5 },
-  wedge: { columnSpacing: 2.6, rowSpacing: 3.4, maxMembers: 50, rowWidths: [1, 3, 5, 7, 9, 11, 9, 7, 5, 3, 1] },
+  wedge: {
+    columnSpacing: 2.6, rowSpacing: 3.4, maxMembers: 50, rowWidths: [1, 3, 5, 7, 9, 11, 9, 7, 5, 3, 1],
+    /** Front rank this close (m) to the enemy it rides at: the wedge opens and every rider charges. */
+    releaseDistance: 10,
+    /** A released rider has ridden through once he is this far (m) past that enemy along the charge. */
+    throughDistance: 8,
+    /** The released charge regroups after this long (s) even if some riders are still fighting. */
+    releaseMaxSeconds: 6,
+    /** The rally point lies this far (m) past the charged enemy, along the charge. */
+    rallyBeyond: 35,
+    /** An enemy this close (m) to the regrouping wedge's outermost seat means no open ground: it breaks up. */
+    rallyEnemyMargin: 6,
+    /** Regrouped once riders average this close (m) to their seats, or after `regroupMaxSeconds`. */
+    gatheredLag: 3,
+    regroupMaxSeconds: 8,
+  },
   /** Incoming combat damage multiplier while holding a seat in each formation. */
   damageMultiplier: { testudo: 0.7, circle: 0.5, wedge: 1 } as const,
   /** A gather (集合) of only ranged soldiers stands this much more open in both directions. */
@@ -332,6 +347,7 @@ function circleGapDistance(seat: BattleFormationSeat, row: number, pool: readonl
 
 /**
  * Shield pose by formation and mode:
+ * - Wedge: every rider with a shield holds it forward (also through his blows).
  * - Circle (always defending) and defending Testudo (`defending = true`):
  *   row 0 crouches with shield forward, row 1 stands with shield angled 45° forward-up,
  *   row 2+ lifts shield overhead.
@@ -340,7 +356,8 @@ function circleGapDistance(seat: BattleFormationSeat, row: number, pool: readonl
  */
 export function battleShieldPose(kind: BattleFormationKind, slot: BattleFormationSlot, shield: boolean,
   defending = false): BattleShieldPose | null {
-  if ((kind !== 'testudo' && kind !== 'circle') || !shield) return null
+  if (!shield) return null
+  if (kind === 'wedge') return 'front'
   if (kind === 'circle' || defending) {
     if (slot.row === 0) return 'crouchFront'
     if (slot.row === 1) return 'frontHigh'
@@ -390,8 +407,6 @@ export interface BattleFormationSeatState {
    * archers shoot over the battlements from the seat). Every other seat releases that duty.
    */
   rampart: boolean
-  /** Charging wedge: riders may sprint on the march. */
-  sprint: boolean
   /** Written by the soldier each frame: an enemy is in reach of its weapon. */
   contact: boolean
   /** Written by the soldier: where its nearest enemy stands, or null. */

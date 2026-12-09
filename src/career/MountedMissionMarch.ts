@@ -181,7 +181,7 @@ export class MountedMissionMarchController {
   }
 
   private orderCharge(): void {
-    for (const key of this.wedgeKeys) this.options.wedges!.formations.command(key, 'charge')
+    for (const key of this.wedgeKeys) this.options.wedges!.formations.command(key, 'attack')
     for (const npc of this.rescue) if (this.accepts(npc) && !this.inWedge(npc)) npc.setTacticalOrder('charge')
   }
 
