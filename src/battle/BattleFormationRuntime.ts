@@ -208,11 +208,17 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     this.elapsed += dt
     const before = this.members.length
     for (let i = this.members.length - 1; i >= 0; i--) {
-      const { actor, seat, placed, released } = this.members[i]
+      const { actor, seat, placed, released, restore } = this.members[i]
       // Death, or any other order given to this soldier, takes him out of the formation.
       // A released rider is off his seat on purpose; only an order other than his charge takes him away.
       const left = released ? actor.tacticalOrder !== 'charge' : placed && actor.battleFormation !== seat
-      if (actor.dead || left) this.members.splice(i, 1)
+      if (actor.dead || left) { this.members.splice(i, 1); continue }
+      // A rider whose mount fell cannot keep a wedge's pace: he leaves it alone, on the block's order,
+      // and the wedge closes the gap and rides on at its remaining riders' speed.
+      if (this.kind === 'wedge' && !actor.isMounted) {
+        this.members.splice(i, 1)
+        actor.setTacticalOrder(this.mode === 'advance' ? 'attack' : this.mode === 'hold' ? 'defend' : restore)
+      }
     }
     if (this.members.length === 0) return false
     if (this.kind !== 'wedge' && this.kitChanged()) this.refillAt = this.elapsed

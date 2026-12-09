@@ -168,7 +168,7 @@ class Soldier implements OpeningFormationActor {
   formationRanged?: boolean
   readonly seatPosition = new Vector3()
   readonly seatFacing = new Vector3(0, 0, 1)
-  constructor(readonly name: string, readonly isMounted: boolean, x: number, z: number, order: TacticalOrder = 'attack') {
+  constructor(readonly name: string, public isMounted: boolean, x: number, z: number, order: TacticalOrder = 'attack') {
     this.combatPosition = new Vector3(x, 0, z)
     this.group = { position: this.combatPosition, rotation: { y: 0 } }
     this.tacticalOrder = order
@@ -418,6 +418,24 @@ describe('Live battle formations', () => {
     const before = riders[0].seatPosition.z
     runtime.update(1)
     expect(riders[0].seatPosition.z - before).toBeCloseTo(10.5)
+  })
+
+  it('lets a rider whose mount falls leave the wedge alone, and the rest ride on at their own speed', () => {
+    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
+    const riders = [new Soldier('c0', true, 0, 0), new Soldier('c1', true, 2, -3), new Soldier('c2', true, -2, -3)]
+    runtime.create(5, 'wedge', 'roman_lancer', riders.map((actor, i) => ({ actor, traits: rider({ speed: i === 2 ? 10.5 : 12 }) })),
+      new Vector3(), new Vector3(0, 0, 1))
+    runtime.command('roman_lancer', 'attack')
+    riders[0].battleFormation!.target = { x: 0, z: 300 }
+    runtime.update(1)
+    riders[2].isMounted = false // The armoured horse, the slowest mount, is killed.
+    runtime.update(1)
+    expect([riders[2].tacticalOrder, riders[2].battleFormation]).toEqual(['attack', null])
+    expect(runtime.formationOf('roman_lancer')).not.toBeNull()
+    runtime.update(1)
+    const before = riders[0].seatPosition.z
+    runtime.update(1)
+    expect(riders[0].seatPosition.z - before).toBeCloseTo(12)
   })
 
   it('ignores enemies behind, and holds still while the front rank fights until two quiet seconds pass', () => {
