@@ -143,6 +143,8 @@ export class ArmyCommandUI {
     groupingMode: CommandGroupingMode = 'preset',
     personalCommands = false,
     campaignFollowEnabled = false,
+    /** Greys out [2] 衝鋒 with this reason (a wedge charges on its own from Attack). */
+    chargeUnavailableReason: string | null = null,
   ): void {
     this.wheelHint.textContent = wheelMode === 'command'
       ? `滾輪：選擇命令　[Q] ${submenuOpen ? '上一頁' : '返回武器切換'}`
@@ -215,9 +217,12 @@ export class ArmyCommandUI {
       const commandLabel = document.createElement('span')
       commandLabel.className = 'army-command-label'
       commandLabel.textContent = `[${key}]`
+      const disabledReason = order === 'charge' ? chargeUnavailableReason : null
+      row.classList.toggle('disabled', disabledReason !== null)
+      if (disabledReason !== null) row.style.opacity = '0.45'
       const state = document.createElement('span')
       state.className = `army-command-order ${order}`
-      state.textContent = label
+      state.textContent = disabledReason !== null ? `${label}（${disabledReason}）` : label
       row.append(commandLabel, state)
       this.commands.appendChild(row)
     })

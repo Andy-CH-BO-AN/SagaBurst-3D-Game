@@ -182,10 +182,20 @@ class Soldier implements OpeningFormationActor {
     this.battleFormation = null
     this.tacticalOrder = order
   }
+  releaseWedgeCharge(): void { this.setTacticalOrder('charge') }
+}
+
+/** Three riders in a wedge at the origin facing +Z, on Attack. */
+function attackingWedge(runtime: BattleFormationRuntime<Soldier>): Soldier[] {
+  const riders = [new Soldier('c0', true, 0, 0), new Soldier('c1', true, 2, -3), new Soldier('c2', true, -2, -3)]
+  runtime.create(2, 'wedge', 'roman_lancer', riders.map(actor => ({ actor, traits: rider({ lance: true, shield: true, speed: 12 }) })),
+    new Vector3(), new Vector3(0, 0, 1))
+  runtime.command('roman_lancer', 'attack')
+  return riders
 }
 
 describe('Live battle formations', () => {
-  it('breaks a testudo up on Charge, and a charging wedge at the first rider\'s contact', () => {
+  it('breaks a testudo up on Charge', () => {
     const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
     const infantry = [new Soldier('i0', false, 0, 0, 'defend'), new Soldier('i1', false, 1, 0, 'defend')]
     runtime.create(1, 'testudo', 'roman_heavy_infantry', infantry.map(actor => ({ actor, traits: foot({ shield: true }) })),
@@ -194,18 +204,47 @@ describe('Live battle formations', () => {
     expect(runtime.command('roman_heavy_infantry', 'charge')).toBe('dissolved')
     expect(runtime.formationOf('roman_heavy_infantry')).toBeNull()
     expect(infantry.map(actor => [actor.tacticalOrder, actor.battleFormation])).toEqual([['defend', null], ['defend', null]])
+  })
 
-    const riders = [new Soldier('c0', true, 0, 20), new Soldier('c1', true, 2, 20), new Soldier('c2', true, -2, 20)]
-    runtime.create(2, 'wedge', 'roman_lancer', riders.map(actor => ({ actor, traits: rider({ lance: true }) })),
-      new Vector3(0, 0, 20), new Vector3(0, 0, 1))
-    expect(runtime.command('roman_lancer', 'charge')).toBe('accepted')
+  it('opens a wedge into a free charge within 30 m of the enemy, then re-forms past them facing back', () => {
+    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
+    const riders = attackingWedge(runtime)
+    // Far off it rides in formed, shields up.
+    riders[0].battleFormation!.target = { x: 0, z: 60 }
     runtime.update(.1)
-    expect(riders.every(actor => actor.battleFormation?.sprint)).toBe(true)
-    riders[1].battleFormation!.contact = true
+    expect(riders.every(actor => actor.battleFormation?.shieldPose === 'front')).toBe(true)
+    riders[0].battleFormation!.target = { x: 0, z: 30 }
+    runtime.update(1.1) // The next retarget picks the enemy now within 30 m of the tip.
+    expect(riders.map(actor => [actor.tacticalOrder, actor.battleFormation])).toEqual([['charge', null], ['charge', null], ['charge', null]])
+    expect(runtime.formationOf('roman_lancer')).not.toBeNull()
+    // Two riders are through; the third is still fighting short of the enemy line.
+    riders[0].combatPosition.set(0, 0, 40)
+    riders[1].combatPosition.set(3, 0, 40)
+    riders[2].combatPosition.set(-3, 0, 32)
     runtime.update(.1)
-    expect(riders.map(actor => actor.tacticalOrder)).toEqual(['charge', 'charge', 'charge'])
-    expect(riders.every(actor => actor.battleFormation === null)).toBe(true)
+    expect(riders[2].battleFormation).toBeNull()
+    riders[2].combatPosition.set(-3, 0, 40)
+    runtime.update(.1)
+    // Everyone is back on a seat 35 m past the enemy, facing back at them (-Z).
+    expect(riders.every(actor => actor.tacticalOrder === 'formation')).toBe(true)
+    expect(riders[0].seatPosition.z).toBeGreaterThan(55)
+    expect(riders[0].seatFacing.z).toBeCloseTo(-1)
+  })
+
+  it('breaks a regrouping wedge up into a free melee when an enemy stands where it re-forms', () => {
+    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
+    const riders = attackingWedge(runtime)
+    riders[0].battleFormation!.target = { x: 0, z: 30 }
+    runtime.update(1.1)
+    for (const actor of riders) actor.combatPosition.set(actor.combatPosition.x, 0, 40)
+    runtime.update(.1)
+    const rally = riders[0].seatPosition.clone()
+    // Still riding in to his seat when a rider reports an enemy on the rally ground.
+    riders[2].combatPosition.set(-3, 0, 42)
+    riders[1].battleFormation!.target = { x: rally.x + 4, z: rally.z }
+    runtime.update(.1)
     expect(runtime.formationOf('roman_lancer')).toBeNull()
+    expect(riders.map(actor => [actor.tacticalOrder, actor.battleFormation])).toEqual([['attack', null], ['attack', null], ['attack', null]])
   })
 
   it('moves a soldier whose shield breaks behind the shields that still hold', () => {
@@ -326,10 +365,10 @@ describe('Live battle formations', () => {
     runtime.command('roman_lancer', 'attack')
     riders[0].battleFormation!.target = { x: 0, z: 200 }
     runtime.update(1)
-    runtime.update(1) // Ramped up to 90% of the armoured horse's 10.5 m/s.
+    runtime.update(1) // Ramped up to the armoured horse's full 10.5 m/s.
     const before = riders[0].seatPosition.z
     runtime.update(1)
-    expect(riders[0].seatPosition.z - before).toBeCloseTo(10.5 * .9)
+    expect(riders[0].seatPosition.z - before).toBeCloseTo(10.5)
   })
 
   it('ignores enemies behind, and holds still while the front rank fights until two quiet seconds pass', () => {

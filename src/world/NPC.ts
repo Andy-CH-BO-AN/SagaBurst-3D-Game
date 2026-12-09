@@ -85,11 +85,13 @@ import { createFormationTarget, formationCheckpoint, refreshFormationTarget, typ
 import { hasOutpostMeleeConnection } from '../combat/MeleeContactQuery'
 import { FOLLOW_THRESHOLDS, followLocalOffset, followSlotWorldPosition } from '../battle/FollowOrder'
 import { FORMATION_ARRIVAL_DISTANCE } from '../battle/FormationMath'
-import type { BattleFormationSeatState } from '../battle/BattleFormation'
+import type { BattleFormationSeatState, BattleShieldPose } from '../battle/BattleFormation'
 import {
   MAX_STAMINA,
   SPRINT_MULTIPLIER,
   STAMINA_DRAIN,
+  WEDGE_CHARGE_SPRINT_MULTIPLIER,
+  WEDGE_CHARGE_STAMINA_MULTIPLIER,
   STAMINA_REGEN,
   STAMINA_SPRINT_MIN,
 } from '../movement/MovementBalance'
@@ -2042,7 +2044,19 @@ export class NPC {
     }
   }
 
+  /** Charging out of an opened wedge: a faster, more tiring sprint, shield held up through each blow. */
+  private wedgeChargeRelease = false
+  private get wedgeChargeActive(): boolean {
+    return this.wedgeChargeRelease && this.tacticalOrder === 'charge' && !this.battleFormation
+  }
+
+  releaseWedgeCharge(): void {
+    this.setTacticalOrder('charge')
+    this.wedgeChargeRelease = !this.dead
+  }
+
   setTacticalOrder(order: TacticalOrder): void {
+    this.wedgeChargeRelease = false
     this.battleFormation = null
     this.pursuitBlockedTargets.clear()
     this.layeredCombatMovement = false
@@ -3401,12 +3415,18 @@ export class NPC {
     this.animator.update(dt, cameraDistance, inFrustum)
   }
 
+  /** The shield pose a battle-formation seat, or a charge out of an opened wedge, holds. */
+  private _battleShieldPose(): BattleShieldPose | null {
+    if (!this.shield.active) return null
+    return this.battleFormation?.shieldPose ?? (this.wedgeChargeActive ? 'front' : null)
+  }
+
   /**
    * A battle-formation seat holds its shield (front or overhead) on every update path: the tiered
    * siege steps skip the full update, which otherwise leaves a standing testudo's shields lowered.
    */
   private _syncBattleShield(): void {
-    const pose = this.shield.active ? this.battleFormation?.shieldPose ?? null : null
+    const pose = this._battleShieldPose()
     if (pose === null && !this.shield.shieldRaised) return
     this.shield.shieldRaised = this.shield.active && (this.tacticalOrder === 'defend' || this.reactiveGuard.raised || pose !== null)
     this.animator.setShieldRaised(this.shield.shieldRaised, pose)
@@ -3503,7 +3523,7 @@ export class NPC {
     const recoveringPilum = this.animator.currentAction === 'pilumThrow'
     if (rt) markRuntime(rt, _collector)
     this.rebuildShield()
-    const battleShieldPose = this.shield.active ? this.battleFormation?.shieldPose ?? null : null
+    const battleShieldPose = this._battleShieldPose()
     this.shield.shieldRaised = this.shield.active && (this.tacticalOrder === 'defend' || this.reactiveGuard.raised || battleShieldPose !== null)
     this.shieldCollider.refreshVisibility()
     this.animator.setEquipment(this.isUsingLance, this.shield.active, this.mount?.type as MountedPoseKind | undefined, true)
@@ -5414,15 +5434,9 @@ export class NPC {
     const limitSpeed = this.mount
       ? Math.min(this.mount.baseSpeed, target.speedLimit ?? Infinity)
       : target.speedLimit ?? FORMATION_MOVE_SPEED
-    // A charging wedge's seats can outrun a mount's normal gallop: a rider with stamina sprints and
-    // asks for half the pace (the sprint doubles it), so he matches his seat instead of overshooting.
-    const sprintToSeat = marchSpeed > limitSpeed && Boolean(this.battleFormation?.sprint) && this.stamina > 0
-      && (this.chargeSprintLatched || this.stamina >= STAMINA_SPRINT_MIN)
-    const baseSpeed = marchSpeed > 0
-      ? sprintToSeat ? marchSpeed / SPRINT_MULTIPLIER : Math.min(limitSpeed, marchSpeed)
-      : limitSpeed
+    const baseSpeed = marchSpeed > 0 ? Math.min(limitSpeed, marchSpeed) : limitSpeed
     this._moveByDirection(moveDir, followCatchUp ? baseSpeed * 1.15 : baseSpeed, dt,
-      followSprint || this.missionMovement || Boolean(this.battleFormation?.sprint) && (!marching || sprintToSeat), marching ? Infinity : layeredStep?.tower
+      followSprint || this.missionMovement, marching ? Infinity : layeredStep?.tower
         ? Math.hypot(this._tmpNavigationTarget.x - this.combatPosition.x, this._tmpNavigationTarget.z - this.combatPosition.z) : distance)
     if (layeredNav && isStairLayer(npcLayer)) {
       const stair = layeredNav.getStair(layerSide(npcLayer)!)
@@ -5540,7 +5554,7 @@ export class NPC {
       this.chargeSprintLatched = false
     }
     this.isSprinting = this.chargeSprintLatched && this.stamina > 0
-    const sprintMultiplier = this.isSprinting ? SPRINT_MULTIPLIER : 1
+    const sprintMultiplier = this.isSprinting ? SPRINT_MULTIPLIER * (this.wedgeChargeActive ? WEDGE_CHARGE_SPRINT_MULTIPLIER : 1) : 1
     const desiredSpeed = baseSpeed * multiplier * berserker.moveSpeedMultiplier * sprintMultiplier * (getHeroCombatModifiers(this.combatProfileId)?.moveSpeedMultiplier ?? 1)
     // A fast return must stop at its slot rather than stepping over it and
     // reversing forever; normal chase retains its existing unrestricted step.
@@ -5559,7 +5573,7 @@ export class NPC {
 
   private _updateMovementStamina(dt: number): void {
     this.stamina = this.isSprinting
-      ? Math.max(0, this.stamina - STAMINA_DRAIN * dt)
+      ? Math.max(0, this.stamina - STAMINA_DRAIN * (this.wedgeChargeActive ? WEDGE_CHARGE_STAMINA_MULTIPLIER : 1) * dt)
       : Math.min(MAX_STAMINA, this.stamina + STAMINA_REGEN * dt)
   }
 

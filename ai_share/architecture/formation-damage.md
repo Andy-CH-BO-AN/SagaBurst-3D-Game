@@ -6,6 +6,7 @@
 
 - `BattleConfig.squadAssignments` 保存部署編隊；`matchesArmyCommandTarget` 是指令與 formation 共用的選取規則。UI 部署需分配全部相關 NPC；無手動計畫的診斷設定可用 deterministic fallback。
 - `ArmyCommandSelectionMarker`（Game 與 TownScene 各一個）只唯讀 `ArmyCommandController.commandPreviewTarget`／`forEachCommandPreviewMember`，**不覆寫 `onNavigation`**；以單一 `THREE.Points` 批次錨定 `npc.group` 本地座標繪製，高於 `!` 圖示，Town 的 `?` 由場景抬高；凍結或 UI 占用時隱藏，dispose 時釋放自有資源。
+- 騎兵錐形陣（`BattleFormationRuntime`）沒有獨立的 Charge：Attack 以最慢坐騎全速結陣接近，前排距敵 `releaseDistance` 內（或已接敵）即放開，騎兵經 `releaseWedgeCharge` 改為 Charge，以較快、較耗耐力的疾跑衝過敵陣並全程舉盾；全員穿過或逾時後在敵陣後方 `rallyBeyond` 處面向敵人重新入座、整隊後自動再衝。集結點座位落在不可通行處或有敵人時直接解散為 Attack。放開期間騎兵不在座位上，只有 Charge 以外的命令會讓他離陣；同一命令重下不會召回騎兵，UI 的衝鋒按鈕對錐形陣反灰。
 - `CombatActorRef` 在攻擊或發射時擷取穩定 actor、allegiance、faction、preset 與 squad 身分；延遲命中的投射物保留原射手。
 - `DamageRouter` 統一角色、坐騎與建物傷害，回傳實際 HP 損失，包含盾減傷與 overkill 上限。死亡與摧毀事件**只在首次終止轉換時送出**。
 - `CombatEventStream` 同步發送歸因事件；戰鬥**不直接依賴戰績 UI 或生涯軍功**。`BattleStatsTracker` 只做串流累計，不保存完整事件歷史。

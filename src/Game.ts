@@ -701,7 +701,7 @@ export class Game {
   private openingFormations?: OpeningBattleFormations<NPC>
   private sweepWedgeKeys: string[] = []
   private heavyEnemyWedgeKeys: string[] = []
-  private heavyEnemyWedgeOrder: 'attack' | 'charge' | 'defend' | null = null
+  private heavyEnemyWedgeOrder: 'attack' | 'defend' | null = null
   /** A fresh outpost defence: its foot melee plug the gate in one testudo. */
   private outpostGateTestudo: OutpostGateTestudoPlan | null = null
   private careerOriginalCommandSquads = new Map<NPC, NPC['squadId']>()
@@ -2647,12 +2647,14 @@ export class Game {
     this.heavyEnemyWedgeKeys = openRiderWedges(this._openingFormations(), 'iron-wedge', enemies, forward,
       order === 'defend' ? 'defend' : 'attack', { fallbackGoal: to })
     this.heavyEnemyWedgeOrder = order === 'defend' ? 'defend' : 'attack'
-    if (order === 'charge') this._commandHeavyEnemyWedges('charge')
   }
 
-  /** Commands the enemy wedges once per order change: a repeated command would reset their charge. */
+  /**
+   * Commands the enemy wedges once per order change. A wedge charges by itself on Attack (it opens
+   * near the enemy), so the mission's Charge is Attack for it.
+   */
   private _commandHeavyEnemyWedges(order: TacticalOrder): void {
-    const mode = order === 'charge' ? 'charge' : order === 'defend' ? 'defend' : 'attack'
+    const mode = order === 'defend' ? 'defend' : 'attack'
     if (mode === this.heavyEnemyWedgeOrder) return
     this.heavyEnemyWedgeOrder = mode
     for (const key of this.heavyEnemyWedgeKeys) this.openingFormations?.command(key, mode)
@@ -2826,7 +2828,7 @@ export class Game {
   private _issueMigratedFieldCharge(mission: ActiveCareerMission, friendlyIds: ReadonlySet<string>): void {
     if (mission.fieldFriendlyCharge) return
     mission.fieldFriendlyCharge = true
-    for (const key of this.sweepWedgeKeys) this.openingFormations?.command(key, 'charge')
+    for (const key of this.sweepWedgeKeys) this.openingFormations?.command(key, 'attack')
     for (const npc of this.npcs) {
       if (npc.dead || !friendlyIds.has(npc.combatantId) || npc.tacticalOrder === 'charge') continue
       if (this.openingFormations?.owns(npc)) continue

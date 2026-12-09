@@ -7,6 +7,10 @@ export const STAMINA_DRAIN = 30
 export const STAMINA_REGEN = 15
 export const STAMINA_SPRINT_MIN = 10
 export const SPRINT_MULTIPLIER = 2.0
+/** A rider charging out of an opened wedge sprints this much faster than a normal charge... */
+export const WEDGE_CHARGE_SPRINT_MULTIPLIER = 1.2
+/** ...and his stamina drains this much faster while he does. */
+export const WEDGE_CHARGE_STAMINA_MULTIPLIER = 1.2
 
 /** Normal unsprinted infantry movement, also used by a fully staffed siege convoy. */
 export const INFANTRY_MOVE_SPEED = 4.8

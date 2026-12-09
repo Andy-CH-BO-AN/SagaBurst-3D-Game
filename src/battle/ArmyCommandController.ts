@@ -65,6 +65,8 @@ const ROMAN_SHORTCUTS: readonly ArmyCommandShortcut[] = [
   { key: '`', target: 'all' },
 ]
 
+const WEDGE_CHARGE_UNAVAILABLE = '錐形陣以攻擊發動衝鋒'
+
 export const SUBMENU_COMMANDS: readonly TacticalOrder[] = ['attack', 'charge', 'defend']
 const WHEEL_COMMANDS: readonly TacticalOrder[] = ['attack', 'charge', 'defend', 'formation']
 
@@ -514,6 +516,11 @@ export class ArmyCommandController {
       return
     }
 
+    if (order === 'charge') {
+      const reason = this._chargeUnavailableReason(target)
+      if (reason) { this.ui.showFeedback(`${this._targetLabel(target)}：${reason}`); return }
+    }
+
     // A live battle formation takes Attack / Charge / Defend / Follow as its own movement.
     // A testudo ordered to Charge breaks up ('dissolved') and the order goes on as a normal charge.
     const battle = order !== 'dismiss' && order !== 'formation' ? this.formation?.battleFormationOf(target) : null
@@ -523,7 +530,7 @@ export class ArmyCommandController {
       this.onCommandIssued?.(order, target)
       const count = this.npcs.filter(npc => !npc.dead && this._acceptsNpc(npc) && matchesArmyCommandTarget(npc, target)).length
       if (count) this.onAccepted?.({ order, target, participantCount: count })
-      const label = order === 'attack' ? '結陣推進' : order === 'charge' ? '結陣衝鋒' : order === 'defend' ? '結陣固守' : '結陣跟隨'
+      const label = order === 'attack' ? '結陣推進' : order === 'defend' ? '結陣固守' : '結陣跟隨'
       this.ui.showFeedback(`${this._targetLabel(target)} → ${label}`)
       this._closeSubmenu()
       return
@@ -723,7 +730,13 @@ export class ArmyCommandController {
       this.groupingMode,
       this._hasPartyCommands(),
       this.campaignFollowEnabled,
+      this._chargeUnavailableReason(this.selectedTarget),
     )
+  }
+
+  /** A wedge opens into a charge by itself on Attack, so it has no separate Charge order. */
+  private _chargeUnavailableReason(target: ArmyCommandTarget | null): string | null {
+    return target && this.formation?.battleFormationOf(target)?.kind === 'wedge' ? WEDGE_CHARGE_UNAVAILABLE : null
   }
 
   private _availableShortcuts(): readonly ArmyCommandShortcut[] {

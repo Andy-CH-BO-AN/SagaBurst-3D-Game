@@ -33,6 +33,11 @@ export interface BattleFormationActor {
   battleFormation: BattleFormationSeatState | null
   holdBattleFormationSeat(seat: BattleFormationSeatState, position: THREE.Vector3, facing: THREE.Vector3, speedLimit: number): void
   setTacticalOrder(order: TacticalOrder): void
+  /**
+   * An opening wedge lets this rider go: he leaves his seat on a Charge order, sprinting faster
+   * than a normal charge (and tiring faster), shield up, until the wedge calls him back to a seat.
+   */
+  releaseWedgeCharge(): void
   /** Working shield. Absent keeps the traits captured when the formation opened. A broken shield is false. */
   readonly shieldActive?: boolean
   /** Bow or javelin in hand. Absent keeps the traits captured when the formation opened. */
@@ -46,7 +51,14 @@ export interface BattleFormationLeader {
   readonly dead?: boolean
 }
 
-export type BattleFormationMode = 'hold' | 'advance' | 'charge' | 'follow'
+export type BattleFormationMode = 'hold' | 'advance' | 'follow'
+
+/**
+ * A wedge on Attack cycles: `formed` rides at the enemy in shape; within `releaseDistance` it opens
+ * (`released`) and every rider charges on his own and through the enemy; then it re-forms on open
+ * ground past them, facing back (`regroup`), and rides in again. Enemies at the rally break it up.
+ */
+type WedgePhase = 'formed' | 'released' | 'regroup'
 
 interface Member<A extends BattleFormationActor> {
   actor: A
@@ -59,33 +71,28 @@ interface Member<A extends BattleFormationActor> {
   restore: TacticalOrder
   /** Seated at least once; from then on, losing the seat means another order took him away. */
   placed: boolean
+  /** Charging on his own from an opened wedge; his seat waits for the regroup. */
+  released: boolean
   /** Seat position last frame, to derive the seat's velocity; null until first placed. */
   lastSeat: THREE.Vector3 | null
 }
 
 /** Paces in m/s. Soldiers off their seat may close in a little faster than the anchor moves. */
-interface Pace { advance: number; follow: number; charge: number; hold: number; catchUp: number; cohesion: number; acceleration: number }
+interface Pace { advance: number; follow: number; hold: number; catchUp: number; cohesion: number; acceleration: number }
 
 const PACE: Record<BattleFormationKind, Pace> = {
-  testudo: { advance: 1.6, follow: 4.2, charge: 1.6, hold: 4.8, catchUp: 1.4, cohesion: 2.5, acceleration: 1.6 },
-  circle: { advance: 1.6, follow: 4.2, charge: 1.6, hold: 4.8, catchUp: 1.4, cohesion: 2.5, acceleration: 1.6 },
+  testudo: { advance: 1.6, follow: 4.2, hold: 4.8, catchUp: 1.4, cohesion: 2.5, acceleration: 1.6 },
+  circle: { advance: 1.6, follow: 4.2, hold: 4.8, catchUp: 1.4, cohesion: 2.5, acceleration: 1.6 },
   /** Fallback only: a wedge rides at its slowest mount's own speed (see `wedgePace`). */
-  wedge: { advance: 12, follow: 12, charge: 14, hold: 12, catchUp: 2.5, cohesion: 6, acceleration: 5 },
+  wedge: { advance: 12, follow: 12, hold: 12, catchUp: 2.5, cohesion: 6, acceleration: 5 },
 }
 
-/**
- * A wedge rides at its riders' normal speed: the slowest mount's base speed, less a little
- * headroom so riders off their seats can still close up. A charge goes half again as fast, which
- * riders reach by sprinting; as their stamina runs out the block eases back to their gallop.
- */
-const WEDGE_HEADROOM = .9
-const WEDGE_CHARGE = 1.5
-
+/** A wedge rides at its riders' normal speed: the slowest mount's full base speed. */
 function wedgePace(speeds: readonly number[]): Pace {
   const fallback = PACE.wedge
   if (speeds.length === 0) return fallback
   const slowest = Math.min(...speeds)
-  return { ...fallback, advance: slowest * WEDGE_HEADROOM, follow: slowest * WEDGE_HEADROOM, hold: slowest, charge: slowest * WEDGE_CHARGE }
+  return { ...fallback, advance: slowest, follow: slowest, hold: slowest }
 }
 
 /** Anchor route following: steer at the first route point at least this far ahead (m). */
@@ -109,6 +116,8 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
   private refillAt: number | null = null
   private retargetIn = 0
   private goal: THREE.Vector3 | null = null
+  /** The goal is an enemy a soldier reported, not the fallback point (a breach, a camp). */
+  private goalIsEnemy = false
   /** Where an advance heads while no soldier sees an enemy ahead (a breach, a camp); null holds still. */
   fallbackGoal: THREE.Vector3 | null = null
   /** The anchor's current speed, ramped toward what the order asks for so the block never lurches. */
@@ -124,6 +133,12 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
   private measured = false
   /** Formed up along a wall walk, facing out; null on open ground. */
   private wall: (BattleFormationWall & { line: WallLine }) | null = null
+  private wedgePhase: WedgePhase = 'formed'
+  /** When the wedge last opened or began regrouping. */
+  private wedgePhaseAt = 0
+  /** The enemy the opened wedge charged, and the charge's direction (unit vector). */
+  private readonly chargedAt = new THREE.Vector3()
+  private readonly chargeDirection = new THREE.Vector3()
 
   constructor(readonly id: number, readonly kind: BattleFormationKind, readonly target: K,
     center: THREE.Vector3, forward: THREE.Vector3,
@@ -138,9 +153,9 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
 
   join(actor: A, traits: BattleFormationTraits): void {
     const seat: BattleFormationSeatState = { commandId: this.id, kind: this.kind, shieldPose: null, meleeOnly: this.kind === 'wedge' && traits.ranged, rampart: false,
-      sprint: false, contact: false, target: null, velocity: { x: 0, z: 0 } }
+      contact: false, target: null, velocity: { x: 0, z: 0 } }
     this.members.push({ actor, key: String(this.nextKey++), traits, seat, restore: actor.tacticalOrder === 'formation' ? 'defend' : actor.tacticalOrder,
-      slot: { row: 0, column: 0, lateral: 0, back: 0 }, placed: false, lastSeat: null })
+      slot: { row: 0, column: 0, lateral: 0, back: 0 }, placed: false, released: false, lastSeat: null })
   }
 
   /** Updates each member's shield pose for the current mode (hold = 3-tier crouch/stand/overhead). */
@@ -191,28 +206,34 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     this.elapsed += dt
     const before = this.members.length
     for (let i = this.members.length - 1; i >= 0; i--) {
-      const { actor, seat, placed } = this.members[i]
+      const { actor, seat, placed, released } = this.members[i]
       // Death, or any other order given to this soldier, takes him out of the formation.
-      if (actor.dead || placed && actor.battleFormation !== seat) this.members.splice(i, 1)
+      // A released rider is off his seat on purpose; only an order other than his charge takes him away.
+      const left = released ? actor.tacticalOrder !== 'charge' : placed && actor.battleFormation !== seat
+      if (actor.dead || left) this.members.splice(i, 1)
     }
     if (this.members.length === 0) return false
     if (this.kind !== 'wedge' && this.kitChanged()) this.refillAt = this.elapsed
     if ((this.kind === 'testudo' || this.kind === 'circle') && this.members.every(member => member.traits.ranged)) { this.dissolve(); return false }
-    if (this.kind === 'wedge' && (this.mode === 'advance' || this.mode === 'charge')
-      && this.members.some(member => member.seat.contact)) {
-      // The first rider to strike breaks the wedge into a free melee.
-      this.dissolve(this.mode === 'charge' ? 'charge' : 'attack')
-      return false
-    }
     if (this.members.length < before) this.refillAt ??= this.elapsed + BATTLE_FORMATION.refillDelaySeconds
+
+    if (this.wedgePhase === 'released') {
+      if (!this.ridersThrough()) return true
+      if (!this.rally(navigation)) { this.dissolve('attack'); return false }
+    }
+    if (this.wedgePhase === 'regroup' && !this.regrouped()) {
+      // Enemies where the wedge re-forms: no open ground, so the riders fight them where they are.
+      if (this.enemyAtRally()) { this.dissolve('attack'); return false }
+    }
 
     const pace = this.pace()
     let speed = 0
-    if (this.mode === 'hold' || this.mode === 'follow' && (!leader || leader.dead)) this.halt()
+    if (this.mode === 'hold' || this.mode === 'follow' && (!leader || leader.dead) || this.wedgePhase === 'regroup') this.halt()
     if (this.mode === 'follow' && leader && !leader.dead) {
       speed = this.followLeader(dt, leader, navigation, pace.follow)
-    } else if (this.mode === 'advance' || this.mode === 'charge') {
-      speed = this.advance(dt, navigation, this.mode === 'charge' ? pace.charge : pace.advance)
+    } else if (this.mode === 'advance' && this.wedgePhase === 'formed') {
+      speed = this.advance(dt, navigation, pace.advance)
+      if (this.kind === 'wedge' && this.shouldRelease()) { this.release(); return true }
     }
     // Measure on the march, and once where the formation first stands (a wall walk is narrow from the start).
     // Standing still, only the ground under the block counts: the passage ahead (a gate it guards,
@@ -242,11 +263,118 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
 
   /** Every soldier resumes the order he had before forming up, unless `order` is given. */
   dissolve(order?: TacticalOrder): void {
-    for (const { actor, seat, restore } of this.members) {
-      if (actor.dead || actor.battleFormation !== seat) continue
+    for (const { actor, seat, restore, released } of this.members) {
+      if (actor.dead || !released && actor.battleFormation !== seat) continue
       actor.setTacticalOrder(order ?? restore)
     }
     this.members.length = 0
+  }
+
+  /** A new order for the block: an opened wedge calls its riders straight back to their seats. */
+  setMode(mode: BattleFormationMode): void {
+    // The same order again changes nothing: an opened wedge keeps charging, a regroup keeps gathering.
+    if (mode === this.mode) return
+    this.mode = mode
+    if (this.wedgePhase === 'released') {
+      // Re-form around where the riders are now, still facing the way they charged.
+      let x = 0, z = 0
+      for (const { actor } of this.members) { x += actor.combatPosition.x; z += actor.combatPosition.z }
+      this.anchor.set(x / this.members.length, this.anchor.y, z / this.members.length)
+      this.route = null
+      this.recallRiders()
+    }
+    this.wedgePhase = 'formed'
+    this.syncShieldPoses()
+  }
+
+  /** Opens the wedge within reach of the enemy (or as soon as a rider is already fighting one). */
+  private shouldRelease(): boolean {
+    if (this.members.some(member => member.seat.contact)) return true
+    if (!this.goal || !this.goalIsEnemy) return false
+    const front = Math.max(0, ...this.members.map(member => -member.slot.back))
+    return Math.hypot(this.goal.x - this.anchor.x, this.goal.z - this.anchor.z) - front <= BATTLE_FORMATION.wedge.releaseDistance
+  }
+
+  /** Every rider leaves his seat and charges on his own, through the enemy the wedge rode at. */
+  private release(): void {
+    const forward = this.chargeDirection.set(Math.sin(this.heading), 0, Math.cos(this.heading))
+    const contact = this.members.find(member => member.seat.contact)?.seat.target
+    const target = contact ?? (this.goalIsEnemy ? this.goal : null)
+    if (target) this.chargedAt.set(target.x, 0, target.z)
+    else this.chargedAt.copy(this.anchor).addScaledVector(forward, BATTLE_FORMATION.wedge.releaseDistance)
+    this.wedgePhase = 'released'
+    this.wedgePhaseAt = this.elapsed
+    this.goal = null
+    this.route = null
+    this.halt()
+    for (const member of this.members) {
+      member.released = true
+      member.seat.contact = false
+      member.seat.target = null
+      member.lastSeat = null
+      member.actor.releaseWedgeCharge()
+    }
+  }
+
+  /** Every rider has ridden past the charged enemy, or the charge has run its time. */
+  private ridersThrough(): boolean {
+    if (this.elapsed - this.wedgePhaseAt >= BATTLE_FORMATION.wedge.releaseMaxSeconds) return true
+    const { x, z } = this.chargeDirection
+    return this.members.every(({ actor }) =>
+      (actor.combatPosition.x - this.chargedAt.x) * x + (actor.combatPosition.z - this.chargedAt.z) * z
+        >= BATTLE_FORMATION.wedge.throughDistance)
+  }
+
+  /**
+   * Sets the wedge up past the charged enemy, facing back at them, and calls the riders to their
+   * seats. False when that ground is not open (off the map, or a seat on blocked ground).
+   */
+  private rally(navigation: NavigationWorld | null): boolean {
+    const forward = this.chargeDirection
+    const x = this.chargedAt.x + forward.x * BATTLE_FORMATION.wedge.rallyBeyond
+    const z = this.chargedAt.z + forward.z * BATTLE_FORMATION.wedge.rallyBeyond
+    this.anchor.set(x, getTerrainHeight(x, z), z)
+    this.heading = Math.atan2(-forward.x, -forward.z)
+    this.relayout()
+    if (navigation) {
+      const ahead = scratch.forward.set(-forward.x, 0, -forward.z)
+      const right = scratch.right.set(ahead.z, 0, -ahead.x)
+      for (const { slot } of this.members) {
+        const seat = seatPosition(this.anchor, ahead, right, slot, scratch.seat)
+        const cell = navigation.grid.worldToCell(seat)
+        if (!cell || navigation.grid.isBlocked(cell)) return false
+      }
+    }
+    this.wedgePhase = 'regroup'
+    this.wedgePhaseAt = this.elapsed
+    this.recallRiders()
+    return true
+  }
+
+  private recallRiders(): void {
+    for (const member of this.members) {
+      member.released = false
+      member.placed = false
+      member.lastSeat = null
+      member.seat.contact = false
+      member.seat.target = null
+    }
+  }
+
+  /** Riders are back on their seats (or have had their time): the wedge rides in again. */
+  private regrouped(): boolean {
+    if (this.averageLag() > BATTLE_FORMATION.wedge.gatheredLag
+      && this.elapsed - this.wedgePhaseAt < BATTLE_FORMATION.wedge.regroupMaxSeconds) return false
+    this.wedgePhase = 'formed'
+    return true
+  }
+
+  /** A rider reports an enemy on (or close around) the ground the wedge is re-forming on. */
+  private enemyAtRally(): boolean {
+    const reach = Math.max(0, ...this.members.map(({ slot }) => Math.hypot(slot.lateral, slot.back)))
+      + BATTLE_FORMATION.wedge.rallyEnemyMargin
+    return this.members.some(({ seat }) =>
+      seat.target !== null && Math.hypot(seat.target.x - this.anchor.x, seat.target.z - this.anchor.z) <= reach)
   }
 
   private followLeader(dt: number, leader: BattleFormationLeader, navigation: NavigationWorld | null, maxSpeed: number): number {
@@ -266,7 +394,9 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     this.retargetIn -= dt
     if (this.retargetIn <= 0) {
       this.retargetIn = BATTLE_FORMATION.retargetSeconds
-      this.goal = this.pickGoal() ?? this.fallbackGoal?.clone() ?? null
+      const enemy = this.pickGoal()
+      this.goalIsEnemy = enemy !== null
+      this.goal = enemy ?? this.fallbackGoal?.clone() ?? null
       this.route = null
     }
     if (!this.goal) return this.halt()
@@ -483,12 +613,10 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     const forward = scratch.forward.set(Math.sin(this.heading), 0, Math.cos(this.heading))
     const right = scratch.right.set(forward.z, 0, -forward.x)
     const speedLimit = anchorSpeed > 0 ? anchorSpeed + pace.catchUp : pace.hold
-    const sprint = this.mode === 'charge'
     for (const member of this.members) {
       const { actor, seat } = member
       const position = this.seatWorld(member, forward, right)
       const facing = seatFacing(forward, right, member.slot, scratch.facing)
-      seat.sprint = sprint
       seat.rampart = this.wall !== null && member.slot.row < this.wall.rows
       this.trackSeatVelocity(member, position, dt, speedLimit)
       actor.holdBattleFormationSeat(seat, position, facing, speedLimit)
@@ -722,8 +850,9 @@ export class BattleFormationRuntime<A extends BattleFormationActor = BattleForma
   }
 
   /**
-   * Attack advances, Defend holds and Follow trails the leader. Charge sends a wedge in formed;
-   * a testudo breaks up on Charge, and a circle is defend-only (Attack, Charge and Follow break it up).
+   * Attack advances, Defend holds and Follow trails the leader. A wedge charges by itself on Attack
+   * (it opens near the enemy), so Charge is the same as Attack for it; a testudo breaks up on
+   * Charge, and a circle is defend-only (Attack, Charge and Follow break it up).
    */
   command(target: K, order: 'attack' | 'charge' | 'defend' | 'follow'): 'accepted' | 'dissolved' | 'none' {
     const formation = this.find(target)
@@ -736,8 +865,7 @@ export class BattleFormationRuntime<A extends BattleFormationActor = BattleForma
       this.dissolve(target)
       return 'dissolved'
     }
-    formation.mode = order === 'attack' ? 'advance' : order === 'defend' ? 'hold' : order
-    formation.syncShieldPoses()
+    formation.setMode(order === 'attack' || order === 'charge' ? 'advance' : order === 'defend' ? 'hold' : 'follow')
     return 'accepted'
   }
 
