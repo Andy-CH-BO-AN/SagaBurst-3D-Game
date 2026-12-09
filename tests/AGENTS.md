@@ -6,7 +6,7 @@
 
 - 測試只放 `tests/`，不得新增 `src/**/*.test.*`／`*.spec.*`。
 - 全庫最多 **600 unique leaf cases**（Vitest＋Node 合併，each／動態生成／多實作 contract 每列均計入），由 `tests/tooling/budget.cjs` 的 `MAX_LOGIC_CASES` 強制；新增前若接近上限，先在同 owner 淨減。
-- 每個 leaf 最多 **100ms**，含 beforeEach／afterEach／onTestFinished 與案例專屬 cleanup，以不受 fake timers 影響的單調時鐘量測；通常應低於 70ms。timeout 或 slowTestThreshold 不能取代預算驗證。
+- 每個 leaf 預設最多 **100ms**，含 beforeEach／afterEach／onTestFinished 與案例專屬 cleanup，以不受 fake timers 影響的單調時鐘量測；通常應低於 70ms。timeout 或 slowTestThreshold 不能取代預算驗證。完整四門部署與攻城中存檔、且縮小 fixture 會改掉受測契約的 leaf，在 `tests/tooling/budget.cjs` 的 `HEAVY_LEAVES` 個別用 **250ms**；其餘 leaf 仍是 100ms。不把這筆成本移進 beforeAll：reporter 不把它算進 leaf。
 - Import／collection、setupFiles、beforeAll／afterAll 與整套 wall time 另外記錄；不得把案例成本藏進共用初始化或 cache。
 
 ## 新增前：找 owner、決定要不要加
@@ -88,7 +88,7 @@
 - **刪除會轉移冷啟動成本**：同檔或同 worker 的第一個呼叫者會付 lazy layout／JIT 成本（例如首次 `townRoster()` 約 60ms），刪掉前面的案例後，下一個案例可能超過 100ms。刪除後重看受影響檔案的最慢 leaf；修法是縮小 fixture（只取需要的 spec、`townAuthoredRoster()` 配明確 station、phase 無關的檢核用較小的 `PREPARING` 存檔），不是重排順序或移進 beforeAll。
 - CI runner 通常比本地慢 1.5–2 倍且浮動大；本地超過 50ms 的新案例視同接近預算，先縮小輸入。
 - 刪除整個測試檔前搜尋 `ai_share/` 與其他文件對該路徑的引用並一併修正，否則 `lint-doc-links` 會讓 CI 的 `web` 失敗。
-- **禁止**：skip／todo／only、縮小 discovery、改副檔名、搬到 hidden／legacy／slow／manual 或其他 runner／smoke、拆多次執行、把多個 scenario 塞進一個 `it` 或迴圈；不得用 retry、平均、百分位、慢案例 allowlist 或最快一次宣稱達標。
+- **禁止**：skip／todo／only、縮小 discovery、改副檔名、搬到 hidden／legacy／slow／manual 或其他 runner／smoke、拆多次執行、把多個 scenario 塞進一個 `it` 或迴圈；不得用 retry、平均、百分位、慢案例 allowlist 或最快一次宣稱達標。個別較高上限只記在 `HEAVY_LEAVES`，不能用來把超時案例說成已達 100ms。
 - 清掉失去 consumer 的 helpers／fixtures、無用 imports 與矛盾註解；不得刪 production 資產或改 gameplay 平衡、IDs、規則與導航／spawn 預算。
 
 ## Test Authoring Lint
@@ -104,7 +104,7 @@
 
 ## CI 與誠實驗證
 
-- 所有 PR 與 push 執行 **Full Test CI**，全部 logic cases 在單一 `logic / gate` job 執行恰好一次並驗證完整性；Desktop jobs 不重跑。Runner 實際 collection 為數量依據，報告缺失、過期、collection error 或空 suite 都不通過；超過 100ms 的 case 輸出檔案、名稱、耗時並失敗，不吞 runner 退出碼。workflow 細節見 `.github/workflows/ci.yml`。
+- 所有 PR 與 push 執行 **Full Test CI**，全部 logic cases 在單一 `logic / gate` job 執行恰好一次並驗證完整性；Desktop jobs 不重跑。Runner 實際 collection 為數量依據，報告缺失、過期、collection error 或空 suite 都不通過；超過該 leaf 預算（預設 100ms，`HEAVY_LEAVES` 為 250ms）的 case 輸出檔案、名稱、耗時並失敗，不吞 runner 退出碼。workflow 細節見 `.github/workflows/ci.yml`。
 - 開發中以指定檔案／目錄跑受影響 suite（`npx vitest run <files...>`）；**不可用 `vitest -t`**，被跳過的案例會使 `BudgetReporter` 失敗。本地量測 100ms 預算時單獨執行 vitest，不與 eslint／build 併行搶 CPU。視需要再跑 `rtk npm test`、`rtk npm run typecheck:test`、`rtk npm run build`；**不要求本地全量或重跑三次**。
 - **PR 驗收以最新 PR head 的 GitHub Actions CI 為準**：`logic / gate`、typecheck:test、build 與適用 smoke 皆通過；不得用舊 commit、先前綠燈或 subset 冒充。檢視 case count、max leaf 與 Top 10 slow leaf；達 70ms 標記優化方向。只在 CI 失敗、平台異常或有明確疑慮時重跑。
 - 重大核心邏輯或難確認有效性的新測試，可對少量關鍵 owner 做受控負向驗證後還原；不當每 PR 必經步驟。

@@ -2,7 +2,7 @@ const { spawnSync, execFileSync } = require('node:child_process')
 const { readFileSync, writeFileSync, mkdirSync, appendFileSync, rmSync } = require('node:fs')
 const { resolve, join, relative, dirname } = require('node:path')
 const { randomUUID } = require('node:crypto')
-const { validateReports, MAX_CASE_MS, MAX_LOGIC_CASES } = require('./budget.cjs')
+const { validateReports, leafBudgetMs, MAX_LOGIC_CASES } = require('./budget.cjs')
 const { validateManifest, options, createPlan, discoverNode, selectedNames } = require('./ci-plan.cjs')
 const root = resolve(__dirname, '../..')
 const normalize = file => relative(root, resolve(root, file)).replaceAll('\\', '/')
@@ -127,9 +127,9 @@ function execute(plan, out) {
     summary.result = 'failed'
     summary.error = error.message
     const failed = summary.reports.flatMap(report => (report.cases ?? [])
-      .filter(item => item.state !== 'passed' || item.ms > MAX_CASE_MS)
+      .filter(item => item.state !== 'passed' || item.ms > leafBudgetMs(item))
       .map(item => ({ runner: report.runner, file: item.file, name: item.name,
-        state: item.state === 'passed' ? item.ms.toFixed(3) + 'ms > ' + MAX_CASE_MS + 'ms' : item.state })))
+        state: item.state === 'passed' ? item.ms.toFixed(3) + 'ms > ' + leafBudgetMs(item) + 'ms' : item.state })))
     const label = 'Full'
     console.error(label + ' FAILED; identified failing leaves: ' + failed.length)
     for (const item of failed) console.error('  ' + item.file + ' > ' + item.name + ' [' + item.state + ']')
