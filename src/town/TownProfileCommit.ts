@@ -61,7 +61,7 @@ export interface TownProfileCommitRuntime {
   outskirts?: Pick<TownOutskirtsWarfareController, 'cooldownCheckpoint' | 'checkpoint'>
   patrol?: Pick<TownCavalryPatrolController, 'checkpoint'>
   eagleGarrison?: Pick<TownEagleGarrisonController, 'snapshot' | 'beginRefit'>
-  personalSquad?: Pick<TownPersonalSquadController, 'sceneKey' | 'captureForNewMission' | 'checkpoint' | 'cleanup' | 'beginMission' | 'regroupAfterMission'>
+  personalSquad?: Pick<TownPersonalSquadController, 'sceneKey' | 'captureForNewMission' | 'checkpoint' | 'cleanup' | 'beginMission' | 'regroupAfterMission' | 'materializeStandby'>
   captainPatrol?: Pick<CaptainPatrolCommandController, 'active' | 'checkpoint'>
   defense?: Pick<CommanderTownMissionController, 'active' | 'personalContribution'>
   mission?: Pick<BanditMissionController, 'ambientBandits' | 'personalContribution'>
