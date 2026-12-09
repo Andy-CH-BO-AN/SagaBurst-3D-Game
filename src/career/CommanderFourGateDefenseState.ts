@@ -232,7 +232,7 @@ export function parseCommanderFourGateDefenseState(value: unknown,
       || actor && target.role === 'lancer' && !actor.mount
       || actor && (target.role === 'infantry' || target.role === 'reserve' || target.role.startsWith('flank-')) && actor.mount) return undefined
   }
-  const reserves = parseFourGateReserves(raw.reserves, raw.attackStarted)
+  const reserves = parseFourGateReserves(raw.reserves, raw.attackStarted, combatElapsedSeconds)
   if (!reserves) return undefined
   const nativeReady = raw.phase !== 'DEPLOYING'
   if (nativeReady && defenders.some(id => !actors[id])) return undefined

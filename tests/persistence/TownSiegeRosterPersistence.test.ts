@@ -80,12 +80,18 @@ describe('siege checkpoint ownership', () => {
       personalActors: { 'personal:survivor': { status: 'reserve', hp: 1 } } })).toBeUndefined()
   })
 
-  it('keeps each gate reserve phase across a save and refuses the previous enemy roster without rewriting it', () => {
+  it('keeps each gate reserve phase and arrival across a save and refuses the previous enemy roster without rewriting it', () => {
     const profile = createFourGateDefenseProfile('ATTACKING'), storage = new MemoryStorage(), store = new CareerProfileStore(storage)
     const state = profile.activeMission!.fourGateDefense!
-    state.reserves = { ...state.reserves, north: 'following', east: 'charging' }
+    state.combatElapsedSeconds = 100
+    const reserves = { ...state.reserves, north: { phase: 'following' as const, arrivedAt: 40 },
+      east: { phase: 'charging' as const, arrivedAt: null }, south: { phase: 'waiting' as const, arrivedAt: 100 } }
+    state.reserves = reserves
     expect(store.save(profile)).toBe(true)
-    expect(store.load()!.activeMission!.fourGateDefense!.reserves).toEqual({ north: 'following', south: 'waiting', east: 'charging', west: 'waiting' })
+    expect(store.load()!.activeMission!.fourGateDefense!.reserves).toEqual(reserves)
+    // An arrival later than the combat time it was saved with is not a state this mission can reach.
+    state.reserves = { ...reserves, south: { phase: 'waiting', arrivedAt: 101 } }
+    expect(store.save(profile)).toBe(false)
 
     const previous = JSON.parse(storage.getItem(CAREER_STORAGE_KEY)!)
     previous.activeMission.fourGateDefense.enemyRosterVersion = 4
