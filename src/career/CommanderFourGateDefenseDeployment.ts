@@ -5,7 +5,7 @@ import type { TownSiegeSectorRoster } from './TownFourGateSiege'
 import { TOWN_CENTER, TOWN_CITY, TOWN_GATES, TOWN_GARRISON_EAGLE_SITES, TOWN_PRIVATE_EAGLE_SITES, townGatePoint, type TownGateId } from '../town/TownLayout'
 import { architectureSpec } from '../town/architecture/ArchitectureSpecs'
 import type { CharacterFaction } from '../world/CharacterVisuals'
-import { surfaceBox, TOWN_RAMPART, townRampartHeight, type TownRampartLayout } from '../town/TownRamparts'
+import { rampartHeightIndex, surfaceBox, TOWN_RAMPART, type TownRampartLayout } from '../town/TownRamparts'
 import { COMMANDER_CAVALRY_ESCORT } from './CommanderCavalryEscort'
 import { COMMANDER_INFANTRY_ESCORT } from './CommanderInfantryEscort'
 import { COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL, commanderFourGateCurtainArcherIds, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, fourGateHallDefenderIds, FOUR_GATE_RESERVE_SQUAD, FOUR_GATE_SQUAD_SIZE } from './CommanderFourGateDefenseRoster'
@@ -68,6 +68,7 @@ function clearStation(station: Station, radius: number, height: number, obstacle
 }
 
 function clearOutwardShot(station: Station, outward: THREE.Vector3, obstacles: readonly ObstacleData[], reach = 24): boolean {
+  if (obstacles.length === 0) return true
   const origin = new THREE.Vector3(station.x, station.y + 1.6, station.z)
   const target = origin.clone().addScaledVector(outward, reach)
   target.y = getTerrainHeight(target.x, target.z) + 1.3
@@ -106,48 +107,44 @@ function gatehouseArcherStations(gateId: TownGateId, layout: TownRampartLayout, 
 
 type WallRole = 'melee' | 'spear' | 'ranged'
 
-function wallStations(gateId: TownGateId, role: WallRole, layout: TownRampartLayout,
-  obstacles: readonly ObstacleData[]): GateStation[] {
+const WALL_LATERALS = { spear: -2.2, ranged: 3.8, melee: 2.9 } as const
+
+/** One walk of the wall produces the spear, ranged and melee lanes. Each lane keeps
+ * the order a separate scan used to produce, then the same nearest-gate sort. */
+function wallStationsByRole(gateId: TownGateId, layout: TownRampartLayout,
+  obstacles: readonly ObstacleData[]): Record<WallRole, GateStation[]> {
   const gate = TOWN_GATES.find(g => g.id === gateId)!
   const outward = new THREE.Vector3(Math.round(Math.sin(gate.yaw)), 0, Math.round(Math.cos(gate.yaw)))
-  // Clockwise wall surfaces have their exterior on this positive lateral side.
-  const lateral = role === 'spear' ? -2.2 : role === 'ranged' ? 3.8 : 2.9
   const radius = FOOT_RADIUS
-  const stations: GateStation[] = []
-  const spans = layout.wallSpans.filter(span => span.gateId === gateId), reach = Math.abs(lateral) + radius
-  // Every span band below lies inside this gate-wide band, so it keeps exactly the decks any
-  // span can match, in their original order; each span then filters only that shorter list.
+  const found: Record<WallRole, GateStation[]> = { spear: [], ranged: [], melee: [] }
+  const spans = layout.wallSpans.filter(span => span.gateId === gateId)
+  const reach = Math.abs(WALL_LATERALS.ranged) + radius
   const gateBand = spans.reduce((box, { surface }) => box.union(surfaceBox(surface)), new THREE.Box3()).expandByScalar(reach)
   gateBand.min.y = -Infinity; gateBand.max.y = Infinity
-  const gateDecks = layout.decks.filter(deck => gateBand.intersectsBox(deck.box))
+  const supportHeight = rampartHeightIndex(layout.decks.filter(deck => gateBand.intersectsBox(deck.box)))
   for (const { surface } of spans) {
-    // Every sample of this span stays inside this band, so farther decks can never
-    // answer. Retaining deck order keeps the first matching surface unchanged.
-    const band = surfaceBox(surface).expandByScalar(reach)
-    band.min.y = -Infinity; band.max.y = Infinity
-    const decks = gateDecks.filter(deck => band.intersectsBox(deck.box))
-    const supportHeight = (x: number, z: number) => townRampartHeight({ decks }, x, z)
-    // These points fall between the authored crenels, independently of deck subdivision.
     for (const along of [.4, 2.55, 4.65]) {
       if (along > surface.length - .25) continue
-      const x = surface.startX + surface.dirX * along + surface.dirZ * lateral
-      const z = surface.startZ + surface.dirZ * along - surface.dirX * lateral
-      if (Math.hypot(x - gate.x, z - gate.z) < 12
-        || layout.corners.some(corner => Math.hypot(x - corner.x, z - corner.z) < 8)) continue
-      const y = supportHeight(x, z)
-      if (y === null) continue
-      // The full body footprint must remain supported, including real slope/landing seams.
-      if ([[radius, 0], [-radius, 0], [0, radius], [0, -radius]].some(([dx, dz]) => {
-        const h = supportHeight(x + dx, z + dz)
-        return h === null || Math.abs(h - y) > .4
-      })) continue
-      const station: GateStation = { gateId, kind: 'wall', x, y, z, yaw: gate.yaw }
-      if (!clearStation(station, radius, 2.3, obstacles)) continue
-      if (role === 'ranged' && !clearOutwardShot(station, outward, obstacles)) continue
-      stations.push(station)
+      for (const role of ['spear', 'ranged', 'melee'] as const) {
+        const lateral = WALL_LATERALS[role]
+        const x = surface.startX + surface.dirX * along + surface.dirZ * lateral
+        const z = surface.startZ + surface.dirZ * along - surface.dirX * lateral
+        if (Math.hypot(x - gate.x, z - gate.z) < 12
+          || layout.corners.some(corner => Math.hypot(x - corner.x, z - corner.z) < 8)) continue
+        const y = supportHeight(x, z)
+        if (y === null) continue
+        if ([[radius, 0], [-radius, 0], [0, radius], [0, -radius]].some(([dx, dz]) => {
+          const h = supportHeight(x + dx, z + dz)
+          return h === null || Math.abs(h - y) > .4
+        })) continue
+        const station: GateStation = { gateId, kind: 'wall', x, y, z, yaw: gate.yaw }
+        if (!clearStation(station, radius, 2.3, obstacles)) continue
+        if (role === 'ranged' && !clearOutwardShot(station, outward, obstacles)) continue
+        found[role].push(station)
+      }
     }
   }
-  return nearestGateFirst(stations, gate)
+  return { spear: nearestGateFirst(found.spear, gate), ranged: nearestGateFirst(found.ranged, gate), melee: nearestGateFirst(found.melee, gate) }
 }
 
 function* groundStations(gateId: TownGateId, obstacles: readonly ObstacleData[], role: WallRole): Generator<GateStation> {
@@ -180,9 +177,14 @@ function* groundStations(gateId: TownGateId, obstacles: readonly ObstacleData[],
     const station: GateStation = { gateId, kind: 'cavalry', ...p, y: getTerrainHeight(p.x, p.z) }
     if (!clearStation(station, radius, 2.3, obstacles)) continue
     if (role === 'ranged') {
-      const origin = new THREE.Vector3(station.x, station.y + 1.6, station.z)
-      if (!firingLanes.some(target => origin.distanceTo(target) <= COMBAT_BALANCE.javelin.footAttackRange
-        && !findBlockingProjectileObstacleAlongPath(origin, target, obstacles))) continue
+      const originY = station.y + 1.6
+      const inRange = (target: THREE.Vector3) => Math.hypot(station.x - target.x, originY - target.y, station.z - target.z) <= COMBAT_BALANCE.javelin.footAttackRange
+      if (obstacles.length === 0) {
+        if (!firingLanes.some(inRange)) continue
+      } else {
+        const origin = new THREE.Vector3(station.x, originY, station.z)
+        if (!firingLanes.some(target => inRange(target) && !findBlockingProjectileObstacleAlongPath(origin, target, obstacles))) continue
+      }
     }
     yield station
   }
@@ -247,12 +249,9 @@ function curtainSamples(gateId: TownGateId, layout: TownRampartLayout, obstacles
   const gateBand = spans.reduce((box, { surface }) => box.union(surfaceBox(surface)), new THREE.Box3()).expandByScalar(reach)
   gateBand.min.y = -Infinity; gateBand.max.y = Infinity
   const gateDecks = layout.decks.filter(deck => gateBand.intersectsBox(deck.box))
+  const supportHeight = rampartHeightIndex(gateDecks)
   const stations: GateStation[] = []
   for (const { surface } of spans) {
-    const band = surfaceBox(surface).expandByScalar(reach)
-    band.min.y = -Infinity; band.max.y = Infinity
-    const decks = gateDecks.filter(deck => band.intersectsBox(deck.box))
-    const supportHeight = (x: number, z: number) => townRampartHeight({ decks }, x, z)
     for (let along = .8; along < surface.length - .4; along += CURTAIN_SAMPLE_STEP) {
       const x = surface.startX + surface.dirX * along + surface.dirZ * CURTAIN_LATERAL
       const z = surface.startZ + surface.dirZ * along - surface.dirX * CURTAIN_LATERAL
@@ -348,9 +347,10 @@ export function planCommanderFourGateDefenseDeployment(missionId: string, roster
   const sectors = COMMANDER_TOWN_GATE_ORDER.map((gateId, index): TownSiegeSectorRoster => {
     const wallActorIds = squads[index * 2].actorIds, cavalryActorIds = squads[index * 2 + 1].actorIds
     const gallery = gatehouseArcherStations(gateId, layout, obstacles)
-    const ranged = [...gallery, ...wallStations(gateId, 'ranged', layout, obstacles)].values()
-    const spears = wallStations(gateId, 'spear', layout, obstacles)
-    const melee = wallStations(gateId, 'melee', layout, obstacles)
+    const walls = wallStationsByRole(gateId, layout, obstacles)
+    const ranged = [...gallery, ...walls.ranged].values()
+    const spears = walls.spear
+    const melee = walls.melee
     const spearPosts = spears.values(), meleePosts = melee.values()
     const wallNative = wallActorIds.filter(id => !added.has(id)).map(id => {
       const actor = byId.get(id)
