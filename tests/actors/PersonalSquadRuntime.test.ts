@@ -2,6 +2,7 @@ import { Vector3 } from 'three'
 import { expect, it, vi } from 'vitest'
 import { personalSquadFixture } from '../helpers/personalSquadFixture'
 import { standbyHarness } from '../helpers/personalSquadRuntimeHarness'
+import { createActiveCareerMission } from '../../src/career/CareerMissionState'
 import { returnPersonalMissionToHR } from '../../src/career/CareerPersonalSquadMission'
 import { createCareerProfile } from '../../src/career/CareerProfile'
 import { recruitPersonalSquadMember } from '../../src/career/CareerPersonalSquad'
@@ -84,7 +85,7 @@ it('spawns every living personal member at an HR muster slot when the four-gate 
     expect(h.spawned.some(spawn => spawn.id === actor.combatantId && spawn.slot.x === actor.formationTarget?.x && spawn.slot.z === actor.formationTarget?.z)).toBe(true)
   }
   const other = standbyHarness([{ id: 'personal:c' }])
-  other.profile.activeMission = { kind: 'bandit-hunt' } as typeof other.profile.activeMission
+  other.profile.activeMission = createActiveCareerMission('recruit-bandits-01', 0, 0, 0, 'other-mission')
   other.runtime.materializeStandby()
   expect(other.scheduler.pending).toBe(0)
   expect(other.actors).toHaveLength(0)
