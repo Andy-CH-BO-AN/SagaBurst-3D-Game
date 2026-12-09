@@ -57,21 +57,36 @@ export function planFourGateHallTestudo(faction: ArchitectureFaction, actorIds: 
   const forward = { x: Math.sin(TOWN_CENTER.yaw), z: Math.cos(TOWN_CENTER.yaw) }
   const yaw = Math.atan2(forward.x, forward.z)
   const colliders = hallBodyColliders(faction)
-  const inside = (x: number, z: number) => x - FOOT_RADIUS >= interior.minX && x + FOOT_RADIUS <= interior.maxX
-    && z - FOOT_RADIUS >= interior.minZ && z + FOOT_RADIUS <= interior.maxZ - DOOR_CLEARANCE && !bodyHitsHall(colliders, x, z)
-  const midZ = (interior.minZ + interior.maxZ) / 2
-  let best: { x: number; z: number; score: number } | null = null
-  for (let z = interior.minZ + 4; z <= interior.maxZ - 4; z += .4) {
-    for (let x = -2.4; x <= 2.4; x += .4) {
-      const clear = actorIds.every(id => {
-        const slot = slots.get(id)!
-        return inside(x + slot.lateral, z - slot.back)
-      })
-      if (!clear) continue
-      const score = (z - midZ) ** 2 + x * x
-      if (!best || score < best.score) best = { x, z, score }
-    }
+  const doorLimit = interior.maxZ - DOOR_CLEARANCE
+  const offsets = actorIds.map(id => {
+    const slot = slots.get(id)
+    if (!slot) throw new Error('Missing hall formation seat: ' + id)
+    return slot
+  })
+  let minLateral = Infinity, maxLateral = -Infinity, minBack = Infinity, maxBack = -Infinity
+  for (const slot of offsets) {
+    if (slot.lateral < minLateral) minLateral = slot.lateral
+    if (slot.lateral > maxLateral) maxLateral = slot.lateral
+    if (slot.back < minBack) minBack = slot.back
+    if (slot.back > maxBack) maxBack = slot.back
   }
+  // The block is one rigid footprint. A candidate is legal exactly when every seat is
+  // inside the nave and clear of furniture, which is the old per-seat scan.
+  const fits = (x: number, z: number) => {
+    if (x + minLateral - FOOT_RADIUS < interior.minX || x + maxLateral + FOOT_RADIUS > interior.maxX
+      || z - maxBack - FOOT_RADIUS < interior.minZ || z - minBack + FOOT_RADIUS > doorLimit) return false
+    return offsets.every(slot => !bodyHitsHall(colliders, x + slot.lateral, z - slot.back))
+  }
+  const midZ = (interior.minZ + interior.maxZ) / 2
+  // Same 0.4m lattice as the full scan. Visiting it by rising score, and within a
+  // score by the original z-then-x order, stops at the same winning cell.
+  const candidates: { x: number; z: number; score: number; order: number }[] = []
+  let order = 0
+  for (let z = interior.minZ + 4; z <= interior.maxZ - 4; z += .4) {
+    for (let x = -2.4; x <= 2.4; x += .4) candidates.push({ x, z, score: (z - midZ) ** 2 + x * x, order: order++ })
+  }
+  candidates.sort((a, b) => a.score - b.score || a.order - b.order)
+  const best = candidates.find(cell => fits(cell.x, cell.z))
   if (!best) throw new Error(`${faction} town center cannot hold its defensive testudo`)
   const posts = new Map<string, FourGateMusterPost>()
   for (const id of actorIds) {
