@@ -7,7 +7,7 @@
 - `BattleConfig.squadAssignments` 保存部署編隊；`matchesArmyCommandTarget` 是指令與 formation 共用的選取規則。UI 部署需分配全部相關 NPC；無手動計畫的診斷設定可用 deterministic fallback。
 - `ArmyCommandSelectionMarker`（Game 與 TownScene 各一個）只唯讀 `ArmyCommandController.commandPreviewTarget`／`forEachCommandPreviewMember`，**不覆寫 `onNavigation`**；以單一 `THREE.Points` 批次錨定 `npc.group` 本地座標繪製，高於 `!` 圖示，Town 的 `?` 由場景抬高；凍結或 UI 占用時隱藏，dispose 時釋放自有資源。
 - 騎兵錐形陣（`BattleFormationRuntime`）沒有獨立的 Charge：Attack 以最慢坐騎全速結陣接近，前排距敵 `releaseDistance` 內（或已接敵）即放開，騎兵經 `releaseWedgeCharge` 改為 Charge，以較快、較耗耐力的疾跑衝過敵陣並全程舉盾；全員穿過或逾時後在敵陣後方 `rallyBeyond` 處面向敵人重新入座、整隊後自動再衝。集結點座位落在不可通行處或有敵人時直接解散為 Attack。放開期間騎兵不在座位上，只有 Charge 以外的命令會讓他離陣；同一命令重下不會召回騎兵，UI 的衝鋒按鈕對錐形陣反灰。坐騎死亡的騎兵單獨離陣（依陣形模式改為 Attack／Defend，跟隨時回到入陣前的命令），錐形陣補位後以剩餘坐騎的速度前進。
-- 玩家經 `ArmyCommandController` 下的 Charge 在接敵後轉為 Attack：步兵於第一次近戰交手、騎兵於穿陣（`cavalryPassthroughTimer`）結束後，由 `NPC` 逐人轉換；同組有一半以上轉為 Attack 時，其餘仍在衝鋒者一併轉換，HUD／重生使用的期望命令改為 Attack。擁有者重新套用或讀檔還原玩家命令時一律經 `applyCommandedOrder`，保留轉換。任務原生 AI、城防與錐形陣放開（`releaseWedgeCharge`）的 Charge 不受影響。
+- Charge 持續到衝刺耐力耗盡：任何 NPC 的 Charge 在耐力歸零時由 `NPC` 轉為 Attack（錐形陣放開的騎兵除外，其衝鋒循環由陣型結束）；整組存活成員都轉完時，`ArmyCommandController` 的 HUD／重生期望命令改為 Attack。
 - 天氣（`Weather.activeWeather()`，只由 Game 野戰依天空預設設定；Town、競技場與區網合作維持晴天效果）以同一倍率調整 NPC 與 Player 的地面移速，以及 `BattleFormationRuntime` 的陣型步速，避免座位跑在士兵前面。
 - `CombatActorRef` 在攻擊或發射時擷取穩定 actor、allegiance、faction、preset 與 squad 身分；延遲命中的投射物保留原射手。
 - `DamageRouter` 統一角色、坐騎與建物傷害，回傳實際 HP 損失，包含盾減傷與 overkill 上限。死亡與摧毀事件**只在首次終止轉換時送出**。

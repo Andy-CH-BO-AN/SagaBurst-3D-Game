@@ -1,4 +1,3 @@
-import { applyCommandedOrder } from '../battle/CommandedOrder'
 import * as THREE from 'three'
 import { BattleStatsTracker, type BattleStatsSnapshot } from '../combat/BattleStatsTracker'
 import { officialFollowLocalOffset } from '../battle/FollowOrder'
@@ -254,7 +253,7 @@ export class CaptainPatrolCommandController {
       npc.assignFollowTarget(target, slot, officialFollowLocalOffset(slot, npc.isMounted, Boolean(this.read().personalSquad?.members.length)))
     } else if (reference.combatFormationCheckpoint) {
       if (!this.options.resumeFormation?.(npc, reference)) npc.setTacticalOrder('defend')
-    } else applyCommandedOrder(npc, reference.tacticalOrder)
+    } else npc.setTacticalOrder(reference.tacticalOrder)
   }
   evaluateOutcome(): CareerMissionOutcome | null {
     if (!this.ready || this.active?.result) return null

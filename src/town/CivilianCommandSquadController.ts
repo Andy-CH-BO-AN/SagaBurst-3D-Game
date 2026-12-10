@@ -1,4 +1,3 @@
-import { applyCommandedOrder } from '../battle/CommandedOrder'
 import * as THREE from 'three'
 import { matchesArmyCommandTarget,type ArmyCommandTarget } from '../battle/CommandTarget'
 import { officialFollowLocalOffset } from '../battle/FollowOrder'
@@ -365,7 +364,7 @@ export class CivilianCommandSquadController {
         this.options.onClaim?.(npc)
         npc.armTownCivilian(CIVILIAN_PROFILE.retaliationWeapon)
         if (member.order === 'follow') npc.assignFollowTarget(this.player(), index, officialFollowLocalOffset(index, false, true))
-        else if (member.order && member.order !== 'formation') applyCommandedOrder(npc, member.order)
+        else if (member.order && member.order !== 'formation') npc.setTacticalOrder(member.order)
         else if (restore && member.formation) restoreCommandActor(npc, member, this.residentsById.get(npc.combatantId)?.homeMount)
       } else {
         npc.combatOwnership = undefined; npc.setCommandAllegiance(Faction.TOWN)

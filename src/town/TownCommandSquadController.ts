@@ -1,4 +1,3 @@
-import { applyCommandedOrder } from '../battle/CommandedOrder'
 import { isAutonomousTownGuard } from './TownNativeGuardIdentity'
 import { townStationSpec } from './TownGarrison'
 import { activateTownResidentHome, townResidentAtHome } from './TownResidentHome'
@@ -385,7 +384,7 @@ export class TownCommandSquadController {
         if (this.isReturning(id)) this.applyReturn(npc, actor)
         else if (actor.status === 'deployed' && actor.order === 'follow') npc.assignFollowTarget(this.player(), index,
           officialFollowLocalOffset(index, npc.isMounted, Boolean(this.read().personalSquad?.members.length)))
-        else if (actor.status === 'deployed' && actor.order && actor.order !== 'formation') applyCommandedOrder(npc, actor.order)
+        else if (actor.status === 'deployed' && actor.order && actor.order !== 'formation') npc.setTacticalOrder(actor.order)
         continue
       }
       if (previousClaims.has(id) || npc.combatOwnership === 'town-command') {

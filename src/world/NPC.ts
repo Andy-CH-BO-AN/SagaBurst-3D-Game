@@ -2075,25 +2075,10 @@ export class NPC {
     return this.wedgeChargeRelease && this.tacticalOrder === 'charge' && !this.battleFormation
   }
 
-  /** A Player-issued Charge turns into Attack once the charge has met the enemy. */
-  private chargeEndsInAttack = false
-  private chargeContactMade = false
-
-  /** Called by the Player's army command right after it sets Charge. */
-  endChargeInAttack(): void {
-    if (this.tacticalOrder !== 'charge' || this.dead) return
-    this.chargeEndsInAttack = true
-    this.chargeContactMade = false
-  }
-
-  /** A Charge that will turn into Attack once this soldier meets the enemy. */
-  get chargeTurnsIntoAttack(): boolean { return this.chargeEndsInAttack && this.tacticalOrder === 'charge' }
-
-  private _finishChargeOnContact(): void {
-    if (!this.chargeEndsInAttack || this.tacticalOrder !== 'charge' || this.dead) return
-    if (this.state === AIState.ATTACK || this.attackHitProcessed || this.cavalryPassthroughTimer > 0) this.chargeContactMade = true
-    // Infantry turns after its first exchange; a rider first finishes riding through.
-    if (!this.chargeContactMade || this.cavalryPassthroughTimer > 0 || this.animator.busy) return
+  /** A charge lasts as long as the sprint: out of stamina, the soldier fights on under Attack. */
+  private _endSpentCharge(): void {
+    // A rider released from a wedge charges on its ride-through cycle, which the wedge ends itself.
+    if (this.tacticalOrder !== 'charge' || this.dead || this.stamina > 0 || this.wedgeChargeRelease) return
     this.setTacticalOrder('attack')
   }
 
@@ -2104,8 +2089,6 @@ export class NPC {
 
   setTacticalOrder(order: TacticalOrder): void {
     this.wedgeChargeRelease = false
-    this.chargeEndsInAttack = false
-    this.chargeContactMade = false
     this.battleFormation = null
     this.pursuitBlockedTargets.clear()
     this.layeredCombatMovement = false
@@ -3567,7 +3550,7 @@ export class NPC {
     if (this.cavalryPassthroughTimer > 0) {
       this.cavalryPassthroughTimer = Math.max(0, this.cavalryPassthroughTimer - dt)
     }
-    this._finishChargeOnContact()
+    this._endSpentCharge()
     this._refreshElevatedFirePost(dt, navigationWorld)
     const wasOrbiting = this.mountedOrbitActive
     this.mountedOrbitActive = false

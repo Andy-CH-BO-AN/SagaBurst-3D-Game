@@ -58,16 +58,6 @@ describe('Army command roster, dispatch and submenu', () => {
     expect(h.ui.render.mock.lastCall![0].find(row => row.target === 'squad:1')?.order).toBe('attack')
   })
 
-  it('keeps a restored Player Charge ending in Attack, unlike a mission Charge', () => {
-    const actor = createRampartCommandActor('field:archer')
-    const checkpoint = { ...snapshotCommandActor(actor), order: 'charge' as const }
-    restoreCommandActor(actor, parseCommandActorCheckpoint(JSON.parse(JSON.stringify(checkpoint)))!)
-    expect(actor.tacticalOrder).toBe('charge')
-    expect(actor.chargeTurnsIntoAttack).toBe(true)
-    actor.setTacticalOrder('charge')
-    expect(actor.chargeTurnsIntoAttack).toBe(false)
-  })
-
   it('commits a direct ALL order before mutations and excludes dead, returning and unowned records', () => {
     const events: string[] = []
     const record = (id: string, squadId: SquadIdentity, dead = false) => ({ combatantId: id, squadId, dead,
