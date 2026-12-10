@@ -246,6 +246,20 @@ describe('Commander invitation race', () => {
     expect(saved.racePlayerState).toMatchObject({ hp: 73, position: { x: 2, y: 1, z: -3 } })
   })
 
+  it('accepts with the Commander on a navigation-only hall seal and refuses when a real solid takes his spot', () => {
+    // The Town Center rear lip is a nav seal laid over the raised hall floor where the Commander stands.
+    const box = new Box3(new Vector3(56, -1.9, -42), new Vector3(61, 2.6, -27))
+    const accept = (obstacle: ObstacleData) => {
+      const player = new PlayerDouble(), horse = new MountDouble('horse', 0, -20)
+      player.mountVehicle(horse)
+      const { controller } = raceController({ read: () => profile(), player, activeMountId: 'horse', activeMount: horse,
+        obstacles: [obstacle], residents: [resident('captain', 0, -18), resident(TOWN_COMMANDER_ID, 57.4, -31.5)] })
+      return { accepted: controller.accept('race-1', profile()), error: controller.error }
+    }
+    expect(accept({ box, isBarricade: false, physicalPassable: true, projectilePassable: true }).accepted).toBe(true)
+    expect(accept({ box, isBarricade: false })).toEqual({ accepted: false, error: '指揮官所在位置沒有足夠坐騎空間。' })
+  })
+
   it('does not pay before the result is saved, and pays once after a retry and a reload', () => {
     const storage = new MemoryStorage(), store = new CareerProfileStore(storage)
     const { p, s } = finished('win', true)

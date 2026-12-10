@@ -633,13 +633,16 @@ export class CareerRaceController {
   private startSlotsLegal(): boolean {
     return RACE_START_SLOTS.every(p => this.legalSegment(p, p) && this.navigation.areConnected(RACE_START, p))
   }
-  /** Swept ground body clearance uses the real, current obstacles (including closed gate leaves). */
+  /**
+   * Swept ground body clearance uses the real, current obstacles (including closed gate leaves).
+   * Navigation-only seals (`physicalPassable`) never stop a body, so they never take a mount's room either.
+   */
   private legalSegment(a: RacePoint, b: RacePoint, groundAt = getTerrainHeight): boolean {
     const distance = Math.hypot(b.x - a.x, b.z - a.z), steps = Math.max(1, Math.ceil(distance / .5))
     if (distance > 20) return false
     for (let i = 0; i <= steps; i++) {
       const x = a.x + (b.x - a.x) * i / steps, z = a.z + (b.z - a.z) * i / steps, y = groundAt(x, z)
-      if (Math.max(Math.abs(x), Math.abs(z)) > 348 || this.obstacles.some(o => !o.navigationPassable && o.box.max.y > y + .4 && o.box.min.y < y + 2.6
+      if (Math.max(Math.abs(x), Math.abs(z)) > 348 || this.obstacles.some(o => !o.navigationPassable && !o.physicalPassable && o.box.max.y > y + .4 && o.box.min.y < y + 2.6
         && x > o.box.min.x - 1 && x < o.box.max.x + 1 && z > o.box.min.z - 1 && z < o.box.max.z + 1)) return false
     }
     return true
