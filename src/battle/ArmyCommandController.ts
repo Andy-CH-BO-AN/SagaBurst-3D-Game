@@ -587,7 +587,6 @@ export class ArmyCommandController {
         || order === 'attack' && npc.isOutpostRampartGarrisonActive) npc.releaseOutpostRampartGarrison?.()
       npc.clearFollowTarget?.()
       npc.setTacticalOrder(order)
-      if (order === 'charge') npc.endChargeInAttack?.()
     }
 
     this.onCommandIssued?.(order, target)
@@ -602,7 +601,7 @@ export class ArmyCommandController {
     this._settleFinishedCharges()
   }
 
-  /** A charged group whose every live member has met the enemy is shown, and respawns, as Attack. */
+  /** A charged group whose every live member has spent the charge is shown, and respawns, as Attack. */
   private _settleFinishedCharges(): void {
     for (const [target, order] of this.orders) {
       if (order !== 'charge') continue
