@@ -27,8 +27,7 @@ function hallRank(actorId: string): number {
   })
 }
 
-function hallBodyColliders(faction: ArchitectureFaction) {
-  const spec = architectureSpec(faction, 'town-center')
+function hallBodyColliders(spec: ReturnType<typeof architectureSpec>) {
   const feet = spec.floorY, head = feet + 1.8
   return spec.colliders.flatMap(collider => {
     if (collider.role === 'roof' || collider.role === 'overhead') return []
@@ -48,15 +47,17 @@ function bodyHitsHall(colliders: readonly (readonly [number, number, number, num
  * pressed against the door leaves the outer files in the opening, and the
  * foundation then shoves those bodies outside.
  */
-export function planFourGateHallTestudo(faction: ArchitectureFaction, actorIds: readonly string[], worldFloorY: number): FourGateHallMuster {
+export function planFourGateHallTestudo(faction: ArchitectureFaction, actorIds: readonly string[], hallFloorY?: number): FourGateHallMuster {
   const spec = architectureSpec(faction, 'town-center')
+  // Without the built hall's floor, use the authored floor over the terrain under the hall.
+  const worldFloorY = hallFloorY ?? getTerrainHeight(TOWN_CENTER.x, TOWN_CENTER.z) + spec.floorY
   const interior = spec.interior
   if (!interior) throw new Error('Town Center must define an indoor deployment area')
   const columns = corridorColumns('testudo', FOUR_GATE_HALL_TESTUDO_MAX_WIDTH)
   const { slots } = assignBattleFormation('testudo', actorIds.map(id => ({ id, rank: hallRank(id) })), columns)
   const forward = { x: Math.sin(TOWN_CENTER.yaw), z: Math.cos(TOWN_CENTER.yaw) }
   const yaw = Math.atan2(forward.x, forward.z)
-  const colliders = hallBodyColliders(faction)
+  const colliders = hallBodyColliders(spec)
   const doorLimit = interior.maxZ - DOOR_CLEARANCE
   const offsets = actorIds.map(id => {
     const slot = slots.get(id)

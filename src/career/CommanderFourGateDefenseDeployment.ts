@@ -2,8 +2,7 @@ import * as THREE from 'three'
 import { COMBAT_BALANCE } from '../combat/CombatBalance'
 import { COMMANDER_TOWN_GATE_ORDER } from './CommanderTownRoster'
 import type { TownSiegeSectorRoster } from './TownFourGateSiege'
-import { TOWN_CENTER, TOWN_CITY, TOWN_GATES, TOWN_GARRISON_EAGLE_SITES, TOWN_PRIVATE_EAGLE_SITES, townGatePoint, type TownGateId } from '../town/TownLayout'
-import { architectureSpec } from '../town/architecture/ArchitectureSpecs'
+import { TOWN_CITY, TOWN_GATES, TOWN_GARRISON_EAGLE_SITES, TOWN_PRIVATE_EAGLE_SITES, townGatePoint, type TownGateId } from '../town/TownLayout'
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import { rampartHeightIndex, surfaceBox, TOWN_RAMPART, type TownRampartLayout } from '../town/TownRamparts'
 import { COMMANDER_CAVALRY_ESCORT } from './CommanderCavalryEscort'
@@ -11,7 +10,7 @@ import { COMMANDER_INFANTRY_ESCORT } from './CommanderInfantryEscort'
 import { COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL, commanderFourGateCurtainArcherIds, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, fourGateHallDefenderIds, FOUR_GATE_RESERVE_SQUAD, FOUR_GATE_SQUAD_SIZE } from './CommanderFourGateDefenseRoster'
 import { planFourGateHallTestudo, planFourGatePlazaCavalry } from './FourGateMuster'
 import { FOUR_GATE_GROUND_FRONT } from '../town/TownGateBarricades'
-import { GATEHOUSE_SHELL, gatehouseLocal, gatehousePoint } from '../town/TownGatehouse'
+import { GATEHOUSE_SHELL, gatehousePoint } from '../town/TownGatehouse'
 import { planTownSiegeRamps, townSiegeFrame, type TownSiegeEscortClearance, type TownSiegeRampPlacement } from './TownFourGateSiegePolicy'
 import type { TownActorSpec } from '../town/TownRules'
 import { eagleLandingFootprint } from '../world/EagleLanding'
@@ -75,6 +74,21 @@ function clearOutwardShot(station: Station, outward: THREE.Vector3, obstacles: r
   return !findBlockingProjectileObstacleAlongPath(origin, target, obstacles)
 }
 
+/** Each foot rim point (±radius on x, then z) must stand on a deck within .4m of the centre height. */
+function footSupported(supportHeight: (x: number, z: number) => number | null, x: number, z: number, y: number, radius: number): boolean {
+  for (let i = 0; i < 4; i++) {
+    const h = supportHeight(x + RIM_X[i] * radius, z + RIM_Z[i] * radius)
+    if (h === null || Math.abs(h - y) > .4) return false
+  }
+  return true
+}
+const RIM_X = [1, -1, 0, 0] as const, RIM_Z = [0, 0, 1, -1] as const
+
+function nearCorner(corners: readonly { x: number; z: number }[], x: number, z: number): boolean {
+  for (let i = 0; i < corners.length; i++) if (Math.hypot(x - corners[i].x, z - corners[i].z) < 8) return true
+  return false
+}
+
 /** Gate-local archer posts: first the two windows of each gate tower (|x| 8.3 / 12.3, between them
  * is solid wall), then the gallery between the towers, clear of the centre statue: a parapet rank and
  * a staggered rear rank. Window and rear posts shoot out only at longer range. */
@@ -129,14 +143,9 @@ function wallStationsByRole(gateId: TownGateId, layout: TownRampartLayout,
         const lateral = WALL_LATERALS[role]
         const x = surface.startX + surface.dirX * along + surface.dirZ * lateral
         const z = surface.startZ + surface.dirZ * along - surface.dirX * lateral
-        if (Math.hypot(x - gate.x, z - gate.z) < 12
-          || layout.corners.some(corner => Math.hypot(x - corner.x, z - corner.z) < 8)) continue
+        if (Math.hypot(x - gate.x, z - gate.z) < 12 || nearCorner(layout.corners, x, z)) continue
         const y = supportHeight(x, z)
-        if (y === null) continue
-        if ([[radius, 0], [-radius, 0], [0, radius], [0, -radius]].some(([dx, dz]) => {
-          const h = supportHeight(x + dx, z + dz)
-          return h === null || Math.abs(h - y) > .4
-        })) continue
+        if (y === null || !footSupported(supportHeight, x, z, y, radius)) continue
         const station: GateStation = { gateId, kind: 'wall', x, y, z, yaw: gate.yaw }
         if (!clearStation(station, radius, 2.3, obstacles)) continue
         if (role === 'ranged' && !clearOutwardShot(station, outward, obstacles)) continue
@@ -243,6 +252,11 @@ const CURTAIN_TESTUDO_HALF = (() => {
 const CURTAIN_LATERAL = 3.8
 const CURTAIN_SAMPLE_STEP = 1.2
 
+function withinAny(centers: readonly number[], value: number, gap: number): boolean {
+  for (let i = 0; i < centers.length; i++) if (Math.abs(value - centers[i]) < gap) return true
+  return false
+}
+
 function alongWall(frame: ReturnType<typeof townSiegeFrame>, point: { x: number; z: number }): number {
   return (point.x - frame.gate.x) * frame.tangent.x + (point.z - frame.gate.z) * frame.tangent.z
 }
@@ -259,22 +273,19 @@ function curtainSamples(gateId: TownGateId, layout: TownRampartLayout, obstacles
   gateBand.min.y = -Infinity; gateBand.max.y = Infinity
   const gateDecks = layout.decks.filter(deck => gateBand.intersectsBox(deck.box))
   const supportHeight = rampartHeightIndex(gateDecks)
+  const gateCos = Math.cos(gate.yaw), gateSin = Math.sin(gate.yaw)
   const stations: GateStation[] = []
   for (const { surface } of spans) {
     for (let along = .8; along < surface.length - .4; along += CURTAIN_SAMPLE_STEP) {
       const x = surface.startX + surface.dirX * along + surface.dirZ * CURTAIN_LATERAL
       const z = surface.startZ + surface.dirZ * along - surface.dirX * CURTAIN_LATERAL
-      if (Math.abs(gatehouseLocal(gate, { x, z }).x) <= GATEHOUSE_SHELL.footOuter + .5) continue
-      if (layout.corners.some(corner => Math.hypot(x - corner.x, z - corner.z) < 8)) continue
-      const lateral = alongWall(frame, { x, z })
-      if (blocked.some(center => Math.abs(lateral - center) < CURTAIN_TESTUDO_HALF)) continue
-      if (stairs.some(center => Math.abs(lateral - center) < stairGap)) continue
+      // gatehouseLocal(gate, { x, z }).x, without a point object per sample.
+      if (Math.abs((x - gate.x) * gateCos - (z - gate.z) * gateSin) <= GATEHOUSE_SHELL.footOuter + .5) continue
+      if (nearCorner(layout.corners, x, z)) continue
+      const lateral = (x - gate.x) * frame.tangent.x + (z - gate.z) * frame.tangent.z
+      if (withinAny(blocked, lateral, CURTAIN_TESTUDO_HALF) || withinAny(stairs, lateral, stairGap)) continue
       const y = supportHeight(x, z)
-      if (y === null) continue
-      if ([[FOOT_RADIUS, 0], [-FOOT_RADIUS, 0], [0, FOOT_RADIUS], [0, -FOOT_RADIUS]].some(([dx, dz]) => {
-        const h = supportHeight(x + dx, z + dz)
-        return h === null || Math.abs(h - y) > .4
-      })) continue
+      if (y === null || !footSupported(supportHeight, x, z, y, FOOT_RADIUS)) continue
       const station: GateStation = { gateId, kind: 'wall', x, y, z, yaw: gate.yaw }
       if (!clearStation(station, FOOT_RADIUS, 2.3, obstacles) || !clearOutwardShot(station, frame.outward, obstacles)) continue
       stations.push(station)
@@ -331,9 +342,8 @@ export function planCommanderFourGateDefenseDeployment(missionId: string, roster
   const reserve = squads.find(squad => squad.squadId === FOUR_GATE_RESERVE_SQUAD)!
   const plaza = planFourGatePlazaCavalry(faction, reserve.actorIds)
   reserve.actorIds.forEach((id, index) => stations.set(id, { kind: 'reserve', ...plaza[index] }))
-  const floorY = hallFloorY ?? getTerrainHeight(TOWN_CENTER.x, TOWN_CENTER.z) + architectureSpec(faction, 'town-center').floorY
   const hallIds = fourGateHallDefenderIds(missionId)
-  const hall = planFourGateHallTestudo(faction, hallIds, floorY)
+  const hall = planFourGateHallTestudo(faction, hallIds, hallFloorY)
   for (const [id, post] of hall.posts) stations.set(id, { kind: 'hall', ...post })
   const assign = (id: string, candidates: Iterator<GateStation>, gateId: TownGateId) => {
     for (let candidate = candidates.next(); !candidate.done; candidate = candidates.next()) {
