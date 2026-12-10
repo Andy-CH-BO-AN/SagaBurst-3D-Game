@@ -65,12 +65,14 @@ import {
   STAMINA_DRAIN,
   STAMINA_REGEN,
   STAMINA_SPRINT_MIN,
+  INFANTRY_MOVE_SPEED,
 } from '../movement/MovementBalance'
 
 export { positionArrowCenterFromNock, sampleBowBodyLocal } from '../world/CharacterBowVisual'
 
 // ── Tuning constants ──
-const MOVE_SPEED        = 8    // units/s walk
+/** On-foot walk speed shared with NPC infantry (units/s). */
+const MOVE_SPEED        = INFANTRY_MOVE_SPEED
 const JUMP_VELOCITY     = 9    // units/s upward
 const PLAYER_HALF_HEIGHT = PLAYER_FOOT_OFFSET
 const PLAYER_VISUAL_GROUND_OFFSET = -0.15
