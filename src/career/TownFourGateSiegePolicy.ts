@@ -289,29 +289,33 @@ export function planTownSiegeRamps(layout: TownRampartLayout, obstacles: readonl
   const plan: TownSiegeRampPlacement[] = []
   const clearances = (placement: TownSiegeRampPlacement) => placement.escortClearance
     ? [placement.clearance, placement.escortClearance] : [placement.clearance]
-  for (const gate of TOWN_GATES) for (const side of [-1, 1] as const) {
-    const frame = townSiegeFrame(gate.id)
-    const candidates = layout.decks.filter(d => d.gateId === gate.id && d.id.startsWith(`${gate.id}:`))
+  for (const gate of TOWN_GATES) {
+    const frame = townSiegeFrame(gate.id), prefix = `${gate.id}:`
+    // Both sides sample the same wall decks; each keeps its own laterals in deck order.
+    const laterals = layout.decks.filter(d => d.gateId === gate.id && d.id.startsWith(prefix))
       .flatMap(d => [0, .25, .5, .75, 1].map(t => {
         const s = d.surface, x = s.startX + s.dirX * s.length * t, z = s.startZ + s.dirZ * s.length * t
         return (x - gate.x) * frame.tangent.x + (z - gate.z) * frame.tangent.z
-      })).filter(lateral => lateral * side >= TOWN_CITY.gateWidth / 2 + 10 && lateral * side <= 65)
-      .sort((a, b) => Math.abs(a) - Math.abs(b))
-    let chosen: TownSiegeRampPlacement | undefined
-    for (const lateral of candidates) {
-      if (layout.ramps.some(r => r.gateId === gate.id && Math.abs((r.connection.x - gate.x) * frame.tangent.x
-        + (r.connection.z - gate.z) * frame.tangent.z - lateral) < 8)) continue
-      const p = placementAt(layout, gate.id, side, lateral, approach, escortClearance)
-      if (!p || plan.some(other => clearances(other).some(a => clearances(p).some(b => a.intersectsBox(b))))) continue
-      if (obstacles.some(o => !o.walkSurface && !isPassageRail(o) && clearances(p).some(box => o.box.intersectsBox(box)))) continue
-      const bridgeBox = new THREE.Box3().setFromPoints([p.dock, p.deckConnection])
-        .expandByVector(new THREE.Vector3(Math.abs(frame.inward.z) * 2.5, 0, Math.abs(frame.inward.x) * 2.5))
-      bridgeBox.min.y += .02; bridgeBox.max.y += 2.3
-      if (obstacles.some(o => !o.walkSurface && !isPassageRail(o) && o.box.intersectsBox(bridgeBox))) continue
-      chosen = p; break
+      }))
+    for (const side of [-1, 1] as const) {
+      const candidates = laterals.filter(lateral => lateral * side >= TOWN_CITY.gateWidth / 2 + 10 && lateral * side <= 65)
+        .sort((a, b) => Math.abs(a) - Math.abs(b))
+      let chosen: TownSiegeRampPlacement | undefined
+      for (const lateral of candidates) {
+        if (layout.ramps.some(r => r.gateId === gate.id && Math.abs((r.connection.x - gate.x) * frame.tangent.x
+          + (r.connection.z - gate.z) * frame.tangent.z - lateral) < 8)) continue
+        const p = placementAt(layout, gate.id, side, lateral, approach, escortClearance)
+        if (!p || plan.some(other => clearances(other).some(a => clearances(p).some(b => a.intersectsBox(b))))) continue
+        if (obstacles.some(o => !o.walkSurface && !isPassageRail(o) && clearances(p).some(box => o.box.intersectsBox(box)))) continue
+        const bridgeBox = new THREE.Box3().setFromPoints([p.dock, p.deckConnection])
+          .expandByVector(new THREE.Vector3(Math.abs(frame.inward.z) * 2.5, 0, Math.abs(frame.inward.x) * 2.5))
+        bridgeBox.min.y += .02; bridgeBox.max.y += 2.3
+        if (obstacles.some(o => !o.walkSurface && !isPassageRail(o) && o.box.intersectsBox(bridgeBox))) continue
+        chosen = p; break
+      }
+      if (!chosen) throw new Error(`No legal siege ramp placement: ${townSiegeRampId(gate.id, side)}`)
+      plan.push(chosen)
     }
-    if (!chosen) throw new Error(`No legal siege ramp placement: ${townSiegeRampId(gate.id, side)}`)
-    plan.push(chosen)
   }
   return plan
 }

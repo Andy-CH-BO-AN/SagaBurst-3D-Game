@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import type { CharacterFaction } from '../world/CharacterVisuals'
 import type { NpcSpawnSpec } from '../battle/BattleSpawner'
 import { followSlotWorldPosition, officialFollowLocalOffset, returnFollowLocalOffset } from '../battle/FollowOrder'
 import { BattleStatsTracker, type BattleStatsSnapshot } from '../combat/BattleStatsTracker'
@@ -95,7 +96,14 @@ export class CommanderFourGateDefenseController {
   readonly reinforcements: NPC[] = []
   private state?: NonNullable<ActiveCareerMission['fourGateDefense']>
   private deployment?: ReturnType<typeof planCommanderFourGateDefenseDeployment>
-  private roster?: ReturnType<typeof createCommanderFourGateDefenseRoster>
+  /** The attacker roster is only needed once attackers spawn; start validates the same slot identities. */
+  private rosterSource?: { missionId: string; faction: CharacterFaction; version: CommanderEnemyRosterVersion }
+  private builtRoster?: ReturnType<typeof createCommanderFourGateDefenseRoster>
+  private get roster(): ReturnType<typeof createCommanderFourGateDefenseRoster> | undefined {
+    const source = this.rosterSource
+    if (!this.builtRoster && source) this.builtRoster = createCommanderFourGateDefenseRoster(source.missionId, source.faction, source.version)
+    return this.builtRoster
+  }
   private readonly actorMounts = new Map<string, Mount>()
   private readonly actorsById = new Map<string, NPC>()
   private readonly playerIssuedCommands = new Set<string>()
@@ -289,10 +297,12 @@ export class CommanderFourGateDefenseController {
           spear: npc.meleeWeaponId ? WEAPONS[npc.meleeWeaponId]?.combatKind === 'lance' : false }
       }, obstacle => this.context.world.siegeDockPassages?.isRailObstacle(obstacle) ?? false,
       this.readProfile().faction, this.context.townCenterFloorY)
-    this.roster = createCommanderFourGateDefenseRoster(active.id, this.readProfile().faction === 'roman' ? 'viking' : 'roman',
-      this.enemyRosterVersion)
+    // roster.all holds exactly one attacker per defense slot (grouped by role, not slot order).
+    const version = this.enemyRosterVersion, attackerSlots = commanderFourGateDefenseSlots(active.id, version)
+    this.rosterSource = { missionId: active.id, faction: this.readProfile().faction === 'roman' ? 'viking' : 'roman', version }
+    this.builtRoster = undefined
     const targetIds = new Set(active.targetActorIds)
-    if (targetIds.size !== this.roster.all.length || this.roster.all.some(spec => !targetIds.has(spec.actorId!))) return false
+    if (targetIds.size !== attackerSlots.length || attackerSlots.some(slot => !targetIds.has(slot.actorId))) return false
     this.startedMissionId = active.id
     this.context.patrol?.recallForSiege()
     this.restoreNativeActors(active)
