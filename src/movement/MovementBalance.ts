@@ -12,5 +12,5 @@ export const WEDGE_CHARGE_SPRINT_MULTIPLIER = 1.2
 /** ...and his stamina drains this much faster while he does. */
 export const WEDGE_CHARGE_STAMINA_MULTIPLIER = 1.2
 
-/** Normal unsprinted infantry movement, also used by a fully staffed siege convoy. */
+/** Normal unsprinted infantry movement, shared by the on-foot Player and NPCs and used by a fully staffed siege convoy. */
 export const INFANTRY_MOVE_SPEED = 4.8
