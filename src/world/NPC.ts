@@ -146,6 +146,7 @@ export enum AIState {
 export { Faction } from '../combat/CombatFaction'
 import { Faction } from '../combat/CombatFaction'
 import { ReactiveGuard, guardChance, guardThreatFrom } from '../combat/ReactiveGuard'
+import { selectShieldBashTargets, shieldBashOutcome, SHIELD_BASH_DAMAGE, SHIELD_BASH_GUARD_BREAK_SECONDS, SHIELD_BASH_PUSH_SECONDS, SHIELD_BASH_RECOVERY_SECONDS } from '../combat/ShieldBash'
 
 // Re-exported for the existing `NPC` import API; the enum is owned by NpcAIType.ts.
 export { AIType } from './NpcAIType'
@@ -893,6 +894,37 @@ export class NPC {
     this.shield.shieldRaised = false
     this.animator.setShieldRaised(false)
     this.shieldCollider.refreshVisibility()
+  }
+  /** Testudo / circle front-row shield bearers take turns: shield bash, then swing. Battle-local. */
+  private formationBashNext = true
+  private get _isFormationFrontShield(): boolean {
+    const seat = this.battleFormation
+    return Boolean(seat && (seat.kind === 'testudo' || seat.kind === 'circle')
+      && (seat.shieldPose === 'front' || seat.shieldPose === 'crouchFront')
+      && this.shield.active && !this.isMounted && !this.hasActiveRangedWeapon && !this.guardBroken)
+  }
+  /**
+   * Shoves the current target with the shield when it stands on foot within reach: a raised guard is
+   * knocked aside (the player's, or a soldier's up to the tier cap). Damage goes through the scene's
+   * usual NPC melee callback as a body contact, so no shield absorbs the shove itself.
+   */
+  private _tryFormationShieldBash(player: Player, targetInfo: NpcTargetInfo,
+    onHitEntity: (damage: number, isPlayer: boolean, targetNpc?: NPC, targetMount?: Mount) => void): boolean {
+    const target = targetInfo.isPlayer ? player : targetInfo.npc
+    if (!target || target.dead) return false
+    const toTarget = Math.atan2(targetInfo.position.x - this.combatPosition.x, targetInfo.position.z - this.combatPosition.z)
+    if (selectShieldBashTargets(this.combatPosition, toTarget, [target]).length === 0) return false
+    const guardBreak = target instanceof NPC
+      ? shieldBashOutcome(target) === 'guard-break'
+      : target.shieldRaised
+    Object.assign(this.weaponSweep.contact, { kind: 'body', time: 0, target, mount: undefined, attackSource: undefined, headshot: undefined })
+    const hpBefore = target.hp
+    onHitEntity(SHIELD_BASH_DAMAGE, targetInfo.isPlayer, target instanceof NPC ? target : undefined)
+    const hpAfter = target.hp
+    if (guardBreak && hpAfter < hpBefore && !target.dead) target.applyGuardBreak(SHIELD_BASH_GUARD_BREAK_SECONDS)
+    this.attackHitProcessed = true
+    this.attackTimer = SHIELD_BASH_PUSH_SECONDS + SHIELD_BASH_RECOVERY_SECONDS
+    return true
   }
   /** A lean reads on a standing body that is not mid-swing (the lean must not move a live weapon tip). */
   get canStagger(): boolean {
@@ -4759,8 +4791,15 @@ export class NPC {
         this.hasActiveShield,
       )
       if (!this.animator.busy && this.attackTimer <= 0) {
-        this.animator.start(this._meleeAction(), meleeActionTimeScale(this._meleeAction(), WEAPONS[this.meleeWeaponId ?? ''], heroMeleeAttackSpeed(this.combatProfileId)))
-        this.attackHitProcessed = false
+        const frontRowShield = !siegeObstacle && !eligibleCharge && this._isFormationFrontShield
+        if (frontRowShield && this.formationBashNext && this._tryFormationShieldBash(player, targetInfo, onHitEntity)) {
+          this.formationBashNext = false
+        } else {
+          // A front-row shield bearer alternates: the swing after a bash, a bash after the swing.
+          this.formationBashNext = frontRowShield
+          this.animator.start(this._meleeAction(), meleeActionTimeScale(this._meleeAction(), WEAPONS[this.meleeWeaponId ?? ''], heroMeleeAttackSpeed(this.combatProfileId)))
+          this.attackHitProcessed = false
+        }
       }
 
       if (eligibleCharge && !siegeObstacle) {

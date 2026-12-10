@@ -529,8 +529,18 @@ export class Player {
   readonly shieldBash = new ShieldBashState()
   /** True once per shield bash, on the frame the shield lands. */
   consumeShieldBashImpact(): boolean { return this.shieldBash.consumeImpact() }
+  /** Seconds an enemy shield bash keeps the player's shield down. Battle-local. */
+  private guardBrokenTimer = 0
+  get shieldRaised(): boolean { return this.shield.shieldRaised }
+  /** An enemy shield bash knocked the guard aside: shield down and no attack until it recovers. */
+  applyGuardBreak(seconds: number): void {
+    if (this.isDead) return
+    this.applyParryStun(seconds)
+    this.guardBrokenTimer = Math.max(this.guardBrokenTimer, seconds)
+    this.shield.shieldRaised = false
+  }
   private _canShieldBash(): boolean {
-    return !this.isDead && !this.isMounted && this.hasShield && !this.aiming && !this.animator.busy
+    return !this.isDead && !this.isMounted && this.hasShield && !this.aiming && !this.animator.busy && this.guardBrokenTimer <= 0
       && this.parryStunTimer <= 0 && !this.spectatorOnly
   }
   private parryStunTimer = 0
@@ -1009,7 +1019,12 @@ export class Player {
     }
     this.shieldBash.update(dt)
     const bashShield = this.shieldBash.shieldOverride
-    if (bashShield !== null) {
+    this.guardBrokenTimer = Math.max(0, this.guardBrokenTimer - dt)
+    if (this.guardBrokenTimer > 0) {
+      // Knocked aside: holding the guard key does not bring the shield back, nor earn a parry when it returns.
+      this.shield.shieldRaised = false
+      this.parryTimer.suppress()
+    } else if (bashShield !== null) {
       // The shove drives the shield forward, then leaves it low: neither is a raise that earns a parry.
       this.shield.shieldRaised = this.shield.active && bashShield
       this.parryTimer.suppress()

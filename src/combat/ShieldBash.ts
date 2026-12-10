@@ -9,7 +9,7 @@
 import * as THREE from 'three'
 
 export const SHIELD_BASH_KEY = 'KeyV'
-export const SHIELD_BASH_STAMINA = 25
+export const SHIELD_BASH_STAMINA = 5
 export const SHIELD_BASH_COOLDOWN_SECONDS = 1.5
 /** Shield driven forward; the hit lands partway through. */
 export const SHIELD_BASH_PUSH_SECONDS = 0.25
