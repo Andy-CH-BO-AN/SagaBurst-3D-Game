@@ -164,6 +164,9 @@ import { preloadMakiRangerBow } from './world/MakiRangerEquipment'
 import { DEFAULT_MOUNT_TYPE, felineVariantFromMountId, Mount, MountState, MountType, mountTypeFromId, mountTypeFromSave } from './world/Mount'
 import { AIState, AIType, Faction, NPC, NPC_NEIGHBOR_QUERY_RADIUS } from './world/NPC'
 import { createBridgePreviewSpawnPlan, createRiverCrossingBattlefield, getRiverCrossingTreeClearances, RIVER_CROSSING_LAYOUT, settleRiverCrossingDrowning } from './world/RiverCrossingBattlefield'
+import { RainEffect } from './world/RainEffect'
+import { PhotoModeOverlay } from './ui/PhotoModeOverlay'
+import { setActiveWeather } from './world/Weather'
 import { createSky, getDirectionalShadowMapSize, resolveShadowMapSize, setDirectionalShadowMapSize, SKY_PRESETS, skyPresetForKey, type SkyPreset } from './world/Sky'
 import { SnowLeopardVisual } from './world/SnowLeopardVisual'
 import { SpatialGrid } from './world/SpatialGrid'
@@ -347,6 +350,8 @@ export class Game {
     const guest = isCoopGuestLaunch() && link.isGuest
     const host = !guest && link.isHost && Boolean(this.careerProfile || this.defenseCampaignConfig?.careerMissionId || this.fieldMissionId)
     if (!guest && !host) return
+    // Each side picks its own sky; weather must not make one side's soldiers slower than the other's.
+    setActiveWeather(null)
     const game = this
     // Host: the guest earns its own merit for this mission once the host's own claim is saved.
     const accepted = this.careerProfile?.activeMission ?? this.careerProfile?.activeOutpostMission
@@ -797,6 +802,12 @@ export class Game {
   private previewCampaignGate: CampaignGateController | null = null
   /** Breakable scene structures in build order; co-op host and guest key them by index. */
   private coopStructureObstacles: readonly DamageableObstacle[] = []
+  /** Falling rain on a rainy field battle; the page reload on leaving the battle frees it. */
+  private rain: RainEffect | null = null
+  /** Photo mode freezes the battle and flies the free camera with every HUD layer hidden. */
+  private photoMode = false
+  private photoModeFromSpectator = false
+  private readonly photoModeOverlay = new PhotoModeOverlay()
   /** Cultural faction of the scene's player/host side, used for structure damage ownership. */
   private playerSideStructureFaction: CharacterFaction = 'roman'
   private previewCampaignBreachController: CampaignBreachController | null = null
@@ -1268,6 +1279,7 @@ export class Game {
     let damageableObstacles: DamageableObstacle[]
 
     if (isRomanTownBattle || isVikingTownBattle) {
+      setActiveWeather(null)
       const townFaction = isRomanTownBattle ? 'roman' : 'viking'
       await preloadArchitectureStatues()
       const townWorld = new TownWorld(townFaction, this.scene, Faction.TOWN)
@@ -1288,6 +1300,8 @@ export class Game {
         : this.isTrainingGround ? 'day' : skyKey ? skyPresetForKey(skyKey) : SKY_PRESETS[Math.floor(Math.random() * SKY_PRESETS.length)]
       const snowy = previewOutpostFaction === 'viking' || isSnowBattle
       createSky(this.scene, resolveShadowMapSize(startupQuery), snowy, skyPreset)
+      setActiveWeather(skyPreset)
+      if (skyPreset === 'rain') this.rain = new RainEffect(this.scene)
       this._footstepGround = snowy ? 'snow' : 'grass'
       const terrain = createTerrain(this.scene, {
         fortifiedCampFaction: isSnowBattle ? 'viking' : previewOutpostFaction,
@@ -4900,10 +4914,22 @@ export class Game {
   }
 
   private _setupShortcuts(): void {
+    this.renderer.domElement.addEventListener('click', () => {
+      if (this.photoMode && !window.location.search.includes('nolock')) this.input.requestPointerLock(this.renderer.domElement)
+    }, { signal: this.sceneListeners.signal })
     window.addEventListener('keydown', (e) => {
       if (this.careerPausePanel) {
         if (!e.repeat && e.code === 'KeyS') { e.preventDefault(); this._saveCareerMissionManually(); return }
         if (!e.repeat && e.code === 'Escape') { e.preventDefault(); this._closeCareerPauseMenu(); return }
+        return
+      }
+      if (this.photoMode) {
+        if (!e.repeat && (e.code === 'KeyP' || e.code === 'Escape')) { e.preventDefault(); this._setPhotoMode(false) }
+        return
+      }
+      if (e.code === 'KeyP' && !e.repeat) {
+        e.preventDefault()
+        this._setPhotoMode(true)
         return
       }
       if (this.previewCampaignGate && e.code === 'KeyG'
@@ -5181,6 +5207,26 @@ export class Game {
     this.notifyTimer = window.setTimeout(() => {
       this.saveNotify.classList.remove('visible')
     }, durationMs)
+  }
+
+  /** Co-op peers share real time, so only an offline battle can be frozen for a photo. */
+  private _setPhotoMode(active: boolean): void {
+    if (active === this.photoMode) return
+    if (active && (this.coopHost || this.coopGuest || this.isModelStudio || this.equipmentUI.visible
+      || this.trainingUI?.paused || this.fieldResultPending)) return
+    this.input.clear()
+    this.player.clearTownAction()
+    this.photoMode = active
+    if (active) {
+      this.armyCommandController.close()
+      this.commandSelectionMarker?.hide()
+      this.photoModeFromSpectator = this.controlMode === 'spectator'
+      if (!this.photoModeFromSpectator) this.spectatorController.initFromCamera(this.camera)
+      this.photoModeOverlay.show()
+    } else {
+      // The third-person camera re-places itself next frame; a spectator keeps flying from here.
+      this.photoModeOverlay.hide()
+    }
   }
 
   private _enterSpectatorMode(reason: 'death' | 'initial' = 'death'): void {
@@ -5731,6 +5777,13 @@ export class Game {
       return
     }
 
+    if (this.photoMode) {
+      this.soundManager.updateEagleWingbeats([])
+      this.spectatorController.update(this.input, realDt)
+      this._renderMainScene()
+      return
+    }
+
     if (import.meta.env.DEV && this._isSimulationFrozen) {
       this.soundManager.updateEagleWingbeats([])
       if (profile) {
@@ -5787,6 +5840,7 @@ export class Game {
       this.thirdPersonCamera.update(this.input, dt, this.obstacles)
     }
     this.compass?.update(this.camera)
+    this.rain?.update(dt, this.camera.position)
 
     this.aerialView.update(this.camera, this.scene, usesAerialView(
       Boolean(this.player.isMounted && this.player.currentMount?.isFlyingMount),

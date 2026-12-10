@@ -6,6 +6,7 @@ import { resolveOrdinaryNpcHp } from '../combat/OrdinarySoldierProfile'
 import { resolveCharacterIdentity, type CharacterIdentity, type CharacterTier, type HeroArchetype } from '../combat/CharacterIdentity'
 import { FriendlyMovementBypass } from '../navigation/FriendlyMovementBypass'
 import { INFANTRY_MOVE_SPEED } from '../movement/MovementBalance'
+import { activeWeather } from './Weather'
 import { combatAllegiancesHostile } from '../combat/CombatFaction'
 import { RANGED_ATTACK_MIN, chooseReversibleWeaponMode, needsWeaponModeDecision, withinRangedMeleeThreatReach } from '../combat/ReversibleWeaponMode'
 import { CIVILIAN_PROFILE } from '../town/TownRules'
@@ -204,6 +205,7 @@ const PROJECTILE_GRAVITY = 9.8
 const NPC_FALLBACK_PROJECTILE_SPEED = 20.0
 
 const CHASE_SPEED      = INFANTRY_MOVE_SPEED
+const ELEVATED_FIRE_POST_REFRESH_SECONDS = 0.4
 const FORMATION_MOVE_SPEED = CHASE_SPEED
 const PATROL_SPEED     = 2.2
 const AI_ATTACK_GAP    = 0.35
@@ -561,7 +563,22 @@ export class NPC {
   }
 
   get maxRangedAttackDistance(): number {
-    return getNpcRangedAttackRange(this.rangedCombatKind, this.isMounted, this.combatProfileId, this.mount?.type, this.rangedWeaponId)
+    const range = getNpcRangedAttackRange(this.rangedCombatKind, this.isMounted, this.combatProfileId, this.mount?.type, this.rangedWeaponId)
+    if (!this.rangedCombatKind) return range
+    const post = this.elevatedFirePost && this.rangedCombatKind === 'bow' ? COMBAT_BALANCE.elevatedBowRangeMultiplier : 1
+    return range * post * activeWeather().rangedRangeMultiplier
+  }
+
+  /** On a wall walk, watchtower or Outpost rampart; refreshed a few times a second from the navigation layers. */
+  private elevatedFirePost = false
+  private elevatedFirePostTimer = 0
+
+  private _refreshElevatedFirePost(dt: number, navigationWorld: NavigationWorld | null): void {
+    if (this.rangedCombatKind !== 'bow' || !navigationWorld || this.mount?.isFlyingMount) { this.elevatedFirePost = false; return }
+    this.elevatedFirePostTimer -= dt
+    if (this.elevatedFirePostTimer > 0) return
+    this.elevatedFirePostTimer = ELEVATED_FIRE_POST_REFRESH_SECONDS
+    this.elevatedFirePost = navigationWorld.isElevatedFirePost(this.combatPosition)
   }
 
   get rangedProjectileSpeed(): number {
@@ -2058,6 +2075,25 @@ export class NPC {
     return this.wedgeChargeRelease && this.tacticalOrder === 'charge' && !this.battleFormation
   }
 
+  /** A Player-issued Charge turns into Attack once the charge has met the enemy. */
+  private chargeEndsInAttack = false
+  private chargeContactMade = false
+
+  /** Called by the Player's army command right after it sets Charge. */
+  endChargeInAttack(): void {
+    if (this.tacticalOrder !== 'charge' || this.dead) return
+    this.chargeEndsInAttack = true
+    this.chargeContactMade = false
+  }
+
+  private _finishChargeOnContact(): void {
+    if (!this.chargeEndsInAttack || this.tacticalOrder !== 'charge' || this.dead) return
+    if (this.state === AIState.ATTACK || this.attackHitProcessed || this.cavalryPassthroughTimer > 0) this.chargeContactMade = true
+    // Infantry turns after its first exchange; a rider first finishes riding through.
+    if (!this.chargeContactMade || this.cavalryPassthroughTimer > 0 || this.animator.busy) return
+    this.setTacticalOrder('attack')
+  }
+
   releaseWedgeCharge(): void {
     this.setTacticalOrder('charge')
     this.wedgeChargeRelease = !this.dead
@@ -2065,6 +2101,8 @@ export class NPC {
 
   setTacticalOrder(order: TacticalOrder): void {
     this.wedgeChargeRelease = false
+    this.chargeEndsInAttack = false
+    this.chargeContactMade = false
     this.battleFormation = null
     this.pursuitBlockedTargets.clear()
     this.layeredCombatMovement = false
@@ -3526,6 +3564,8 @@ export class NPC {
     if (this.cavalryPassthroughTimer > 0) {
       this.cavalryPassthroughTimer = Math.max(0, this.cavalryPassthroughTimer - dt)
     }
+    this._finishChargeOnContact()
+    this._refreshElevatedFirePost(dt, navigationWorld)
     const wasOrbiting = this.mountedOrbitActive
     this.mountedOrbitActive = false
     // Crossing back out toward full weapon range should not oscillate the
@@ -5625,6 +5665,7 @@ export class NPC {
     this.isSprinting = this.chargeSprintLatched && this.stamina > 0
     const sprintMultiplier = this.isSprinting ? SPRINT_MULTIPLIER * (this.wedgeChargeActive ? WEDGE_CHARGE_SPRINT_MULTIPLIER : 1) : 1
     const desiredSpeed = baseSpeed * multiplier * berserker.moveSpeedMultiplier * sprintMultiplier * (getHeroCombatModifiers(this.combatProfileId)?.moveSpeedMultiplier ?? 1)
+      * activeWeather().moveSpeedMultiplier
     // A fast return must stop at its slot rather than stepping over it and
     // reversing forever; normal chase retains its existing unrestricted step.
     const effectiveSpeed = dt > 0 ? Math.min(desiredSpeed, maxDistance / dt) : desiredSpeed
