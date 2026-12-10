@@ -146,7 +146,7 @@ export enum AIState {
 export { Faction } from '../combat/CombatFaction'
 import { Faction } from '../combat/CombatFaction'
 import { ReactiveGuard, guardChance, guardThreatFrom } from '../combat/ReactiveGuard'
-import { selectShieldBashTargets, shieldBashOutcome, SHIELD_BASH_DAMAGE, SHIELD_BASH_GUARD_BREAK_SECONDS, SHIELD_BASH_PUSH_SECONDS, SHIELD_BASH_RECOVERY_SECONDS } from '../combat/ShieldBash'
+import { selectShieldBashTargets, shieldBashOutcome, shieldBashPushAt, SHIELD_BASH_DAMAGE, SHIELD_BASH_GUARD_BREAK_SECONDS, SHIELD_BASH_PUSH_SECONDS, SHIELD_BASH_RECOVERY_SECONDS } from '../combat/ShieldBash'
 
 // Re-exported for the existing `NPC` import API; the enum is owned by NpcAIType.ts.
 export { AIType } from './NpcAIType'
@@ -897,6 +897,8 @@ export class NPC {
   }
   /** Testudo / circle front-row shield bearers take turns: shield bash, then swing. Battle-local. */
   private formationBashNext = true
+  /** Seconds since this soldier's last shield bash: drives the shield-arm push. */
+  private bashPushElapsed = Infinity
   private get _isFormationFrontShield(): boolean {
     const seat = this.battleFormation
     return Boolean(seat && (seat.kind === 'testudo' || seat.kind === 'circle')
@@ -924,6 +926,7 @@ export class NPC {
     if (guardBreak && hpAfter < hpBefore && !target.dead) target.applyGuardBreak(SHIELD_BASH_GUARD_BREAK_SECONDS)
     this.attackHitProcessed = true
     this.attackTimer = SHIELD_BASH_PUSH_SECONDS + SHIELD_BASH_RECOVERY_SECONDS
+    this.bashPushElapsed = 0
     return true
   }
   /** A lean reads on a standing body that is not mid-swing (the lean must not move a live weapon tip). */
@@ -3658,6 +3661,8 @@ export class NPC {
     this.rebuildShield()
     const battleShieldPose = this._battleShieldPose()
     this.guardBrokenTimer = Math.max(0, this.guardBrokenTimer - dt)
+    this.bashPushElapsed += dt
+    this.animator.setShieldPush(shieldBashPushAt(this.bashPushElapsed))
     this.shield.shieldRaised = this.shield.active && !this.guardBroken && (this.tacticalOrder === 'defend' || this.reactiveGuard.raised || battleShieldPose !== null)
     this.shieldCollider.refreshVisibility()
     this.animator.setEquipment(this.isUsingLance, this.shield.active, this.mount?.type as MountedPoseKind | undefined, true)

@@ -29,6 +29,13 @@ export const SHIELD_BASH_GUARD_BREAK_MAX_TIER = 4
 
 export type ShieldBashPhase = 'ready' | 'push' | 'recovery'
 
+/** Shield-arm extension (0..1) `elapsed` seconds into a shove: out to the impact, drawn back by the end of the push. */
+export function shieldBashPushAt(elapsed: number): number {
+  if (!(elapsed >= 0) || elapsed >= SHIELD_BASH_PUSH_SECONDS) return 0
+  if (elapsed < SHIELD_BASH_IMPACT_SECONDS) return elapsed / SHIELD_BASH_IMPACT_SECONDS
+  return 1 - (elapsed - SHIELD_BASH_IMPACT_SECONDS) / (SHIELD_BASH_PUSH_SECONDS - SHIELD_BASH_IMPACT_SECONDS)
+}
+
 /** Player-side timing: one shove at a time, stamina and cooldown gated. */
 export class ShieldBashState {
   private elapsed = 0
@@ -50,13 +57,8 @@ export class ShieldBashState {
     return phase === 'push' ? true : phase === 'recovery' ? false : null
   }
 
-  /** 0..1 forward lean of the body: in fast on the push, eased back out over recovery. */
-  get lean(): number {
-    if (!this.active) return 0
-    if (this.elapsed < SHIELD_BASH_IMPACT_SECONDS) return this.elapsed / SHIELD_BASH_IMPACT_SECONDS
-    const back = (this.elapsed - SHIELD_BASH_IMPACT_SECONDS) / (SHIELD_BASH_PUSH_SECONDS + SHIELD_BASH_RECOVERY_SECONDS - SHIELD_BASH_IMPACT_SECONDS)
-    return Math.max(0, 1 - back)
-  }
+  /** 0..1 extension of the shield arm: out fast to the impact, drawn back by the end of the push. */
+  get push(): number { return this.active ? shieldBashPushAt(this.elapsed) : 0 }
 
   /** Starts a shove when ready and allowed; the caller spends the stamina on true. */
   tryStart(stamina: number, canAct: boolean): boolean {
@@ -69,7 +71,9 @@ export class ShieldBashState {
     return true
   }
 
+  /** A landed shove is resolved in the frame it lands; one the scene did not consume is dropped, never replayed. */
   update(dt: number): void {
+    this.impactPending = false
     this.cooldown = Math.max(0, this.cooldown - dt)
     if (!this.active) return
     this.elapsed += dt

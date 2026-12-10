@@ -56,6 +56,8 @@ import { ArenaTrialHUD } from '../ui/ArenaTrialHUD'
 import { ArenaOpeningHUD } from '../ui/ArenaOpeningHUD'
 import { CombatTargetHud } from '../ui/CombatTargetHud'
 import { DamageNumbers } from '../ui/DamageNumbers'
+import { resolveShieldBash, SHIELD_BASH_DAMAGE } from '../combat/ShieldBash'
+import { playShieldBashFeedback } from '../combat/ShieldBashFeedback'
 import { HpBar } from '../ui/HpBar'
 import { QuiverUI } from '../ui/QuiverUI'
 import { StaminaBar } from '../ui/StaminaBar'
@@ -716,6 +718,15 @@ export class CareerArenaCombatScene {
   private melee(): void {
     const enemies = this.enemyTargets()
     if (this.player.dead) { this.player.consumeFistStrikes(); return }
+    if (this.player.consumeShieldBashImpact()) resolveShieldBash(this.player.combatPosition, this.player.facingYaw, enemies, {
+      canBreakGuard: !this.coopGuest,
+      hit: target => {
+        const before = target.hp
+        this.hitEnemy(target, SHIELD_BASH_DAMAGE, 'melee', { kind: 'body', time: 0, target })
+        return target.hp < before
+      },
+      feedback: (target, outcome) => playShieldBashFeedback(this.sound, this.damageNumbers, target.combatPosition, outcome),
+    })
     const activeMelee = this.inventory.activeMelee
     if (!activeMelee) {
       for (const strike of this.player.consumeFistStrikes()) {

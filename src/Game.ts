@@ -97,6 +97,7 @@ import { ProjectileTargetIndex } from './combat/ProjectileContactQuery'
 import { installShadowCasterCulling, setLod1ShadowProxyEnabled } from './rendering/ShadowCasterCulling'
 import { damageMount, damageNpc, damageObstacle, damagePlayer, damageReceiver } from './combat/DamageRouter'
 import { resolveShieldBash, SHIELD_BASH_DAMAGE, SHIELD_BASH_RANGE } from './combat/ShieldBash'
+import { playShieldBashFeedback } from './combat/ShieldBashFeedback'
 import { npcCombatDisplayName } from './ui/CombatTargetDisplayName'
 import { resolveMountImpacts } from './combat/MountImpact'
 import { calculatePlayerMeleeDamage } from './combat/PlayerMeleeDamage'
@@ -5575,11 +5576,7 @@ export class Game {
         source, method: 'melee', emit: this.combatEvents.emit, contact: { kind: 'body', time: 0, target: npc },
       }).hitSuccess,
       feedback: (npc, outcome) => {
-        const at = npc.combatPosition
-        if (outcome === 'guard-break') {
-          this.soundManager.combatSoundscape.playShieldBlock(at.x, at.z, 1)
-          this.damageNumbers.spawnLabel('破防', at, 'guardbreak')
-        } else this.soundManager.playPunchHit(0, true, at)
+        playShieldBashFeedback(this.soundManager, this.damageNumbers, npc.combatPosition, outcome)
         this._showEnemyHud(npcCombatDisplayName(npc), npc.hpRatio)
       },
     })

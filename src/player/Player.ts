@@ -85,8 +85,6 @@ const SLOPE_GROUND_TOLERANCE = 0.4
 const SLOPE_SAMPLE_DISTANCE = 1.5
 
 export const DEFAULT_PLAYER_MAX_HP = COMBAT_BALANCE.hp.playerDefault
-/** Peak forward lean of the body during a shield bash. */
-const SHIELD_BASH_LEAN_RADIANS = 0.28
 const MELEE_ATTACK_BUFFER_WINDOW = 0.15 // 150ms input buffer window for early attack clicks
 
 const MAX_BOW_CHARGE_TIME = 1.2
@@ -948,8 +946,6 @@ export class Player {
       this.shieldCollider.refreshVisibility()
     }
     if (this.isDead || this.isMounted || !combatEnabled || !this.hasShield) this.shieldBash.cancel()
-    // Forward lean of the shove; the visual's local +Z is forward only for the v2 assets.
-    this.characterVisualGroup.rotation.x = this.shieldBash.lean * SHIELD_BASH_LEAN_RADIANS * (this.usesExternalForwardAdapter ? 1 : -1)
     if (this.spectatorOnly && !this.fallingRider.active) return
 
     if (this.fallingRider.active) {
@@ -1036,6 +1032,7 @@ export class Player {
     const isPilum = equippedRanged?.animationKind === 'pilum'
     this.animator.setEquipment(equippedMelee?.combatKind === 'lance', this.hasShield, this.currentMount?.type as MountedPoseKind | undefined)
     this.animator.setShieldRaised(this.shield.shieldRaised)
+    this.animator.setShieldPush(this.shieldBash.push)
     if (this.shield.shieldRaised && (this.animator.currentAction === 'punchCombo' || this.animator.currentAction === 'punchRight')) this._cancelEquipmentAction()
     quiverUI.setShieldBlocked?.(false)
     const wantAim = rightMouseDown && Boolean(equippedRanged) && !equippedShield

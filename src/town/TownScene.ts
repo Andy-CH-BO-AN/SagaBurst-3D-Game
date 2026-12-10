@@ -92,6 +92,7 @@ import { createNpcCombatActorRef, createPlayerCombatActorRef, emitStructureDamag
 import { getAntiCavalryMultiplier } from '../combat/CombatBalance'
 import { damageMount, damageNpc, damageObstacle, damagePlayer } from '../combat/DamageRouter'
 import { resolveShieldBash, SHIELD_BASH_DAMAGE, type ShieldBashOutcome } from '../combat/ShieldBash'
+import { playShieldBashFeedback } from '../combat/ShieldBashFeedback'
 import { applyMountImpactDamage, applyMountImpactKnockback, checkMountImpact } from '../combat/MountImpact'
 import { mountStats } from '../combat/MountStats'
 import { calculatePlayerMeleeDamage } from '../combat/PlayerMeleeDamage'
@@ -1447,11 +1448,7 @@ export class TownScene {
   }
 
   private shieldBashFeedback(target: NPC, outcome: ShieldBashOutcome): void {
-    const at = target.combatPosition
-    if (outcome === 'guard-break') {
-      sound.combatSoundscape.playShieldBlock(at.x, at.z, 1)
-      this.damageNumbers.spawnLabel('破防', at, 'guardbreak')
-    } else sound.playPunchHit(0, true, at)
+    playShieldBashFeedback(sound, this.damageNumbers, target.combatPosition, outcome)
   }
 
   /** Guest: its own melee, fists and arrows against the host's mirrored Town; the host judges every hit. */
