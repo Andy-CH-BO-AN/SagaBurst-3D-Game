@@ -67,6 +67,8 @@ import {
   STAMINA_SPRINT_MIN,
   INFANTRY_MOVE_SPEED,
 } from '../movement/MovementBalance'
+import { slopeSpeedMultiplier } from '../movement/SlopeSpeed'
+import { activeWeather } from '../world/Weather'
 
 export { positionArrowCenterFromNock, sampleBowBodyLocal } from '../world/CharacterBowVisual'
 
@@ -76,6 +78,10 @@ const MOVE_SPEED        = INFANTRY_MOVE_SPEED
 const JUMP_VELOCITY     = 9    // units/s upward
 const PLAYER_HALF_HEIGHT = PLAYER_FOOT_OFFSET
 const PLAYER_VISUAL_GROUND_OFFSET = -0.15
+/** Feet within this of the terrain count as on open ground for slope pace. */
+const SLOPE_GROUND_TOLERANCE = 0.4
+/** Look this far ahead along the step to measure the grade. */
+const SLOPE_SAMPLE_DISTANCE = 1.5
 
 export const DEFAULT_PLAYER_MAX_HP = COMBAT_BALANCE.hp.playerDefault
 const MELEE_ATTACK_BUFFER_WINDOW = 0.15 // 150ms input buffer window for early attack clicks
@@ -1117,6 +1123,7 @@ export class Player {
       : MOVE_SPEED * berserker.moveSpeedMultiplier
     const effectiveSpeed = isMoving
       ? baseSpeed * speedMultiplier * (this.isSprinting ? SPRINT_MULTIPLIER : 1) * (getT4HeroCombatModifiers(this.heroAssetId ? HERO_COMBAT_PROFILE_BY_ASSET[this.heroAssetId] : null)?.moveSpeedMultiplier ?? 1)
+        * activeWeather().moveSpeedMultiplier * (flyingMount ? 1 : this._terrainSlopeMultiplier(moveDir))
       : 0
     if (this.aiming) {
       if (!isPilum) {
@@ -1355,7 +1362,8 @@ export class Player {
     const dmgMax   = equippedRanged?.damageMax ?? 42
 
     const chargeRatio = chargeTime / maxChargeTime
-    const speed  = THREE.MathUtils.lerp(speedMin, speedMax, chargeRatio)
+    // Flight range grows with speed squared: √ keeps the weather's range share exact.
+    const speed  = THREE.MathUtils.lerp(speedMin, speedMax, chargeRatio) * Math.sqrt(activeWeather().rangedRangeMultiplier)
     const baseDamage = THREE.MathUtils.lerp(dmgMin, dmgMax, chargeRatio)
     const damage = applyHeroOutgoingDamage(
       Math.round(baseDamage * archeryMultiplier * getRangedDamageMultiplier(getRangedCombatKind(this.pendingRangedWeapon) ?? 'bow')),
@@ -1378,6 +1386,17 @@ export class Player {
     }
   }
 
+  /** Up- and downhill pace over open terrain; walls, ramps and floors stay flat-speed. */
+  private _terrainSlopeMultiplier(moveDir: THREE.Vector3): number {
+    const mount = this.isMounted ? this.currentMount : null
+    const position = mount ? mount.group.position : this.group.position
+    const feetY = mount ? position.y : position.y - PLAYER_HALF_HEIGHT
+    const ground = getTerrainHeight(position.x, position.z)
+    if (Math.abs(feetY - ground) > SLOPE_GROUND_TOLERANCE) return 1
+    const ahead = getTerrainHeight(position.x + moveDir.x * SLOPE_SAMPLE_DISTANCE, position.z + moveDir.z * SLOPE_SAMPLE_DISTANCE)
+    return slopeSpeedMultiplier((ahead - ground) / SLOPE_SAMPLE_DISTANCE)
+  }
+
   private _firePilum(cameraAimPoint: THREE.Vector3, archeryMultiplier: number, equippedRanged: WeaponData): void {
     if (this.arrows <= 0) return
     const ammoBeforeLaunch = this.arrows
@@ -1389,7 +1408,7 @@ export class Player {
       const accepted = this.onFireArrow({
         origin: origin.clone(),
         direction: direction.clone(),
-        speed: equippedRanged.arrowSpeedMax ?? 48,
+        speed: (equippedRanged.arrowSpeedMax ?? 48) * Math.sqrt(activeWeather().rangedRangeMultiplier),
         damage: applyHeroOutgoingDamage(Math.round(equippedRanged.damageMax * archeryMultiplier * getRangedDamageMultiplier(rangedKind)), this.heroAssetId ? HERO_COMBAT_PROFILE_BY_ASSET[this.heroAssetId] : null),
         visualKind: 'pilum',
       })

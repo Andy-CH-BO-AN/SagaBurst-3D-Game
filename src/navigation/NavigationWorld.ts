@@ -6,7 +6,9 @@ import {
   type NavigationCell,
   type NavigationGridOptions,
 } from './NavigationGrid'
+import type * as THREE from 'three'
 import {
+  getTerrainHeight,
   PLAYABLE_WORLD_BOUND,
   type ObstacleData,
 } from '../world/Terrain'
@@ -21,6 +23,9 @@ export type NavigationPathQueryResult =
 export const NAV_PATH_REQUESTS_PER_FRAME = 10
 export const NAV_PATH_GROUP_CELLS = 2
 export const NAV_SHARED_PATH_CACHE_LIMIT = 2048
+
+/** A watchtower floor this far above the ground counts as a firing post; its ground floor does not. */
+const WATCHTOWER_FIRE_POST_HEIGHT = 3
 
 export class NavigationWorld {
   readonly grid: NavigationGrid
@@ -50,6 +55,15 @@ export class NavigationWorld {
 
   setOutpostWalkways(layout: OutpostWalkwayLayout | null): void {
     this._outpostNav = layout ? new OutpostLayeredNavigation(layout, (a, b) => this.areConnected(a, b)) : null
+  }
+
+  /** A wall walk, gatehouse, upper watchtower floor or Outpost rampart: a firing post above the field. */
+  isElevatedFirePost(p: THREE.Vector3): boolean {
+    const town = this.townNav
+    if (town && (town.isElevated(p)
+      || (town.watchtower?.surfaceAt(p) ?? -1) >= 0 && p.y - getTerrainHeight(p.x, p.z) > WATCHTOWER_FIRE_POST_HEIGHT)) return true
+    const layer = this._outpostNav?.getNavLayer(p)
+    return layer === 'rampart_left' || layer === 'rampart_right' || layer === 'rampart_gate'
   }
 
   constructor(bounds: NavigationGridOptions = {

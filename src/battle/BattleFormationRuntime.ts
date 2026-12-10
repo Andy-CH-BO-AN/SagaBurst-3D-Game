@@ -1,4 +1,5 @@
 import { townRampartHeight } from '../town/TownRamparts'
+import { activeWeather } from '../world/Weather'
 import * as THREE from 'three'
 import type { TacticalOrder } from './TacticalOrder'
 import type { ArmyCommandTarget } from './CommandTarget'
@@ -521,10 +522,13 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     return route.index < points.length ? points[route.index] : goal
   }
 
-  /** Movement pace: fixed for a testudo, the riders' own mount speed for a wedge. */
+  /** Movement pace: fixed for a testudo, the riders' own mount speed for a wedge; weather slows both alike. */
   private pace(): Pace {
-    if (this.kind !== 'wedge') return PACE[this.kind]
-    return wedgePace(this.members.flatMap(member => member.traits.speed ? [member.traits.speed] : []))
+    const pace = this.kind !== 'wedge' ? PACE[this.kind]
+      : wedgePace(this.members.flatMap(member => member.traits.speed ? [member.traits.speed] : []))
+    const weather = activeWeather().moveSpeedMultiplier
+    return weather === 1 ? pace
+      : { ...pace, advance: pace.advance * weather, follow: pace.follow * weather, hold: pace.hold * weather }
   }
 
   /** The anchor stands still: the next march ramps up from rest. */

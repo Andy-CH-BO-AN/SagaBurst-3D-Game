@@ -1,0 +1,24 @@
+/* Photo mode: only the battle canvas and the hint stay on screen. */
+body.photo-mode > *:not(#canvas-container):not(.photo-mode-hint) {
+  visibility: hidden !important;
+}
+
+.photo-mode-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 6px;
+  background: rgba(10, 12, 14, 0.55);
+  color: #e8e2d4;
+  font: 13px/1.4 system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  z-index: 50;
+  transition: opacity 0.6s ease;
+}
+
+.photo-mode-hint.faded {
+  opacity: 0;
+}

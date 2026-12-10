@@ -22,6 +22,8 @@ export const COMBAT_BALANCE = {
     mountedAttackRange: 60,
     baseCooldown: 1.5,
   },
+  /** A bow archer on a wall walk, watchtower or Outpost rampart engages from this much further. */
+  elevatedBowRangeMultiplier: 1.5,
   javelin: {
     damageMultiplier: 1.5,
     attackRateMultiplier: 0.7,

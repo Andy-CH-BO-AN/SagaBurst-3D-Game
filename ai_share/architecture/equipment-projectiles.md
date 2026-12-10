@@ -4,6 +4,11 @@
 
 射程、靶位距離與彈道容差以程式為準（`src/combat/ProjectileContactQuery.ts`）；本檔只記擁有者、不變條件與禁止事項。
 
+## 射程修正
+
+- `NPC.maxRangedAttackDistance` 是 NPC 交戰射程的唯一出口：在 `getNpcRangedAttackRange` 之上乘天氣射程倍率，持弓者站在 `NavigationWorld.isElevatedFirePost`（城牆走道、城門樓、瞭望塔上層、Outpost 城垛）時再乘 `COMBAT_BALANCE.elevatedBowRangeMultiplier`。NPC 的實際箭速不變，以免彈道解算失準。
+- Player 沒有交戰射程，天氣改以箭速乘 √倍率，使相同仰角的落點距離等比例縮短。
+
 ## 訓練場
 
 - Training Ground 由主選單或 `?training=1` 進入，`freeride` 網址轉入相同模式；**不讀取生涯角色、裝備，不建立軍隊、任務或 TownWorld**。
