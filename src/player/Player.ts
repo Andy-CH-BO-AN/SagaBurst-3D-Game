@@ -20,6 +20,7 @@ import { DeathFadeController } from '../world/DeathFade'
 
 import type { PlayerInput } from './PlayerInput'
 import type { StaminaBar } from '../ui/StaminaBar'
+import { SHIELD_BASH_KEY, SHIELD_BASH_STAMINA, ShieldBashState } from '../combat/ShieldBash'
 import type { HpBar } from '../ui/HpBar'
 import type { QuiverUI } from '../ui/QuiverUI'
 import type { SoundManager } from '../audio/SoundManager'
@@ -84,6 +85,8 @@ const SLOPE_GROUND_TOLERANCE = 0.4
 const SLOPE_SAMPLE_DISTANCE = 1.5
 
 export const DEFAULT_PLAYER_MAX_HP = COMBAT_BALANCE.hp.playerDefault
+/** Peak forward lean of the body during a shield bash. */
+const SHIELD_BASH_LEAN_RADIANS = 0.28
 const MELEE_ATTACK_BUFFER_WINDOW = 0.15 // 150ms input buffer window for early attack clicks
 
 const MAX_BOW_CHARGE_TIME = 1.2
@@ -522,6 +525,14 @@ export class Player {
 
   /** Shield raise timing for the perfect parry; battle-local. */
   readonly parryTimer = new ParryTimer()
+  /** V: on-foot shield bash timing; the scene resolves the landed shove. Battle-local. */
+  readonly shieldBash = new ShieldBashState()
+  /** True once per shield bash, on the frame the shield lands. */
+  consumeShieldBashImpact(): boolean { return this.shieldBash.consumeImpact() }
+  private _canShieldBash(): boolean {
+    return !this.isDead && !this.isMounted && this.hasShield && !this.aiming && !this.animator.busy
+      && this.parryStunTimer <= 0 && !this.spectatorOnly
+  }
   private parryStunTimer = 0
   /** The shield went up just before this melee block. */
   get perfectParryWindowOpen(): boolean { return this.parryTimer.windowOpen }
@@ -559,6 +570,7 @@ export class Player {
       wantsBowAim ||
       this.aiming ||
       this.parryStunTimer > 0 ||
+      this.shieldBash.busy ||
       this.animator.busy || (!equippedMelee && this.shield.shieldRaised)
     ) {
       return false
@@ -904,7 +916,7 @@ export class Player {
 
   update(
     dt: number,
-    input: Pick<PlayerInput, 'keys' | 'isLeftMouseDown' | 'isRightMouseDown' | 'consumeLeftClick' | 'consumeLeftClickRelease'>,
+    input: Pick<PlayerInput, 'keys' | 'isLeftMouseDown' | 'isRightMouseDown' | 'consumeLeftClick' | 'consumeLeftClickRelease'> & Partial<Pick<PlayerInput, 'consumeKeyPress'>>,
     cameraYaw: number,
     cameraAimPoint: THREE.Vector3,
     obstacles: ObstacleData[],
@@ -925,6 +937,9 @@ export class Player {
       this.shield.shieldRaised = false
       this.shieldCollider.refreshVisibility()
     }
+    if (this.isDead || this.isMounted || !combatEnabled || !this.hasShield) this.shieldBash.cancel()
+    // Forward lean of the shove; the visual's local +Z is forward only for the v2 assets.
+    this.characterVisualGroup.rotation.x = this.shieldBash.lean * SHIELD_BASH_LEAN_RADIANS * (this.usesExternalForwardAdapter ? 1 : -1)
     if (this.spectatorOnly && !this.fallingRider.active) return
 
     if (this.fallingRider.active) {
@@ -988,7 +1003,17 @@ export class Player {
     const equippedShield = inventoryManager?.shieldEnabled === false ? null : inventoryManager?.equippedShield ?? null
     this.rebuildShield(equippedShield ? equippedShield.id : null)
     this.shield.shieldRaised = this.shield.active && rightMouseDown
-    this.parryTimer.update(dt, this.shield.shieldRaised)
+    if (combatEnabled && input.consumeKeyPress?.(SHIELD_BASH_KEY) && this.shieldBash.tryStart(this.stamina, this._canShieldBash())) {
+      this.stamina = Math.max(0, this.stamina - SHIELD_BASH_STAMINA)
+      this.isSprinting = false
+    }
+    this.shieldBash.update(dt)
+    const bashShield = this.shieldBash.shieldOverride
+    if (bashShield !== null) {
+      // The shove drives the shield forward, then leaves it low: neither is a raise that earns a parry.
+      this.shield.shieldRaised = this.shield.active && bashShield
+      this.parryTimer.suppress()
+    } else this.parryTimer.update(dt, this.shield.shieldRaised)
     this.parryStunTimer = Math.max(0, this.parryStunTimer - dt)
     this.shieldCollider.refreshVisibility()
 

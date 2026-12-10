@@ -91,6 +91,7 @@ import { acceptVeteranMission, createVeteranRoster, getVeteranMissionAvailabilit
 import { createNpcCombatActorRef, createPlayerCombatActorRef, emitStructureDamage, type CombatActorRef, type CombatDamageMethod, type CombatEvent } from '../combat/CombatAttribution'
 import { getAntiCavalryMultiplier } from '../combat/CombatBalance'
 import { damageMount, damageNpc, damageObstacle, damagePlayer } from '../combat/DamageRouter'
+import { resolveShieldBash, SHIELD_BASH_DAMAGE, type ShieldBashOutcome } from '../combat/ShieldBash'
 import { applyMountImpactDamage, applyMountImpactKnockback, checkMountImpact } from '../combat/MountImpact'
 import { mountStats } from '../combat/MountStats'
 import { calculatePlayerMeleeDamage } from '../combat/PlayerMeleeDamage'
@@ -1429,6 +1430,30 @@ export class TownScene {
     })
   }
 
+  /** The player's shield bash landed: shove the nearest hostiles in front through the usual Town routing. */
+  private resolvePlayerShieldBash(): void {
+    const targets = this.runtimeCombatActors().filter(target => !target.dead && !this.isProtectedTownAlly(target))
+    resolveShieldBash(this.player.combatPosition, this.player.facingYaw, targets, {
+      hit: target => {
+        const before = target.hp
+        const contact = { kind: 'body' as const, time: 0, target }
+        if (this.race?.actors.includes(target) || this.duel?.isMissionTarget(target) || this.outskirts?.owns(target)
+          || this.enemyEaglePatrol?.owns(target) || target.faction === Faction.BANDIT || target.faction === Faction.ENEMY) this.hitFieldNpc(target, SHIELD_BASH_DAMAGE, 'melee', undefined, contact)
+        else this.hitResident(target, SHIELD_BASH_DAMAGE, 'melee', contact)
+        return target.hp < before
+      },
+      feedback: (target, outcome) => this.shieldBashFeedback(target, outcome),
+    })
+  }
+
+  private shieldBashFeedback(target: NPC, outcome: ShieldBashOutcome): void {
+    const at = target.combatPosition
+    if (outcome === 'guard-break') {
+      sound.combatSoundscape.playShieldBlock(at.x, at.z, 1)
+      this.damageNumbers.spawnLabel('破防', at, 'guardbreak')
+    } else sound.playPunchHit(0, true, at)
+  }
+
   /** Guest: its own melee, fists and arrows against the host's mirrored Town; the host judges every hit. */
   private updateCoopGuestCombat(dt: number): void {
     const player = this.player
@@ -1439,8 +1464,15 @@ export class TownScene {
       arrow.update(dt, player, targets, this.world.obstacles, () => {}, () => damagePlayer(player, 0, this.hp, null), undefined, false, mounts, [], undefined, undefined, this.world.faction)
       if (!arrow.isAlive) this.coopGuestArrows.splice(i, 1)
     }
+    const shieldBashLanded = player.consumeShieldBashImpact()
     if (player.dead) { player.consumeFistStrikes(); return }
     const source = createPlayerCombatActorRef(player)
+    // The host owns these soldiers' guard; the guest's shove only sends its damage.
+    if (shieldBashLanded) resolveShieldBash(player.combatPosition, player.facingYaw, targets, {
+      canBreakGuard: false,
+      hit: target => damageNpc(target, SHIELD_BASH_DAMAGE, { source, method: 'melee', contact: { kind: 'body', time: 0, target } }).hitSuccess,
+      feedback: (target, outcome) => this.shieldBashFeedback(target, outcome),
+    })
     const weapon = this.inventory.activeMelee
     if (!weapon) {
       for (const strike of player.consumeFistStrikes()) {
@@ -4332,6 +4364,8 @@ export class TownScene {
   }
 
   private melee(): void {
+    // Drained every frame so a shove that lands while combat is held never replays later.
+    const shieldBashLanded = this.player.consumeShieldBashImpact()
     if (this.fourGateCombatHeld) return
     const eagle = this.player.currentMount
     if (eagle?.isFlyingMount && !this.player.dead) {
@@ -4349,6 +4383,7 @@ export class TownScene {
       return
     }
     if (this.player.dead) { this.player.consumeFistStrikes(); this.hasPreviousTip = false; return }
+    if (shieldBashLanded) this.resolvePlayerShieldBash()
     const activeMelee = this.inventory.activeMelee
     if (!activeMelee) {
       this.hasPreviousTip = false

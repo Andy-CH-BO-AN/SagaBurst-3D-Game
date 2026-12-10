@@ -96,4 +96,6 @@ export class ParryTimer {
   }
   get windowOpen(): boolean { return this.raisedSeconds <= PLAYER_PARRY_WINDOW_SECONDS }
   reset(): void { this.raisedSeconds = Infinity }
+  /** The shield moved without the player raising it (a shield bash): count it as raised long ago, so no window opens. */
+  suppress(): void { this.raisedSeconds = PLAYER_PARRY_WINDOW_SECONDS + 1 }
 }

@@ -881,6 +881,19 @@ export class NPC {
     this.reactiveGuard.drop()
     this.attackTimer = Math.max(this.attackTimer, seconds)
   }
+  /** Seconds a shield bash keeps this soldier's shield down, overriding Defend, formations and its own guard. */
+  private guardBrokenTimer = 0
+  get shieldRaised(): boolean { return this.shield.shieldRaised }
+  get guardBroken(): boolean { return this.guardBrokenTimer > 0 }
+  /** A shield bash knocked the guard aside: shield down and no attack until it recovers. */
+  applyGuardBreak(seconds: number): void {
+    if (this.dead) return
+    this.applyParryStun(seconds)
+    this.guardBrokenTimer = Math.max(this.guardBrokenTimer, seconds)
+    this.shield.shieldRaised = false
+    this.animator.setShieldRaised(false)
+    this.shieldCollider.refreshVisibility()
+  }
   /** A lean reads on a standing body that is not mid-swing (the lean must not move a live weapon tip). */
   get canStagger(): boolean {
     return !this.dead && !this.isMounted && !this.pendingFall.active && this.currentLod < 2 && !this.animator.meleeHitActive
@@ -3514,7 +3527,7 @@ export class NPC {
   private _syncBattleShield(): void {
     const pose = this._battleShieldPose()
     if (pose === null && !this.shield.shieldRaised) return
-    this.shield.shieldRaised = this.shield.active && (this.tacticalOrder === 'defend' || this.reactiveGuard.raised || pose !== null)
+    this.shield.shieldRaised = this.shield.active && !this.guardBroken && (this.tacticalOrder === 'defend' || this.reactiveGuard.raised || pose !== null)
     this.animator.setShieldRaised(this.shield.shieldRaised, pose)
   }
 
@@ -3612,7 +3625,8 @@ export class NPC {
     if (rt) markRuntime(rt, _collector)
     this.rebuildShield()
     const battleShieldPose = this._battleShieldPose()
-    this.shield.shieldRaised = this.shield.active && (this.tacticalOrder === 'defend' || this.reactiveGuard.raised || battleShieldPose !== null)
+    this.guardBrokenTimer = Math.max(0, this.guardBrokenTimer - dt)
+    this.shield.shieldRaised = this.shield.active && !this.guardBroken && (this.tacticalOrder === 'defend' || this.reactiveGuard.raised || battleShieldPose !== null)
     this.shieldCollider.refreshVisibility()
     this.animator.setEquipment(this.isUsingLance, this.shield.active, this.mount?.type as MountedPoseKind | undefined, true)
     this.animator.setShieldRaised(this.shield.shieldRaised, battleShieldPose)
@@ -3784,7 +3798,7 @@ export class NPC {
       if (meleeTarget && this.combatTargetAllowed?.(meleeTarget) === 'defend') {
         defensiveTargetOrder = this.tacticalOrder
         this.tacticalOrder = 'defend'
-        this.shield.shieldRaised = this.shield.active
+        this.shield.shieldRaised = this.shield.active && !this.guardBroken
       }
       this._selectMerchantMeleeWeapon(meleeTarget)
       if (
