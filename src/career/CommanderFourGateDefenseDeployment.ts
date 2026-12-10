@@ -203,25 +203,34 @@ const MAX_STATION_SEPARATION = FOOT_RADIUS * 2 + 1.1
 const OCCUPANCY_CELL = Math.ceil(MAX_STATION_SEPARATION + .1)
 
 class StationOccupancy {
-  private readonly cells = new Map<string, OccupiedStation[]>()
+  /** Column -> row -> occupants; numeric keys avoid a string per neighbouring cell. */
+  private readonly cells = new Map<number, Map<number, OccupiedStation[]>>()
 
   /** Same rule as checking every occupant: a body is clear vertically or by horizontal separation. */
   isClear(candidate: Station, radius: number): boolean {
     const cx = Math.floor(candidate.x / OCCUPANCY_CELL), cz = Math.floor(candidate.z / OCCUPANCY_CELL)
-    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-      for (const other of this.cells.get(`${cx + dx},${cz + dz}`) ?? []) {
-        if (!(Math.abs(candidate.y - other.station.y) > 3.6
-          || Math.hypot(candidate.x - other.station.x, candidate.z - other.station.z) >= radius + other.radius + 1.1)) return false
+    for (let dx = -1; dx <= 1; dx++) {
+      const column = this.cells.get(cx + dx)
+      if (!column) continue
+      for (let dz = -1; dz <= 1; dz++) {
+        const cell = column.get(cz + dz)
+        if (!cell) continue
+        for (const other of cell) {
+          if (!(Math.abs(candidate.y - other.station.y) > 3.6
+            || Math.hypot(candidate.x - other.station.x, candidate.z - other.station.z) >= radius + other.radius + 1.1)) return false
+        }
       }
     }
     return true
   }
 
   add(station: Station, radius: number): void {
-    const key = `${Math.floor(station.x / OCCUPANCY_CELL)},${Math.floor(station.z / OCCUPANCY_CELL)}`
-    const cell = this.cells.get(key)
+    const cx = Math.floor(station.x / OCCUPANCY_CELL), cz = Math.floor(station.z / OCCUPANCY_CELL)
+    let column = this.cells.get(cx)
+    if (!column) this.cells.set(cx, column = new Map())
+    const cell = column.get(cz)
     if (cell) cell.push({ station, radius })
-    else this.cells.set(key, [{ station, radius }])
+    else column.set(cz, [{ station, radius }])
   }
 }
 
