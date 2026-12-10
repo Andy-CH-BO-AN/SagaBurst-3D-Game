@@ -148,23 +148,27 @@ const CELL = 8
 /** Height queries for one fixed deck list. Decks are tested in list order, so the
  * first surface that contains the point matches a straight scan of that list. */
 export function rampartHeightIndex(decks: readonly TownWalkway[]): (x: number, z: number) => number | null {
-  const cells = new Map<string, number[]>()
+  // Column -> row -> deck indices; numeric keys avoid building a string per query.
+  const cells = new Map<number, Map<number, number[]>>()
   decks.forEach((deck, index) => {
     const box = deck.box
     const x0 = Math.floor(box.min.x / CELL), x1 = Math.floor(box.max.x / CELL)
     const z0 = Math.floor(box.min.z / CELL), z1 = Math.floor(box.max.z / CELL)
-    for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) {
-      const key = `${cx},${cz}`
-      const list = cells.get(key)
-      if (list) list.push(index)
-      else cells.set(key, [index])
+    for (let cx = x0; cx <= x1; cx++) {
+      let column = cells.get(cx)
+      if (!column) cells.set(cx, column = new Map())
+      for (let cz = z0; cz <= z1; cz++) {
+        const list = column.get(cz)
+        if (list) list.push(index)
+        else column.set(cz, [index])
+      }
     }
   })
   return (x, z) => {
-    const list = cells.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`)
+    const list = cells.get(Math.floor(x / CELL))?.get(Math.floor(z / CELL))
     if (!list) return null
-    for (const index of list) {
-      const y = getWalkRampHeight(decks[index].surface, x, z)
+    for (let i = 0; i < list.length; i++) {
+      const y = getWalkRampHeight(decks[list[i]].surface, x, z)
       if (y !== null) return y
     }
     return null

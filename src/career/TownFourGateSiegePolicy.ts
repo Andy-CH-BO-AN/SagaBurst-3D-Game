@@ -199,11 +199,16 @@ function placementAt(layout: TownRampartLayout, gateId: TownGateId, side: -1 | 1
       const travel = Math.hypot(p.start.x - dock.x, p.start.z - dock.z)
       const body = SIEGE_RAMP.platformLength + length
       legal = true
+      const windowRear = wholeMetreWindowMax(rearAt, body, length, Math.floor(travel))
       for (let step = 0; step <= Math.ceil(travel); step++) {
         const distance = Math.min(step, travel)
         const low = rearAt(distance - body), high = groundAt(distance - SIEGE_RAMP.platformLength / 2) + p.dock.y - dockGround
         // Small headroom covers terrain between the one-metre sweep samples.
         if (high <= low || (high - low) / length > SIEGE_RAMP.maxSlope - .01) { legal = false; break }
+        // The ramp line is straight: when even its lower end clears the highest mark under it,
+        // every mark is clear. The margin covers rounding; anything closer runs the exact scan.
+        if (windowRear && distance === step && windowRear[step] - .05
+          <= Math.min(low + (high - low) * 1 / length, low + (high - low) * (length - 1) / length) - 1e-9) continue
         const rearOrigin = distance - body
         for (let along = 1; along < length; along += 1) {
           const rampY = low + (high - low) * along / length
@@ -252,6 +257,29 @@ function placementAt(layout: TownRampartLayout, gateId: TownGateId, side: -1 | 1
   if (approach === 'near-wall' && Math.abs(y - surface.startY) / length > SIEGE_RAMP.maxSlope + 1e-6) return null
   p.clearance.copy(clearance)
   return p
+}
+
+/**
+ * Highest rear-terrain mark under the ramp at each whole-metre step: entry `step` covers the marks
+ * `step - body + 1` through `step - body + length - 1`, the same marks the exact scan reads.
+ * Null when the body or ramp length is not whole metres.
+ */
+function wholeMetreWindowMax(rearAt: (offset: number) => number, body: number, length: number, lastStep: number): Float64Array | null {
+  if (body !== Math.floor(body) || length !== Math.floor(length) || length < 2 || lastStep < 0) return null
+  const width = length - 1, marks = new Float64Array(lastStep + width)
+  for (let i = 0; i < marks.length; i++) marks[i] = rearAt(i + 1 - body)
+  // Monotonic deque of mark indices with decreasing heights.
+  const result = new Float64Array(lastStep + 1), queue = new Int32Array(marks.length)
+  let head = 0, tail = 0
+  for (let i = 0; i < marks.length; i++) {
+    while (tail > head && marks[queue[tail - 1]] <= marks[i]) tail--
+    queue[tail++] = i
+    const step = i - width + 1
+    if (step < 0) continue
+    if (queue[head] < step) head++
+    result[step] = marks[queue[head]]
+  }
+  return result
 }
 
 /** All-or-nothing deterministic search over actual wall surfaces and the built Town's obstacles. */
