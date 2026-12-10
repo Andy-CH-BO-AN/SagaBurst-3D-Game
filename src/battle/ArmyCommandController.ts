@@ -1,3 +1,4 @@
+import { applyCommandedOrder } from './CommandedOrder'
 import type { PlayerInput } from '../player/PlayerInput'
 import { WeaponWheel } from '../player/WeaponWheel'
 import { Faction, NPC } from '../world/NPC'
@@ -160,7 +161,7 @@ export class ArmyCommandController {
       npc.onRespawnCallbacks?.push((respawned) => {
         if (!this._acceptsNpc(respawned) || respawned.dead) return
         const desired = this._desiredOrderForNpc(respawned)
-        respawned.setTacticalOrder(desired === 'formation' ? 'defend' : desired)
+        applyCommandedOrder(respawned, desired === 'formation' ? 'defend' : desired)
       })
     }
     this.formation?.setCompletionHandler((commandId, target, participants, status) => {
@@ -586,8 +587,7 @@ export class ArmyCommandController {
       if ((order !== 'attack' && order !== 'defend') || !npc.holdsRampartPosition
         || order === 'attack' && npc.isOutpostRampartGarrisonActive) npc.releaseOutpostRampartGarrison?.()
       npc.clearFollowTarget?.()
-      npc.setTacticalOrder(order)
-      if (order === 'charge') npc.endChargeInAttack?.()
+      applyCommandedOrder(npc, order)
     }
 
     this.onCommandIssued?.(order, target)
@@ -602,20 +602,26 @@ export class ArmyCommandController {
     this._settleFinishedCharges()
   }
 
-  /** A charged group whose every live member has met the enemy is shown, and respawns, as Attack. */
+  /**
+   * Once half a charged group has met the enemy, the charge is over: soldiers still running in
+   * (whose target fell, or who were held up) join the fight as Attack, and the group is shown,
+   * and respawns, as Attack.
+   */
   private _settleFinishedCharges(): void {
     for (const [target, order] of this.orders) {
       if (order !== 'charge') continue
-      let attacking = false, charging = false
+      let attacking = 0, charging = 0
       for (const npc of this.npcs) {
         if (npc.dead || !this._acceptsNpc(npc) || !matchesArmyCommandTarget(npc, target)) continue
-        if (npc.tacticalOrder === 'attack') attacking = true
-        else if (npc.tacticalOrder === 'charge') { charging = true; break }
+        if (npc.tacticalOrder === 'attack') attacking++
+        else if (npc.chargeTurnsIntoAttack) charging++
       }
-      if (attacking && !charging) {
-        this.orders.set(target, 'attack')
-        this.allOrder = this._resolveAllOrder()
+      if (attacking === 0 || attacking < charging) continue
+      for (const npc of this.npcs) {
+        if (!npc.dead && npc.chargeTurnsIntoAttack && this._acceptsNpc(npc) && matchesArmyCommandTarget(npc, target)) npc.setTacticalOrder('attack')
       }
+      this.orders.set(target, 'attack')
+      this.allOrder = this._resolveAllOrder()
     }
   }
 

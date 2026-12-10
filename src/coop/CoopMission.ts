@@ -11,6 +11,7 @@
  * host's world as puppets. Its own Player runs locally; hits on puppets are
  * forwarded to the host, and its HP comes back from the host.
  */
+import { applyCommandedOrder } from '../battle/CommandedOrder'
 import * as THREE from 'three'
 import {
   createNpcCombatActorRef,
@@ -862,7 +863,7 @@ export class CoopHostMission {
       if (slot.proxy) npc.assignFollowTarget(slot.proxy, index, followLocalOffset(index, npc.isMounted))
       return
     }
-    npc.setTacticalOrder(order.order)
+    applyCommandedOrder(npc, order.order)
     const f = order.formation
     if (f && [f.commandId, f.x, f.z, f.yaw].every(Number.isFinite)) {
       const arrival = f.arrivalOrder && TACTICAL_ORDERS.has(f.arrivalOrder) ? f.arrivalOrder : undefined

@@ -2086,6 +2086,9 @@ export class NPC {
     this.chargeContactMade = false
   }
 
+  /** A Charge that will turn into Attack once this soldier meets the enemy. */
+  get chargeTurnsIntoAttack(): boolean { return this.chargeEndsInAttack && this.tacticalOrder === 'charge' }
+
   private _finishChargeOnContact(): void {
     if (!this.chargeEndsInAttack || this.tacticalOrder !== 'charge' || this.dead) return
     if (this.state === AIState.ATTACK || this.attackHitProcessed || this.cavalryPassthroughTimer > 0) this.chargeContactMade = true

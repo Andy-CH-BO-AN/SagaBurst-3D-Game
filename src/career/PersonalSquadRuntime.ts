@@ -1,3 +1,4 @@
+import { applyCommandedOrder } from '../battle/CommandedOrder'
 import * as THREE from 'three'
 import { PERSONAL_SQUAD_ID } from '../battle/CommandTarget'
 import { followLocalOffset } from '../battle/FollowOrder'
@@ -794,7 +795,7 @@ export class PersonalSquadRuntime {
       const f = this.mission.members[npc.combatantId].formation!, p = f.position
       npc.assignFormationTarget(f.commandId, new THREE.Vector3(p.x, getTerrainHeight(p.x, p.z), p.z),
         new THREE.Vector3(Math.sin(p.yaw), 0, Math.cos(p.yaw)), f.speedLimit, f.arrivalOrder, f.reached)
-    } else if (this.command) npc.setTacticalOrder(this.command)
+    } else if (this.command) applyCommandedOrder(npc, this.command)
   }
 
   /**

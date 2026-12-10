@@ -1,3 +1,4 @@
+import { applyCommandedOrder } from '../battle/CommandedOrder'
 import { outpostCheckpointHeight } from '../campaign/OutpostRampartGarrison'
 import * as THREE from 'three'
 import type { NPC } from '../world/NPC'
@@ -79,7 +80,7 @@ export function restoreCommandActor(npc: NPC, saved: PersonalActorCheckpoint, ho
     const f = saved.formation, p = f.position
     npc.assignFormationTarget(f.commandId, new THREE.Vector3(p.x, p.y ?? getTerrainHeight(p.x, p.z), p.z),
       new THREE.Vector3(Math.sin(p.yaw), 0, Math.cos(p.yaw)), f.speedLimit, f.arrivalOrder, f.reached)
-  } else if (!npc.dead && saved.order && saved.order !== 'follow') npc.setTacticalOrder(saved.order)
+  } else if (!npc.dead && saved.order && saved.order !== 'follow') applyCommandedOrder(npc, saved.order)
   if (!npc.dead && !saved.formation && saved.outpostRampartGarrison && (!saved.order || saved.order === 'defend' || saved.order === 'attack'))
     npc.activateOutpostRampartGarrison(saved.order === 'attack' ? 'attack' : 'defend')
   if (!npc.dead && (!npc.isMounted || saved.townRampartMounted) && !saved.formation && saved.townRampartGarrison
