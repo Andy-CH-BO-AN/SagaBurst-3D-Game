@@ -72,7 +72,7 @@
 - 守方轉衝鋒（`CommanderFourGateDefenderCharge`）：守方離開陣形改為衝鋒（遠程改 Attack 原地射擊，城牆上的保留城牆值勤；塔樓弓兵不動），Siege AI 不再調度這些人；玩家接管者照玩家命令，解除接管後加入衝鋒。觸發條件只會由假變真，不另存檔，讀檔後由現況重新推出：
   - 城牆龜甲陣：該側攻城車被毀或棄置（`DESTROYED`／`ABANDONED`）。
   - 城牆兩陣與地面圓陣：該門攻方（含預備隊）剩一半以下。
-  - 城鎮中心守軍：攻方全軍剩 50 人以下；只有重裝步兵出陣，平民與商人留在廳內。
+  - 城鎮中心守軍：攻方全軍剩 50 人以下；整隊出陣，重裝步兵與武裝的平民、商人一起衝鋒。
   - 廣場騎兵（中央機動隊）：開戰後原本鎖定不選敵；有成員陣亡或成員附近出現同層敵人，全隊衝鋒。
 - HUD：`FourGateDefenseHUD` 只在此任務存在並取代 TownScene 左上文字面板，不攔截輸入；資料只來自 `CommanderFourGateDefenseController.hudSource()` 唯讀快照，經 `FourGateDefenseHudModel` 轉成字串。每門守軍固定取部署時 `sectors[]` 的 `wallActorIds`＋`cavalryActorIds`＋該門城垛弓兵（依 Actor ID 去重，**不隨玩家調動改歸屬**），廣場騎兵、城鎮中心守軍、指揮塔弓手與巨鷹只計入總兵力；敵軍沿用 `remainingEnemies`（未生成者不算死亡）；城門「開啟」與「已攻破」分開，攻城車狀態直接讀 `MobileSiegeRampController.state`。
 - 玩家命令與 Dismiss receipt 原子鏡像到 mission／Siege checkpoint；`fourGateDefense` parser 保留完整騎手與原坐騎資源（空軍不進地面 parser）。結算經 `snapshotActiveMission` 把最後一幀與軍功／Tier 5 勝場同次保存，保存成功才清場並重建 Home Town。正式任務隔離 ambient 敵軍。

@@ -903,8 +903,8 @@ export class CommanderFourGateDefenseController {
       if (halved) this.chargeDefenders(`ground:${gateId}`, sector.cavalryActorIds)
     }
     if (fourGateHallShouldCharge(this.remainingEnemies)) {
-      // The heavy infantry only: civilians and the merchant stay inside the hall.
-      this.chargeDefenders('hall', deployment.hall.actorIds.filter(id => id.includes(':hall:')))
+      // The whole company goes out: heavy infantry, and the armed civilians and merchant with them.
+      this.chargeDefenders('hall', deployment.hall.actorIds)
     }
     if (!this.defenderChargeKeys.has('plaza')) {
       const plaza = [...deployment.stations].flatMap(([id, station]) => station.kind === 'reserve' ? [id] : [])
