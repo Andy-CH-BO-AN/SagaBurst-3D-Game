@@ -96,6 +96,9 @@ import { isDamageReceiver, type DamageReceiver } from './combat/DamageReceiver'
 import { ProjectileTargetIndex } from './combat/ProjectileContactQuery'
 import { installShadowCasterCulling, setLod1ShadowProxyEnabled } from './rendering/ShadowCasterCulling'
 import { damageMount, damageNpc, damageObstacle, damagePlayer, damageReceiver } from './combat/DamageRouter'
+import { resolveShieldBash, SHIELD_BASH_DAMAGE, SHIELD_BASH_RANGE } from './combat/ShieldBash'
+import { playShieldBashFeedback } from './combat/ShieldBashFeedback'
+import { npcCombatDisplayName } from './ui/CombatTargetDisplayName'
 import { resolveMountImpacts } from './combat/MountImpact'
 import { calculatePlayerMeleeDamage } from './combat/PlayerMeleeDamage'
 import { SHIELD_CONFIG, type CombatContact } from './combat/ShieldBlocking'
@@ -1875,7 +1878,7 @@ export class Game {
       this._setInventoryManager(inventory)
       this.player.setMaxHp(resolveCareerPlayerMaxHp(source?.read() ?? this.careerProfile, this.basePlayerMaxHp))
       this.player.setHp(this.player.maxHp)
-      this.controlsHint.textContent = 'WASD 移動 ｜ Shift 衝刺 ｜ 左鍵攻擊 ｜ 右鍵／F 舉盾瞄準 ｜ Tab 裝備 ｜ 滾輪切換武器'
+      this.controlsHint.textContent = 'WASD 移動 ｜ Shift 衝刺 ｜ 左鍵攻擊 ｜ 右鍵／F 舉盾瞄準 ｜ V 盾擊 ｜ Tab 裝備 ｜ 滾輪切換武器'
     }
     this.combatEvents.subscribe(event => this._awardPlayerSkillXpFromEvent(event))
     if (this.felineMissionId && this.careerFieldDeployment) {
@@ -2183,7 +2186,7 @@ export class Game {
     for (const dummy of this.trainingGround.dummies) dummy.group.traverse(node => {
       if (node instanceof THREE.Mesh) this._aimTargetRegistry.addStaticTarget(node)
     })
-    this.controlsHint.textContent = 'WASD 移動 · Shift 加速 · Space 跳躍 · E 上下坐騎 · 左鍵近戰 · 右鍵／F 瞄準舉盾 · Tab 裝備 · Esc 訓練選單'
+    this.controlsHint.textContent = 'WASD 移動 · Shift 加速 · Space 跳躍 · E 上下坐騎 · 左鍵近戰 · 右鍵／F 瞄準舉盾 · V 盾擊 · Tab 裝備 · Esc 訓練選單'
     this.trainingUI = new TrainingGroundUI({
       onEquipment: () => this._toggleEquipment(),
       onRefill: () => this._refillTraining(), onReset: () => this._resetTraining(), onExit: () => this._exitTraining(),
@@ -2331,7 +2334,7 @@ export class Game {
     this.player.group.visible = true
     this.thirdPersonCamera = new ThirdPersonCamera(this.camera, this.player)
     this.thirdPersonCamera.setYaw(0)
-    if (this.controlsHint) this.controlsHint.textContent = 'WASD 移動 · 滑鼠轉向 · 左鍵近戰 · 右鍵或 F 瞄準＋左鍵射擊 · E 騎乘／下馬 · Tab 裝備 · Esc 訓練選單'
+    if (this.controlsHint) this.controlsHint.textContent = 'WASD 移動 · 滑鼠轉向 · 左鍵近戰 · 右鍵或 F 瞄準＋左鍵射擊 · V 盾擊 · E 騎乘／下馬 · Tab 裝備 · Esc 訓練選單'
     this.thirdPersonCamera.update(this.input, 0, this.obstacles)
     this.trainingUI?.setDamage(null)
     this.trainingUI?.updateLabels(this.camera)
@@ -5471,6 +5474,8 @@ export class Game {
 
   // ── Melee Combat Hit Detection (Player Sword -> Enemies / Damageable Obstacles) ──
   private _checkPlayerMeleeHits(): void {
+    // Drained every frame so a shove that lands while combat is held never replays later.
+    const shieldBashLanded = this.player.consumeShieldBashImpact()
     if (this._commanderOutpostCombatLocked()) return
     if (this.fieldMissionId && this.careerProfile?.activeMission?.phase !== 'ENGAGING') return
     const eagle = this.player.currentMount
@@ -5492,6 +5497,7 @@ export class Game {
       return
     }
     if (this.player.dead || this.controlMode === 'spectator' || this.player.spectatorOnly) return
+    if (shieldBashLanded) this._resolvePlayerShieldBash()
     const equippedMelee = this.inventoryManager.activeMelee
     if (!equippedMelee) {
       const strikes = this.player.consumeFistStrikes()
@@ -5559,6 +5565,21 @@ export class Game {
       this._tryDamageObstacleWithMelee(this.player.getWeaponGripPosition(this._tmpGripPos), this.player.getSwordTipPosition(), damage)
     }
     if (combatKind === 'lance') this.player.updatePrevLanceTip()
+  }
+
+  /** The player's shield bash landed: shove the nearest hostiles in front, breaking a raised guard. */
+  private _resolvePlayerShieldBash(): void {
+    const source = createPlayerCombatActorRef(this.player)
+    resolveShieldBash(this.player.combatPosition, this.player.facingYaw, this._playerMeleeNpcTargets(SHIELD_BASH_RANGE + 1), {
+      canBreakGuard: !this.coopGuest,
+      hit: npc => damageNpc(npc, SHIELD_BASH_DAMAGE, {
+        source, method: 'melee', emit: this.combatEvents.emit, contact: { kind: 'body', time: 0, target: npc },
+      }).hitSuccess,
+      feedback: (npc, outcome) => {
+        playShieldBashFeedback(this.soundManager, this.damageNumbers, npc.combatPosition, outcome)
+        this._showEnemyHud(npcCombatDisplayName(npc), npc.hpRatio)
+      },
+    })
   }
 
   // ── World Pickup & Mount Interaction ──

@@ -209,6 +209,14 @@ export class CharacterCombatAnimator {
     }
   }
 
+  /** 0..1 shield bash: the raised shield arm extends forward; the body stays upright. */
+  setShieldPush(amount: number): void {
+    if (this.shieldPush === amount) return
+    this.shieldPush = amount
+    this.rig.animation?.setEquipmentState?.({ shieldPush: amount })
+  }
+  private shieldPush = 0
+
   /** `pose` holds a battle-formation shield (front or overhead) through attacks too. */
   setShieldRaised(raised: boolean, pose: BattleShieldPose | null = null): void {
     this.shieldRaised = raised
@@ -836,8 +844,9 @@ export class CharacterCombatAnimator {
     if (this.shieldPose === 'crouchFront' && this.locomotion === 'idle') {
       applyCharacterCrouchPose(this.rig)
     }
-    setRigRotation(left.shoulder, 1.05, -0.05, 0.1)
-    setRigRotation(left.elbow, 0.45, 0, -0.04)
+    // A shield bash straightens the elbow and lifts the arm level: the board is shoved forward.
+    setRigRotation(left.shoulder, 1.05 + 0.35 * this.shieldPush, -0.05, 0.1)
+    setRigRotation(left.elbow, 0.45 * (1 - this.shieldPush), 0, -0.04)
     setRigRotation(left.wrist, -0.08, 0, 0.04)
   }
 }

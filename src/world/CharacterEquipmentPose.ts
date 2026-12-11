@@ -29,6 +29,8 @@ const SHIELD_FRONT_HIGH = {
   tilt: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 4),
 } as const
 const SHIELD_POSE = { side: 0.36, height: 0.12, forward: 0.26 }
+/** Extra forward reach of the shield hand at the peak of a shield bash (m). */
+const SHIELD_PUSH_REACH = 0.24
 
 export interface EquipmentPoseState {
   shield: boolean
@@ -44,6 +46,8 @@ export interface EquipmentPoseState {
   shieldRaised?: boolean
   /** Battle-formation shield: crouched front, standing front, 45° forward-up, or overhead through every action. */
   shieldPose?: 'crouchFront' | 'front' | 'frontHigh' | 'overhead'
+  /** 0..1 shield bash: the raised front shield is driven forward by the arm. */
+  shieldPush?: number
   lance: boolean
   mounted: boolean
   /** Ground Orbit aim relative to saddle heading; pelvis and legs keep +Z. */
@@ -1054,7 +1058,7 @@ export class CharacterEquipmentPose {
         this.shieldHandRotation.copy(this.shieldBodyRotation).multiply(SHIELD_FRONT_HIGH.tilt).multiply(this.shieldL)
         this.left.solve(this.target, this.shieldHandRotation, this.frames.shieldLeft, this.shieldBodyRotation)
       } else if (state.shieldRaised && (state.action === 'idle' || state.shieldPose === 'front' || state.shieldPose === 'crouchFront')) {
-        this.target.set(.12, this.hipsY + .38, this.selectedSource?.rig === 'varangian63' ? .52 : .46).applyMatrix4(this.shieldBodyDelta)
+        this.target.set(.12, this.hipsY + .38, (this.selectedSource?.rig === 'varangian63' ? .52 : .46) + SHIELD_PUSH_REACH * (state.shieldPush ?? 0)).applyMatrix4(this.shieldBodyDelta)
         this.shieldHandRotation.copy(this.shieldBodyRotation).multiply(this.shieldL)
         this.left.solve(this.target, this.shieldHandRotation, this.frames.shieldLeft, this.shieldBodyRotation)
       } else if (state.mounted && state.mountKind === 'CORGI') {

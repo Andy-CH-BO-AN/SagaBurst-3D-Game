@@ -20,6 +20,7 @@ import { DeathFadeController } from '../world/DeathFade'
 
 import type { PlayerInput } from './PlayerInput'
 import type { StaminaBar } from '../ui/StaminaBar'
+import { SHIELD_BASH_KEY, SHIELD_BASH_STAMINA, ShieldBashState } from '../combat/ShieldBash'
 import type { HpBar } from '../ui/HpBar'
 import type { QuiverUI } from '../ui/QuiverUI'
 import type { SoundManager } from '../audio/SoundManager'
@@ -522,6 +523,24 @@ export class Player {
 
   /** Shield raise timing for the perfect parry; battle-local. */
   readonly parryTimer = new ParryTimer()
+  /** V: on-foot shield bash timing; the scene resolves the landed shove. Battle-local. */
+  readonly shieldBash = new ShieldBashState()
+  /** True once per shield bash, on the frame the shield lands. */
+  consumeShieldBashImpact(): boolean { return this.shieldBash.consumeImpact() }
+  /** Seconds an enemy shield bash keeps the player's shield down. Battle-local. */
+  private guardBrokenTimer = 0
+  get shieldRaised(): boolean { return this.shield.shieldRaised }
+  /** An enemy shield bash knocked the guard aside: shield down and no attack until it recovers. */
+  applyGuardBreak(seconds: number): void {
+    if (this.isDead) return
+    this.applyParryStun(seconds)
+    this.guardBrokenTimer = Math.max(this.guardBrokenTimer, seconds)
+    this.shield.shieldRaised = false
+  }
+  private _canShieldBash(): boolean {
+    return !this.isDead && !this.isMounted && this.hasShield && !this.aiming && !this.animator.busy && this.guardBrokenTimer <= 0
+      && this.parryStunTimer <= 0 && !this.spectatorOnly
+  }
   private parryStunTimer = 0
   /** The shield went up just before this melee block. */
   get perfectParryWindowOpen(): boolean { return this.parryTimer.windowOpen }
@@ -559,6 +578,7 @@ export class Player {
       wantsBowAim ||
       this.aiming ||
       this.parryStunTimer > 0 ||
+      this.shieldBash.busy ||
       this.animator.busy || (!equippedMelee && this.shield.shieldRaised)
     ) {
       return false
@@ -904,7 +924,7 @@ export class Player {
 
   update(
     dt: number,
-    input: Pick<PlayerInput, 'keys' | 'isLeftMouseDown' | 'isRightMouseDown' | 'consumeLeftClick' | 'consumeLeftClickRelease'>,
+    input: Pick<PlayerInput, 'keys' | 'isLeftMouseDown' | 'isRightMouseDown' | 'consumeLeftClick' | 'consumeLeftClickRelease'> & Partial<Pick<PlayerInput, 'consumeKeyPress'>>,
     cameraYaw: number,
     cameraAimPoint: THREE.Vector3,
     obstacles: ObstacleData[],
@@ -925,6 +945,7 @@ export class Player {
       this.shield.shieldRaised = false
       this.shieldCollider.refreshVisibility()
     }
+    if (this.isDead || this.isMounted || !combatEnabled || !this.hasShield) this.shieldBash.cancel()
     if (this.spectatorOnly && !this.fallingRider.active) return
 
     if (this.fallingRider.active) {
@@ -988,7 +1009,22 @@ export class Player {
     const equippedShield = inventoryManager?.shieldEnabled === false ? null : inventoryManager?.equippedShield ?? null
     this.rebuildShield(equippedShield ? equippedShield.id : null)
     this.shield.shieldRaised = this.shield.active && rightMouseDown
-    this.parryTimer.update(dt, this.shield.shieldRaised)
+    if (combatEnabled && input.consumeKeyPress?.(SHIELD_BASH_KEY) && this.shieldBash.tryStart(this.stamina, this._canShieldBash())) {
+      this.stamina = Math.max(0, this.stamina - SHIELD_BASH_STAMINA)
+      this.isSprinting = false
+    }
+    this.shieldBash.update(dt)
+    const bashShield = this.shieldBash.shieldOverride
+    this.guardBrokenTimer = Math.max(0, this.guardBrokenTimer - dt)
+    if (this.guardBrokenTimer > 0) {
+      // Knocked aside: holding the guard key does not bring the shield back, nor earn a parry when it returns.
+      this.shield.shieldRaised = false
+      this.parryTimer.suppress()
+    } else if (bashShield !== null) {
+      // The shove drives the shield forward, then leaves it low: neither is a raise that earns a parry.
+      this.shield.shieldRaised = this.shield.active && bashShield
+      this.parryTimer.suppress()
+    } else this.parryTimer.update(dt, this.shield.shieldRaised)
     this.parryStunTimer = Math.max(0, this.parryStunTimer - dt)
     this.shieldCollider.refreshVisibility()
 
@@ -996,6 +1032,7 @@ export class Player {
     const isPilum = equippedRanged?.animationKind === 'pilum'
     this.animator.setEquipment(equippedMelee?.combatKind === 'lance', this.hasShield, this.currentMount?.type as MountedPoseKind | undefined)
     this.animator.setShieldRaised(this.shield.shieldRaised)
+    this.animator.setShieldPush(this.shieldBash.push)
     if (this.shield.shieldRaised && (this.animator.currentAction === 'punchCombo' || this.animator.currentAction === 'punchRight')) this._cancelEquipmentAction()
     quiverUI.setShieldBlocked?.(false)
     const wantAim = rightMouseDown && Boolean(equippedRanged) && !equippedShield

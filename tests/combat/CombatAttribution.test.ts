@@ -2,6 +2,7 @@
 import { CareerSkillSaveScheduler } from '../../src/career/CareerSkillSaveScheduler'
 import * as THREE from 'three'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { ShieldBashState } from '../../src/combat/ShieldBash'
 import { Game } from '../../src/Game'
 import { createCareerDuelMission } from '../../src/career/CareerDuelState'
 import { claimCareerMission, createCareerProfile } from '../../src/career/CareerProfile'
@@ -127,7 +128,7 @@ function sourceContext(
  * Player and their owners; here the queued jabs drain like the real queue and the hit frame is open. */
 type MeleeCallerPlayer = Pick<Player, 'dead' | 'spectatorOnly' | 'isMounted' | 'currentMount' | 'position' | 'combatPosition'
   | 'characterFaction' | 'heroAssetId' | 'armorBreakLevel' | 'hasShield' | 'consumeFistStrikes' | 'isHitFrame'
-  | 'isLanceThrustActive' | 'updatePrevLanceTip' | 'markHitProcessed' | 'weaponSweep'>
+  | 'isLanceThrustActive' | 'updatePrevLanceTip' | 'markHitProcessed' | 'weaponSweep' | 'consumeShieldBashImpact'>
 
 /** Four jabs from the origin toward +Z, reaching z = .85; queued as one large-dt frame would leave them. */
 function meleeCallerPlayer(): MeleeCallerPlayer {
@@ -136,7 +137,7 @@ function meleeCallerPlayer(): MeleeCallerPlayer {
     dead: false, spectatorOnly: false, isMounted: false, currentMount: null, position: new THREE.Vector3(),
     combatPosition: new THREE.Vector3(), characterFaction: 'roman', heroAssetId: null, armorBreakLevel: 1, hasShield: false,
     consumeFistStrikes: () => queued.splice(0), isHitFrame: () => true, isLanceThrustActive: true,
-    updatePrevLanceTip() {}, markHitProcessed() {}, weaponSweep: new WeaponSweep(),
+    updatePrevLanceTip() {}, markHitProcessed() {}, weaponSweep: new WeaponSweep(), consumeShieldBashImpact: () => false,
   }
 }
 
@@ -384,7 +385,7 @@ it('Career melee → NPC 傷害 → CombatEvent → 單挑統計、軍功與徒�
   Object.assign(target, { equipmentVisualLOD: { currentLevel: 0 }, retaliateAgainstPlayer() {} })
   const player = Object.assign(Object.create(Player.prototype), {
     group: { position: new THREE.Vector3(), matrixWorld: new THREE.Matrix4(), updateWorldMatrix() {} },
-    isDead: false, spectatorOnly: false, visualFaction: 'roman', currentMount: null, isMounted: false,
+    isDead: false, spectatorOnly: false, visualFaction: 'roman', currentMount: null, isMounted: false, shieldBash: new ShieldBashState(),
     pendingFistStrikes: punchEventsBetween(0, 1.6, false).map(() => ({
       from: new THREE.Vector3(0, 1, .4), to: new THREE.Vector3(0, 1, .85),
     })),
