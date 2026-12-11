@@ -45,7 +45,7 @@
 ## Commander 任務
 
 - **Commander IV 渡河**（`CareerBridgeBattle`）：獨立 Career launch 與目標死亡判定，不用 Campaign Stage／Outpost runtime；共用 River Crossing planner 與 `Game` 的 field checkpoint／Spawn Scheduler／指揮 UI。順序固定：保存全員身分 → 部署友軍 → 初始 checkpoint 成功後玩家進場與準備 → 生成階段保存成功後才生成敵軍 → 全員保存後同步進攻。`bridgeDeployment` 保存準備剩餘時間與階段（Loading 不計時，交戰 checkpoint 不重新倒數），`bridgeBattle` 保存 actor／mount／player／命令，重載只恢復存活者。軍功與 Tier 5 勝場經 `claimCareerMission` 單次保存。
-- **斬首行動**（`CommanderDecapitationDeployment`）：只規劃尚無 Player 位置的首次部署；共用 Navigation connectivity、`PersonalSquadDeployment` 淨空與 `EagleLanding` 翼展檢查，威脅範圍讀實際 NPC 射程。無完整合法配置時明確失敗、不放寬。`CommanderTownMissionController`／`TownScene` 沿既有 scheduler 與 Loading barrier 套用同一配置；已有 `playerPosition` 或完成部署的 checkpoint 保留原狀態。
+- **斬首行動**（`CommanderDecapitationDeployment`）：只規劃尚無 Player 位置的首次部署；共用 Navigation connectivity、`PersonalSquadDeployment` 淨空與 `EagleLanding` 翼展檢查，威脅範圍讀實際 NPC 射程；原生巨鷹守軍開場仍在停機坪，以地面射程與 `TOWN_EAGLE_ALERT_RADIUS` 取大計，不計起飛後的巨鷹弓交戰距離（T4 500m 會覆蓋整個北緣）。無完整合法配置時明確失敗、不放寬。`CommanderTownMissionController`／`TownScene` 沿既有 scheduler 與 Loading barrier 套用同一配置；已有 `playerPosition` 或完成部署的 checkpoint 保留原狀態。
 - **Commander Last Stand**：準備完成後才由 Defense Campaign wave owner 排入攻方騎兵，騎手與坐騎同一 job 建立並立即收到命令；攻方 staging 經 `DefenseCampaignDeployment` 驗證 clearance 與導航連通。勝利按完整 stable target IDs 判定，**未生成的 ID 仍算未消滅**；重載只補尚未存在的 IDs，每個成功 job 保存 checkpoint，不重設 timeline 或重播結算。
 
 ### Commander V 四門守城

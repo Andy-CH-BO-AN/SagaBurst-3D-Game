@@ -11,8 +11,6 @@ import type { TownActorSpec } from '../town/TownRules'
 import { TOWN_CITY } from '../town/TownLayout'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../town/TownBounds'
 import { getTerrainHeight, type ObstacleData } from '../world/Terrain'
-import { eagleBowEngagementRange } from '../combat/EagleRangedCombat'
-import { WEAPONS } from '../rpg/WeaponDatabase'
 import { gameplayNpcSpawns, trackNpcSpawn, type NpcSpawnBatch, type NpcSpawnScheduler } from '../world/NpcSpawnScheduler'
 import { Faction, type NPC } from '../world/NPC'
 import type { Mount } from '../world/Mount'
@@ -23,7 +21,7 @@ import { CareerMissionCheckpoint } from './CareerMissionCheckpoint'
 import { acceptsCareerMissionStat, careerMissionCommandMeritPolicy, resolveCareerMissionOutcome, type ActiveCareerMission, type CareerMissionOutcome, type CareerMissionPhase } from './CareerMissionState'
 import { combatHpTotal, PlayerSideStalemate } from './PlayerSideStalemate'
 import { createDecapitationRoster, createSkyRaidRoster, isCommanderTownMission, recordCommanderObjectiveDeath, COMMANDER_SKY_RAID_REQUIRED_KILLS } from './CommanderMissionCatalog'
-import { needsDecapitationDeployment, planDecapitationDeployment, type DecapitationDeployment, type DeploymentThreat } from './CommanderDecapitationDeployment'
+import { decapitationOpeningThreat, needsDecapitationDeployment, planDecapitationDeployment, type DecapitationDeployment, type DeploymentThreat } from './CommanderDecapitationDeployment'
 import { careerEaglePadOwners } from './EaglePadReservations'
 
 export interface CommanderTownResident { spec: TownActorSpec; npc: NPC; homeMount?: Mount }
@@ -133,13 +131,8 @@ export class CommanderTownMissionController {
       const profile = this.readProfile()
       const members = new Map(profile.personalSquad?.members.map(member => [member.id, member]))
       const groundCount = prepared.personalSquad?.memberIds.filter(id => members.get(id)?.equipment?.mount !== 'xongkoro').length ?? 0
-      const threats = this.residents.filter(({ npc }) => !npc.dead && npc.faction === Faction.ENEMY).map(({ npc, spec }) => {
-        const weapon = npc.rangedWeaponId ? WEAPONS[npc.rangedWeaponId] : undefined
-        // Native garrison boards on battle release: account for its mounted bow before takeoff.
-        const mountedRange = spec.eagle ? eagleBowEngagementRange('xongkoro', weapon) : undefined
-        return { x: spec.eagle?.home.x ?? npc.combatPosition.x, z: spec.eagle?.home.z ?? npc.combatPosition.z,
-          range: Math.max(npc.maxRangedAttackDistance, mountedRange ?? 0) }
-      })
+      const threats = this.residents.filter(({ npc }) => !npc.dead && npc.faction === Faction.ENEMY)
+        .map(({ npc, spec }) => decapitationOpeningThreat(spec, npc))
       this.initialDeployment = planDecapitationDeployment({ navigation: this.navigation,
         obstacles: this.deploymentEnvironment.obstacles, threats: [...threats, ...this.deploymentEnvironment.otherThreats()],
         officialCount: prepared.friendlyActorIds.length, personalCount: groundCount,

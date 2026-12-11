@@ -6,7 +6,8 @@ import { CareerBridgeBattleRuntime, commitCareerBridgeBattleResult, createCareer
 import { acceptsCareerMissionStat, careerMissionCommandMeritPolicy } from '../../src/career/CareerMissionState'
 import { claimCareerMission, clearCareerMission, createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
 import { CAREER_STORAGE_KEY, CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
-import { needsDecapitationDeployment, planDecapitationDeployment } from '../../src/career/CommanderDecapitationDeployment'
+import { decapitationOpeningThreat, needsDecapitationDeployment, planDecapitationDeployment } from '../../src/career/CommanderDecapitationDeployment'
+import { townEagleRoster } from '../../src/town/TownEagleGarrison'
 import { advanceCommanderFourGateDefensePreparation, createCommanderFourGateDefenseState } from '../../src/career/CommanderFourGateDefenseState'
 import { acceptCommanderMission, availableCommanderMissions, COMMANDER_BRIDGEHEAD_ID, COMMANDER_DECAPITATION_ID, COMMANDER_FELINE_CAVALRY_ID, COMMANDER_FORMER_COMMANDER_SLOT, COMMANDER_MISSION_CATALOG, COMMANDER_SKY_RAID_ID, recordCommanderObjectiveDeath } from '../../src/career/CommanderMissionCatalog'
 import { BattleStatsTracker } from '../../src/combat/BattleStatsTracker'
@@ -164,6 +165,18 @@ describe('Decapitation safe edge deployment', () => {
     blockedNav.rebuild([{ box: new Box3(new Vector3(-350, -10, -200), new Vector3(350, 100, -190)), isBarricade: false }])
     expect(() => planDecapitationDeployment({ navigation: blockedNav, obstacles: [], threats: [],
       officialCount: 1, personalCount: 0, eagleCount: 0, playerEagle: false })).toThrow('deployment failed')
+  })
+
+  it('keeps a north-edge deployment while the native eagle garrison is still grounded at its pads', () => {
+    const nav = new NavigationWorld(bounds)
+    nav.rebuild([])
+    // T4 riders: airborne bow engagement covers the whole map, but they must board first.
+    const threats = townEagleRoster().map(spec => decapitationOpeningThreat(spec,
+      { combatPosition: { x: spec.x, z: spec.z }, maxRangedAttackDistance: 60 }))
+    const plan = planDecapitationDeployment({ navigation: nav, obstacles: [], threats,
+      officialCount: 30, personalCount: 30, eagleCount: 0, playerEagle: false })
+    expect(plan.personal).toHaveLength(30)
+    for (const threat of threats) expect(Math.hypot(plan.player.x - threat.x, plan.player.z - threat.z)).toBeGreaterThan(threat.range + 8)
   })
 
 })
