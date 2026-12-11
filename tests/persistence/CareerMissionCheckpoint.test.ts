@@ -19,14 +19,14 @@ import { CivilianCommandSquadController } from '../../src/town/CivilianCommandSq
 import { TownCommandSquadController } from '../../src/town/TownCommandSquadController'
 import { freshCommanderFourGateDefenseEntry } from '../../src/career/CommanderFourGateDefenseEntry'
 
-function fixture() {
+function fixture(options?: ConstructorParameters<typeof CareerMissionCheckpoint>[2]) {
   let profile = createCareerProfile('roman')
   profile.activeMission = createActiveCareerMission('recruit-bandits-01', 0, 3, 0, 'checkpoint', 'bandit', 'captain')
   let saving = true
   let stage = 0
   const read = vi.fn(() => profile)
   const commit = vi.fn((next: CareerProfile) => { if (!saving) return false; profile = next; return true })
-  const checkpoint = new CareerMissionCheckpoint(read, commit)
+  const checkpoint = new CareerMissionCheckpoint(read, commit, options)
   const snapshot = vi.fn(() => ({ ...profile.activeMission!, routeStage: stage }))
   return { checkpoint, read, commit, snapshot,
     get profile() { return profile },
@@ -342,20 +342,15 @@ describe('CareerMissionCheckpoint', () => {
   })
 
   it('skips mid-mission periodic and non-manual saves when autoSave is false, committing only on manual or force', () => {
-    let profile = createFourGateDefenseProfile('ATTACKING')
-    let commits = 0
-    const checkpoint = new CareerMissionCheckpoint(
-      () => profile,
-      next => { profile = next; commits++; return true },
-      { autoSave: false },
-    )
-    checkpoint.advance(10)
-    expect(checkpoint.persist(() => ({ ...profile.activeMission!, phase: 'ATTACKING' }), { immediate: true, periodic: true })).toBe(false)
-    expect(commits).toBe(0)
-    expect(checkpoint.persist(() => ({ ...profile.activeMission!, phase: 'ATTACKING' }), { immediate: true, manual: true })).toBe(true)
-    expect(commits).toBe(1)
-    expect(checkpoint.persist(() => ({ ...profile.activeMission!, phase: 'RESULT' }), { immediate: true, force: true })).toBe(true)
-    expect(commits).toBe(2)
+    // The save gate reads only the reason flags; a small mission keeps the case about them.
+    const h = fixture({ autoSave: false })
+    h.checkpoint.advance(10)
+    expect(h.checkpoint.persist(h.snapshot, { immediate: true, periodic: true })).toBe(false)
+    expect(h.commit).not.toHaveBeenCalled()
+    expect(h.checkpoint.persist(h.snapshot, { immediate: true, manual: true })).toBe(true)
+    expect(h.commit).toHaveBeenCalledTimes(1)
+    expect(h.checkpoint.persist(h.snapshot, { immediate: true, force: true })).toBe(true)
+    expect(h.commit).toHaveBeenCalledTimes(2)
   })
 
   it('transitions Four-Gate phase through SPAWNING to ATTACKING and advances siege without auto-saving when autoSave is false (skipPreparation)', () => {

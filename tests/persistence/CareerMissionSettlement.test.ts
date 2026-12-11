@@ -316,7 +316,8 @@ describe('Town mission settlement transactions', () => {
   })
 
   it('makes completed return the single durable authority for mount armor', () => {
-    const h = fixture('commander-four-gate-defense', true)
+    // Any completed direct return rebuilds the Town; the four-gate roster adds nothing to mount armor.
+    const h = fixture('bandit', true)
     h.read().mountArmor = { 'armored-horse': 0 }
     h.read().playerAerialState = {
       sceneKey: 'town-home', hp: 77, dead: false, position: { x: 50, y: 80, z: 70, yaw: 0 },
@@ -360,6 +361,6 @@ describe('Town mission settlement transactions', () => {
     expect(saved.playerAerialState).toBeUndefined()
     expect(saved.townCommandSquad?.commandedActorIds ?? []).not.toContain('stale-actor-id')
     expect(careerMounts.checkpoint()?.armorImpact).toBeUndefined()
-    // Save failure on the same Commander V return is owned by the home-return failure case above.
+    // Save failure on a completed return is owned by the Commander V home-return failure case above.
   })
 })
