@@ -1,5 +1,5 @@
 import { BRIDGEHEAD_ENEMIES, BRIDGEHEAD_FRIENDLIES, BRIDGEHEAD_FRIENDLY_SQUADS, BRIDGEHEAD_SQUAD_SIZE, bridgeheadEnemySquadsPerRole } from '../battle/BridgeheadRosterConfig'
-import { COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL, COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, FOUR_GATE_SQUAD_SIZE, commanderFourGateMissionSquads, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS, commanderFourGateDefenseActorIds, fourGateAutonomousActorIds } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, commanderFourGateMissionSquads, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS, commanderFourGateDefenseActorIds, fourGateAutonomousActorIds } from './CommanderFourGateDefenseRoster'
 import { COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS, createCommanderFourGateDefenseState } from './CommanderFourGateDefenseState'
 import { COMMANDER_IRON_LEGION_ID, COMMANDER_IRON_LEGION_KIND, ironLegionEnemyActorIds, ironLegionVanguardActorId } from './HeavyCavalryMissions'
 export { COMMANDER_IRON_LEGION_ID, COMMANDER_IRON_LEGION_KIND } from './HeavyCavalryMissions'
@@ -118,7 +118,7 @@ export const COMMANDER_MISSION_CATALOG: readonly CommanderMissionDefinition[] = 
   entry(COMMANDER_BRIDGEHEAD_ID, 'commander-bridgehead-battle', 'Commander IV · Bridgehead Battle · 橋頭決戰',
     `目標：用 ${BRIDGEHEAD_PREPARATION_SECONDS} 秒在北岸部署 ${BRIDGEHEAD_FRIENDLY_SQUADS} 隊（每隊 ${BRIDGEHEAD_SQUAD_SIZE} 人，共 ${BRIDGEHEAD_FRIENDLIES} 名步兵），守住石橋，擊退渡河進攻的 ${BRIDGEHEAD_ENEMIES} 名敵方騎兵。利用橋面狹窄限制騎兵衝鋒。`, BRIDGEHEAD_FRIENDLIES, BRIDGEHEAD_ENEMIES),
   entry(COMMANDER_FOUR_GATE_DEFENSE_ID, 'commander-four-gate-defense', 'Commander V · Four-Gate Town Defense · 四門總攻守城戰',
-    `目標：守住所屬城鎮。${COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS} 秒準備後，${COMMANDER_FOUR_GATE_DEFENSE_ENEMIES} 名敵軍與八台攻城坡道車會從四門同時進攻。守住 ${COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS / 60} 分鐘（且除巨鷹部隊外守方仍有人存活）或提前全殲敵軍即獲勝。每門有各 ${FOUR_GATE_SQUAD_SIZE} 名城牆與地面步兵，地面部隊部署在拒馬後方。每面城牆另有 ${COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL} 名不受指揮的 T3 弓兵，散佈在城垛上，避開龜甲陣與城門塔樓。指揮塔弓兵與巨鷹騎士是 T4 遊俠。機動騎兵在城鎮廣場列陣；平民與商人離開騎兵隊，由同等裝備的 T3 槍騎補上。[0] 指揮這支廣場騎兵。城鎮中心內另有不受指揮的一隊，面對大門結成防禦龜甲陣：平民與商人、T4 重裝刀步兵與槍步兵。羅馬刀步兵與槍步兵都持百夫長盾，維京刀步兵與槍步兵都持維京 T4 盾；廣場騎兵裡的羅馬百夫長持百夫長盾，維京巡邏隊長持雙龍鐵衛盾。商人保持原本裝備，平民在原本的 T4 槍盾之外另持 T4 弓。[9] 指揮最多 30 名私兵。`,
+    `目標：守住你的城鎮。敵軍 ${COMMANDER_FOUR_GATE_DEFENSE_ENEMIES} 人推著攻城車，從四座城門同時進攻，你有 ${COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS} 秒準備。撐過 ${COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS / 60} 分鐘，或提前殲滅敵軍即獲勝。每座城門都有城牆與門內守軍，城垛上另有弓兵助陣；城鎮中心的重裝步兵與武裝平民會死守大門。你可以用 [0] 指揮廣場上的機動騎兵，用 [9] 帶領最多 30 名私兵。小心：每門外還有一支敵方預備隊，城門一破就會殺向城鎮中心。`,
     commanderFourGateMissionSquads('count').reduce((total, squad) => total + squad.actorIds.length, 1 + fourGateAutonomousActorIds('count').length), COMMANDER_FOUR_GATE_DEFENSE_ENEMIES),
   entry(COMMANDER_FELINE_CAVALRY_ID, 'commander-six-feline-cavalry', 'Commander VI · Six Feline Cavalry · 六貓騎兵團',
     `目標：率領 ${FELINE_GROUP_TEXT}，迎戰 ${FELINE_ENEMY_TOTAL} 名戰馬騎兵（T4 ${felineTierTotal(FELINE_ENEMY_GROUPS, 4)}、T5 ${felineTierTotal(FELINE_ENEMY_GROUPS, 5)}）。${CHARGE_TRIGGER_TEXT}`, FELINE_FRIENDLY_TOTAL, FELINE_ENEMY_TOTAL),
