@@ -5,7 +5,8 @@ import { TOWN_GATES, type TownGateId } from '../town/TownLayout'
  * Commander V attacker reserve: one company per gate that stays out of the wall fight.
  * It closes on its gate in a testudo behind the rest of the army and waits there. Once that gate
  * is breached and both of its defending squads (wall and ground) are down, its captain leads it
- * (Follow me) to the town center and charges; after a long enough wait it charges regardless.
+ * (Follow me) to the town center and charges. It charges straight from where it waits once it is hit
+ * (a member killed, or an enemy on the ground at its leader) or once it has waited long enough.
  */
 export type FourGateReserveRole = 'captain' | 'assault' | 'spear' | 'melee' | 'archer'
 /** waiting: testudo march and hold before the gate. following: column behind the captain. charging: handed to the siege AI. */
@@ -31,8 +32,8 @@ export const FOUR_GATE_RESERVE = {
   /** The testudo's leader point stops this far outside its gate (m), behind the vanguard's 8m. */
   gateStandoff: 50,
   /** Waiting this long at its point (s) without the gate falling sends the company in regardless. */
-  waitLimit: 180,
-  /** March pace while no siege vehicle of the gate is moving (m/s). */
+  waitLimit: 120,
+  /** March pace, and the least pace while its gate's siege vehicles are slower or stalled (m/s). */
   marchSpeed: 1.5,
   /**
    * The column charges once its leader is this close to the town-center door (m): the edge of the
@@ -95,12 +96,13 @@ export function fourGateReserveBreached(gate: { gateState: CampaignGateState; do
  * `waitedSeconds` is null until the testudo has reached its waiting point.
  */
 export function nextFourGateReservePhase(phase: FourGateReservePhase, input: {
-  breached: boolean; wallCleared: boolean; groundCleared: boolean
+  breached: boolean; wallCleared: boolean; groundCleared: boolean; underAttack: boolean
   waitedSeconds: number | null; leaderDoorDistance: number | null
 }): FourGateReservePhase {
   if (input.leaderDoorDistance === null) return phase
   if (phase === 'waiting') {
     if (input.breached && input.wallCleared && input.groundCleared) return 'following'
+    if (input.underAttack) return 'charging'
     return input.waitedSeconds !== null && input.waitedSeconds >= FOUR_GATE_RESERVE.waitLimit ? 'charging' : phase
   }
   if (phase === 'following') return input.leaderDoorDistance !== null && input.leaderDoorDistance <= FOUR_GATE_RESERVE.chargeDistance
