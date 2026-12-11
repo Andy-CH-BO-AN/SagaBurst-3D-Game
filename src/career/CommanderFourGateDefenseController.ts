@@ -828,23 +828,24 @@ export class CommanderFourGateDefenseController {
       }
       return
     }
-    const docked = [...siege.ramps.values()].find(ramp => ramp.controller.state === 'DOCKED')
-    if (this.southGateClosed && docked) {
-      // The gate still stands: up the docked vehicle, along the wall and down its inner stairs.
+    if (this.southGateClosed) {
+      // The gate still stands: up a docked vehicle if one is in, otherwise straight at the gate with
+      // the gate testudos (the siege gate AI hacks at it) until it falls or a vehicle docks.
+      const docked = [...siege.ramps.values()].find(ramp => ramp.controller.state === 'DOCKED')
       if (wedge) { formations!.dissolve(key); this.heavyWedge = undefined }
-      for (const npc of held) this.releaseAttacker(npc, docked.assignment.id)
+      for (const npc of held) this.releaseAttacker(npc, docked?.assignment.id)
       return
     }
     if (!wedge) { for (const npc of held) this.releaseAttacker(npc); return }
-    const goal = this.southGateClosed ? this.outsidePoint(0, 12) : new THREE.Vector3(TOWN_CENTER.x, 0, TOWN_CENTER.z)
-    if (this.heavyWedgeOrder !== (this.southGateClosed ? 'gate' : 'town')) {
-      this.heavyWedgeOrder = this.southGateClosed ? 'gate' : 'town'
+    // The gate is open: the wedge rides in on the attack command and breaks into a charge on contact.
+    if (!this.heavyWedgeOrder) {
+      this.heavyWedgeOrder = 'town'
       for (const npc of held) npc.setMissionCombatTarget(undefined)
       formations!.command(key, 'attack')
-      formations!.setFallbackGoal(key, { x: goal.x, z: goal.z })
+      formations!.setFallbackGoal(key, { x: TOWN_CENTER.x, z: TOWN_CENTER.z })
     }
   }
-  private heavyWedgeOrder?: 'gate' | 'town'
+  private heavyWedgeOrder?: 'town'
 
   /** Defenders who have left their formation and charge. */
   private readonly chargedDefenders = new Set<string>()
