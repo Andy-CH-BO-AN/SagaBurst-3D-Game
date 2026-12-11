@@ -139,7 +139,7 @@ export class CommanderFourGateDefenseController {
   private readonly attackerFormationKeys = new Set<string>()
   /** Attackers spawned fresh this session, stood straight onto their seats when their testudo forms. */
   private readonly freshAttackerIds = new Set<string>()
-  /** Attackers this mission still moves itself (gate testudos, archers, heavy cavalry), out of siege routing. */
+  /** Attackers this mission still moves itself (gate testudos, heavy cavalry), out of siege routing. */
   private readonly heldAttackers = new Set<string>()
   /** Each gate testudo while it marches: its members and the point it follows. */
   private readonly vanguards = new Map<number, { key: string; members: NPC[]; position: THREE.Vector3; group: { rotation: { y: number } }; stop: THREE.Vector3 }>()
@@ -393,7 +393,7 @@ export class CommanderFourGateDefenseController {
     return (point.x - gate.x) * outward.x + (point.z - gate.z) * outward.z
   }
 
-  /** Authored muster of a held attacker: gate testudos on the gate lane, archers behind them, heavy cavalry last. */
+  /** Authored muster of a mustered attacker: gate testudos on the gate lane, archers behind them, heavy cavalry last. */
   private attackerMuster(actorId: string): THREE.Vector3 {
     const slot = this.roster!.slotByActorId.get(actorId)!
     if (slot.role === 'vanguard') {
