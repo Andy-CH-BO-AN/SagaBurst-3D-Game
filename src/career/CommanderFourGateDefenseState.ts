@@ -125,6 +125,21 @@ export function resolveCommanderFourGateDefenseOutcome(playerDead: boolean, regi
     && combatElapsedSeconds >= COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS ? 'victory' : null
 }
 
+/**
+ * A survival victory needs a living ally who can still hold the town: the player, a native
+ * defender other than an eagle rider, or a personal soldier. Anyone flying a living eagle does not count.
+ */
+export function fourGateSurvivalAllyAlive(playerAlive: boolean, defenderIds: readonly string[],
+  actors: Readonly<Record<string, PersonalActorCheckpoint | undefined>>, personalActorIds: readonly string[] = [],
+  personalActors: Readonly<Record<string, PersonalActorCheckpoint>> = {}): boolean {
+  const living = (actor: PersonalActorCheckpoint | undefined): boolean => actor?.status === 'deployed' && (actor.hp ?? 0) > 0
+  const blocksDefeat = (actor: PersonalActorCheckpoint | undefined): boolean =>
+    living(actor) && !(actor!.mount?.flight && actor!.mount.hp > 0 && actor!.mount.mounted)
+  return playerAlive
+    || defenderIds.some(id => blocksDefeat(actors[id]) && !isTownEagleRider(id))
+    || personalActorIds.some(id => blocksDefeat(actors[id] ?? personalActors[id]))
+}
+
 const finite = (value: unknown, max = 100000): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max
 const safeId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9:_-]{1,200}$/.test(value)
   && !['__proto__', 'prototype', 'constructor'].includes(value)
@@ -294,12 +309,8 @@ export function parseCommanderFourGateDefenseState(value: unknown,
   if (raw.victoryReason !== undefined) {
     if (!raw.attackStarted || !raw.deploymentComplete || !['ATTACKING', 'RESULT'].includes(raw.phase)) return undefined
     const enemiesRemaining = targets.size - dead.size
-    const living = (actor: PersonalActorCheckpoint | undefined): boolean => actor?.status === 'deployed' && (actor.hp ?? 0) > 0
-    const blocksDefeat = (actor: PersonalActorCheckpoint | undefined): boolean =>
-      living(actor) && !(actor!.mount?.flight && actor!.mount.hp > 0 && actor!.mount.mounted)
-    const allySurvives = player?.dead === false
-      || defenders.some(id => blocksDefeat(actors[id]) && !isTownEagleRider(id))
-      || (context.personalActorIds ?? []).some(id => blocksDefeat(actors[id] ?? context.personalActors?.[id]))
+    const allySurvives = fourGateSurvivalAllyAlive(player?.dead === false, defenders, actors,
+      context.personalActorIds, context.personalActors)
     if (raw.victoryReason === 'elimination' ? enemiesRemaining !== 0
       : enemiesRemaining === 0 || combatElapsedSeconds < COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS || !allySurvives) return undefined
   }

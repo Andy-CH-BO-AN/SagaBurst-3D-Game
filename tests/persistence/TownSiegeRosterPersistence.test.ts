@@ -14,7 +14,8 @@ import { CAREER_STORAGE_KEY, CareerProfileStore } from '../../src/career/CareerP
 import { MemoryStorage } from '../helpers/memoryStorage'
 import { createFourGateDefenseProfile } from '../helpers/commanderFourGateDefenseFixture'
 import { townSiege } from '../helpers/townSiegeDoubles'
-import { COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS as survivalSeconds, parseCommanderFourGateDefenseState } from '../../src/career/CommanderFourGateDefenseState'
+import { COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS as survivalSeconds, fourGateSurvivalAllyAlive, parseCommanderFourGateDefenseState } from '../../src/career/CommanderFourGateDefenseState'
+import type { PersonalActorCheckpoint } from '../../src/career/CareerPersonalSquadMission'
 import { commanderFourGateGarrisonSlots } from '../../src/career/CommanderFourGateDefenseRoster'
 
 describe('siege checkpoint ownership', () => {
@@ -55,32 +56,36 @@ describe('siege checkpoint ownership', () => {
     expect(parseCommanderFourGateDefenseState(state, context)?.victoryReason).toBe('survival')
     expect(parseCommanderFourGateDefenseState({ ...state, victoryReason: 'elimination' }, context)).toBeUndefined()
     state.player!.dead = true; state.player!.hp = 0
-    // Living native eagle garrison alone cannot keep survival victory alive.
-    for (const id of [...mission.friendlyActorIds, ...(state.autonomousActorIds ?? []).filter(id => !id.startsWith('town-eagle-rider:')),
-      ...mission.civilianActorIds!, ...commanderFourGateGarrisonSlots(mission.id).map(slot => slot.actorId)]) {
+    for (const id of [...mission.friendlyActorIds, ...(state.autonomousActorIds ?? []), ...mission.civilianActorIds!,
+      ...commanderFourGateGarrisonSlots(mission.id).map(slot => slot.actorId)]) {
       Object.assign(state.actors[id], { status: 'dead', hp: 0 })
       if (state.siege!.actors[id]) Object.assign(state.siege!.actors[id], { status: 'dead', hp: 0 })
     }
     expect(parseCommanderFourGateDefenseState(state, context)).toBeUndefined()
-    for (const id of (state.autonomousActorIds ?? []).filter(id => id.startsWith('town-eagle-rider:'))) {
-      Object.assign(state.actors[id], { status: 'dead', hp: 0 })
-    }
-    expect(parseCommanderFourGateDefenseState(state, context)).toBeUndefined()
-    const personal = { status: 'deployed' as const, hp: 1 }
-    const personalContext = { ...context, personalActorIds: ['personal:survivor'], personalActors: { 'personal:survivor': personal } }
-    expect(parseCommanderFourGateDefenseState(state, personalContext)?.victoryReason).toBe('survival')
-    const airborneEagle = { status: 'deployed' as const, hp: 1, mount: { hp: 90, mounted: true,
-      position: { x: 20, y: 30, z: 30, yaw: 0 },
-      flight: { phase: 'cruise' as const, yaw: 0, pitch: 0, bank: 0, speed: 12, velocity: { x: 0, y: 0, z: 12 } } } }
-    expect(parseCommanderFourGateDefenseState(state, { ...personalContext,
-      personalActors: { 'personal:survivor': airborneEagle } })).toBeUndefined()
-    expect(parseCommanderFourGateDefenseState(state, { ...personalContext,
-      personalActors: { 'personal:survivor': { ...airborneEagle, mount: { ...airborneEagle.mount, hp: 0, mounted: false } } } })?.victoryReason).toBe('survival')
-    expect(parseCommanderFourGateDefenseState(state, { ...personalContext,
-      personalActors: { 'personal:survivor': { status: 'reserve', hp: 1 } } })).toBeUndefined()
+    // Which allies count is owned by the rule case below; this one proves the saved state reaches it.
+    expect(parseCommanderFourGateDefenseState(state, { ...context, personalActorIds: ['personal:survivor'],
+      personalActors: { 'personal:survivor': { status: 'deployed', hp: 1 } } })?.victoryReason).toBe('survival')
   })
 
-  it('keeps each gate reserve phase and arrival across a save and refuses the previous enemy roster without rewriting it', () => {
+  it('counts only allies who can still hold the town toward a survival victory', () => {
+    const alive = { status: 'deployed' as const, hp: 1 }, dead = { status: 'dead' as const, hp: 0 }
+    const airborne = { ...alive, mount: { hp: 90, mounted: true, position: { x: 20, y: 30, z: 30, yaw: 0 },
+      flight: { phase: 'cruise' as const, yaw: 0, pitch: 0, bank: 0, speed: 12, velocity: { x: 0, y: 0, z: 12 } } } }
+    const fallen = { ...airborne, mount: { ...airborne.mount, hp: 0, mounted: false } }
+    const personal = (actor: PersonalActorCheckpoint) => fourGateSurvivalAllyAlive(false, ['gate:north:7'], { 'gate:north:7': dead },
+      ['personal:survivor'], { 'personal:survivor': actor })
+    expect(fourGateSurvivalAllyAlive(true, ['gate:north:7'], { 'gate:north:7': dead })).toBe(true)
+    expect(fourGateSurvivalAllyAlive(false, ['gate:north:7'], { 'gate:north:7': alive })).toBe(true)
+    // A living native eagle garrison alone cannot keep survival victory alive.
+    expect(fourGateSurvivalAllyAlive(false, ['gate:north:7', 'town-eagle-rider:1'],
+      { 'gate:north:7': dead, 'town-eagle-rider:1': alive })).toBe(false)
+    expect(personal(alive)).toBe(true)
+    expect(personal(airborne)).toBe(false)
+    expect(personal(fallen)).toBe(true)
+    expect(personal({ status: 'reserve', hp: 1 })).toBe(false)
+  })
+
+  it('keeps each gate reserve phase and arrival across a save', () => {
     const profile = createFourGateDefenseProfile('ATTACKING'), storage = new MemoryStorage(), store = new CareerProfileStore(storage)
     const state = profile.activeMission!.fourGateDefense!
     state.combatElapsedSeconds = 100
@@ -92,16 +97,6 @@ describe('siege checkpoint ownership', () => {
     // An arrival later than the combat time it was saved with is not a state this mission can reach.
     state.reserves = { ...reserves, south: { phase: 'waiting', arrivedAt: 101 } }
     expect(store.save(profile)).toBe(false)
-
-    const previous = JSON.parse(storage.getItem(CAREER_STORAGE_KEY)!)
-    previous.activeMission.fourGateDefense.enemyRosterVersion = 4
-    const bytes = JSON.stringify(previous)
-    storage.setItem(CAREER_STORAGE_KEY, bytes)
-    expect(store.loadChecked().profile).toBeNull()
-    expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(bytes)
-    const career = store.rejectedFourGateCareer()
-    expect(career).not.toBeNull()
-    expect(career!.activeMission).toBeUndefined()
   })
 
   it('fails closed on a same-size forged Commander target roster without deleting the corrupt saved mission', () => {
@@ -112,6 +107,19 @@ describe('siege checkpoint ownership', () => {
     storage.setItem(CAREER_STORAGE_KEY, corrupt)
     expect(store.loadChecked().profile).toBeNull()
     expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(corrupt)
+  })
+
+  it('refuses the previous enemy roster without rewriting it and still offers the career behind it', () => {
+    // Roster version is checked before any actor, so a preparing save carries the case.
+    const previous = JSON.parse(JSON.stringify(createFourGateDefenseProfile()))
+    previous.activeMission.fourGateDefense.enemyRosterVersion = 4
+    const storage = new MemoryStorage(), store = new CareerProfileStore(storage), bytes = JSON.stringify(previous)
+    storage.setItem(CAREER_STORAGE_KEY, bytes)
+    expect(store.loadChecked().profile).toBeNull()
+    expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(bytes)
+    const career = store.rejectedFourGateCareer()
+    expect(career).not.toBeNull()
+    expect(career!.activeMission).toBeUndefined()
   })
 })
 
