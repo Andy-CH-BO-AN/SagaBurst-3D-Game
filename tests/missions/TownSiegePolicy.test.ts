@@ -74,28 +74,29 @@ describe('Siege deployment and shared rule ownership', () => {
     expect(curtain.every(id => uncommanded.has(id) && isAutonomousTownGuard(id) && !officialCommandIsPlayerControlled(mission.officialSquad!, id))).toBe(true)
     const archers = [...post('wall-archer'), ...curtain]
     const docks = [...deployment.docks.values()].map(along)
-    for (const id of archers) {
+    // Aggregate checks: one expectation per rule keeps this leaf inside the per-case budget.
+    expect(archers.filter(id => {
       const station = deployment.stations.get(id)!
-      expect(onWall(id) && !tower(id)).toBe(true)
-      expect(Math.abs(gatehouseLocal(gate, station).x)).toBeGreaterThan(GATEHOUSE_SHELL.footOuter + .5)
-      expect(docks.every(center => Math.abs(along(station) - center) >= 4.4)).toBe(true)
-    }
+      return !onWall(id) || tower(id) || Math.abs(gatehouseLocal(gate, station).x) <= GATEHOUSE_SHELL.footOuter + .5
+        || docks.some(center => Math.abs(along(station) - center) < 4.4)
+    })).toEqual([])
     const line = archers.map(id => deployment.stations.get(id)!)
     expect(line.some(station => along(station) > 0) && line.some(station => along(station) < 0)).toBe(true)
+    let closest = Infinity
     for (let i = 0; i < line.length; i++) for (let j = i + 1; j < line.length; j++) {
-      expect(Math.hypot(line[i].x - line[j].x, line[i].z - line[j].z)).toBeGreaterThanOrEqual(2.29)
+      closest = Math.min(closest, Math.hypot(line[i].x - line[j].x, line[i].z - line[j].z))
     }
+    expect(closest).toBeGreaterThanOrEqual(2.29)
     // Behind the gate: the barricade testudo's spears cover the portal; the ranged arc stands 30m+ back.
     const depth = (id: string) => gatehouseLocal(gate, deployment.stations.get(id)!)
     expect(post('barricade').every(id => deployment.stations.get(id)!.kind === 'cavalry' && -depth(id).z >= FOUR_GATE_GROUND_FRONT - .001)).toBe(true)
     const front = post('barricade').filter(id => deployment.seats.get(id)!.role === 'spear').map(depth)
       .filter(point => point.z >= -FOUR_GATE_GROUND_FRONT - 3)
     for (const lane of [-6.8, -3.1, 0, 3.1, 6.8]) expect(front.some(point => Math.abs(point.x - lane) < 1.2)).toBe(true)
-    for (const id of [...post('arc-front'), ...post('arc-rear')]) {
+    expect([...post('arc-front'), ...post('arc-rear')].filter(id => {
       const station = deployment.stations.get(id)!
-      expect(Math.hypot(station.x - gate.x, station.z - gate.z)).toBeGreaterThanOrEqual(29.9)
-      expect(station.z).toBeLessThan(gate.z)
-    }
+      return Math.hypot(station.x - gate.x, station.z - gate.z) < 29.9 || station.z >= gate.z
+    })).toEqual([])
     // The cavalry wait behind the town center; the hall company stays uncommanded.
     const reserve = official.find(s => s.squadId === 10)!
     expect(reserve.actorIds.every(id => deployment.stations.get(id)?.kind === 'reserve' && deployment.stations.get(id)!.z < TOWN_CENTER_FRAME.minZ)).toBe(true)
