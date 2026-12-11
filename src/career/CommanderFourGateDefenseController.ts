@@ -11,7 +11,7 @@ import { WEAPONS } from '../rpg/WeaponDatabase'
 import type { TownCavalryPatrolController } from '../town/TownCavalryPatrolController'
 import { TOWN_CENTER, TOWN_CITY, TOWN_GATES, townGatePoint, type TownGateId } from '../town/TownLayout'
 import { architectureLocalToWorld, architectureSpec } from '../town/architecture/ArchitectureSpecs'
-import { combatAllegiancesHostile } from '../combat/CombatFaction'
+import { combatAllegiancesHostile, Faction } from '../combat/CombatFaction'
 import { FOUR_GATE_GROUND_FRONT } from '../town/TownGateBarricades'
 import { BATTLE_FORMATION } from '../battle/BattleFormation'
 import type { BattleFormationLeader } from '../battle/BattleFormationRuntime'
@@ -954,7 +954,8 @@ export class CommanderFourGateDefenseController {
     const position = npc.combatPosition
     const near = (p: THREE.Vector3) => Math.abs(p.y - position.y) <= level && (p.x - position.x) ** 2 + (p.z - position.z) ** 2 <= radius ** 2
     const player = this.player()
-    if (!player.dead && combatAllegiancesHostile(npc, player) && near(player.position)) return true
+    // The player fights only the attackers; to his own side he is never contact.
+    if (npc.faction === Faction.ENEMY && !player.dead && near(player.position)) return true
     return grid.getNearbyInto(position, radius, this.reserveNearby).some(other => !other.dead
       && combatAllegiancesHostile(npc, other) && near(other.combatPosition))
   }
