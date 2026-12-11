@@ -17,7 +17,7 @@
 - `TownFourGateSiege` 是獨立 opt-in 的四門拓樸與編制 adapter；`TownWorld(..., { fourGateSiege: true })` 才建立可切片的 `TownDockPassages`。
 - 外護欄與垛口按材質合批：固定幾何一批，每個 Dock 各自一批，保留獨立碰撞切片。開閉只切換該 Dock 的共享 Mesh；Dispose 每份合併 geometry **只釋放一次**。
 - `TownFourGateSiegePolicy` 對實際 rampart surfaces 與障礙做全車合法配置，slot 分為 T4 與既有 T5 hero profiles，**不擴大 UnitTier**。
-- 八車共用 `MobileSiegeRamp`、Controller、`MovingPlatformSupport`、`SweptBodyCollision` 與 `SiegeConvoy`；世界座標方向同時支援 X 與 Z。Outpost `siege-ramp-left/right` 與 Campaign checkpoint v1 的 parser **不變**。
+- `lanes` 選項決定車道（預設四門各左右一台；Commander V 為南門左右各兩台，第二台 ID 加 `-outer`），`TownDockPassages` 依實際車數切出護欄缺口。各車共用 `MobileSiegeRamp`、Controller、`MovingPlatformSupport`、`SweptBodyCollision` 與 `SiegeConvoy`；世界座標方向同時支援 X 與 Z。Outpost `siege-ramp-left/right` 與 Campaign checkpoint v1 的 parser **不變**。
 - 車體由呼叫端的 `createRamp` 建立；世界與導航只經 `TownSiegeWorld`／`TownSiegeNavigation` 窄介面讀寫。`CareerRaceController`、`CommanderTownMissionController`、`CommanderFourGateDefenseController` **不持有 Scene**；臨時 NPC 與坐騎一律經 `CareerActorFactory`（正式為 `sceneCareerActorFactory`）建立。
 - 四門 caller 先建立 Town navigation 與 SpatialGrid，提供明確的 sector wall／cavalry Actor IDs；可用 `attackerActorIds` 指定非 Crew 攻方，並以官方 authority 的 `acceptsOrders` 決定命令權，再 `prepare(slots)`。原生 spawn scheduler 每個建構 job 完成時呼叫 `register(npc)`；`savedActors` 供 caller 篩選已保存的 dead／exited。全部 Crew 註冊後才 ready；每 frame 先更新共用 grid 再呼叫 owner.update，**不另外更新 NPC 或 Mount**。
 - 所有顯式玩家命令（含 Defend）須呼叫 `notifyPlayerOrder`。接管中的 Crew 從 carrier 解除，原車**不補人**；退出者由 caller 呼叫 `exit(npc)` 保存 receipt，**不復生或補入其他車**。

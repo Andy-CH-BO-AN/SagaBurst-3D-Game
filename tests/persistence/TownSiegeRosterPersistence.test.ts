@@ -85,18 +85,15 @@ describe('siege checkpoint ownership', () => {
     expect(personal({ status: 'reserve', hp: 1 })).toBe(false)
   })
 
-  it('keeps each gate reserve phase and arrival across a save', () => {
+  it('keeps the heavy cavalry charge across a save and refuses it before the attack', () => {
     const profile = createFourGateDefenseProfile('ATTACKING'), storage = new MemoryStorage(), store = new CareerProfileStore(storage)
     const state = profile.activeMission!.fourGateDefense!
-    state.combatElapsedSeconds = 100
-    const reserves = { ...state.reserves, north: { phase: 'following' as const, arrivedAt: 40 },
-      east: { phase: 'charging' as const, arrivedAt: null }, south: { phase: 'waiting' as const, arrivedAt: 100 } }
-    state.reserves = reserves
+    state.heavyCavalryCharged = true
     expect(store.save(profile)).toBe(true)
-    expect(store.load()!.activeMission!.fourGateDefense!.reserves).toEqual(reserves)
-    // An arrival later than the combat time it was saved with is not a state this mission can reach.
-    state.reserves = { ...reserves, south: { phase: 'waiting', arrivedAt: 101 } }
-    expect(store.save(profile)).toBe(false)
+    expect(store.load()!.activeMission!.fourGateDefense!.heavyCavalryCharged).toBe(true)
+    const preparing = createFourGateDefenseProfile('PREPARING')
+    preparing.activeMission!.fourGateDefense!.heavyCavalryCharged = true
+    expect(store.save(preparing)).toBe(false)
   })
 
   it('fails closed on a same-size forged Commander target roster without deleting the corrupt saved mission', () => {
@@ -109,10 +106,10 @@ describe('siege checkpoint ownership', () => {
     expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(corrupt)
   })
 
-  it('refuses the previous enemy roster without rewriting it and still offers the career behind it', () => {
-    // Roster version is checked before any actor, so a preparing save carries the case.
+  it('refuses a four-gate save from before the single-gate rosters without rewriting it and still offers the career behind it', () => {
+    // Roster versions are checked before any actor, so a preparing save carries the case.
     const previous = JSON.parse(JSON.stringify(createFourGateDefenseProfile()))
-    previous.activeMission.fourGateDefense.enemyRosterVersion = 4
+    Object.assign(previous.activeMission.fourGateDefense, { rosterVersion: 6, enemyRosterVersion: 5 })
     const storage = new MemoryStorage(), store = new CareerProfileStore(storage), bytes = JSON.stringify(previous)
     storage.setItem(CAREER_STORAGE_KEY, bytes)
     expect(store.loadChecked().profile).toBeNull()

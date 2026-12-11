@@ -1184,7 +1184,7 @@ export class TownScene {
         createRamp: (assignment, placement, faction, shared) => new MobileSiegeRamp(this.scene, assignment, placement, faction, shared, () => {}),
         configureDocks: ramps => {
           const passages = this.world.siegeDockPassages
-          if (passages && !passages.isConfigured && ramps.length === 8) passages.configure(ramps.map(ramp => coopSiegePlacement(ramp).passage!))
+          if (passages && !passages.isConfigured && ramps.length) passages.configure(ramps.map(ramp => coopSiegePlacement(ramp).passage!))
         },
         setDockOpen: (ramp, open) => {
           const passages = this.world.siegeDockPassages

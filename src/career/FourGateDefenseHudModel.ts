@@ -70,7 +70,7 @@ export interface FourGateHudSource {
     defendersTotal: number
     gateState: CampaignGateState | undefined
     gateHpRatio: number
-    ramps: readonly [MobileSiegeRampState | undefined, MobileSiegeRampState | undefined]
+    ramps: readonly (MobileSiegeRampState | undefined)[]
   }[]
 }
 
@@ -82,7 +82,8 @@ export interface FourGateHudGateView {
   percent: number
   status: FourGateHudGateStatus
   statusLabel: string
-  ramps: readonly [FourGateHudRampStatus, FourGateHudRampStatus]
+  /** Vehicles along the wall, left to right. */
+  ramps: readonly FourGateHudRampStatus[]
 }
 export interface FourGateHudView extends FourGateHudPhaseView {
   friendly: number
@@ -94,7 +95,7 @@ export interface FourGateHudView extends FourGateHudPhaseView {
 
 const percent = (alive: number, total: number): number => total > 0 ? Math.round(Math.max(0, Math.min(1, alive / total)) * 100) : 0
 
-/** 四門固定依 北、東、南、西 排列，不隨戰況重排。 */
+/** 受攻城門依 北、東、南、西 排列，不隨戰況重排；未受攻的城門不顯示。 */
 export function buildFourGateHudView(source: FourGateHudSource): FourGateHudView {
   const byId = new Map(source.gates.map(gate => [gate.id, gate]))
   const total = source.friendlyAlive + source.enemyAlive
@@ -104,14 +105,14 @@ export function buildFourGateHudView(source: FourGateHudSource): FourGateHudView
     friendly: source.friendlyAlive,
     enemy: source.enemyAlive,
     friendlyPercent: total > 0 ? Math.round(source.friendlyAlive / total * 100) : 50,
-    gates: (['north', 'east', 'south', 'west'] as const).filter(id => TOWN_GATES.some(gate => gate.id === id)).map(id => {
+    gates: (['north', 'east', 'south', 'west'] as const).filter(id => TOWN_GATES.some(gate => gate.id === id) && byId.has(id)).map(id => {
       const gate = byId.get(id)
       const alive = gate?.defendersAlive ?? 0, defendersTotal = gate?.defendersTotal ?? 0
       const status = fourGateHudGateStatus(gate?.gateState, gate?.gateHpRatio ?? 1)
       return {
         id, name: FOUR_GATE_HUD_GATE_LABELS[id], count: `${alive}/${defendersTotal}`, percent: percent(alive, defendersTotal),
         status, statusLabel: FOUR_GATE_HUD_GATE_STATUS_LABELS[status],
-        ramps: [fourGateHudRampStatus(gate?.ramps[0]), fourGateHudRampStatus(gate?.ramps[1])] as const,
+        ramps: (gate?.ramps ?? []).map(fourGateHudRampStatus),
       }
     }),
   }

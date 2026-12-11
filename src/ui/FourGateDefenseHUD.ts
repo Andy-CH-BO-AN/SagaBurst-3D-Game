@@ -10,11 +10,13 @@ const RAMP_ICON = `<svg viewBox="0 0 24 14" aria-hidden="true" focusable="false"
 </svg>`
 const RAMP_MARK: Readonly<Record<FourGateHudRampStatus, string>> = { absent: '·', staged: '', docked: '▲', abandoned: '‖', destroyed: '×' }
 
-const GATE_ORDER = ['north', 'east', 'south', 'west'] as const
+/** Commander V defends the south gate alone, against four vehicles along its wall. */
+const GATE_ORDER = ['south'] as const
+const RAMP_LABELS = ['外左', '左', '右', '外右'] as const
 
 interface GateNodes {
   root: HTMLElement; count: HTMLElement; fill: HTMLElement; status: HTMLElement
-  ramps: [HTMLElement, HTMLElement]; rampMarks: [HTMLElement, HTMLElement]
+  ramps: HTMLElement[]; rampMarks: HTMLElement[]
 }
 
 /** 四門守城戰比分板：只依 view 更新文字／class／寬度，建立一次後不重建 DOM，不攔截輸入。 */
@@ -34,7 +36,7 @@ export class FourGateDefenseHUD {
     const root = this.element
     root.id = 'four-gate-defense-hud'
     root.setAttribute('role', 'status')
-    root.setAttribute('aria-label', '四門守城戰況')
+    root.setAttribute('aria-label', '南門守城戰況')
     root.innerHTML = `
       <div class="fg-score">
         <div class="fg-side fg-friendly"><span class="fg-caption">我方</span><strong data-friendly>0</strong></div>
@@ -48,8 +50,7 @@ export class FourGateDefenseHUD {
           <div class="fg-gate-bar" aria-hidden="true"><i></i></div>
           <div class="fg-gate-foot">
             <span class="fg-ramps">
-              <span class="fg-ramp" data-ramp="left" data-ramp-status="absent">${RAMP_ICON}<b></b></span>
-              <span class="fg-ramp" data-ramp="right" data-ramp-status="absent">${RAMP_ICON}<b></b></span>
+              ${RAMP_LABELS.map((_, index) => `<span class="fg-ramp" data-ramp="${index}" data-ramp-status="absent">${RAMP_ICON}<b></b></span>`).join('')}
             </span>
             <span class="fg-gate-status"></span>
           </div>
@@ -63,9 +64,9 @@ export class FourGateDefenseHUD {
     this.balance = root.querySelector('[data-balance]')!
     for (const id of GATE_ORDER) {
       const node = root.querySelector<HTMLElement>(`[data-gate="${id}"]`)!
-      const ramps = [...node.querySelectorAll<HTMLElement>('.fg-ramp')] as [HTMLElement, HTMLElement]
+      const ramps = [...node.querySelectorAll<HTMLElement>('.fg-ramp')]
       this.gates.set(id, { root: node, count: node.querySelector('.fg-gate-count')!, fill: node.querySelector('.fg-gate-bar i')!,
-        status: node.querySelector('.fg-gate-status')!, ramps, rampMarks: [ramps[0].querySelector('b')!, ramps[1].querySelector('b')!] })
+        status: node.querySelector('.fg-gate-status')!, ramps, rampMarks: ramps.map(ramp => ramp.querySelector('b')!) })
     }
     parent.append(root)
     document.body.classList.add('four-gate-hud-active')
@@ -95,9 +96,9 @@ export class FourGateDefenseHUD {
       nodes.status.textContent = gate.statusLabel
       gate.ramps.forEach((status, index) => {
         const ramp = nodes.ramps[index]
+        if (!ramp) return
         ramp.dataset.rampStatus = status
-        const side = index === 0 ? '左' : '右'
-        ramp.title = `${side}攻城車：${FOUR_GATE_HUD_RAMP_STATUS_LABELS[status]}`
+        ramp.title = `${RAMP_LABELS[index] ?? ''}攻城車：${FOUR_GATE_HUD_RAMP_STATUS_LABELS[status]}`
         ramp.setAttribute('aria-label', ramp.title)
         nodes.rampMarks[index].textContent = RAMP_MARK[status]
       })

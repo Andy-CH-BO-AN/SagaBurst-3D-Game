@@ -97,21 +97,20 @@ describe('CareerMissionCheckpoint', () => {
     expect(deployed.officialSquad!.squads!.find(squad => squad.squadId === 10)!.actorIds).toContain('hr-officer')
   })
 
-  it('HUD source counts a gate\'s ground defenders by their original gate and reports their deaths', () => {
+  it('HUD source counts the south gate\'s defenders from their deployed roster and reports their deaths', () => {
     const h = fourGateDefenseRuntime(createFourGateDefenseProfile('DEPLOYING')), controller = h.controller
     onTestFinished(() => controller.dispose())
     expect(controller.startActiveMission()).toBe(true)
     const gateOf = () => undefined
     const before = controller.hudSource(false, gateOf).gates
-    // Squad 2 is the north ground squad: its members keep their original gate assignment.
-    const northGround = h.profile().activeMission!.officialSquad!.squads!.find(squad => squad.squadId === 2)!.actorIds
-    const victim = northGround.find(id => h.residents.has(id) && id !== 'commander')!
+    // Squad 5 holds the barricades: a native member counts toward the south gate.
+    const barricade = h.profile().activeMission!.officialSquad!.squads!.find(squad => squad.squadId === 5)!.actorIds
+    const victim = barricade.find(id => h.residents.has(id))!
     h.residents.get(victim)!.hp = 0
     const after = controller.hudSource(false, gateOf).gates
-    const north = (gates: typeof before) => gates.find(gate => gate.id === 'north')!
-    expect(north(after).defendersTotal).toBe(north(before).defendersTotal)
-    expect(north(after).defendersAlive).toBe(north(before).defendersAlive - 1)
-    expect(after.filter(gate => gate.id !== 'north').map(gate => gate.defendersAlive)).toEqual(before.filter(gate => gate.id !== 'north').map(gate => gate.defendersAlive))
+    expect(before.map(gate => gate.id)).toEqual(['south'])
+    expect(after[0].defendersTotal).toBe(before[0].defendersTotal)
+    expect(after[0].defendersAlive).toBe(before[0].defendersAlive - 1)
   })
 
   it('writes the latest Four-gate death snapshot on manual save and preserves the earlier save during regular frames', () => {
@@ -122,7 +121,7 @@ describe('CareerMissionCheckpoint', () => {
     })
     const { controller, player } = h
     onTestFinished(() => controller.dispose())
-    const actorId = h.profile().activeMission!.friendlyActorIds[0], actor = h.residents.get(actorId)!
+    const actorId = h.profile().activeMission!.friendlyActorIds.find(id => h.residents.has(id))!, actor = h.residents.get(actorId)!
     Object.assign(player, { hp: 85, staminaValue: 70, arrowCount: 7 })
     expect(controller.startActiveMission()).toBe(true)
     controller.completeInitialDeployment()
@@ -206,7 +205,7 @@ describe('CareerMissionCheckpoint', () => {
     expect(profile.activeMission!.fourGateDefense!.siege).toBeUndefined()
     expect(profile.activeMission!.targetActorIds.some(id => profile.activeMission!.fourGateDefense!.actors[id])).toBe(false)
 
-    const target = 'four-gate-save:east:lancer:t3:1'
+    const target = 'four-gate-save:south:heavy-cavalry:1'
     const partialActor: PersonalActorCheckpoint = { status: 'deployed', hp: 43, order: 'defend',
       position: { x: 190, y: 0, z: 60, yaw: 0 },
       mount: { hp: 0, mounted: false, position: { x: 189, y: 0, z: 60, yaw: 0 } } }

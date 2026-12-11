@@ -1,8 +1,8 @@
 import { assignBattleFormation, battleFormationRank, corridorColumns } from '../battle/BattleFormation'
-import { architectureLocalToWorld, architectureSpec, townPlazaLayout, type ArchitectureFaction } from '../town/architecture/ArchitectureSpecs'
-import { TOWN_CENTER, TOWN_PLAZA } from '../town/TownLayout'
+import { architectureLocalToWorld, architectureSpec, type ArchitectureFaction } from '../town/architecture/ArchitectureSpecs'
+import { TOWN_CENTER, TOWN_CENTER_FRAME, TOWN_CITY } from '../town/TownLayout'
 import { MOUNT_MOVEMENT_RADIUS } from '../world/MountGroundBody'
-import { getTerrainHeight } from '../world/Terrain'
+import { getTerrainHeight, type ObstacleData } from '../world/Terrain'
 
 /** Wide enough to keep the block short, still clear of the longhouse's inner posts. */
 export const FOUR_GATE_HALL_TESTUDO_MAX_WIDTH = 8
@@ -100,31 +100,35 @@ export function planFourGateHallTestudo(faction: ArchitectureFaction, actorIds: 
 }
 
 /**
- * Mounted ranks on the plaza, facing out from the hall (+Z). The southernmost
- * block that clears the plaza furniture wins, so the cavalry stands in the square
- * rather than inside the hall.
+ * Mounted ranks behind the town center (its north side), facing the hall and the south gate beyond:
+ * out of the arrows that clear the south wall. The block nearest the hall's back that clears every
+ * ground collider and the city wall wins.
  */
-export function planFourGatePlazaCavalry(faction: ArchitectureFaction, actorIds: readonly string[]): FourGateMusterPost[] {
-  const props = townPlazaLayout(faction)
-  const columns = 8
-  const rows = Math.ceil(actorIds.length / columns)
-  const columnSpacing = 2.6, rowSpacing = 3.6
-  const radius = MOUNT_MOVEMENT_RADIUS + .25
+export function planFourGateRearCavalry(_faction: ArchitectureFaction, actorIds: readonly string[],
+  obstacles: readonly ObstacleData[] = []): FourGateMusterPost[] {
+  const columns = 10, rows = Math.ceil(actorIds.length / columns)
+  const columnSpacing = 2.6, rowSpacing = 3.6, radius = MOUNT_MOVEMENT_RADIUS + .25
   const width = (columns - 1) * columnSpacing, depth = (rows - 1) * rowSpacing
-  const yaw = Math.atan2(Math.sin(TOWN_CENTER.yaw), Math.cos(TOWN_CENTER.yaw))
-  for (let z0 = TOWN_PLAZA.minZ + radius; z0 + depth <= TOWN_PLAZA.maxZ - radius; z0 += .5) {
-    for (let x0 = TOWN_PLAZA.minX + radius; x0 + width <= TOWN_PLAZA.maxX - radius; x0 += .5) {
+  const ground = obstacles.filter(obstacle => !obstacle.physicalPassable && !obstacle.walkSurface)
+  const blocked = (x: number, z: number) => {
+    const y = getTerrainHeight(x, z)
+    return ground.some(({ box }) => box.min.y < y + 2.5 && box.max.y > y + .2
+      && x + radius > box.min.x && x - radius < box.max.x && z + radius > box.min.z && z - radius < box.max.z)
+  }
+  const centerX = (TOWN_CENTER_FRAME.minX + TOWN_CENTER_FRAME.maxX) / 2
+  for (let back = 4; TOWN_CENTER_FRAME.minZ - back - depth - radius > TOWN_CITY.minZ + 4; back += 1) {
+    const front = TOWN_CENTER_FRAME.minZ - back
+    for (let shift = 0; shift <= 40; shift += 1) for (const sign of shift ? [1, -1] : [1]) {
+      const x0 = centerX + sign * shift - width / 2
+      if (x0 - radius <= TOWN_CITY.minX + 4 || x0 + width + radius >= TOWN_CITY.maxX - 4) continue
       const seats: { x: number; z: number }[] = []
-      let clear = true
       for (let index = 0; index < actorIds.length; index++) {
-        const column = index % columns, row = Math.floor(index / columns)
-        const x = x0 + column * columnSpacing
-        const z = z0 + depth - row * rowSpacing
-        if (props.some(prop => Math.hypot(prop.x - x, prop.z - z) < prop.radius + radius)) { clear = false; break }
+        const x = x0 + index % columns * columnSpacing, z = front - Math.floor(index / columns) * rowSpacing
+        if (blocked(x, z)) break
         seats.push({ x, z })
       }
-      if (clear) return seats.map(seat => ({ ...seat, y: getTerrainHeight(seat.x, seat.z), yaw }))
+      if (seats.length === actorIds.length) return seats.map(seat => ({ ...seat, y: getTerrainHeight(seat.x, seat.z), yaw: 0 }))
     }
   }
-  throw new Error(`${faction} plaza has no clear cavalry block`)
+  throw new Error('No clear cavalry block behind the town center')
 }

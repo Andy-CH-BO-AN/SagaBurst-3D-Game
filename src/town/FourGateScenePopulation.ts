@@ -1,6 +1,6 @@
 import { commanderFourGateGroundResidents, commanderFourGateMissionSquads, commanderFourGateReserveRecruits,
   fourGateHallDefenderIds, FOUR_GATE_RESERVE_SQUAD, prepareFourGateGroundResident } from '../career/CommanderFourGateDefenseRoster'
-import { planFourGateHallTestudo, planFourGatePlazaCavalry } from '../career/FourGateMuster'
+import { planFourGateHallTestudo, planFourGateRearCavalry } from '../career/FourGateMuster'
 import type { TownActorSpec } from './TownRules'
 import type { TownWorld } from './TownWorld'
 
@@ -10,7 +10,7 @@ export function fourGateScenePopulation(missionId: string, population: readonly 
   const officialIds = new Set(squads.flatMap(squad => squad.actorIds))
   const reserve = squads.find(squad => squad.squadId === FOUR_GATE_RESERVE_SQUAD)!
   const floorY = world.civicFloorY('town-center')
-  const plaza = planFourGatePlazaCavalry(world.faction, reserve.actorIds)
+  const plaza = planFourGateRearCavalry(world.faction, reserve.actorIds, world.obstacles)
   const hall = planFourGateHallTestudo(world.faction, fourGateHallDefenderIds(missionId), floorY)
   const reserveById = new Map(reserve.actorIds.map((id, index) => [id, plaza[index]]))
   const ground = commanderFourGateGroundResidents()

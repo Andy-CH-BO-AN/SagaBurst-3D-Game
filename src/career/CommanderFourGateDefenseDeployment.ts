@@ -1,14 +1,13 @@
 import * as THREE from 'three'
 import { COMBAT_BALANCE } from '../combat/CombatBalance'
-import { COMMANDER_TOWN_GATE_ORDER } from './CommanderTownRoster'
 import type { TownSiegeSectorRoster } from './TownFourGateSiege'
 import { TOWN_CITY, TOWN_GATES, TOWN_GARRISON_EAGLE_SITES, TOWN_PRIVATE_EAGLE_SITES, townGatePoint, type TownGateId } from '../town/TownLayout'
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import { rampartHeightIndex, surfaceBox, TOWN_RAMPART, type TownRampartLayout } from '../town/TownRamparts'
-import { COMMANDER_CAVALRY_ESCORT } from './CommanderCavalryEscort'
 import { COMMANDER_INFANTRY_ESCORT } from './CommanderInfantryEscort'
-import { COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL, commanderFourGateCurtainArcherIds, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, fourGateHallDefenderIds, FOUR_GATE_RESERVE_SQUAD, FOUR_GATE_SQUAD_SIZE } from './CommanderFourGateDefenseRoster'
-import { planFourGateHallTestudo, planFourGatePlazaCavalry } from './FourGateMuster'
+import { COMMANDER_FOUR_GATE_ATTACKED_GATE, COMMANDER_FOUR_GATE_SIEGE_LANES, commanderFourGateCurtainArcherIds, commanderFourGateDefenderSlots, commanderFourGateMissionSquads, fourGateHallDefenderIds, FOUR_GATE_RESERVE_SQUAD, type CommanderFourGateGarrisonSlot } from './CommanderFourGateDefenseRoster'
+import { planFourGateHallTestudo, planFourGateRearCavalry } from './FourGateMuster'
+import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import { FOUR_GATE_GROUND_FRONT } from '../town/TownGateBarricades'
 import { GATEHOUSE_SHELL, gatehousePoint } from '../town/TownGatehouse'
 import { planTownSiegeRamps, townSiegeFrame, type TownSiegeEscortClearance, type TownSiegeRampPlacement } from './TownFourGateSiegePolicy'
@@ -21,28 +20,30 @@ interface StationPose { x: number; y: number; z: number; yaw: number }
 /** `tower`: an archer post inside a gate tower or its gallery, already sheltered by the gatehouse. */
 type GateStation = StationPose & { gateId: TownGateId; kind: 'wall' | 'cavalry'; tower?: true }
 type Station = GateStation | (StationPose & { kind: 'reserve' | 'hall' })
-export interface CommanderFourGateDefenseEquipment {
-  ranged: boolean
-  /** A bow: long enough reach for the gate tower windows and gallery. Javelins hold the wall's own firing gaps. */
-  bow?: boolean
-  spear?: boolean
-}
 export interface CommanderFourGateDefenseDeployment {
   sectors: TownSiegeSectorRoster[]
   stations: Map<string, Station>
   /** Uncommanded curtain archers, keyed by the wall they stand on. Not members of sectors. */
   curtainArcherIds: ReadonlyMap<TownGateId, readonly string[]>
+  /** Every gate-squad seat by actor id: its post, kit and (wall testudos) vehicle. */
+  seats: ReadonlyMap<string, CommanderFourGateGarrisonSlot>
+  /** Each vehicle's wall testudo, keyed by the vehicle whose dock it holds. */
+  wallTestudos: ReadonlyMap<TownSiegeRampId, readonly string[]>
+  /** Where each vehicle's bridge meets the wall walk, from the same plan the siege builds its vehicles from. */
+  docks: ReadonlyMap<TownSiegeRampId, THREE.Vector3>
   /** Uncommanded town-center company, faced at the door. Not members of a command squad. */
   hall: { actorIds: readonly string[]; center: { x: number; y: number; z: number }; forward: { x: number; z: number }; maxWidth: number }
 }
 
-/** Same escort envelope the four-gate siege uses when it docks the ramps. */
+/** Same escort envelope the siege plans its vehicles around (a ramp testudo behind each). */
 export const FOUR_GATE_SIEGE_ESCORT_CLEARANCE: TownSiegeEscortClearance = {
   rear: COMMANDER_INFANTRY_ESCORT.requiredRearClearance,
-  halfWidth: COMMANDER_CAVALRY_ESCORT.halfWidth,
-  releaseDistance: COMMANDER_CAVALRY_ESCORT.clearanceEndDistance,
-  bodyRadius: COMMANDER_CAVALRY_ESCORT.bodyRadius,
-  lateralOffset: COMMANDER_CAVALRY_ESCORT.lateralOffset,
+  halfWidth: COMMANDER_INFANTRY_ESCORT.halfWidth,
+  releaseDistance: COMMANDER_INFANTRY_ESCORT.clearanceEndDistance,
+  bodyRadius: 2,
+  lateralOffset: COMMANDER_INFANTRY_ESCORT.lateralOffset,
+  // The south border bandit camp (tents from z ≈ 283) must stay clear of every column's muster.
+  edgeReserve: 20,
 }
 
 type OccupiedStation = { station: Station; radius: number }
@@ -243,14 +244,17 @@ class StationOccupancy {
   }
 }
 
-/** Along-wall half-length of one wall testudo: at most half a gate squad, five files on a 10m wall. */
-const CURTAIN_TESTUDO_HALF = (() => {
+/** Along-wall half-length of one wall testudo of 25 on a 10m wall, plus a body of margin. */
+const WALL_TESTUDO_HALF = (() => {
   const rows = Math.max(2, Math.floor((TOWN_RAMPART.width - 1.5) / 1.5))
-  const columns = Math.ceil(FOUR_GATE_SQUAD_SIZE / 2 / rows)
+  const columns = Math.ceil(25 / rows)
   return columns * 1.3 / 2 + FOOT_RADIUS * 2
 })()
-const CURTAIN_LATERAL = 3.8
-const CURTAIN_SAMPLE_STEP = 1.2
+/** Archer ranks across the wall walk, outermost first: 2.35m apart, the allocator's least body separation. */
+const ARCHER_LATERALS = [3.8, 1.45, -.9] as const
+/** Rear ranks loose over the parapet: like the gatehouse rear posts, they only need a clear longer shot. */
+const ARCHER_REACH = [24, 60, 90] as const
+const ARCHER_SAMPLE_STEP = 1.2
 
 function withinAny(centers: readonly number[], value: number, gap: number): boolean {
   for (let i = 0; i < centers.length; i++) if (Math.abs(value - centers[i]) < gap) return true
@@ -261,91 +265,110 @@ function alongWall(frame: ReturnType<typeof townSiegeFrame>, point: { x: number;
   return (point.x - frame.gate.x) * frame.tangent.x + (point.z - frame.gate.z) * frame.tangent.z
 }
 
-/** Exterior parapet samples that stay off the gatehouse, the docked testudo, stairs and corners. */
-function curtainSamples(gateId: TownGateId, layout: TownRampartLayout, obstacles: readonly ObstacleData[],
+/** Wall-walk archer samples in three ranks, off the gatehouse, the docked testudos, stairs and corners;
+ * ordered along the wall so an even pick spreads the line from end to end. */
+function wallArcherSamples(gateId: TownGateId, layout: TownRampartLayout, obstacles: readonly ObstacleData[],
   docks: readonly TownSiegeRampPlacement[]): GateStation[] {
   const frame = townSiegeFrame(gateId), gate = frame.gate
   const blocked = docks.filter(dock => dock.gateId === gateId).map(dock => alongWall(frame, dock.deckConnection))
   const stairs = layout.ramps.filter(ramp => ramp.gateId === gateId).map(ramp => alongWall(frame, ramp.connection))
   const stairGap = TOWN_RAMPART.rampWidth / 2 + FOOT_RADIUS + .8
-  const spans = layout.wallSpans.filter(span => span.gateId === gateId), reach = CURTAIN_LATERAL + FOOT_RADIUS
+  const spans = layout.wallSpans.filter(span => span.gateId === gateId), reach = Math.abs(ARCHER_LATERALS[0]) + FOOT_RADIUS
   const gateBand = spans.reduce((box, { surface }) => box.union(surfaceBox(surface)), new THREE.Box3()).expandByScalar(reach)
   gateBand.min.y = -Infinity; gateBand.max.y = Infinity
-  const gateDecks = layout.decks.filter(deck => gateBand.intersectsBox(deck.box))
-  const supportHeight = rampartHeightIndex(gateDecks)
+  const supportHeight = rampartHeightIndex(layout.decks.filter(deck => gateBand.intersectsBox(deck.box)))
   const gateCos = Math.cos(gate.yaw), gateSin = Math.sin(gate.yaw)
-  const stations: GateStation[] = []
+  const samples: { station: GateStation; along: number; rank: number }[] = []
   for (const { surface } of spans) {
-    for (let along = .8; along < surface.length - .4; along += CURTAIN_SAMPLE_STEP) {
-      const x = surface.startX + surface.dirX * along + surface.dirZ * CURTAIN_LATERAL
-      const z = surface.startZ + surface.dirZ * along - surface.dirX * CURTAIN_LATERAL
-      // gatehouseLocal(gate, { x, z }).x, without a point object per sample.
-      if (Math.abs((x - gate.x) * gateCos - (z - gate.z) * gateSin) <= GATEHOUSE_SHELL.footOuter + .5) continue
-      if (nearCorner(layout.corners, x, z)) continue
-      const lateral = (x - gate.x) * frame.tangent.x + (z - gate.z) * frame.tangent.z
-      if (withinAny(blocked, lateral, CURTAIN_TESTUDO_HALF) || withinAny(stairs, lateral, stairGap)) continue
-      const y = supportHeight(x, z)
-      if (y === null || !footSupported(supportHeight, x, z, y, FOOT_RADIUS)) continue
-      const station: GateStation = { gateId, kind: 'wall', x, y, z, yaw: gate.yaw }
-      if (!clearStation(station, FOOT_RADIUS, 2.3, obstacles) || !clearOutwardShot(station, frame.outward, obstacles)) continue
-      stations.push(station)
+    for (let along = .8; along < surface.length - .4; along += ARCHER_SAMPLE_STEP) {
+      ARCHER_LATERALS.forEach((lateral, rank) => {
+        const x = surface.startX + surface.dirX * along + surface.dirZ * lateral
+        const z = surface.startZ + surface.dirZ * along - surface.dirX * lateral
+        // gatehouseLocal(gate, { x, z }).x, without a point object per sample.
+        if (Math.abs((x - gate.x) * gateCos - (z - gate.z) * gateSin) <= GATEHOUSE_SHELL.footOuter + .5) return
+        if (nearCorner(layout.corners, x, z)) return
+        const wallAlong = (x - gate.x) * frame.tangent.x + (z - gate.z) * frame.tangent.z
+        if (withinAny(blocked, wallAlong, WALL_TESTUDO_HALF) || withinAny(stairs, wallAlong, stairGap)) return
+        const y = supportHeight(x, z)
+        if (y === null || !footSupported(supportHeight, x, z, y, FOOT_RADIUS)) return
+        const station: GateStation = { gateId, kind: 'wall', x, y, z, yaw: gate.yaw }
+        if (!clearStation(station, FOOT_RADIUS, 2.3, obstacles) || !clearOutwardShot(station, frame.outward, obstacles, ARCHER_REACH[rank])) return
+        samples.push({ station, along: wallAlong, rank })
+      })
     }
   }
-  return stations
+  return samples.sort((a, b) => a.along - b.along || a.rank - b.rank).map(sample => sample.station)
 }
 
+/** `count` posts spread evenly along the wall: pack every clear post first, then take an even share of them. */
 function placeEvenPosts(gateId: TownGateId, samples: readonly GateStation[], count: number, occupied: StationOccupancy): GateStation[] {
-  if (samples.length < count) throw new Error(`Not enough ${gateId} curtain posts`)
-  const used = new Set<number>(), picks: number[] = []
-  for (let i = 0; i < count; i++) {
-    let index = Math.min(samples.length - 1, Math.floor((i + .5) * samples.length / count))
-    if (used.has(index) || !occupied.isClear(samples[index], FOOT_RADIUS)) {
-      let found = -1
-      for (let delta = 1; delta < samples.length && found < 0; delta++) {
-        for (const next of [index + delta, index - delta]) {
-          if (next < 0 || next >= samples.length || used.has(next) || !occupied.isClear(samples[next], FOOT_RADIUS)) continue
-          found = next; break
-        }
-      }
-      if (found < 0) throw new Error(`No clear ${gateId} curtain post`)
-      index = found
-    }
-    used.add(index); picks.push(index)
-    occupied.add(samples[index], FOOT_RADIUS)
+  const packed: GateStation[] = [], local = new StationOccupancy()
+  for (const sample of samples) {
+    if (!occupied.isClear(sample, FOOT_RADIUS) || !local.isClear(sample, FOOT_RADIUS)) continue
+    packed.push(sample); local.add(sample, FOOT_RADIUS)
   }
-  return picks.sort((a, b) => a - b).map(index => samples[index])
+  if (packed.length < count) throw new Error(`Not enough ${gateId} wall archer posts (${packed.length}/${count})`)
+  return Array.from({ length: count }, (_, i) => {
+    const post = packed[Math.floor((i + .5) * packed.length / count)]
+    occupied.add(post, FOOT_RADIUS)
+    return post
+  })
 }
 
-/** Share the twenty posts between the two flanks in proportion to open parapet, so a short flank is not left empty. */
-function placeCurtainArchers(gateId: TownGateId, samples: readonly GateStation[], occupied: StationOccupancy): GateStation[] {
-  const frame = townSiegeFrame(gateId)
-  const left = samples.filter(sample => alongWall(frame, sample) < 0)
-  const right = samples.filter(sample => alongWall(frame, sample) > 0)
-  const total = left.length + right.length
-  if (total < COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL) throw new Error(`Not enough ${gateId} curtain posts`)
-  const leftCount = Math.round(COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL * left.length / total)
-  return [...placeEvenPosts(gateId, left, leftCount, occupied),
-    ...placeEvenPosts(gateId, right, COMMANDER_FOUR_GATE_CURTAIN_ARCHERS_PER_WALL - leftCount, occupied)]
+/** Interleaves groups so each one's members spread along the whole line, in proportion to its size. */
+function interleave(groups: readonly (readonly string[])[]): string[] {
+  const total = groups.reduce((sum, group) => sum + group.length, 0), taken = groups.map(() => 0), result: string[] = []
+  for (let i = 0; i < total; i++) {
+    let best = -1, deficit = -Infinity
+    groups.forEach((group, index) => {
+      if (taken[index] >= group.length) return
+      const behind = (i + 1) * group.length / total - taken[index]
+      if (behind > deficit) { deficit = behind; best = index }
+    })
+    result.push(groups[best][taken[best]++])
+  }
+  return result
 }
 
-/** Keep the two gate release sectors in lockstep with the accepted command roster. */
+/** Ground posts on an arc `radius` metres from the gate, inside it, across the yard it opens on, ordered from the middle out. */
+function* arcStations(gateId: TownGateId, obstacles: readonly ObstacleData[], radii: readonly number[]): Generator<GateStation> {
+  const gate = TOWN_GATES.find(g => g.id === gateId)!
+  for (const radius of radii) {
+    const step = 2.4 / radius, limit = Math.PI * .42
+    for (let i = 0; i * step <= limit; i++) for (const sign of i === 0 ? [1] : [1, -1]) {
+      const angle = sign * i * step
+      const p = townGatePoint(gate, Math.sin(angle) * radius, Math.cos(angle) * radius)
+      if (p.x - FOOT_RADIUS <= TOWN_CITY.minX || p.x + FOOT_RADIUS >= TOWN_CITY.maxX
+        || p.z - FOOT_RADIUS <= TOWN_CITY.minZ || p.z + FOOT_RADIUS >= TOWN_CITY.maxZ) continue
+      const station: GateStation = { gateId, kind: 'cavalry', ...p, y: getTerrainHeight(p.x, p.z), yaw: gate.yaw + Math.PI }
+      if (clearStation(station, FOOT_RADIUS, 2.3, obstacles)) yield station
+    }
+  }
+}
+
+/**
+ * The single-gate defense: every gate squad at the south gate. Wall testudos hold the four vehicle
+ * docks, rangers the gate towers, archers the wall walk, a testudo the barricades and a ranged arc the
+ * yard behind the gate; the plaza cavalry wait behind the town center, out of the arrows.
+ */
 export function planCommanderFourGateDefenseDeployment(missionId: string, roster: readonly TownActorSpec[],
   layout: TownRampartLayout, obstacles: readonly ObstacleData[],
-  equipment: (actor: TownActorSpec) => CommanderFourGateDefenseEquipment,
   isPassageRail: (obstacle: ObstacleData) => boolean = () => false,
   faction: CharacterFaction = 'roman', hallFloorY?: number): CommanderFourGateDefenseDeployment {
   const byId = new Map(roster.map(actor => [actor.id, actor]))
   if (byId.size !== roster.length) throw new Error('Duplicate native Town actor identity')
   const squads = commanderFourGateMissionSquads(missionId)
-  const added = new Map(commanderFourGateGarrisonSlots(missionId).map(member => [member.actorId, member]))
+  const seats = new Map(commanderFourGateDefenderSlots(missionId).map(seat => [seat.actorId, seat]))
+  for (const seat of seats.values()) if (seat.native && !byId.has(seat.actorId)) throw new Error('Missing gate defender: ' + seat.actorId)
   const stations = new Map<string, Station>(), occupied = new StationOccupancy()
   const reserve = squads.find(squad => squad.squadId === FOUR_GATE_RESERVE_SQUAD)!
-  const plaza = planFourGatePlazaCavalry(faction, reserve.actorIds)
-  reserve.actorIds.forEach((id, index) => stations.set(id, { kind: 'reserve', ...plaza[index] }))
+  const rear = planFourGateRearCavalry(faction, reserve.actorIds, obstacles)
+  reserve.actorIds.forEach((id, index) => stations.set(id, { kind: 'reserve', ...rear[index] }))
   const hallIds = fourGateHallDefenderIds(missionId)
   const hall = planFourGateHallTestudo(faction, hallIds, hallFloorY)
   for (const [id, post] of hall.posts) stations.set(id, { kind: 'hall', ...post })
-  const assign = (id: string, candidates: Iterator<GateStation>, gateId: TownGateId) => {
+  const gateId = COMMANDER_FOUR_GATE_ATTACKED_GATE
+  const assign = (id: string, candidates: Iterator<GateStation>) => {
     for (let candidate = candidates.next(); !candidate.done; candidate = candidates.next()) {
       const station = candidate.value
       if (!occupied.isClear(station, FOOT_RADIUS)) continue
@@ -354,51 +377,58 @@ export function planCommanderFourGateDefenseDeployment(missionId: string, roster
     }
     throw new Error(`No legal ${gateId} defense station for ${id}`)
   }
-  const docks = planTownSiegeRamps(layout, obstacles, isPassageRail, 'world-edge', FOUR_GATE_SIEGE_ESCORT_CLEARANCE)
-  const curtainArcherIds = new Map<TownGateId, readonly string[]>()
-  for (const gateId of COMMANDER_TOWN_GATE_ORDER) {
-    const ids = commanderFourGateCurtainArcherIds(missionId).filter(id => id.includes(`:${gateId}:curtain:`))
-    const posts = placeCurtainArchers(gateId, curtainSamples(gateId, layout, obstacles, docks), occupied)
-    if (posts.length !== ids.length) throw new Error(`Incomplete curtain deployment: ${gateId}`)
-    ids.forEach((id, index) => stations.set(id, posts[index]))
-    curtainArcherIds.set(gateId, ids)
-  }
-  const sectors = COMMANDER_TOWN_GATE_ORDER.map((gateId, index): TownSiegeSectorRoster => {
-    const wallActorIds = squads[index * 2].actorIds, cavalryActorIds = squads[index * 2 + 1].actorIds
-    const gallery = gatehouseArcherStations(gateId, layout, obstacles)
-    const walls = wallStationsByRole(gateId, layout, obstacles)
-    const ranged = [...gallery, ...walls.ranged].values()
-    const spears = walls.spear
-    const melee = walls.melee
-    const spearPosts = spears.values(), meleePosts = melee.values()
-    const wallNative = wallActorIds.filter(id => !added.has(id)).map(id => {
-      const actor = byId.get(id)
-      if (!actor) throw new Error('Missing wall defender: ' + id)
-      return { id, state: equipment(actor) }
-    })
-    // Bows take the gate tower windows and gallery first (native, then reinforcement
-    // archers); 30m javelins would idle there and read as swordsmen. Javelins then
-    // fill the remaining wall firing gaps, ahead of the melee and spear lanes.
-    for (const { id, state } of wallNative) if (state.ranged && state.bow) assign(id, ranged, gateId)
-    for (const id of wallActorIds) if (added.get(id)?.role === 'archer') assign(id, ranged, gateId)
-    for (const { id, state } of wallNative) if (state.ranged && !state.bow) assign(id, ranged, gateId)
-    for (const { id, state } of wallNative) if (!state.ranged && !state.spear) assign(id, meleePosts, gateId)
-    for (const { id, state } of wallNative) if (!state.ranged && state.spear) assign(id, spearPosts, gateId)
-    const extraMelee = [...melee, ...spears].values()
-    for (const id of wallActorIds) {
-      const member = added.get(id)
-      if (member && member.role !== 'archer') assign(id, member.role === 'spear' ? spearPosts : extraMelee, gateId)
-    }
-    for (const role of ['spear', 'ranged', 'melee'] as const) {
-      const yard = groundStations(gateId, obstacles, role)
-      for (const id of cavalryActorIds) {
-        const unit = byId.get(id)
-        const assignedRole = unit ? unit.unitKind === 'spearman' ? 'spear' : unit.unitKind : added.get(id)?.role
-        if (assignedRole === role) assign(id, yard, gateId)
+  const placements = planTownSiegeRamps(layout, obstacles, isPassageRail, 'world-edge', FOUR_GATE_SIEGE_ESCORT_CLEARANCE, COMMANDER_FOUR_GATE_SIEGE_LANES)
+  const docks = new Map(placements.map(placement => [placement.id, placement.deckConnection]))
+  const byPost = (post: CommanderFourGateGarrisonSlot['post']) => [...seats.values()].filter(seat => seat.post === post)
+  // Wall testudos first: each on the wall-walk posts nearest its vehicle's dock (the testudo then forms there).
+  const walls = wallStationsByRole(gateId, layout, obstacles)
+  const wallPosts = [...walls.melee, ...walls.spear]
+  const wallTestudos = new Map<TownSiegeRampId, string[]>(), testudoPosts = new StationOccupancy()
+  for (const { id: rampId, deckConnection: dock } of placements) {
+    const members = byPost('wall-testudo').filter(seat => seat.rampId === rampId).map(seat => seat.actorId)
+    // The testudo forms on its seats around the dock, a stretch the archer line leaves free; these posts are
+    // only where a soldier returns to, so they are kept apart from each other but not from the archers.
+    const nearest = [...wallPosts].sort((a, b) => Math.hypot(a.x - dock.x, a.z - dock.z) - Math.hypot(b.x - dock.x, b.z - dock.z))
+    const posts = nearest.values()
+    for (const id of members) {
+      for (let candidate = posts.next(); !candidate.done; candidate = posts.next()) {
+        if (!testudoPosts.isClear(candidate.value, FOOT_RADIUS)) continue
+        stations.set(id, candidate.value); testudoPosts.add(candidate.value, FOOT_RADIUS)
+        break
       }
+      if (!stations.has(id)) throw new Error(`No legal ${gateId} wall testudo post for ${id}`)
     }
-    if (cavalryActorIds.some(id => !stations.has(id))) throw new Error('Incomplete ground deployment: ' + gateId)
-    return { gateId, wallActorIds, cavalryActorIds }
-  })
-  return { sectors, stations, curtainArcherIds, hall: { actorIds: hallIds, center: hall.center, forward: hall.forward, maxWidth: hall.maxWidth } }
+    wallTestudos.set(rampId, members)
+  }
+  // Gate towers: the rangers, overflowing onto the wall walk if a window is ever blocked.
+  const towers = gatehouseArcherStations(gateId, layout, obstacles).values()
+  const towerIds = byPost('tower').map(seat => seat.actorId), overflow: string[] = []
+  for (const id of towerIds) {
+    let placed = false
+    for (let candidate = towers.next(); !candidate.done; candidate = towers.next()) {
+      if (!occupied.isClear(candidate.value, FOOT_RADIUS)) continue
+      stations.set(id, candidate.value); occupied.add(candidate.value, FOOT_RADIUS); placed = true
+      break
+    }
+    if (!placed) overflow.push(id)
+  }
+  // The archer line: squad archers and the uncommanded curtain archers spread together along the wall.
+  const curtainIds = commanderFourGateCurtainArcherIds(missionId)
+  const archerIds = interleave([[...overflow, ...byPost('wall-archer').map(seat => seat.actorId)], curtainIds])
+  const archerPosts = placeEvenPosts(gateId, wallArcherSamples(gateId, layout, obstacles, placements), archerIds.length, occupied)
+  archerIds.forEach((id, index) => stations.set(id, archerPosts[index]))
+  // Behind the gate: the barricade testudo's spears and swords, then the ranged arc (javelins in front).
+  const spearYard = groundStations(gateId, obstacles, 'spear'), meleeYard = groundStations(gateId, obstacles, 'melee')
+  for (const seat of byPost('barricade')) assign(seat.actorId, seat.role === 'spear' ? spearYard : meleeYard)
+  const front = arcStations(gateId, obstacles, [30, 32.4, 34.8])
+  for (const seat of byPost('arc-front')) assign(seat.actorId, front)
+  const back = arcStations(gateId, obstacles, [37.2, 39.6, 42, 44.4])
+  for (const seat of byPost('arc-rear')) assign(seat.actorId, back)
+  const sectorSquads = squads.filter(squad => squad.squadId !== FOUR_GATE_RESERVE_SQUAD)
+  const wallActorIds = sectorSquads.filter(squad => squad.squadId <= 4).flatMap(squad => squad.actorIds)
+  const cavalryActorIds = sectorSquads.filter(squad => squad.squadId > 4).flatMap(squad => squad.actorIds)
+  if ([...wallActorIds, ...cavalryActorIds].some(id => !stations.has(id))) throw new Error('Incomplete south gate deployment')
+  return { sectors: [{ gateId, wallActorIds, cavalryActorIds }], stations, curtainArcherIds: new Map([[gateId, curtainIds]]),
+    seats, wallTestudos, docks,
+    hall: { actorIds: hallIds, center: hall.center, forward: hall.forward, maxWidth: hall.maxWidth } }
 }

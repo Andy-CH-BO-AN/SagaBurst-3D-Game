@@ -31,7 +31,8 @@ export class TownDockPassages {
   isRailObstacle(obstacle: ObstacleData): boolean { return this.railObstacles.has(obstacle) }
   get isConfigured(): boolean { return this.configured }
   configure(sites: readonly TownDockSite[]): void {
-    if (this.configured || sites.length !== 8 || new Set(sites.map(s => s.rampId)).size !== 8) throw new Error('Expected eight unique dock passages')
+    // One passage per vehicle of the siege: eight for four gates, four for the single-gate Commander V.
+    if (this.configured || !sites.length || new Set(sites.map(s => s.rampId)).size !== sites.length) throw new Error('Expected unique dock passages')
     this.configured = true
     this.clearPieces()
     for (const rail of this.rails) {

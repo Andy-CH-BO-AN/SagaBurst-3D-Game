@@ -1,33 +1,32 @@
 import { GATEHOUSE_SHELL, gatehouseLocal } from '../../src/town/TownGatehouse'
 import { SpatialGrid } from '../../src/world/SpatialGrid'
-import { commanderFourGateCurtainArcherIds, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, createCommanderFourGateDefenseRoster, fourGateHallCivilianLoadout, fourGateHallDefenderIds, fourGateHallHeavyLoadout, fourGateReserveOfficerShield, fourGateReserveTrooperLoadout } from '../../src/career/CommanderFourGateDefenseRoster'
+import { commanderFourGateCurtainArcherIds, commanderFourGateMissionSquads, fourGateHallCivilianLoadout, fourGateHallDefenderIds, fourGateHallHeavyLoadout, fourGateReserveOfficerShield, fourGateReserveTrooperLoadout } from '../../src/career/CommanderFourGateDefenseRoster'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../../src/town/TownBounds'
 import type { Player } from '../../src/player/Player'
 import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
 import { describe, expect, it, onTestFinished } from 'vitest'
 
 import { type TownSiegeAttackerRole } from '../../src/career/TownFourGateSiege'
-import { FOUR_GATE_SIEGE_ESCORT_CLEARANCE, planCommanderFourGateDefenseDeployment } from '../../src/career/CommanderFourGateDefenseDeployment'
+import { planCommanderFourGateDefenseDeployment } from '../../src/career/CommanderFourGateDefenseDeployment'
 import { officialCommandIsPlayerControlled } from '../../src/career/CareerCommandAuthority'
 import { planTownSiegeRamps, TOWN_SIEGE_MIN_WORLD_EDGE_INSET, townSiegeFrame } from '../../src/career/TownFourGateSiegePolicy'
 import { isAutonomousTownGuard, isCommanderFourGateHallTrooper } from '../../src/town/TownNativeGuardIdentity'
 import { AIType, NPC, Faction } from '../../src/world/NPC'
-import { Vector3 } from 'three'
+import { Box3, Vector3 } from 'three'
 import { AvailableBreachEntrances } from '../../src/navigation/AvailableBreachEntrances'
 import { TownGateBreachPolicy } from '../../src/career/TownGateBreachPolicy'
-import type { TownActorSpec } from '../../src/town/TownRules'
 import { getCommanderMissionDefinition, createCommanderMission } from '../../src/career/CommanderMissionCatalog'
 import { createCareerProfile } from '../../src/career/CareerProfile'
 import { careerRankFixture } from '../helpers/careerRankFixture'
 import { fourGateNativeSpecs } from '../helpers/fourGateDefenseRuntime'
-import { TOWN_CENTER, TOWN_GATES, TOWN_PLAZA } from '../../src/town/TownLayout'
+import { TOWN_CENTER, TOWN_CENTER_FRAME, TOWN_CITY, TOWN_GATES } from '../../src/town/TownLayout'
 import { FOUR_GATE_GROUND_FRONT } from '../../src/town/TownGateBarricades'
 import { getTownRampartLayout, townRampartHeight } from '../../src/town/TownRamparts'
-import { planFourGateHallTestudo, planFourGatePlazaCavalry } from '../../src/career/FourGateMuster'
-import { architectureSpec, townPlazaLayout } from '../../src/town/architecture/ArchitectureSpecs'
+import { planFourGateHallTestudo, planFourGateRearCavalry } from '../../src/career/FourGateMuster'
+import { architectureSpec } from '../../src/town/architecture/ArchitectureSpecs'
 import { townMerchantLoadout } from '../../src/town/TownMerchantEquipment'
 
-import { getTerrainHeight, getWalkRampHeight } from '../../src/world/Terrain'
+import { getTerrainHeight, getWalkRampHeight, type ObstacleData } from '../../src/world/Terrain'
 import { SiegeConvoy } from '../../src/campaign/SiegeConvoy'
 import { ActorDouble, asNpc, MountDouble } from '../helpers/careerActorDoubles'
 import { preparedTownSiege, townSiege } from '../helpers/townSiegeDoubles'
@@ -40,89 +39,74 @@ function expandedDeployment() {
   Object.assign(profile, careerRankFixture('roman', 'commander'), { totalMerit: 20_000, availableMerit: 20_000 })
   const mission = createCommanderMission(profile, 'commander-four-gate-defense', 'garrison')!
   const roster = fourGateNativeSpecs(mission), layout = getTownRampartLayout()
-  // Town 'ranged' companies carry javelins here, archers carry bows.
-  const kit = (actor: TownActorSpec) => ({ ranged: actor.unitKind === 'archer' || actor.unitKind === 'ranged',
-    bow: actor.unitKind === 'archer', spear: actor.unitKind === 'spearman' })
-  return { mission, roster, layout, deployment: planCommanderFourGateDefenseDeployment(mission.id, roster, layout, [], kit) }
+  return { mission, roster, layout, deployment: planCommanderFourGateDefenseDeployment(mission.id, roster, layout, []) }
 }
 
 describe('Siege deployment and shared rule ownership', () => {
 
-  it('deploys and releases the same wall and ground identities reserved by the mission board', () => {
-    const { mission, roster, layout, deployment } = expandedDeployment()
+  it('stations every reserved south-gate identity at its post: dock testudos, towers, archer line, barricade, arc, rear cavalry', () => {
+    const { mission, layout, deployment } = expandedDeployment()
     const official = mission.officialSquad!.squads!
-    const reserve = official.find(s => s.squadId === 10)!
-    const catalog = getCommanderMissionDefinition(mission.templateId)!
-    const spears = new Set([...roster.filter(actor => actor.unitKind === 'spearman').map(actor => actor.id),
-      ...commanderFourGateGarrisonSlots(mission.id).filter(slot => slot.role === 'spear').map(slot => slot.actorId)])
-    const stationed = new Set(deployment.stations.keys())
     const autonomous = mission.fourGateDefense!.autonomousActorIds!
-    const bows = new Set([...roster.filter(actor => actor.unitKind === 'archer').map(actor => actor.id),
-      ...commanderFourGateGarrisonSlots(mission.id).filter(slot => slot.role === 'archer').map(slot => slot.actorId)])
-    const javelins = new Set(roster.filter(actor => actor.unitKind === 'ranged').map(actor => actor.id))
+    const catalog = getCommanderMissionDefinition(mission.templateId)!
+    const stationed = new Set(deployment.stations.keys())
     expect(catalog.friendlyCombatants).toBe(new Set([...stationed, ...autonomous]).size + 1)
     const uncommanded = new Set(autonomous)
     expect([...stationed].filter(id => !uncommanded.has(id)).sort()).toEqual([...mission.friendlyActorIds].sort())
-    const curtain = commanderFourGateCurtainArcherIds(mission.id)
-    const docks = planTownSiegeRamps(layout, [], () => false, 'world-edge', FOUR_GATE_SIEGE_ESCORT_CLEARANCE)
-    expect(curtain.every(id => autonomous.includes(id) && isAutonomousTownGuard(id)
-      && !officialCommandIsPlayerControlled(mission.officialSquad!, id)
-      && deployment.stations.get(id)?.kind === 'wall')).toBe(true)
-    expect(deployment.sectors.every(sector => sector.wallActorIds.every(id => !curtain.includes(id)))).toBe(true)
-    for (const gate of TOWN_GATES) {
-      const frame = townSiegeFrame(gate.id)
-      const along = (point: { x: number; z: number }) =>
-        (point.x - frame.gate.x) * frame.tangent.x + (point.z - frame.gate.z) * frame.tangent.z
-      const dockCenters = docks.filter(dock => dock.gateId === gate.id).map(dock => along(dock.deckConnection))
-      const posts = curtain.filter(id => id.includes(`:${gate.id}:curtain:`)).map(id => {
-        const station = deployment.stations.get(id)!
-        expect(Math.abs(gatehouseLocal(gate, station).x)).toBeGreaterThan(GATEHOUSE_SHELL.footOuter + .5)
-        const lateral = along(station)
-        expect(dockCenters.every(center => Math.abs(lateral - center) >= 4.4)).toBe(true)
-        return station
-      })
-      const laterals = posts.map(station => along(station))
-      expect(laterals.some(lateral => lateral > 0) && laterals.some(lateral => lateral < 0)).toBe(true)
-      for (let i = 1; i < posts.length; i++) {
-        expect(Math.hypot(posts[i].x - posts[i - 1].x, posts[i].z - posts[i - 1].z)).toBeGreaterThan(2)
-      }
+    // One attacked gate: every gate squad is its sector, wall squads 1-4 and ground squads 5-8.
+    expect(deployment.sectors).toEqual([{ gateId: 'south',
+      wallActorIds: official.filter(s => s.squadId <= 4).flatMap(s => s.actorIds),
+      cavalryActorIds: official.filter(s => s.squadId > 4 && s.squadId <= 8).flatMap(s => s.actorIds) }])
+    const gate = TOWN_GATES.find(g => g.id === 'south')!, frame = townSiegeFrame('south')
+    const along = (point: { x: number; z: number }) => (point.x - frame.gate.x) * frame.tangent.x + (point.z - frame.gate.z) * frame.tangent.z
+    const onWall = (id: string) => {
+      const station = deployment.stations.get(id)!, house = layout.gatehouses!.find(house => house.gate.id === 'south')!
+      return station.kind === 'wall' && (townRampartHeight(layout, station.x, station.z) ?? getWalkRampHeight(house.deck, station.x, station.z)) !== null
     }
-    expect(reserve.actorIds.every(id => deployment.stations.get(id)?.kind === 'reserve')).toBe(true)
-    const hall = fourGateHallDefenderIds(mission.id)
-    const commanded = new Set(official.flatMap(squad => squad.actorIds))
+    // Each vehicle's dock is held by its own 25-strong testudo.
+    expect([...deployment.wallTestudos.keys()].sort()).toEqual([...deployment.docks.keys()].sort())
+    for (const ids of deployment.wallTestudos.values()) expect(ids.length === 25 && ids.every(onWall)).toBe(true)
+    const post = (kind: string) => [...deployment.seats.values()].filter(seat => seat.post === kind).map(seat => seat.actorId)
+    const tower = (id: string) => { const station = deployment.stations.get(id)!; return 'tower' in station && station.tower === true }
+    expect(post('tower').every(tower)).toBe(true)
+    // The archer line (squad archers and the uncommanded curtain) spreads along both flanks, off the docks and gatehouse.
+    const curtain = commanderFourGateCurtainArcherIds(mission.id)
+    expect(curtain.every(id => uncommanded.has(id) && isAutonomousTownGuard(id) && !officialCommandIsPlayerControlled(mission.officialSquad!, id))).toBe(true)
+    const archers = [...post('wall-archer'), ...curtain]
+    const docks = [...deployment.docks.values()].map(along)
+    for (const id of archers) {
+      const station = deployment.stations.get(id)!
+      expect(onWall(id) && !tower(id)).toBe(true)
+      expect(Math.abs(gatehouseLocal(gate, station).x)).toBeGreaterThan(GATEHOUSE_SHELL.footOuter + .5)
+      expect(docks.every(center => Math.abs(along(station) - center) >= 4.4)).toBe(true)
+    }
+    const line = archers.map(id => deployment.stations.get(id)!)
+    expect(line.some(station => along(station) > 0) && line.some(station => along(station) < 0)).toBe(true)
+    for (let i = 0; i < line.length; i++) for (let j = i + 1; j < line.length; j++) {
+      expect(Math.hypot(line[i].x - line[j].x, line[i].z - line[j].z)).toBeGreaterThanOrEqual(2.29)
+    }
+    // Behind the gate: the barricade testudo's spears cover the portal; the ranged arc stands 30m+ back.
+    const depth = (id: string) => gatehouseLocal(gate, deployment.stations.get(id)!)
+    expect(post('barricade').every(id => deployment.stations.get(id)!.kind === 'cavalry' && -depth(id).z >= FOUR_GATE_GROUND_FRONT - .001)).toBe(true)
+    const front = post('barricade').filter(id => deployment.seats.get(id)!.role === 'spear').map(depth)
+      .filter(point => point.z >= -FOUR_GATE_GROUND_FRONT - 3)
+    for (const lane of [-6.8, -3.1, 0, 3.1, 6.8]) expect(front.some(point => Math.abs(point.x - lane) < 1.2)).toBe(true)
+    for (const id of [...post('arc-front'), ...post('arc-rear')]) {
+      const station = deployment.stations.get(id)!
+      expect(Math.hypot(station.x - gate.x, station.z - gate.z)).toBeGreaterThanOrEqual(29.9)
+      expect(station.z).toBeLessThan(gate.z)
+    }
+    // The cavalry wait behind the town center; the hall company stays uncommanded.
+    const reserve = official.find(s => s.squadId === 10)!
+    expect(reserve.actorIds.every(id => deployment.stations.get(id)?.kind === 'reserve' && deployment.stations.get(id)!.z < TOWN_CENTER_FRAME.minZ)).toBe(true)
+    expect(reserve.actorIds.some(id => id === 'merchant' || id.startsWith('civilian-'))).toBe(false)
+    const hall = fourGateHallDefenderIds(mission.id), commanded = new Set(official.flatMap(squad => squad.actorIds))
     expect(hall.every(id => !commanded.has(id) && deployment.stations.get(id)?.kind === 'hall'
       && !officialCommandIsPlayerControlled(mission.officialSquad!, id))).toBe(true)
     expect(hall.filter(isCommanderFourGateHallTrooper).every(isAutonomousTownGuard)).toBe(true)
-    expect(reserve.actorIds.some(id => id === 'merchant' || id.startsWith('civilian-'))).toBe(false)
-    expect(reserve.actorIds.some(id => id.includes(':reserve:lancer:')) && reserve.actorIds.includes('commander')).toBe(true)
-    for (const [index, sector] of deployment.sectors.entries()) {
-      expect(sector.wallActorIds).toEqual(official[index * 2].actorIds)
-      expect(sector.cavalryActorIds).toEqual(official[index * 2 + 1].actorIds)
-      expect(sector.wallActorIds.every(id => {
-        const station = deployment.stations.get(id)!
-        const house = layout.gatehouses!.find(house => house.gate.id === sector.gateId)!
-        return station.kind === 'wall' && (townRampartHeight(layout, station.x, station.z)
-          ?? getWalkRampHeight(house.deck, station.x, station.z)) !== null
-      })).toBe(true)
-      // Gate tower windows and gallery go to bows before any javelin; no bow is left on a plain wall post.
-      const tower = (id: string) => { const station = deployment.stations.get(id)!; return 'tower' in station && station.tower === true }
-      expect(sector.wallActorIds.some(id => javelins.has(id) && tower(id))
-        && sector.wallActorIds.some(id => bows.has(id) && !tower(id))).toBe(false)
-      expect(sector.wallActorIds.some(id => bows.has(id) && tower(id))).toBe(true)
-      const gate = TOWN_GATES.find(gate => gate.id === sector.gateId)!
-      expect(sector.cavalryActorIds.every(id => {
-        const station = deployment.stations.get(id)!
-        const depth = (gate.x - station.x) * Math.sin(gate.yaw) + (gate.z - station.z) * Math.cos(gate.yaw)
-        return station.kind === 'cavalry' && depth >= FOUR_GATE_GROUND_FRONT - .001
-      })).toBe(true)
-      const front = sector.cavalryActorIds.filter(id => spears.has(id)).map(id => gatehouseLocal(gate, deployment.stations.get(id)!))
-        .filter(point => point.z >= -FOUR_GATE_GROUND_FRONT - 3)
-      // Two staggered spear ranks cover the center and both edges of the portal.
-      for (const lane of [-6.8, -3.1, 0, 3.1, 6.8]) expect(front.some(point => Math.abs(point.x - lane) < 1.2)).toBe(true)
-    }
   })
 
-  it('starts every gate\'s vehicles and vanguard equally far out, even at the off-centre east gate', () => {
+  it('starts every gate\'s vehicles equally far out, even at the off-centre east gate', () => {
     const depth = (gateId: string, x: number, z: number) => {
       const gate = TOWN_GATES.find(g => g.id === gateId)!
       return (x - gate.x) * Math.sin(gate.yaw) + (z - gate.z) * Math.cos(gate.yaw)
@@ -134,14 +118,6 @@ describe('Siege deployment and shared rule ownership', () => {
     // The east gate is 35-50 m nearer the border; it spends its spare edge reserve, keeping the minimum.
     expect(Math.max(...rearDepths) - Math.min(...rearDepths)).toBeLessThanOrEqual(TOWN_SIEGE_MIN_WORLD_EDGE_INSET)
     expect(ramps.every(r => Math.max(Math.abs(r.clearance.min.x), Math.abs(r.clearance.max.x)) <= TOWN_PLAYABLE_WORLD_BOUND - TOWN_SIEGE_MIN_WORLD_EDGE_INSET)).toBe(true)
-    const roster = createCommanderFourGateDefenseRoster('four-gate-depth', 'viking')
-    const front = new Map<string, number>()
-    for (const spec of roster.vanguard) {
-      const gateId = roster.gateByActorId.get(spec.actorId!)!
-      front.set(gateId, Math.max(front.get(gateId) ?? 0, depth(gateId, spec.x, spec.z)))
-      expect(Math.max(Math.abs(spec.x), Math.abs(spec.z))).toBeLessThan(TOWN_PLAYABLE_WORLD_BOUND - TOWN_SIEGE_MIN_WORLD_EDGE_INSET)
-    }
-    expect(Math.max(...front.values()) - Math.min(...front.values())).toBeLessThanOrEqual(TOWN_SIEGE_MIN_WORLD_EDGE_INSET)
   })
 
   it('equips plaza lancers alike, and keeps the merchant’s weapons when civilians add a T4 bow', () => {
@@ -162,14 +138,14 @@ describe('Siege deployment and shared rule ownership', () => {
     }
   })
 
-  it('finds a plaza block and a door-facing hall block for both civic halls', () => {
+  it('finds a cavalry block clear of colliders behind the hall and a door-facing hall block for both civic halls', () => {
     for (const faction of ['roman', 'viking'] as const) {
       const reserve = commanderFourGateMissionSquads(`muster-${faction}`).find(squad => squad.squadId === 10)!.actorIds
-      const plaza = planFourGatePlazaCavalry(faction, reserve)
-      const props = townPlazaLayout(faction)
-      expect(plaza.every(post => post.x >= TOWN_PLAZA.minX && post.x <= TOWN_PLAZA.maxX
-        && post.z >= TOWN_PLAZA.minZ && post.z <= TOWN_PLAZA.maxZ
-        && props.every(prop => Math.hypot(prop.x - post.x, prop.z - post.z) > prop.radius))).toBe(true)
+      // A wall across the nearest rows behind the hall pushes the block further north.
+      const blocker = { box: new Box3(new Vector3(-110, -5, -60), new Vector3(150, 20, -45)) } as ObstacleData
+      const rear = planFourGateRearCavalry(faction, reserve, [blocker])
+      expect(rear).toHaveLength(reserve.length)
+      expect(rear.every(post => post.z < -60 - 1 && post.z > TOWN_CITY.minZ)).toBe(true)
       const interior = architectureSpec(faction, 'town-center').interior!
       const hall = planFourGateHallTestudo(faction, fourGateHallDefenderIds(`muster-${faction}`), 1)
       let front = -Infinity
@@ -205,7 +181,7 @@ describe('Siege deployment and shared rule ownership', () => {
   it('releases wall defenders and gate cavalry on ramp dock or gate destruction without event replay', () => {
     const events: string[] = []
     const policy = new TownGateBreachPolicy(event => { events.push(`${event.gateId}:${event.kind}`); return [`${event.gateId}:1`] })
-    policy.ramp('east', -1, true); policy.ramp('east', -1, true)
+    policy.ramp('east', 'town-siege-ramp:east:left', true); policy.ramp('east', 'town-siege-ramp:east:left', true)
     expect(events).toEqual(['east:wall'])
     expect(policy.gates.get('east')).toMatchObject({ dockedRampIds: ['town-siege-ramp:east:left'], cavalryEventHandled: false })
     expect(policy.gates.get('north')?.wallEventHandled).toBe(false)

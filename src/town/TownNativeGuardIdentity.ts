@@ -7,8 +7,8 @@ export const TOWN_AUTONOMOUS_GUARD_IDS = [
 const AUTONOMOUS_GUARD_IDS = new Set(TOWN_AUTONOMOUS_GUARD_IDS)
 const EAGLE_RIDER_IDS = new Set(TOWN_EAGLE_RIDER_IDS)
 const ENEMY_TOWN_PREFIX = 'enemy-town:'
-/** Mission curtain archers: `<mission>:<gate>:curtain:archer:<1-20>`. Not part of the permanent Town set. */
-const CURTAIN_ARCHER_ID = /:(?:north|south|east|west):curtain:archer:(?:[1-9]|1\d|20)$/
+/** Mission curtain archers: `<mission>:south:curtain:archer:<1-50>`. Not part of the permanent Town set. */
+const CURTAIN_ARCHER_ID = /:south:curtain:archer:(?:[1-9]|[1-4]\d|50)$/
 /** Mission hall heavy infantry: `<mission>:hall:sword:<1-19>` and `<mission>:hall:spear:<1-10>`. */
 const HALL_TROOP_ID = /:hall:(?:sword:(?:[1-9]|1\d)|spear:(?:[1-9]|10))$/
 const canonicalGuardId = (actorId: string) =>

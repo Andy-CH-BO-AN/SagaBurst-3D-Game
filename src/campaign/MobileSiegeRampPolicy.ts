@@ -17,7 +17,8 @@ export const SIEGE_RAMP = {
 } as const
 
 export type SiegeRampId = 'siege-ramp-left' | 'siege-ramp-right'
-export type TownSiegeRampId = `town-siege-ramp:${import('../town/TownLayout').TownGateId}:${'left' | 'right'}`
+/** Lane 0 keeps the original `left`/`right` id; a second vehicle on the same side of its gate is `-outer`. */
+export type TownSiegeRampId = `town-siege-ramp:${import('../town/TownLayout').TownGateId}:${'left' | 'right' | 'left-outer' | 'right-outer'}`
 export type MobileSiegeRampId = SiegeRampId | TownSiegeRampId
 export interface SiegeRampAssignment<Id extends MobileSiegeRampId = SiegeRampId> {
   id: Id
