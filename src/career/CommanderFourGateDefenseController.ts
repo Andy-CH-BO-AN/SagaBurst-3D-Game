@@ -79,8 +79,10 @@ const RAMP_TESTUDO_MAX_WIDTH = 8
 const GATE_TESTUDO = { lateral: 5, rearGap: 14, standoff: 8, minimumPace: .5 } as const
 /** Attackers muster this far outside the south wall (m), on the band before the world edge. */
 const MUSTER = { vanguard: 195, archers: 236, heavyCavalry: 236 } as const
-/** Archers march behind the army and loose once they close to this far outside the wall (m). */
-const ARCHER_RELEASE_DISTANCE = 55
+/** Archers march behind the army, their line reaching this far outside the wall (m) as the vehicles dock. */
+const ARCHER_MARCH_END_DISTANCE = 55
+/** How often marching archers look for an enemy inside their bow range (s). */
+const ARCHER_CONTACT_INTERVAL = .5
 /** The heavy cavalry halt in their wedge this far outside the wall (m). */
 const HEAVY_CAVALRY_HOLD_DISTANCE = 100
 const ARCHER_COMMAND_ID = -6000
@@ -752,22 +754,28 @@ export class CommanderFourGateDefenseController {
   }
 
   /**
-   * The archers walk behind the army at its pace and loose once they come within range of the wall
-   * (or as soon as a vehicle docks or the gate opens). Their march target derives from the vehicles'
-   * saved progress, so a reload puts them back on the same line.
+   * The archers walk behind the army at its pace on Attack: each one looses as soon as the wall or any
+   * enemy comes inside its own bow range, or once it is struck (and all of them once a vehicle docks or
+   * the gate opens). Their march target derives from the vehicles' saved progress, so a reload puts
+   * them back on the same line.
    */
-  private updateArchers(): void {
+  private updateArchers(grid: SpatialGrid<NPC>, dt: number): void {
     const roster = this.roster, siege = this.fourGateSiege
     if (!roster || !siege) return
+    this.archerContactClock -= dt
+    const scan = this.archerContactClock <= 0
+    if (scan) this.archerContactClock = ARCHER_CONTACT_INTERVAL
     const progress = this.armyProgress()
     const docked = [...siege.ramps.values()].some(ramp => ramp.controller.state === 'DOCKED')
     roster.archers.forEach((spec, index) => {
       const npc = this.actorsById.get(spec.actorId!)
       if (!npc || npc.dead || !this.heldAttackers.has(npc.combatantId)) return
       const muster = this.attackerMuster(spec.actorId!)
-      const start = this.outwardDistance(muster), release = ARCHER_RELEASE_DISTANCE + (start - MUSTER.archers)
-      const outward = start - progress * (start - release)
-      if (!this.southGateClosed || docked || outward <= release + .5) { this.releaseAttacker(npc); return }
+      const start = this.outwardDistance(muster), release = ARCHER_MARCH_END_DISTANCE + (start - MUSTER.archers)
+      const outward = start - progress * (start - release), range = npc.maxRangedAttackDistance
+      if (!this.southGateClosed || docked || outward <= release + .5 || npc.hp < npc.maxHp
+        || this.outwardDistance(npc.combatPosition) <= range
+        || scan && this.groundContact(npc, grid, range, range)) { this.releaseAttacker(npc); return }
       const lateral = (muster.x - this.outsidePoint(0, 0).x) * townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE).tangent.x
         + (muster.z - this.outsidePoint(0, 0).z) * townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE).tangent.z
       const target = this.outsidePoint(lateral, Math.min(outward, this.outwardDistance(npc.combatPosition)))
@@ -784,7 +792,7 @@ export class CommanderFourGateDefenseController {
    * The heavy cavalry ride in a wedge behind the army and halt 100m out. Once the attackers have lost
    * 40%, or as soon as anyone strikes the wedge, they charge (saved once): the wedge goes on Attack and
    * charges whatever it meets, through the gate if it is down; while it still stands, up a docked vehicle
-   * and down the wall's inner stairs. With neither open the wedge rides to the gate and waits there.
+   * and down the wall's inner stairs, or with no vehicle in, at the gate itself beside the gate testudos.
    */
   private updateHeavyCavalry(dt: number): void {
     const roster = this.roster, state = this.state, active = this.active, siege = this.fourGateSiege
@@ -932,6 +940,7 @@ export class CommanderFourGateDefenseController {
       && combatAllegiancesHostile(npc, other) && near(other.combatPosition))
   }
   private readonly nearby: NPC[] = []
+  private archerContactClock = 0
 
   setPreparationElapsed(seconds: number): void { this.preparationElapsed = seconds }
 
@@ -992,7 +1001,7 @@ export class CommanderFourGateDefenseController {
     this.updateInfantryEscort(this.missionElapsed)
     this.escortCachesRefreshedThisTick = false
     this.updateVanguardTestudos(dt)
-    this.updateArchers()
+    this.updateArchers(grid, dt)
     this.updateHeavyCavalry(dt)
     this.updateWallTestudos()
     this.updateDefenderCharges(grid, dt)
