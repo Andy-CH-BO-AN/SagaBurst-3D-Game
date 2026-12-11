@@ -43,6 +43,7 @@ import { COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_
 import { planTownSiegeRamps, TOWN_SIEGE_WORLD_EDGE_INSET, townSiegeFrame, townSiegeRampId, withinTownSiegeSector, type TownSiegeEscortClearance, type TownSiegeRampPlacement } from './TownFourGateSiegePolicy'
 import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import { advanceCommanderFourGateDefenseCombat, advanceCommanderFourGateDefensePreparation, skipCommanderFourGateDefensePreparation, COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS, fourGateRemainingTargets, fourGateTargetsAccounted, recordNativeTownGuardCombat, resolveCommanderFourGateDefenseOutcome } from './CommanderFourGateDefenseState'
+import { FOUR_GATE_DEFENDER_CHARGE, fourGateGateEnemiesHalved, fourGateHallShouldCharge, fourGateSiegeVehicleDisabled } from './CommanderFourGateDefenderCharge'
 import { FOUR_GATE_RESERVE, fourGateReserveBreached, fourGateReserveLeader, nextFourGateReservePhase, type FourGateReserve } from './CommanderFourGateReserve'
 import { advanceCommanderInfantryEscort, COMMANDER_INFANTRY_ESCORT, CommanderInfantryWings, commanderInfantryEscortAssignments, commanderInfantryEscortTarget, commanderInfantryWingTarget, createCommanderInfantryEscort, isCommanderInfantryEscorting, moveCommanderInfantryEscort } from './CommanderInfantryEscort'
 import type { CommanderTownResident } from './CommanderTownMissionController'
@@ -345,6 +346,7 @@ export class CommanderFourGateDefenseController {
     this.fourGateSiege = new TownFourGateSiege({ createRamp: this.context.createRamp, world: this.context.world,
       navigation: this.navigation, grid: new SpatialGrid<NPC>(), actors: () => this.fieldNpcs,
       sectors, acceptsOrders: npc => !this.playerIssuedCommands.has(npc.combatantId) && !this.civilianCommandOwns(npc)
+        && !this.chargedDefenders.has(npc.combatantId)
         && this.deployment?.stations.get(npc.combatantId)?.kind !== 'cavalry',
       attackerRole: npc => cavalryIds.has(npc.combatantId) ? 'gate-cavalry'
         : rangedIds.has(npc.combatantId) ? 'ranged' : 'siege-infantry', allowMountedRamps: true, approach: 'world-edge',
@@ -845,6 +847,8 @@ export class CommanderFourGateDefenseController {
       const next = nextFourGateReservePhase(reserve.phase, {
         breached: fourGateReserveBreached(siege.policy.gates.get(gate.id)!),
         wallCleared: !sector.wallActorIds.some(alive), groundCleared: !sector.cavalryActorIds.some(alive),
+        underAttack: reserve.phase === 'waiting' && leader !== null
+          && (!ids.every(alive) || this.groundContact(leader, grid, FOUR_GATE_RESERVE.contactRadius, FOUR_GATE_RESERVE.contactHeight)),
         waitedSeconds: reserve.arrivedAt === null ? null : state.combatElapsedSeconds - reserve.arrivedAt,
         leaderDoorDistance: leader ? Math.hypot(leader.combatPosition.x - door.x, leader.combatPosition.z - door.z) : null })
       if (next !== reserve.phase && !commit(gate.id, { ...reserve, phase: next })) continue
@@ -862,6 +866,99 @@ export class CommanderFourGateDefenseController {
     }
   }
 
+  /** Defenders who have left their formation and charge; the siege AI no longer posts them. */
+  private readonly chargedDefenders = new Set<string>()
+  /** Formation keys (and `plaza`) already sent in this session. */
+  private readonly defenderChargeKeys = new Set<string>()
+  private defenderChargeClock = 0
+
+  /**
+   * Defenders leave their formations once holding no longer pays (`CommanderFourGateDefenderCharge`).
+   * Every trigger only ever becomes true, so after a reload the same charges are re-derived here.
+   */
+  private updateDefenderCharges(dt: number, grid: SpatialGrid<NPC>): void {
+    const siege = this.fourGateSiege, deployment = this.deployment, active = this.active, roster = this.roster
+    if (!siege || !deployment || !active || !roster) return
+    this.defenderChargeClock -= dt
+    if (this.defenderChargeClock > 0) return
+    this.defenderChargeClock = .5
+    const dead = new Set(active.deadTargetActorIds ?? [])
+    for (const npc of this.enemies) if (npc.dead) dead.add(npc.combatantId)
+    const total = new Map<TownGateId, number>(), remaining = new Map<TownGateId, number>()
+    for (const id of active.targetActorIds) {
+      const gateId = roster.gateByActorId.get(id)
+      if (!gateId) continue
+      total.set(gateId, (total.get(gateId) ?? 0) + 1)
+      if (!dead.has(id)) remaining.set(gateId, (remaining.get(gateId) ?? 0) + 1)
+    }
+    for (const sector of deployment.sectors) {
+      const gateId = sector.gateId
+      const halved = fourGateGateEnemiesHalved(total.get(gateId) ?? 0, remaining.get(gateId) ?? 0)
+      for (const side of [-1, 1] as const) {
+        const ramp = siege.ramps.get(townSiegeRampId(gateId, side))
+        if (halved || fourGateSiegeVehicleDisabled(ramp?.controller.state)) {
+          this.chargeDefenders(`wall:${gateId}:${side}`, this.wallSideActorIds(sector, side))
+        }
+      }
+      if (halved) this.chargeDefenders(`ground:${gateId}`, sector.cavalryActorIds)
+    }
+    if (fourGateHallShouldCharge(this.remainingEnemies)) {
+      // The heavy infantry only: civilians and the merchant stay inside the hall.
+      this.chargeDefenders('hall', deployment.hall.actorIds.filter(id => id.includes(':hall:')))
+    }
+    if (!this.defenderChargeKeys.has('plaza')) {
+      const plaza = [...deployment.stations].flatMap(([id, station]) => station.kind === 'reserve' ? [id] : [])
+      const { contactRadius, contactHeight } = FOUR_GATE_DEFENDER_CHARGE
+      const hit = plaza.some(id => {
+        const npc = this.actorsById.get(id)
+        return npc !== undefined && (npc.dead || !this.isPlayerCommanded(npc) && this.groundContact(npc, grid, contactRadius, contactHeight))
+      })
+      if (hit) this.chargeDefenders('plaza', plaza)
+    }
+  }
+
+  /** One side's wall soldiers of a gate, as its wall testudo takes them; the gate-tower archers keep their posts. */
+  private wallSideActorIds(sector: { gateId: TownGateId; wallActorIds: readonly string[] }, side: -1 | 1): string[] {
+    const { gate, tangent } = townSiegeFrame(sector.gateId)
+    return sector.wallActorIds.filter(id => {
+      const station = this.deployment!.stations.get(id)
+      if (station?.kind !== 'wall' || station.tower) return false
+      return ((station.x - gate.x) * tangent.x + (station.z - gate.z) * tangent.z) * side > 0
+    })
+  }
+
+  private chargeDefenders(key: string, ids: readonly string[]): void {
+    if (this.defenderChargeKeys.has(key)) return
+    this.defenderChargeKeys.add(key)
+    this.openingFormations?.dissolve(key)
+    for (const id of ids) {
+      const npc = this.actorsById.get(id)
+      if (!npc || npc.dead) continue
+      this.chargedDefenders.add(id)
+      // Under the player's command he keeps the player's orders; released, he joins the charge.
+      if (!this.isPlayerCommanded(npc) && !this.playerIssuedCommands.has(id)) this.applyDefenderCharge(npc)
+    }
+  }
+
+  private applyDefenderCharge(npc: NPC): void {
+    npc.missionMovement = false; npc.assignSiegeObstacle(null); npc.setMissionCombatTarget(undefined)
+    // Bowmen and javelins shoot from where they stand (on the wall they keep their rampart duty).
+    npc.setTacticalOrder(npc.hasActiveRangedWeapon ? 'attack' : 'charge')
+  }
+
+  /**
+   * A hostile (the player included) within `radius` of `npc` on about his own level: ground he can
+   * reach, never archers on a wall walk or gate tower overhead.
+   */
+  private groundContact(npc: NPC, grid: SpatialGrid<NPC>, radius: number, level: number): boolean {
+    const position = npc.combatPosition
+    const near = (p: THREE.Vector3) => Math.abs(p.y - position.y) <= level && (p.x - position.x) ** 2 + (p.z - position.z) ** 2 <= radius ** 2
+    const player = this.player()
+    if (!player.dead && combatAllegiancesHostile(npc, player) && near(player.position)) return true
+    return grid.getNearbyInto(position, radius, this.reserveNearby).some(other => !other.dead
+      && combatAllegiancesHostile(npc, other) && near(other.combatPosition))
+  }
+
   /**
    * The testudo marches at its vehicles' pace (its own when none is pushed) and holds before the gate.
    * True once it stands at its waiting point, or has broken up and holds wherever its soldiers are.
@@ -877,7 +974,8 @@ export class CommanderFourGateDefenseController {
       if (remaining < .05) return true
       const ramps = ([-1, 1] as const).map(side => this.fourGateSiege!.ramps.get(townSiegeRampId(gateId, side)))
         .filter(ramp => ramp?.controller.assigned)
-      const pace = ramps.length ? Math.max(...ramps.map(ramp => ramp!.controller.currentSpeed)) : FOUR_GATE_RESERVE.marchSpeed
+      // Never slower than its own march: a stalled vehicle must not hold the company short of its point.
+      const pace = Math.max(FOUR_GATE_RESERVE.marchSpeed, ...ramps.map(ramp => ramp!.controller.currentSpeed))
       const step = Math.min(remaining, pace * dt)
       // Heading from before the step: the final step lands on the point and leaves no direction.
       testudo.group.rotation.y = Math.atan2(stop.x - position.x, stop.z - position.z)
@@ -920,14 +1018,8 @@ export class CommanderFourGateDefenseController {
       march.leaderId = leader.combatantId; march.quiet = 0
       leader.setTacticalOrder('defend')
     }
-    const position = leader.combatPosition, radius = FOUR_GATE_RESERVE.contactRadius
-    // Only ground the column can reach: archers on a wall walk or gate tower overhead do not stop it.
-    const level = FOUR_GATE_RESERVE.contactHeight
-    const near = (p: THREE.Vector3) => Math.abs(p.y - position.y) <= level && (p.x - position.x) ** 2 + (p.z - position.z) ** 2 <= radius ** 2
-    const player = this.player()
-    const fighting = !player.dead && near(player.position)
-      || grid.getNearbyInto(position, radius, this.reserveNearby).some(other => !other.dead
-        && combatAllegiancesHostile(leader, other) && near(other.combatPosition))
+    const position = leader.combatPosition
+    const fighting = this.groundContact(leader, grid, FOUR_GATE_RESERVE.contactRadius, FOUR_GATE_RESERVE.contactHeight)
       || members.some(npc => npc !== leader && npc.isFollowCombatActive)
     if (fighting) march.quiet = 0
     else march.quiet += dt
@@ -1038,6 +1130,8 @@ export class CommanderFourGateDefenseController {
       if (!npc || npc.dead || !station || this.isPlayerCommanded(npc)) { this.nativeReturns.delete(id); continue }
       if (npc.formationCommandId === -4801 && !npc.isFormationTargetReached(-4801)) continue
       this.nativeReturns.delete(id)
+      // Back from the player's command after his group has charged: he joins the charge.
+      if (this.chargedDefenders.has(id)) { this.applyDefenderCharge(npc); continue }
       npc.setTacticalOrder('defend')
       if (station.kind !== 'wall' && station.kind !== 'cavalry') {
         npc.setTacticalOrder('defend')
@@ -1063,6 +1157,7 @@ export class CommanderFourGateDefenseController {
       rampId => this.formations?.has(`wing:${rampId}`) ?? false)
     this.updateVanguardTestudos(dt)
     this.updateReserves(dt, grid)
+    this.updateDefenderCharges(dt, grid)
     this.openingFormations?.update(dt)
   }
 
@@ -1234,7 +1329,9 @@ export class CommanderFourGateDefenseController {
       const station = this.deployment?.stations.get(npc.combatantId)
       const cavalryHeld = station?.kind === 'cavalry' && !this.fourGateSiege?.policy.gates.get(station.gateId)?.cavalryEventHandled
         && !this.playerIssuedCommands.has(npc.combatantId)
+      // The plaza cavalry hold until hit; a saved charge stays a charge.
       const reserveHeld = station?.kind === 'reserve' && !this.playerIssuedCommands.has(npc.combatantId)
+        && !this.chargedDefenders.has(npc.combatantId) && npc.tacticalOrder !== 'charge'
       npc.setMissionCombatTarget(cavalryHeld || reserveHeld ? null : undefined)
       if (this.enemies.includes(npc) && !npc.siegeTransport) {
         if (!restoring) npc.setTacticalOrder(npc.hasActiveRangedWeapon ? 'attack' : 'charge')
@@ -1520,6 +1617,7 @@ export class CommanderFourGateDefenseController {
     for (const key of this.attackerFormationKeys) this.openingFormations?.dissolve(key)
     this.attackerFormationKeys.clear(); this.freshAttackerIds.clear(); this.vanguards.clear()
     this.reserveTestudos.clear(); this.reserveMarches.clear(); this.reservePhaseApplied.clear(); this.reserveDoor = undefined
+    this.chargedDefenders.clear(); this.defenderChargeKeys.clear(); this.defenderChargeClock = 0
     this.reserveFollowOffsets.clear()
     this.reserveIdsByGate = undefined
     this.spawnBatch?.cancel(); this.spawnBatch = undefined
