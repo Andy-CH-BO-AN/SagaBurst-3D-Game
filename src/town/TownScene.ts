@@ -40,7 +40,7 @@ import { availableRecruitMissions, getCareerMissionTemplate } from '../career/Ca
 import { RECRUIT_MISSION_MERIT_RULES } from '../career/CareerMissionMeritPolicy'
 import { fieldMissionHud, missionPhaseLabel, personalSquadStateLabel, townCommandStateLabel } from '../career/CareerMissionPresentation'
 import { type CareerMissionOutcome, type CareerMissionResult } from '../career/CareerMissionState'
-import { CAREER_MOUNT_INTERACTION_DISTANCE, careerFelineVariants, CareerMountController, careerMountType } from '../career/CareerMountController'
+import { CAREER_MOUNT_INTERACTION_DISTANCE, CareerMountController, careerMountType } from '../career/CareerMountController'
 import { stageOfficialCommandOrder } from '../career/CareerOfficialCommandOrder'
 import { createCareerOutpostLaunch } from '../career/CareerOutpostLaunch'
 import { acceptCareerOutpost, acceptCareerOutpostRelief, type CareerOutpostStageId } from '../career/CareerOutpostMission'
@@ -140,7 +140,7 @@ import { registerTextureRenderer } from '../world/RuntimeGltfLoader'
 import { ArrowProjectile, createProjectileWarmupGroup } from '../world/ArrowProjectile'
 import { Lod2EquipmentBatcher, type Lod2SyncTiming } from '../world/Lod2EquipmentBatcher'
 import { ProjectileInstanceBatch } from '../world/ProjectileInstanceBatch'
-import { BlackCatVisual } from '../world/BlackCatVisual'
+import { BlackCatVisual, FELINE_MOUNT_VARIANTS } from '../world/BlackCatVisual'
 import { CorgiVisual } from '../world/CorgiVisual'
 import { resolveStructureAttackerFaction, type DamageableObstacle } from '../world/DamageableObstacle'
 import { eagleLandingFootprint } from '../world/EagleLanding'
@@ -151,7 +151,7 @@ import { preloadHighTierEquipment, prepareByzantineEquipment } from '../world/Hi
 import { HorseAssetRegistry, horseVariantForStableKey } from '../world/HorseAssetRegistry'
 import { CIVILIAN_HUMANOID_ASSETS, HumanoidAssetRegistry } from '../world/HumanoidAssetRegistry'
 import { preloadMakiRangerBow } from '../world/MakiRangerEquipment'
-import { felineVariantForMountType, felineVariantFromMountId, isFelineMountType, Mount, MountType } from '../world/Mount'
+import { felineVariantFromMountId, Mount, MountType } from '../world/Mount'
 import { AIType, Faction, NPC } from '../world/NPC'
 import { gameplayNpcSpawns, trackNpcSpawn, type NpcSpawnBatch } from '../world/NpcSpawnScheduler'
 import { obstacleTopologyRevision } from '../world/ObstacleTopology'
@@ -484,9 +484,8 @@ export class TownScene {
         const hero = personalMemberLoadout(member, profile.faction).hero
         return hero ? [hero.visualAssetId] : []
       }))
-      const felineVariants = new Set([...careerFelineVariants(profile), ...stableHorsePositions(sceneContext.worldFaction).filter(stall => isFelineMountType(stall.type)).map(stall => felineVariantForMountType(stall.type))])
-      const coopFeline = felineVariantFromMountId(coopCharacter?.mountId)
-      if (coopFeline) felineVariants.add(coopFeline)
+      // Town residents, missions, the stable and saved riders can field any feline; constructing one is synchronous.
+      const felineVariants = FELINE_MOUNT_VARIANTS
       // Deployment and Patrol officers are elite heroes: their bodies and Byzantine gear must exist before any resident spawns.
       const officers = [...new Set([sceneContext.residentFaction, sceneContext.worldFaction])].map(townOfficerPreload)
       await Promise.all([...siegeHeroes, ...officers.flatMap(officer => officer.heroAssets.map(id => HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[id].descriptor))), prepareByzantineEquipment([...officers.flatMap(officer => officer.equipmentIds), profile.equipment?.melee, profile.equipment?.shield, ...(profile.personalSquad?.members ?? []).flatMap(member => { const { loadout } = personalMemberLoadout(member, profile.faction); return [loadout.meleeWeaponId, loadout.shieldId] })]), preloadPaladinEquipment(), preloadHighTierEquipment(), HumanoidAssetRegistry.preload(), ...[...civilianFactions].map(faction => HumanoidAssetRegistry.preloadAsset(CIVILIAN_HUMANOID_ASSETS[faction])), HorseAssetRegistry.preload(renderer), ...(sceneContext.worldFaction === 'roman' ? [HorseAssetRegistry.preloadArmored(renderer)] : []), BlackCatVisual.preloadVariants(felineVariants), CorgiVisual.preload(), SnowLeopardVisual.preload(), XongkoroVisual.preload(), preloadArchitectureStatues(), HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[townCaptainProfile(sceneContext.residentFaction).visualAssetId].descriptor), HumanoidAssetRegistry.preloadAsset(HERO_ASSETS['maki-archer-t4'].descriptor), preloadMakiRangerBow(), HumanoidAssetRegistry.preloadAsset(HERO_ASSETS['viking-hero-t4'].descriptor), HumanoidAssetRegistry.preloadAsset(HERO_ASSETS['roman-hero-t4'].descriptor), ...(commanderHero && commanderHero !== playerHero ? [HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[commanderHero].descriptor)] : []), ...(formerCommanderHero && formerCommanderHero !== playerHero && formerCommanderHero !== commanderHero ? [HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[formerCommanderHero].descriptor)] : []), ...(playerHero ? [HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[playerHero].descriptor)] : []), ...[...personalHeroes].filter(id => id !== playerHero && id !== commanderHero && id !== formerCommanderHero).map(id => HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[id].descriptor))])
