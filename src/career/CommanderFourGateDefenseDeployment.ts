@@ -330,7 +330,8 @@ function interleave(groups: readonly (readonly string[])[]): string[] {
   return result
 }
 
-/** Ground posts on an arc `radius` metres from the gate, inside it, across the yard it opens on, ordered from the middle out. */
+/** Ground posts on an arc `radius` metres from the gate, inside it, across the yard it opens on, ordered from the middle out;
+ * each faces the gate. */
 function* arcStations(gateId: TownGateId, obstacles: readonly ObstacleData[], radii: readonly number[]): Generator<GateStation> {
   const gate = TOWN_GATES.find(g => g.id === gateId)!
   for (const radius of radii) {
@@ -340,7 +341,7 @@ function* arcStations(gateId: TownGateId, obstacles: readonly ObstacleData[], ra
       const p = townGatePoint(gate, Math.sin(angle) * radius, Math.cos(angle) * radius)
       if (p.x - FOOT_RADIUS <= TOWN_CITY.minX || p.x + FOOT_RADIUS >= TOWN_CITY.maxX
         || p.z - FOOT_RADIUS <= TOWN_CITY.minZ || p.z + FOOT_RADIUS >= TOWN_CITY.maxZ) continue
-      const station: GateStation = { gateId, kind: 'cavalry', ...p, y: getTerrainHeight(p.x, p.z), yaw: gate.yaw + Math.PI }
+      const station: GateStation = { gateId, kind: 'cavalry', ...p, y: getTerrainHeight(p.x, p.z), yaw: Math.atan2(gate.x - p.x, gate.z - p.z) }
       if (clearStation(station, FOOT_RADIUS, 2.3, obstacles)) yield station
     }
   }
@@ -420,9 +421,10 @@ export function planCommanderFourGateDefenseDeployment(missionId: string, roster
   // Behind the gate: the barricade testudo's spears and swords, then the ranged arc (javelins in front).
   const spearYard = groundStations(gateId, obstacles, 'spear'), meleeYard = groundStations(gateId, obstacles, 'melee')
   for (const seat of byPost('barricade')) assign(seat.actorId, seat.role === 'spear' ? spearYard : meleeYard)
-  const front = arcStations(gateId, obstacles, [30, 32.4, 34.8])
+  // 50m back: clear of the wall-walk stairs and the ground the gate testudo fights over.
+  const front = arcStations(gateId, obstacles, [50, 52.4, 54.8])
   for (const seat of byPost('arc-front')) assign(seat.actorId, front)
-  const back = arcStations(gateId, obstacles, [37.2, 39.6, 42, 44.4])
+  const back = arcStations(gateId, obstacles, [57.2, 59.6, 62, 64.4])
   for (const seat of byPost('arc-rear')) assign(seat.actorId, back)
   const sectorSquads = squads.filter(squad => squad.squadId !== FOUR_GATE_RESERVE_SQUAD)
   const wallActorIds = sectorSquads.filter(squad => squad.squadId <= 4).flatMap(squad => squad.actorIds)

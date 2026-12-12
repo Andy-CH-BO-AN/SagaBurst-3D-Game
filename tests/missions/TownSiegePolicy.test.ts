@@ -92,7 +92,7 @@ describe('Siege deployment and shared rule ownership', () => {
       closest = Math.min(closest, Math.hypot(line[i].x - line[j].x, line[i].z - line[j].z))
     }
     expect(closest).toBeGreaterThanOrEqual(2.29)
-    // Behind the gate: the barricade testudo's spears cover the portal; the ranged arc stands 30m+ back.
+    // Behind the gate: the barricade testudo's spears cover the portal; the ranged arc stands 50m+ back, facing the gate.
     const depth = (id: string) => gatehouseLocal(gate, deployment.stations.get(id)!)
     expect(post('barricade').every(id => deployment.stations.get(id)!.kind === 'cavalry' && -depth(id).z >= FOUR_GATE_GROUND_FRONT - .001)).toBe(true)
     const front = post('barricade').filter(id => deployment.seats.get(id)!.role === 'spear').map(depth)
@@ -100,7 +100,9 @@ describe('Siege deployment and shared rule ownership', () => {
     for (const lane of [-6.8, -3.1, 0, 3.1, 6.8]) expect(front.some(point => Math.abs(point.x - lane) < 1.2)).toBe(true)
     expect([...post('arc-front'), ...post('arc-rear')].filter(id => {
       const station = deployment.stations.get(id)!
-      return Math.hypot(station.x - gate.x, station.z - gate.z) < 29.9 || station.z >= gate.z
+      const facing = Math.atan2(gate.x - station.x, gate.z - station.z)
+      return Math.hypot(station.x - gate.x, station.z - gate.z) < 49.9 || station.z >= gate.z
+        || Math.abs(Math.atan2(Math.sin(station.yaw - facing), Math.cos(station.yaw - facing))) > 1e-6
     })).toEqual([])
     // The cavalry wait behind the town center; the hall company stays uncommanded.
     const reserve = official.find(s => s.squadId === 10)!
