@@ -7,8 +7,7 @@ const source = (over: Partial<FourGateHudSource> = {}): FourGateHudSource => ({
   phase: 'ATTACKING', preparationRemaining: 0, survivalRemaining: 61, spectating: false, friendlyAlive: 300, enemyAlive: 100,
   enemyTotal: 800, heavyCavalryCharged: false,
   enemyGroups: [{ key: 'climbers', alive: 201, total: 400 }, { key: 'vanguard', alive: 100, total: 200 },
-    { key: 'archers', alive: 190, total: 190 }, { key: 'heavy-cavalry', alive: 30, total: 30 },
-    { key: 'eagles', alive: 20, total: 20 }],
+    { key: 'archers', alive: 190, total: 190 }, { key: 'heavy-cavalry', alive: 30, total: 30 }],
   // Deliberately out of display order: the HUD must not follow input order.
   gates: [gate('west'), gate('south'), gate('north'), gate('east')], ...over,
 })
@@ -39,8 +38,6 @@ describe('four-gate defense HUD view', () => {
       ['archers', '190/190', undefined, false, ''],
       // 700 of 800 down: the loss share is shown capped at its 40% trigger.
       ['heavy-cavalry', '30/30', undefined, false, '傷亡 40%／40% 或城破'],
-      // The eagle archers are not needed for victory.
-      ['eagles', '20/20', undefined, false, '不計勝負'],
     ])
     expect(buildFourGateHudView(source({ enemyAlive: 720, heavyCavalryCharged: true })).enemyGroups[3]).toMatchObject({ note: '已衝鋒', triggered: true })
     expect(buildFourGateHudView(source({ enemyAlive: 720 })).enemyGroups[3].note).toBe('傷亡 10%／40% 或城破')

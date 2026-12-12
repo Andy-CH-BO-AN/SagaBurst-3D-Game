@@ -13,7 +13,7 @@ const RAMP_MARK: Readonly<Record<FourGateHudRampStatus, string>> = { absent: '·
 /** Commander V defends the south gate alone, against four vehicles along its wall. */
 const GATE_ORDER = ['south'] as const
 const RAMP_LABELS = ['外左', '左', '右', '外右'] as const
-const GROUP_ORDER: readonly FourGateHudEnemyGroupKey[] = ['climbers', 'vanguard', 'archers', 'heavy-cavalry', 'eagles']
+const GROUP_ORDER: readonly FourGateHudEnemyGroupKey[] = ['climbers', 'vanguard', 'archers', 'heavy-cavalry']
 
 interface GroupNodes { root: HTMLElement; count: HTMLElement; fill: HTMLElement; mark: HTMLElement; note: HTMLElement }
 

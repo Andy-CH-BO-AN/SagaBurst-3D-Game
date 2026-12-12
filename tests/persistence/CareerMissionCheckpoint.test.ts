@@ -104,7 +104,7 @@ describe('CareerMissionCheckpoint', () => {
     const gateOf = () => undefined
     const before = controller.hudSource(false, gateOf)
     expect(before.gates.map(gate => gate.id)).toEqual(['south'])
-    expect(before.enemyGroups.map(group => [group.key, group.total])).toEqual([['climbers', 400], ['vanguard', 200], ['archers', 190], ['heavy-cavalry', 30], ['eagles', 20]])
+    expect(before.enemyGroups.map(group => [group.key, group.total])).toEqual([['climbers', 400], ['vanguard', 200], ['archers', 190], ['heavy-cavalry', 30]])
     const active = h.profile().activeMission!
     const archer = active.targetActorIds.find(id => id.endsWith(':south:archer:1'))!
     active.deadTargetActorIds = [...active.deadTargetActorIds ?? [], archer]

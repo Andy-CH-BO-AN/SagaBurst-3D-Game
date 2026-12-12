@@ -36,7 +36,7 @@ import { acceptsCareerMissionStat, careerMissionCommandMeritPolicy, type ActiveC
 import type { PersonalActorCheckpoint } from './CareerPersonalSquadMission'
 import type { CareerProfile } from './CareerProfile'
 import { FOUR_GATE_SIEGE_ESCORT_CLEARANCE, planCommanderFourGateDefenseDeployment } from './CommanderFourGateDefenseDeployment'
-import { COMMANDER_FOUR_GATE_ATTACKED_GATE, COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_SIEGE_LANES, FOUR_GATE_RESERVE_SQUAD, commanderFourGateDefenseSlots, commanderFourGateVictoryTargets, isCommanderFourGateEagleArcher, commanderFourGateGarrisonSlots, createCommanderFourGateCurtainArchers, createCommanderFourGateNorthReserveArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, createCommanderFourGateHallTroops, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_ATTACKED_GATE, COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_SIEGE_LANES, FOUR_GATE_RESERVE_SQUAD, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, createCommanderFourGateCurtainArchers, createCommanderFourGateNorthReserveArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, createCommanderFourGateHallTroops, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
 import { townSiegeFrame, townSiegeRampId, TOWN_SIEGE_DOCK_INWARD } from './TownFourGateSiegePolicy'
 import { SIEGE_RAMP, type TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import type { MobileSiegeRampState } from '../campaign/MobileSiegeRampController'
@@ -79,7 +79,7 @@ const RAMP_TESTUDO_MAX_WIDTH = 8
 const GATE_TESTUDO = { lateral: 5, rearGap: 14, standoff: 8, minimumPace: 1.6 } as const
 /** Archers and heavy cavalry muster this far outside the south wall (m), behind the army; the gate
  * testudos start level with the vehicles' fronts (`vanguardFront`). */
-const MUSTER = { archers: 196, heavyCavalry: 226, eagles: 226 } as const
+const MUSTER = { archers: 196, heavyCavalry: 226 } as const
 /** The heavy cavalry halt in their wedge this far outside the wall (m). */
 const HEAVY_CAVALRY_HOLD_DISTANCE = 100
 /** The heavy cavalry keep to their own lane this far right of the gate, clear of the gate testudos (m). */
@@ -222,8 +222,7 @@ export class CommanderFourGateDefenseController {
   get enemyRosterVersion(): CommanderEnemyRosterVersion { return COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION }
   get enemyTotal(): number { return this.active?.targetActorIds.length ?? COMMANDER_FOUR_GATE_DEFENSE_ENEMIES }
   get remainingEnemies(): number {
-    // The eagle archers are not needed for victory.
-    return fourGateRemainingTargets(commanderFourGateVictoryTargets(this.active?.targetActorIds ?? []), this.active?.deadTargetActorIds ?? [], this.enemies)
+    return fourGateRemainingTargets(this.active?.targetActorIds ?? [], this.active?.deadTargetActorIds ?? [], this.enemies)
   }
   get remainingAirAttackers(): number { return 0 }
   get reserveHasCharged(): boolean { return this.state?.heavyCavalryCharged === true }
@@ -244,7 +243,7 @@ export class CommanderFourGateDefenseController {
     const gateId = COMMANDER_FOUR_GATE_ATTACKED_GATE, gate = gateOf(gateId), ramps = this.fourGateSiege?.ramps
     return {
       phase: this.phase, preparationRemaining: this.preparationRemaining, survivalRemaining: this.survivalRemaining, spectating,
-      friendlyAlive, enemyAlive: this.remainingEnemies, enemyTotal: commanderFourGateVictoryTargets(this.active?.targetActorIds ?? []).length,
+      friendlyAlive, enemyAlive: this.remainingEnemies, enemyTotal: COMMANDER_FOUR_GATE_DEFENSE_ENEMIES,
       heavyCavalryCharged: Boolean(this.state?.heavyCavalryCharged),
       gates: [{ id: gateId, gateState: gate?.state, gateHpRatio: gate?.hpRatio ?? 1,
         // Left to right along the wall: outer left, left, right, outer right.
@@ -262,11 +261,11 @@ export class CommanderFourGateDefenseController {
       const groups = new Map<string, FourGateHudEnemyGroupKey>()
       for (const slot of commanderFourGateDefenseSlots(active.id, this.enemyRosterVersion)) {
         groups.set(slot.actorId, slot.role === 'vanguard' ? 'vanguard' : slot.role === 'archer' ? 'archers'
-          : slot.role === 'heavy-cavalry' ? 'heavy-cavalry' : slot.role === 'eagle-archer' ? 'eagles' : 'climbers')
+          : slot.role === 'heavy-cavalry' ? 'heavy-cavalry' : 'climbers')
       }
       this.hudSlots = { missionId: active.id, groups }
     }
-    const keys = ['climbers', 'vanguard', 'archers', 'heavy-cavalry', 'eagles'] as const
+    const keys = ['climbers', 'vanguard', 'archers', 'heavy-cavalry'] as const
     const total = new Map<FourGateHudEnemyGroupKey, number>(keys.map(key => [key, 0])), down = new Map(total)
     const dead = new Set(active.deadTargetActorIds ?? [])
     for (const npc of this.enemies) if (npc.dead) dead.add(npc.combatantId)
@@ -375,7 +374,7 @@ export class CommanderFourGateDefenseController {
     // behind the army on Attack like everyone else and close to their own bow range.
     for (const spec of [...roster.vanguard, ...roster.heavyCavalry]) this.heldAttackers.add(spec.actorId!)
     const occupied = roster.crew.map(slot => new THREE.Vector3(slot.spec.x, 0, slot.spec.z))
-    for (const spec of [...roster.infantry, ...roster.vanguard, ...roster.archers, ...roster.heavyCavalry, ...roster.eagles]) {
+    for (const spec of [...roster.infantry, ...roster.vanguard, ...roster.archers, ...roster.heavyCavalry]) {
       const saved = state.actors[spec.actorId!]
       if (saved?.position) { spec.x = saved.position.x; spec.z = saved.position.z; continue }
       // Ramp testudo rows are planned with the vehicle's rear envelope; never scatter them.
@@ -435,8 +434,6 @@ export class CommanderFourGateDefenseController {
       return this.outsidePoint(side * (10 + file * 1.7), MUSTER.archers + rank * 2.5)
     }
     const index = slot.slot - 1
-    // The eagle archers take off from the mirror of the cavalry lane, left of the gate.
-    if (slot.role === 'eagle-archer') return this.outsidePoint(-HEAVY_CAVALRY_LANE + (index % 5 - 2) * 4, MUSTER.eagles + Math.floor(index / 5) * 4)
     return this.outsidePoint(HEAVY_CAVALRY_LANE + (index % 6 - 2.5) * 3.5, MUSTER.heavyCavalry + Math.floor(index / 6) * 4)
   }
 
@@ -823,8 +820,7 @@ export class CommanderFourGateDefenseController {
       for (const npc of this.enemies) if (npc.dead) dead.add(npc.combatantId)
       const struck = riders.some(npc => npc.dead || npc.hp < npc.maxHp)
       // The gate is down: they ride straight in.
-      const army = commanderFourGateVictoryTargets(active.targetActorIds)
-      if (fourGateHeavyCavalryShouldCharge(army.length, army.filter(id => dead.has(id)).length) || struck || !this.southGateClosed) {
+      if (fourGateHeavyCavalryShouldCharge(active.targetActorIds.length, dead.size) || struck || !this.southGateClosed) {
         state.heavyCavalryCharged = true
         if (this.autoSave !== false && !this.saveProgress(true)) { delete state.heavyCavalryCharged; return }
       }
@@ -905,7 +901,7 @@ export class CommanderFourGateDefenseController {
         [...deployment.wallTestudos.keys()].map(rampId => `wall:${rampId}`))
     }
     if (fourGateHalfDown(gate, gateDown)) this.chargeDefenders('gate', sector.cavalryActorIds, ['ground:south'])
-    // The north wall's reserve archers come down off the wall and go after the last attackers.
+    // The town reserve archers go after the last attackers.
     if (fourGateNorthReserveShouldCharge(this.remainingEnemies)) this.chargeDefenders('north', deployment.northReserveArcherIds, [])
     if (fourGateHallShouldCharge(this.remainingEnemies)) {
       // The whole company goes out: heavy infantry, and the armed civilians and merchant with them.
@@ -1223,7 +1219,7 @@ export class CommanderFourGateDefenseController {
     for (let i = 0; i < this.reinforcements.length; i++) if (!this.reinforcements[i].dead) aliveTownPeople++
     let remaining = 0
     if (complete && this.enemies.length === targetIds.length) {
-      for (let i = 0; i < this.enemies.length; i++) if (!this.enemies[i].dead && !isCommanderFourGateEagleArcher(this.enemies[i].combatantId)) remaining++
+      for (let i = 0; i < this.enemies.length; i++) if (!this.enemies[i].dead) remaining++
     } else {
       remaining = this.remainingEnemies
     }

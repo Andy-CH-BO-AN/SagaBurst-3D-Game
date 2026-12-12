@@ -59,9 +59,9 @@ export function fourGateHudPhase(input: FourGateHudPhaseInput): FourGateHudPhase
 }
 
 /** The attacker groups the defenders' charges answer to, in display order. */
-export type FourGateHudEnemyGroupKey = 'climbers' | 'vanguard' | 'archers' | 'heavy-cavalry' | 'eagles'
+export type FourGateHudEnemyGroupKey = 'climbers' | 'vanguard' | 'archers' | 'heavy-cavalry'
 export const FOUR_GATE_HUD_ENEMY_GROUP_LABELS: Readonly<Record<FourGateHudEnemyGroupKey, string>> = {
-  climbers: '登城部隊', vanguard: '門前龜甲', archers: '弓兵', 'heavy-cavalry': '重騎兵', eagles: '老鷹弓騎兵',
+  climbers: '登城部隊', vanguard: '門前龜甲', archers: '弓兵', 'heavy-cavalry': '重騎兵',
 }
 
 export interface FourGateHudSource {
@@ -71,7 +71,7 @@ export interface FourGateHudSource {
   spectating: boolean
   friendlyAlive: number
   enemyAlive: number
-  /** The attackers needed for victory (all but the eagle archers), for the heavy cavalry's loss trigger. */
+  /** The whole attacking roster, for the heavy cavalry's loss trigger. */
   enemyTotal: number
   heavyCavalryCharged: boolean
   gates: readonly {
@@ -137,7 +137,6 @@ function enemyGroupView(group: FourGateHudSource['enemyGroups'][number], source:
     return { ...base, note: source.heavyCavalryCharged ? '已衝鋒' : `傷亡 ${Math.min(loss, trigger)}%／${trigger}% 或城破`,
       triggered: source.heavyCavalryCharged }
   }
-  if (key === 'eagles') return { ...base, note: '不計勝負', triggered: false }
   return { ...base, note: '', triggered: false }
 }
 

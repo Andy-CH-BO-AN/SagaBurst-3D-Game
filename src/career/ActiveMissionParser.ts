@@ -29,7 +29,7 @@ import { parsePersonalMission } from './CareerPersonalSquadMission'
 import { parsePrisonBreakState } from './CareerPrisonBreak'
 import type { CareerProfile } from './CareerProfile'
 import { nonNegativeInteger, nonNegativeNumber, parseMissionMountState, parseMissionPlayerStats, uniqueStrings } from './CareerSaveFields'
-import { COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, commanderFourGateDefenseActorIds, commanderFourGateVictoryTargets, commanderFourGateMissionSquads } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, commanderFourGateDefenseActorIds, commanderFourGateMissionSquads } from './CommanderFourGateDefenseRoster'
 import { parseCommanderFourGateDefenseState } from './CommanderFourGateDefenseState'
 import { COMMANDER_FELINE_CAVALRY_KIND, COMMANDER_IRON_LEGION_KIND, FELINE_ENEMY_TOTAL, FELINE_FRIENDLY_SQUAD_SIZES, FELINE_FRIENDLY_TOTAL, felineCavalryActorIds, felineVanguardActorId } from './CommanderMissionCatalog'
 import { HEAVY_FIELD_KIND, heavyActorIds, heavyNpcGroups, ironLegionEnemyActorIds, ironLegionVanguardActorId, isHeavyFieldMissionId, parseHeavyFieldState } from './HeavyCavalryMissions'
@@ -392,9 +392,8 @@ function reconcileFourGateResult(mission: ActiveCareerMission, fourGateDefense: 
   if (mission.result?.outcome === 'victory') {
     if (!fourGateDefense.deploymentComplete || !fourGateDefense.attackStarted) return false
     if (fourGateDefense.victoryReason === 'elimination') {
-      // Every attacker but the eagle archers, who are not needed for victory.
-      const required = commanderFourGateVictoryTargets(mission.targetActorIds), dead = new Set(mission.deadTargetActorIds)
-      if (required.some(id => !dead.has(id) || fourGateDefense.actors[id]?.status !== 'dead')) return false
+      if (mission.deadTargetActorIds?.length !== mission.targetActorIds.length
+        || mission.targetActorIds.some(id => fourGateDefense.actors[id]?.status !== 'dead')) return false
       return true
     }
     return fourGateDefense.victoryReason === 'survival'

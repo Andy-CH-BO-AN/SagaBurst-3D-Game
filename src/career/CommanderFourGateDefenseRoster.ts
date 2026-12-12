@@ -15,13 +15,13 @@ import type { OfficialCommandSquad } from './CareerCommandAuthority'
 import { commanderGateDefenseSlots } from './CommanderTownRoster'
 
 export const COMMANDER_FOUR_GATE_DEFENSE_ID = 'commander-four-gate-defense'
-/** 7: the single south-gate assault (four vehicles, ramp testudos, gate testudos, archers, heavy cavalry
- * with their T3 cavalry, eagle archers). */
-export const COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION = 7 as const
+/** 8: the single south-gate assault (four vehicles, ramp testudos, gate testudos, archers, heavy cavalry
+ * with their T3 cavalry). */
+export const COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION = 8 as const
 export type CommanderEnemyRosterVersion = typeof COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION
-/** 8: every gate squad defends the south gate (wall testudos, archers, barricade testudo, ranged arc),
- * with a reserve of archers on the north wall. */
-export const COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION = 8 as const
+/** 9: every gate squad defends the south gate (wall testudos, archers, barricade testudo, ranged arc),
+ * with a reserve of archers in three groups inside the town. */
+export const COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION = 9 as const
 export const FOUR_GATE_SQUAD_SIZE = 50
 export const FOUR_GATE_RESERVE_SQUAD = 10
 /** The only gate under attack; the other three stay shut and are never assaulted. */
@@ -37,26 +37,19 @@ export const COMMANDER_FOUR_GATE_ARCHER_GROUP = 19
 export const COMMANDER_FOUR_GATE_HEAVY_CAVALRY = 10
 /** T3 melee cavalry riding with the heavy cavalry. */
 export const COMMANDER_FOUR_GATE_LIGHT_CAVALRY = 20
-/** T3 archers on eagles. Not needed for victory, so a hard-to-reach flier can never hold the mission open. */
-export const COMMANDER_FOUR_GATE_EAGLE_ARCHERS = 20
 export const COMMANDER_FOUR_GATE_DEFENSE_ENEMIES = COMMANDER_FOUR_GATE_SIEGE_LANES.length
   * (10 + COMMANDER_FOUR_GATE_RAMP_TESTUDO.sword + COMMANDER_FOUR_GATE_RAMP_TESTUDO.spear)
   + COMMANDER_FOUR_GATE_GATE_TESTUDO.blocks * (COMMANDER_FOUR_GATE_GATE_TESTUDO.sword + COMMANDER_FOUR_GATE_GATE_TESTUDO.spear)
-  + COMMANDER_FOUR_GATE_ARCHERS + COMMANDER_FOUR_GATE_HEAVY_CAVALRY + COMMANDER_FOUR_GATE_LIGHT_CAVALRY + COMMANDER_FOUR_GATE_EAGLE_ARCHERS
+  + COMMANDER_FOUR_GATE_ARCHERS + COMMANDER_FOUR_GATE_HEAVY_CAVALRY + COMMANDER_FOUR_GATE_LIGHT_CAVALRY
 /** Uncommanded T3 archers spread along the south wall. They are not squad members. */
 export const COMMANDER_FOUR_GATE_CURTAIN_ARCHERS = 50
-/** Uncommanded T3 archers spread along the north wall as a reserve. They are not squad members. */
+/** Uncommanded T3 reserve archers in three groups inside the town. They are not squad members. */
 export const COMMANDER_FOUR_GATE_NORTH_RESERVE_ARCHERS = 50
 export const COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS = 180
 
 /** `heavy-cavalry` is the whole cavalry reserve: the T4/T5 heavy cavalry and the T3 cavalry riding with them. */
-export type CommanderFourGateAttackerRole = 'pusher' | 'assault' | 'infantry' | 'vanguard' | 'archer' | 'heavy-cavalry' | 'eagle-archer'
+export type CommanderFourGateAttackerRole = 'pusher' | 'assault' | 'infantry' | 'vanguard' | 'archer' | 'heavy-cavalry'
 
-/** Attackers the defenders must kill to win by elimination: everyone but the eagle archers. */
-export function isCommanderFourGateEagleArcher(actorId: string): boolean { return actorId.includes(':eagle-archer:') }
-export function commanderFourGateVictoryTargets(targetActorIds: readonly string[]): string[] {
-  return targetActorIds.filter(id => !isCommanderFourGateEagleArcher(id))
-}
 export interface CommanderFourGateDefenseSlot {
   actorId: string
   gateId: TownGateId
@@ -115,9 +108,6 @@ export function commanderFourGateDefenseSlots(missionId: string,
   }
   for (let n = 1; n <= COMMANDER_FOUR_GATE_LIGHT_CAVALRY; n++) {
     slots.push({ gateId, actorId: `${base}:heavy-cavalry:t3:${n}`, role: 'heavy-cavalry', tier: 3, slot: COMMANDER_FOUR_GATE_HEAVY_CAVALRY + n })
-  }
-  for (let n = 1; n <= COMMANDER_FOUR_GATE_EAGLE_ARCHERS; n++) {
-    slots.push({ gateId, actorId: `${base}:eagle-archer:${n}`, role: 'eagle-archer', tier: 3, slot: n })
   }
   if (slots.length !== COMMANDER_FOUR_GATE_DEFENSE_ENEMIES) throw new Error('Invalid Commander V attacker roster')
   defenseSlotCache.set(cacheKey, slots)
@@ -183,14 +173,6 @@ function attackerHeavyCavalry(slot: CommanderFourGateDefenseSlot, faction: Chara
   return { ...base, name: 'South Heavy Cavalry T4', tier: 4, characterTier: 4, heroArchetype: 'captain' as const, presetId,
     loadout: { ...heavy, mountId: heavy.mountId ?? mountId }, visualAssetId: hero.visualAssetId, combatProfileId: hero.combatProfileId,
     ...(hero.specialCombatProfile ? { specialCombatProfile: hero.specialCombatProfile } : {}) }
-}
-
-/** A T3 archer on an eagle, like the enemy eagle patrols. */
-function attackerEagleArcher(slot: CommanderFourGateDefenseSlot, faction: CharacterFaction): NpcSpawnSpec {
-  const presetId: UnitPresetId = `${faction}_archer`
-  return { actorId: slot.actorId, ...attackerMuster(), faction: Faction.ENEMY, characterFaction: faction, aiType: AIType.RANGED,
-    cavalry: false, respawnEnabled: false, name: 'South Eagle Archer T3', tier: 3, characterTier: 3, presetId,
-    loadout: { ...UNIT_PRESETS[presetId].tierLoadouts[3], mountId: 'xongkoro', shieldId: null } }
 }
 
 export const FOUR_GATE_OFFICER_IDS = [
@@ -382,7 +364,7 @@ export function commanderFourGateNorthReserveArcherIds(missionId: string): strin
   return Array.from({ length: COMMANDER_FOUR_GATE_NORTH_RESERVE_ARCHERS }, (_, i) => `${missionId}:north:reserve:archer:${i + 1}`)
 }
 
-/** Permanent eagle and watchtower guards, plus this mission's curtain archers, north reserve and hall company. */
+/** Permanent eagle and watchtower guards, plus this mission's curtain archers, town reserve and hall company. */
 export function fourGateAutonomousActorIds(missionId: string): string[] {
   return [...TOWN_AUTONOMOUS_GUARD_IDS, ...commanderFourGateCurtainArcherIds(missionId), ...commanderFourGateNorthReserveArcherIds(missionId),
     ...fourGateHallDefenderIds(missionId)]
@@ -391,7 +373,7 @@ export function fourGateAutonomousActorIds(missionId: string): string[] {
 export function createCommanderFourGateNorthReserveArchers(missionId: string, faction: CharacterFaction): NpcSpawnSpec[] {
   const gate = TOWN_GATES.find(gate => gate.id === 'north')!
   return commanderFourGateNorthReserveArcherIds(missionId).map(actorId => ({ actorId, ...townGatePoint(gate, 0, 20),
-    faction: Faction.TOWN, characterFaction: faction, aiType: AIType.RANGED, name: 'North reserve archer T3', tier: 3, characterTier: 3,
+    faction: Faction.TOWN, characterFaction: faction, aiType: AIType.RANGED, name: 'Town reserve archer T3', tier: 3, characterTier: 3,
     cavalry: false, respawnEnabled: false, ...fourGateFootLoadout(faction, 'archer', 3) }))
 }
 
@@ -441,7 +423,7 @@ export function createCommanderFourGateGarrison(missionId: string, faction: Char
 export function createCommanderFourGateDefenseRoster(missionId: string, faction: CharacterFaction,
   enemyVersion: CommanderEnemyRosterVersion = COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION): {
   crew: TownSiegeCrewSlot[]; infantry: NpcSpawnSpec[]; vanguard: NpcSpawnSpec[]; archers: NpcSpawnSpec[]; heavyCavalry: NpcSpawnSpec[]
-  eagles: NpcSpawnSpec[]; ground: NpcSpawnSpec[]; all: NpcSpawnSpec[]; gateByActorId: Map<string, TownGateId>; slotByActorId: Map<string, CommanderFourGateDefenseSlot>
+  ground: NpcSpawnSpec[]; all: NpcSpawnSpec[]; gateByActorId: Map<string, TownGateId>; slotByActorId: Map<string, CommanderFourGateDefenseSlot>
 } {
   const slots = commanderFourGateDefenseSlots(missionId, enemyVersion)
   const crew = slots.filter(slot => slot.role === 'pusher' || slot.role === 'assault').map((slot): TownSiegeCrewSlot => ({
@@ -453,9 +435,8 @@ export function createCommanderFourGateDefenseRoster(missionId: string, faction:
     slot.tier === 5 ? 'South Gate Leader' : `South Gate ${slot.weapon === 'spear' ? 'Spear' : 'Sword'}`))
   const archers = slots.filter(slot => slot.role === 'archer').map(slot => attackerArcher(slot, faction))
   const heavyCavalry = slots.filter(slot => slot.role === 'heavy-cavalry').map(slot => attackerHeavyCavalry(slot, faction))
-  const eagles = slots.filter(slot => slot.role === 'eagle-archer').map(slot => attackerEagleArcher(slot, faction))
   const ground = [...crew.map(slot => slot.spec), ...infantry, ...vanguard, ...archers, ...heavyCavalry]
-  return { crew, infantry, vanguard, archers, heavyCavalry, eagles, ground, all: [...ground, ...eagles],
+  return { crew, infantry, vanguard, archers, heavyCavalry, ground, all: [...ground],
     gateByActorId: new Map(slots.map(slot => [slot.actorId, slot.gateId])), slotByActorId: new Map(slots.map(slot => [slot.actorId, slot])) }
 }
 
