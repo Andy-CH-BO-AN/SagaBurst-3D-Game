@@ -29,8 +29,8 @@ export const COMMANDER_FOUR_GATE_ATTACKED_GATE = 'south' as const satisfies Town
 export const COMMANDER_FOUR_GATE_SIEGE_LANES = TOWN_SOUTH_GATE_SIEGE_LANES
 /** Per vehicle: its ramp testudo, 54 swords (the first ten T4) and 36 spears. */
 export const COMMANDER_FOUR_GATE_RAMP_TESTUDO = { sword: 54, spear: 36, t4Swords: 10 } as const
-/** Four gate testudos of 75: 45 swords (the first ten T4) and 30 spears; block 1's first sword is the T5 leader. */
-export const COMMANDER_FOUR_GATE_GATE_TESTUDO = { blocks: 4, sword: 45, spear: 30, t4Swords: 10 } as const
+/** Four gate testudos of 75: 45 swords and 30 spears. Block 1 holds every veteran: 40 T4 swords; block 1's first sword is the T5 leader. */
+export const COMMANDER_FOUR_GATE_GATE_TESTUDO = { blocks: 4, sword: 45, spear: 30, t4Swords: 40 } as const
 export const COMMANDER_FOUR_GATE_ARCHERS = 190
 /** One T4 leader per this many archers. */
 export const COMMANDER_FOUR_GATE_ARCHER_GROUP = 19
@@ -96,7 +96,7 @@ export function commanderFourGateDefenseSlots(missionId: string,
     let slot = 1
     if (block === 1) slots.push({ gateId, actorId: `${prefix}:leader:t5`, role: 'vanguard', weapon: 'sword', tier: 5, block, slot: slot++ })
     for (let n = 1; n <= gate.sword - (block === 1 ? 1 : 0); n++) slots.push({ gateId, actorId: `${prefix}:sword:${n}`, role: 'vanguard',
-      weapon: 'sword', tier: n <= gate.t4Swords ? 4 : 3, block, slot: slot++ })
+      weapon: 'sword', tier: block === 1 && n <= gate.t4Swords ? 4 : 3, block, slot: slot++ })
     for (let n = 1; n <= gate.spear; n++) slots.push({ gateId, actorId: `${prefix}:spear:${n}`, role: 'vanguard', weapon: 'spear', tier: 3, block, slot: slot++ })
   }
   for (let n = 1; n <= COMMANDER_FOUR_GATE_ARCHERS; n++) {
