@@ -99,4 +99,17 @@ describe('Co-op guest save isolation', () => {
     expect(character.commitSkills(normalizeSkillState({ oneHanded: { level: 9, xp: 0 } }))).toBe(false)
     expect(local.getItem(CAREER_STORAGE_KEY)).toBe(before)
   })
+  it('gives a guest without its own Career save a fresh recruit, never a copy of the host character', () => {
+    const local = new MemoryStorage()
+    globals.localStorage = local; globals.sessionStorage = new MemoryStorage()
+    const host = createCareerProfile('viking')
+    host.totalMerit = 5000; host.availableMerit = 999
+    sessionStorage.setItem('sagaburst_coop_guest_launch', JSON.stringify({
+      id: 'm4', version: COOP_PROTOCOL_VERSION, scene: 'town', local: { [CAREER_STORAGE_KEY]: JSON.stringify(host) }, session: {} }))
+    expect(consumeCoopGuestLaunch()?.scene).toBe('town')
+    const character = coopGuestPlayerSource(new CareerProfileStore().load())!
+    expect(character.read()).toMatchObject({ faction: 'viking', totalMerit: 0, availableMerit: 0 })
+    expect(character.commitSkills(normalizeSkillState({ oneHanded: { level: 2, xp: 0 } }))).toBe(true)
+    expect(local.getItem(CAREER_STORAGE_KEY)).toBeNull()
+  })
 })
