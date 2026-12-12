@@ -81,6 +81,15 @@ const GATE_TESTUDO = { lateral: 5, rearGap: 14, standoff: 8, minimumPace: 1.6 } 
 const MUSTER = { vanguard: 195, archers: 236, heavyCavalry: 236 } as const
 /** The heavy cavalry halt in their wedge this far outside the wall (m). */
 const HEAVY_CAVALRY_HOLD_DISTANCE = 100
+/** The heavy cavalry keep to their own lane this far right of the gate, clear of the gate testudos (m). */
+const HEAVY_CAVALRY_LANE = 22
+/**
+ * The archers' fire posts: ranks this far outside the wall, spread evenly along the wall between
+ * `from` and `to` (laterals, m), clear of the gate lane, the heavy cavalry lane and every vehicle's lane.
+ * They march there at `pace` (a little faster than the vehicles, from further back) and shoot on arrival.
+ */
+const ARCHER_POSTS = { outward: [56, 59.5, 63, 66.5], from: -100, to: 110, step: 1.6, gateLane: 12, vehicleLane: 8, cavalryLane: 7, pace: 2.4 } as const
+const ARCHER_COMMAND_ID = -4960
 
 export class CommanderFourGateDefenseController {
   readonly events = new CombatEventStream()
@@ -416,7 +425,7 @@ export class CommanderFourGateDefenseController {
       return this.outsidePoint(side * (10 + file * 1.7), MUSTER.archers + rank * 2.5)
     }
     const index = slot.slot - 1
-    return this.outsidePoint((index % 5 - 2) * 3.5, MUSTER.heavyCavalry + Math.floor(index / 5) * 4)
+    return this.outsidePoint(HEAVY_CAVALRY_LANE + (index % 5 - 2) * 3.5, MUSTER.heavyCavalry + Math.floor(index / 5) * 4)
   }
 
   private restoreNativeActors(active: ActiveCareerMission): void {
@@ -769,10 +778,11 @@ export class CommanderFourGateDefenseController {
   }
 
   /**
-   * The heavy cavalry ride in a wedge behind the army and halt 100m out. Once the attackers have lost
-   * 40%, or as soon as anyone strikes the wedge, they charge (saved once): the wedge goes on Attack and
-   * charges whatever it meets, through the gate if it is down; while it still stands, up a docked vehicle
-   * and down the wall's inner stairs, or with no vehicle in, at the gate itself beside the gate testudos.
+   * The heavy cavalry ride in a wedge on their own lane right of the gate, behind the army, and halt
+   * 100m out. Once the attackers have lost 40%, or as soon as anyone strikes the wedge, they charge
+   * (saved once): up the docked vehicle nearest their lane and down the wall's inner stairs, never
+   * through the gate testudos; with no vehicle in, at the closed gate itself, or through the open gate
+   * as a wedge on Attack that charges whatever it meets.
    */
   private updateHeavyCavalry(dt: number): void {
     const roster = this.roster, state = this.state, active = this.active, siege = this.fourGateSiege
@@ -816,16 +826,19 @@ export class CommanderFourGateDefenseController {
       }
       return
     }
-    if (this.southGateClosed) {
-      // The gate still stands: up a docked vehicle if one is in, otherwise straight at the gate with
-      // the gate testudos (the siege gate AI hacks at it) until it falls or a vehicle docks.
-      const docked = [...siege.ramps.values()].find(ramp => ramp.controller.state === 'DOCKED')
+    // Up the docked vehicle nearest their own lane, clear of the gate testudos crowding the gate.
+    const { gate, tangent } = townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE)
+    const docked = [...siege.ramps.values()].filter(ramp => ramp.controller.state === 'DOCKED').map(ramp => ({ ramp,
+      lateral: (ramp.position.x - gate.x) * tangent.x + (ramp.position.z - gate.z) * tangent.z }))
+      .sort((a, b) => Math.abs(a.lateral - HEAVY_CAVALRY_LANE) - Math.abs(b.lateral - HEAVY_CAVALRY_LANE))[0]?.ramp
+    if (!this.heavyWedgeOrder && (this.southGateClosed || docked)) {
+      // With no vehicle in yet, straight at the gate (the siege gate AI hacks at it) until it falls or one docks.
       if (wedge) { formations!.dissolve(key); this.heavyWedge = undefined }
       for (const npc of held) this.releaseAttacker(npc, docked?.assignment.id)
       return
     }
     if (!wedge) { for (const npc of held) this.releaseAttacker(npc); return }
-    // The gate is open: the wedge rides in on the attack command and breaks into a charge on contact.
+    // The gate is open and no vehicle is in: the wedge rides in on the attack command and breaks into a charge on contact.
     if (!this.heavyWedgeOrder) {
       this.heavyWedgeOrder = 'town'
       for (const npc of held) npc.setMissionCombatTarget(undefined)
@@ -980,6 +993,7 @@ export class CommanderFourGateDefenseController {
     this.updateInfantryEscort(this.missionElapsed)
     this.escortCachesRefreshedThisTick = false
     this.updateVanguardTestudos(dt)
+    this.updateArchers()
     this.updateHeavyCavalry(dt)
     this.updateWallTestudos()
     this.updateDefenderCharges(grid, dt)
@@ -1077,12 +1091,61 @@ export class CommanderFourGateDefenseController {
     return this.deployment?.seats.get(id)?.post === 'barricade' && this.southGateClosed
   }
 
+  /** Each archer's fire post (by actor id), evenly spread along the south wall within bow range. */
+  private archerPostCache?: Map<string, THREE.Vector3>
+  private archerPosts(): Map<string, THREE.Vector3> {
+    if (this.archerPostCache) return this.archerPostCache
+    const roster = this.roster!, deployment = this.deployment!, posts = new Map<string, THREE.Vector3>()
+    const { gate, tangent } = townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE)
+    const vehicles = [...deployment.docks.values()].map(dock => (dock.x - gate.x) * tangent.x + (dock.z - gate.z) * tangent.z)
+    const laterals: number[] = []
+    for (let lateral = ARCHER_POSTS.from; lateral <= ARCHER_POSTS.to; lateral += ARCHER_POSTS.step) {
+      if (Math.abs(lateral) < ARCHER_POSTS.gateLane || Math.abs(lateral - HEAVY_CAVALRY_LANE) < ARCHER_POSTS.cavalryLane
+        || vehicles.some(v => Math.abs(lateral - v) < ARCHER_POSTS.vehicleLane)) continue
+      laterals.push(lateral)
+    }
+    const ranks = ARCHER_POSTS.outward.length, perRank = Math.ceil(roster.archers.length / ranks), occupied: THREE.Vector3[] = []
+    roster.archers.forEach((spec, index) => {
+      // Rank by rank, each rank spread over the whole wall; ranks stagger by half a post.
+      const rank = index % ranks, file = Math.floor(index / ranks)
+      const at = Math.min(laterals.length - 1, Math.floor((file + (rank % 2) / 2) * laterals.length / perRank))
+      const requested = this.outsidePoint(laterals[at], ARCHER_POSTS.outward[rank])
+      const point = this.legalGroundPoint(requested, occupied, 1.2)
+      occupied.push(point); posts.set(spec.actorId!, point)
+    })
+    return this.archerPostCache = posts
+  }
+
+  /** Sends an archer to his fire post; true if he is on the way (or is being restored on the way there). */
+  private sendArcherToPost(npc: NPC, restoring: boolean): boolean {
+    if (this.roster?.slotByActorId.get(npc.combatantId)?.role !== 'archer' || this.isPlayerCommanded(npc)) return false
+    if (restoring && npc.tacticalOrder !== 'formation') return false
+    const post = this.archerPosts().get(npc.combatantId)
+    if (!post) return false
+    const { inward } = townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE)
+    npc.assignFormationTarget(ARCHER_COMMAND_ID, post, new THREE.Vector3(inward.x, 0, inward.z), ARCHER_POSTS.pace)
+    return true
+  }
+
+  /** An archer at his post, or one struck on the way, starts shooting. */
+  private updateArchers(): void {
+    const roster = this.roster
+    if (!roster) return
+    for (const spec of roster.archers) {
+      const npc = this.actorsById.get(spec.actorId!)
+      if (!npc || npc.dead || npc.formationCommandId !== ARCHER_COMMAND_ID) continue
+      if (!npc.isFormationTargetReached(ARCHER_COMMAND_ID) && npc.hp >= npc.maxHp) continue
+      npc.setMissionCombatTarget(undefined); npc.setTacticalOrder('attack')
+    }
+  }
+
   private releaseCombat(restoring: boolean): void {
     for (const npc of this.fieldNpcs) {
       if (npc.dead) continue
       if (this.enemies.includes(npc)) {
         if (this.isEscorting(npc) || this.heldAttackers.has(npc.combatantId)) { npc.setMissionCombatTarget(null); continue }
         npc.setMissionCombatTarget(undefined)
+        if (this.sendArcherToPost(npc, restoring)) continue
         if (!npc.siegeTransport && !restoring) npc.setTacticalOrder(npc.hasActiveRangedWeapon ? 'attack' : 'charge')
         if (npc.mount?.isFlyingMount) npc.setEagleFlightOrder(null)
         continue
@@ -1313,6 +1376,7 @@ export class CommanderFourGateDefenseController {
     if (state.attackStarted && !active.fourGateDefense?.attackStarted) {
       for (const npc of this.enemies) if (!npc.siegeTransport && !npc.dead) {
         const order = this.isEscorting(npc) || this.heldAttackers.has(npc.combatantId) ? 'defend'
+          : this.roster?.slotByActorId.get(npc.combatantId)?.role === 'archer' ? 'formation'
           : npc.hasActiveRangedWeapon ? 'attack' : 'charge'
         state.actors[npc.combatantId].order = order
         const ground = state.siege?.actors[npc.combatantId]
@@ -1366,7 +1430,7 @@ export class CommanderFourGateDefenseController {
   private disposeAttackers(): void {
     for (const key of this.attackerFormationKeys) this.openingFormations?.dissolve(key)
     this.attackerFormationKeys.clear(); this.freshAttackerIds.clear(); this.vanguards.clear()
-    this.heldAttackers.clear(); this.heavyWedge = undefined; this.heavyWedgeOrder = undefined; this.wallTestudoOrders.clear()
+    this.heldAttackers.clear(); this.archerPostCache = undefined; this.heavyWedge = undefined; this.heavyWedgeOrder = undefined; this.wallTestudoOrders.clear()
     this.chargedDefenders.clear(); this.defenderChargeKeys.clear(); this.defenderChargeClock = 0
     this.spawnBatch?.cancel(); this.spawnBatch = undefined
     this.fourGateSiege?.dispose(); this.fourGateSiege = undefined
