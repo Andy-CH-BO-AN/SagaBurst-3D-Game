@@ -359,6 +359,9 @@ export class TownFourGateSiege {
     // A cavalryman already fighting on the wall may finish the local engagement.
     if (local && town.isElevated(npc.combatPosition) && town.isElevated(p)) return 0
     if (!breached) return null
+    // Through the broken gate, not up a vehicle: from the ground, a defender on the wall or a tower
+    // is last choice, after every defender left on the ground anywhere.
+    if (town.isElevated(p) && !town.isElevated(npc.combatPosition)) return 3
     if (local) return 1
     // Other sectors compete only after all valid local targets are gone.
     return 2

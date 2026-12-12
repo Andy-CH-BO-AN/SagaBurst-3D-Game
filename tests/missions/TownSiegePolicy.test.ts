@@ -295,7 +295,7 @@ describe('Siege deployment and shared rule ownership', () => {
   })
 })
 
-it('四門騎兵先攔截本區城外敵人，清除後恢復攻門，突破後才追擊牆上及其他區域', () => {
+it('四門騎兵先攔截本區城外敵人，清除後恢復攻門，突破後先追擊地面其他區域，最後才上牆', () => {
   const entries = new AvailableBreachEntrances(), town = new TownLayeredNavigation(getTownRampartLayout(), () => true)
   const actor = {
     combatantId: 'east:rider', dead: false, siegeTransport: null, tacticalOrder: 'charge', hasFormationTarget: false,
@@ -345,8 +345,11 @@ it('四門騎兵先攔截本區城外敵人，清除後恢復攻門，突破後�
   expect(hasObstacle()).toBe(true)
   eastGate.destroy()
   route()
-  expect(actor.combatTargetPriority!(wall)).toBe(1)
+  // Through the gate first: from the ground, the wall comes after every ground defender, however remote.
+  expect(actor.combatTargetPriority!(wall)).toBe(3)
   expect(actor.combatTargetPriority!(remote)).toBe(2)
+  expect(acquire()?.npc).toBe(remote)
+  Object.assign(remote, { dead: true })
   expect(acquire()?.npc).toBe(wall)
   actor.combatPosition.copy(wall.combatPosition)
   expect(actor.combatTargetPriority!(wall)).toBe(0)
