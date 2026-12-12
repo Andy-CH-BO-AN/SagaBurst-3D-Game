@@ -9,7 +9,7 @@
  */
 import type { CareerCombatLaunch } from '../career/CaptainBattleLaunch'
 import type { CareerPersonalSquadMember } from '../career/CareerPersonalSquad'
-import { cloneCareerProfile, type CareerProfile } from '../career/CareerProfile'
+import { cloneCareerProfile, createCareerProfile, type CareerProfile } from '../career/CareerProfile'
 import { resolveCareerHeroAsset } from '../career/CareerPlayerProfile'
 import type { HeroAssetId } from '../world/HeroAssetCatalog'
 import { normalizeSkillState, type SkillState, type SkillStateInput } from '../rpg/SkillManager'
@@ -122,6 +122,11 @@ export function announceCoopTownReturn(): void {
 let guestLaunchId: string | null = null
 let guestOwnSquad: CareerPersonalSquadMember[] = []
 let guestOwnProfile: CareerProfile | null = null
+/**
+ * The character this guest plays: its own save, or a fresh recruit of the host's faction when this
+ * computer has no readable Career save. Never the host's own character.
+ */
+let guestCharacter: CareerProfile | null = null
 let guestScene: CoopSceneKind | null = null
 
 export function isCoopGuestLaunch(): boolean { return guestLaunchId !== null }
@@ -171,11 +176,13 @@ export function commitCoopGuestSkills(skills: SkillState): boolean {
  * Co-op guest: its own character (faction look, hero/tier, HP, skills, equipment, mounts) from its own
  * save, inside the host's world. The host's current mission/race state is carried over so mission
  * rules (unarmed duel, race lock) still apply to it; the guest's own mount outing state is not.
- * Null outside a co-op guest page or when this computer has no Career save.
+ * A guest without a readable Career save plays a fresh recruit whose progress stays in this page.
+ * Null outside a co-op guest page.
  */
 export function coopGuestPlayerSource(host: CareerProfile | null | undefined): CoopPlayerSource | null {
-  if (!guestLaunchId || !guestOwnProfile) return null
-  let working = cloneCareerProfile(guestOwnProfile)
+  if (!guestLaunchId || !guestCharacter) return null
+  const ownSave = guestOwnProfile !== null
+  let working = cloneCareerProfile(guestCharacter)
   working.activeMission = host?.activeMission ? { ...structuredClone(host.activeMission), mountState: undefined } : undefined
   working.activeOutpostMission = host?.activeOutpostMission ? structuredClone(host.activeOutpostMission) : undefined
   working.activeRace = host?.activeRace ? structuredClone(host.activeRace) : undefined
@@ -185,18 +192,19 @@ export function coopGuestPlayerSource(host: CareerProfile | null | undefined): C
     commitSkills: skills => {
       // The working copy follows at once (max HP reads it); the save is retried on the next flush if it fails.
       working = { ...cloneCareerProfile(working), skills: normalizeSkillState(skills) }
-      return commitCoopGuestSkills(skills)
+      // Without a save of its own there is nothing to write: the progress lives in this page only.
+      return ownSave ? commitCoopGuestSkills(skills) : true
     },
   }
 }
 
 /** Assets the guest's own character needs before its scene builds the Player (hero body, gear, mount). */
 export function coopGuestCharacterAssets(): { hero: HeroAssetId | null; equipmentIds: string[]; mountId: string | null } | null {
-  if (!guestLaunchId || !guestOwnProfile) return null
-  const equipment = guestOwnProfile.equipment
-  return { hero: resolveCareerHeroAsset(guestOwnProfile) ?? null,
+  if (!guestLaunchId || !guestCharacter) return null
+  const equipment = guestCharacter.equipment
+  return { hero: resolveCareerHeroAsset(guestCharacter) ?? null,
     equipmentIds: [equipment?.melee, equipment?.ranged, equipment?.shield].filter((id): id is string => Boolean(id)),
-    mountId: guestOwnProfile.selectedMountId ?? null }
+    mountId: guestCharacter.selectedMountId ?? null }
 }
 
 /** The guest's own HR personal squad (read-only from its own Career save); the guest commands only these. */
@@ -244,7 +252,12 @@ export function consumeCoopGuestLaunch(asGuest = true): { scene: CoopSceneKind; 
   catch { guestOwnProfile = null }
   guestOwnSquad = guestOwnProfile?.personalSquad?.members.map(member => structuredClone(member)) ?? []
   replaceSessionEntries(sessionStorage, payload.session)
-  installGameStorageOverride(new MemoryStorage(payload.local))
+  const hostStorage = new MemoryStorage(payload.local)
+  installGameStorageOverride(hostStorage)
+  // No save of its own: a fresh recruit of the host's faction, never a copy of the host's character.
+  let hostFaction: CareerProfile['faction'] | undefined
+  try { hostFaction = new CareerProfileStore(hostStorage).loadChecked().profile?.faction } catch { hostFaction = undefined }
+  guestCharacter = guestOwnProfile ?? createCareerProfile(hostFaction ?? 'roman')
   guestLaunchId = payload.id
   guestScene = payload.scene
   return { scene: payload.scene, ...(payload.config ? { config: payload.config } : {}) }
