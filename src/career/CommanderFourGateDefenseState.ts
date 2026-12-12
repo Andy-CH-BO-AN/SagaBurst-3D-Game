@@ -6,7 +6,7 @@ import { parseCaptainEagleCheckpoint, type CaptainEagleCheckpoint } from './Capt
 import { parseCommandActorCheckpoint } from './CareerCommandAuthority'
 import type { CareerMissionOutcome, CareerMissionPhase } from './CareerMissionState'
 import type { PersonalActorCheckpoint, PersonalActorPosition } from './CareerPersonalSquadMission'
-import { COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS, COMMANDER_FOUR_GATE_SIEGE_LANES, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, fourGateAutonomousActorIds, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS, COMMANDER_FOUR_GATE_SIEGE_LANES, commanderFourGateDefenseSlots, commanderFourGateVictoryTargets, commanderFourGateGarrisonSlots, fourGateAutonomousActorIds, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
 import { parseCommanderInfantryEscort, type CommanderInfantryEscortCheckpoint } from './CommanderInfantryEscort'
 import { parseTownFourGateSiegeCheckpoint, type TownFourGateSiegeCheckpoint } from './TownFourGateSiegeCheckpoint'
 
@@ -243,7 +243,7 @@ export function parseCommanderFourGateDefenseState(value: unknown,
     const registered = registeredIds.has(target.actorId)
     if (registered && !actor || actor && !registered || dead.has(target.actorId) && !actor
       || actor && actor.status !== 'deployed' && actor.status !== 'dead' || actor && (actor.status === 'dead') !== dead.has(target.actorId)
-      || actor && (target.role === 'heavy-cavalry') !== Boolean(actor.mount)) return undefined
+      || actor && (target.role === 'heavy-cavalry' || target.role === 'eagle-archer') !== Boolean(actor.mount)) return undefined
   }
   if (raw.heavyCavalryCharged !== undefined && (raw.heavyCavalryCharged !== true || !raw.attackStarted)) return undefined
   const nativeReady = raw.phase !== 'DEPLOYING'
@@ -291,7 +291,8 @@ export function parseCommanderFourGateDefenseState(value: unknown,
         && context.personalActors?.[player.mountActorId]?.mount))) return undefined
   if (raw.victoryReason !== undefined) {
     if (!raw.attackStarted || !raw.deploymentComplete || !['ATTACKING', 'RESULT'].includes(raw.phase)) return undefined
-    const enemiesRemaining = targets.size - dead.size
+    // The eagle archers are not needed for victory.
+    const enemiesRemaining = commanderFourGateVictoryTargets([...targets]).filter(id => !dead.has(id)).length
     const allySurvives = fourGateSurvivalAllyAlive(player?.dead === false, defenders, actors,
       context.personalActorIds, context.personalActors)
     if (raw.victoryReason === 'elimination' ? enemiesRemaining !== 0

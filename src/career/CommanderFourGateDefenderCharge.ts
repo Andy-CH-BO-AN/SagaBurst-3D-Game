@@ -7,7 +7,7 @@ import type { MobileSiegeRampState } from '../campaign/MobileSiegeRampController
  * - the cavalry behind the town center once half the barricade testudo is down, once anyone reaches
  *   or strikes one of them, or once the enemy heavy cavalry charge;
  * - the town-center company once the whole attacking army is down to a handful.
- * The attackers' heavy cavalry charge once the army has lost 40%, or once anyone strikes them.
+ * The attackers' heavy cavalry charge once the army has lost 40%, once the gate is down, or once anyone strikes them.
  * Every trigger only ever becomes true, so a reload re-derives the same charges from saved state.
  */
 export const FOUR_GATE_DEFENDER_CHARGE = {

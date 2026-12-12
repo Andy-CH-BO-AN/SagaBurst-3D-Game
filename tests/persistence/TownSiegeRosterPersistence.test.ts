@@ -67,6 +67,25 @@ describe('siege checkpoint ownership', () => {
       personalActors: { 'personal:survivor': { status: 'deployed', hp: 1 } } })?.victoryReason).toBe('survival')
   })
 
+  it('wins by elimination with the eagle archers still flying, but not with a ground attacker alive', () => {
+    const profile = createFourGateDefenseProfile('ATTACKING'), mission = profile.activeMission!, state = mission.fourGateDefense!
+    const ground = mission.targetActorIds.filter(id => !id.includes(':eagle-archer:'))
+    expect(mission.targetActorIds.length - ground.length).toBe(20)
+    for (const id of ground) {
+      Object.assign(state.actors[id], { status: 'dead', hp: 0 })
+      if (state.siege!.actors[id]) Object.assign(state.siege!.actors[id], { status: 'dead', hp: 0 })
+    }
+    const context = (dead: string[]) => ({ missionId: mission.id, faction: profile.faction, phase: mission.phase,
+      targetActorIds: mission.targetActorIds, friendlyActorIds: mission.friendlyActorIds,
+      civilianActorIds: mission.civilianActorIds ?? [], deadTargetActorIds: dead })
+    state.victoryReason = 'elimination'
+    expect(parseCommanderFourGateDefenseState(state, context(ground))?.victoryReason).toBe('elimination')
+    const survivor = ground[0]
+    Object.assign(state.actors[survivor], { status: 'deployed', hp: 10 })
+    if (state.siege!.actors[survivor]) Object.assign(state.siege!.actors[survivor], { status: 'deployed', hp: 10 })
+    expect(parseCommanderFourGateDefenseState(state, context(ground.slice(1)))).toBeUndefined()
+  })
+
   it('counts only allies who can still hold the town toward a survival victory', () => {
     const alive = { status: 'deployed' as const, hp: 1 }, dead = { status: 'dead' as const, hp: 0 }
     const airborne = { ...alive, mount: { hp: 90, mounted: true, position: { x: 20, y: 30, z: 30, yaw: 0 },
