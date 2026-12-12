@@ -52,7 +52,7 @@ import { StaminaBar } from '../ui/StaminaBar'
 import { WeaponWheelUI } from '../ui/WeaponWheelUI'
 import { ArrowProjectile } from '../world/ArrowProjectile'
 import { ProjectileInstanceBatch } from '../world/ProjectileInstanceBatch'
-import { BlackCatVisual } from '../world/BlackCatVisual'
+import { BlackCatVisual, FELINE_MOUNT_VARIANTS } from '../world/BlackCatVisual'
 import { CorgiVisual } from '../world/CorgiVisual'
 import { HERO_ASSETS } from '../world/HeroAssetCatalog'
 import { HorseAssetRegistry } from '../world/HorseAssetRegistry'
@@ -67,7 +67,6 @@ import { resolveEntityCollision, type ObstacleData } from '../world/Terrain'
 import { bindWindowResize, createSceneRenderer, GAMEPLAY_SCENE_MAX_PIXEL_RATIO } from '../rendering/SceneRenderer'
 import { coopSession } from '../coop/CoopLink'
 import { announceCoopScene, coopGuestCharacterAssets, coopGuestPlayerSource, isCoopGuestLaunch, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
-import { felineVariantFromMountId } from '../world/Mount'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from '../coop/CoopMission'
 
 const PLAYER_HALF_HEIGHT = 0.95
@@ -241,12 +240,11 @@ export class CareerDuelArenaScene {
     // Co-op guest: its own character (from its own save) fights on the host's side.
     this.coopPlayerSource = isCoopGuestLaunch() ? coopGuestPlayerSource(this.profile) : null
     const coopCharacter = coopGuestCharacterAssets()
-    const coopFeline = felineVariantFromMountId(coopCharacter?.mountId)
     const heroAssets = new Set([resolveCareerHeroAsset(this.profile), coopCharacter?.hero, townCaptainProfile(faction).visualAssetId, 'maki-archer-t4' as const,
       townCommanderHeroAsset(faction), hero?.visualAssetId].filter((id): id is NonNullable<typeof id> => Boolean(id)))
     const [, equipment] = await Promise.all([
       Promise.all([HumanoidAssetRegistry.preload(), HorseAssetRegistry.preload(this.renderer), preloadPaladinEquipment(), preloadHighTierEquipment(),
-        preloadMakiRangerBow(), BlackCatVisual.preloadVariants(new Set(['black-cat', ...(coopFeline ? [coopFeline] : [])])), CorgiVisual.preload(), SnowLeopardVisual.preload(),
+        preloadMakiRangerBow(), BlackCatVisual.preloadVariants(FELINE_MOUNT_VARIANTS), CorgiVisual.preload(), SnowLeopardVisual.preload(),
         ...[...heroAssets].map(id => HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[id].descriptor))]),
       prepareByzantineEquipment([selected.meleeWeaponId, selected.shieldId, this.profile.equipment?.melee, this.profile.equipment?.shield, ...(coopCharacter?.equipmentIds ?? [])]),
     ])
