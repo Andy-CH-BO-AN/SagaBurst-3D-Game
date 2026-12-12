@@ -254,6 +254,8 @@ const WALL_TESTUDO_HALF = (() => {
 })()
 /** Archer ranks across the wall walk, outermost first: 2.35m apart, the allocator's least body separation. */
 const ARCHER_LATERALS = [3.8, 1.45, -.9] as const
+/** The north reserve stands in one rank along the inner (town) edge of the wall walk. */
+const NORTH_RESERVE_LATERALS = [-3.8] as const
 /** Rear ranks loose over the parapet: like the gatehouse rear posts, they only need a clear longer shot. */
 const ARCHER_REACH = [24, 60, 90] as const
 const ARCHER_SAMPLE_STEP = 1.2
@@ -270,12 +272,12 @@ function alongWall(frame: ReturnType<typeof townSiegeFrame>, point: { x: number;
 /** Wall-walk archer samples in three ranks, off the gatehouse, the docked testudos, stairs and corners;
  * ordered along the wall so an even pick spreads the line from end to end. */
 function wallArcherSamples(gateId: TownGateId, layout: TownRampartLayout, obstacles: readonly ObstacleData[],
-  docks: readonly TownSiegeRampPlacement[]): GateStation[] {
+  docks: readonly TownSiegeRampPlacement[], laterals: readonly number[] = ARCHER_LATERALS, outwardShot = true): GateStation[] {
   const frame = townSiegeFrame(gateId), gate = frame.gate
   const blocked = docks.filter(dock => dock.gateId === gateId).map(dock => alongWall(frame, dock.deckConnection))
   const stairs = layout.ramps.filter(ramp => ramp.gateId === gateId).map(ramp => alongWall(frame, ramp.connection))
   const stairGap = TOWN_RAMPART.rampWidth / 2 + FOOT_RADIUS + .8
-  const spans = layout.wallSpans.filter(span => span.gateId === gateId), reach = Math.abs(ARCHER_LATERALS[0]) + FOOT_RADIUS
+  const spans = layout.wallSpans.filter(span => span.gateId === gateId), reach = Math.max(...laterals.map(Math.abs)) + FOOT_RADIUS
   const gateBand = spans.reduce((box, { surface }) => box.union(surfaceBox(surface)), new THREE.Box3()).expandByScalar(reach)
   gateBand.min.y = -Infinity; gateBand.max.y = Infinity
   const supportHeight = rampartHeightIndex(layout.decks.filter(deck => gateBand.intersectsBox(deck.box)))
@@ -283,7 +285,7 @@ function wallArcherSamples(gateId: TownGateId, layout: TownRampartLayout, obstac
   const samples: { station: GateStation; along: number; rank: number }[] = []
   for (const { surface } of spans) {
     for (let along = .8; along < surface.length - .4; along += ARCHER_SAMPLE_STEP) {
-      ARCHER_LATERALS.forEach((lateral, rank) => {
+      laterals.forEach((lateral, rank) => {
         const x = surface.startX + surface.dirX * along + surface.dirZ * lateral
         const z = surface.startZ + surface.dirZ * along - surface.dirX * lateral
         // gatehouseLocal(gate, { x, z }).x, without a point object per sample.
@@ -294,7 +296,7 @@ function wallArcherSamples(gateId: TownGateId, layout: TownRampartLayout, obstac
         const y = supportHeight(x, z)
         if (y === null || !footSupported(supportHeight, x, z, y, FOOT_RADIUS)) return
         const station: GateStation = { gateId, kind: 'wall', x, y, z, yaw: gate.yaw }
-        if (!clearStation(station, FOOT_RADIUS, 2.3, obstacles) || !clearOutwardShot(station, frame.outward, obstacles, ARCHER_REACH[rank])) return
+        if (!clearStation(station, FOOT_RADIUS, 2.3, obstacles) || outwardShot && !clearOutwardShot(station, frame.outward, obstacles, ARCHER_REACH[rank])) return
         samples.push({ station, along: wallAlong, rank })
       })
     }
@@ -420,10 +422,12 @@ export function planCommanderFourGateDefenseDeployment(missionId: string, roster
   const archerIds = interleave([[...overflow, ...byPost('wall-archer').map(seat => seat.actorId)], curtainIds])
   const archerPosts = placeEvenPosts(gateId, wallArcherSamples(gateId, layout, obstacles, placements), archerIds.length, occupied)
   archerIds.forEach((id, index) => stations.set(id, archerPosts[index]))
-  // The north wall's reserve archers, spread evenly along that wall (no vehicle docks there).
+  // The north wall's reserve archers, spread evenly along that wall (no vehicle docks there), facing the town.
   const northIds = commanderFourGateNorthReserveArcherIds(missionId)
-  const northPosts = placeEvenPosts('north', wallArcherSamples('north', layout, obstacles, []), northIds.length, occupied)
-  northIds.forEach((id, index) => stations.set(id, northPosts[index]))
+  const northPosts = placeEvenPosts('north', wallArcherSamples('north', layout, obstacles, [], NORTH_RESERVE_LATERALS, false), northIds.length, occupied)
+  // They watch the town (the fight comes to them from inside), not the empty ground beyond the north wall.
+  const northInward = townSiegeFrame('north').inward, northYaw = Math.atan2(northInward.x, northInward.z)
+  northIds.forEach((id, index) => stations.set(id, { ...northPosts[index], yaw: northYaw }))
   // Behind the gate: the barricade testudo's spears and swords, then the ranged arc (javelins in front).
   const spearYard = groundStations(gateId, obstacles, 'spear'), meleeYard = groundStations(gateId, obstacles, 'melee')
   for (const seat of byPost('barricade')) assign(seat.actorId, seat.role === 'spear' ? spearYard : meleeYard)

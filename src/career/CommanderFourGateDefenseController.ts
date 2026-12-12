@@ -17,7 +17,7 @@ import { battleFormationTraitsOf } from '../battle/FormationController'
 import { OpeningBattleFormations, openingFormationCenter } from '../battle/OpeningBattleFormation'
 import type { CampaignGateState } from '../campaign/CampaignGate'
 import type { FourGateHudEnemyGroupKey, FourGateHudSource } from './FourGateDefenseHudModel'
-import { isAutonomousTownGuard, isCommanderFourGateNorthReserveArcher, isTownEagleRider } from '../town/TownNativeGuardIdentity'
+import { isAutonomousTownGuard, isTownEagleRider } from '../town/TownNativeGuardIdentity'
 import { isCivilian } from '../town/TownRules'
 import type { TownOutskirtsWarfareController } from '../town/TownOutskirtsWarfareController'
 import { townWartimePeers } from '../town/TownWartime'
@@ -1114,7 +1114,6 @@ export class CommanderFourGateDefenseController {
     if (this.playerIssuedCommands.has(id) || this.chargedDefenders.has(id)) return false
     const station = this.deployment?.stations.get(id)
     if (station?.kind === 'reserve') return this.actorsById.get(id)?.tacticalOrder !== 'charge'
-    if (isCommanderFourGateNorthReserveArcher(id)) return true
     return this.deployment?.seats.get(id)?.post === 'barricade' && this.southGateClosed
   }
 
