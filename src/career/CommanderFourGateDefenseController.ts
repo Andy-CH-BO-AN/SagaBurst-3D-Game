@@ -664,18 +664,18 @@ export class CommanderFourGateDefenseController {
   }
 
   /**
-   * How far the army has come, 0..1: the least progress of the vehicles still rolling. Docked
-   * vehicles count as arrived and lost ones no longer hold anyone back; with none rolling, 1.
-   * Derived from the saved vehicles alone, so a reload resumes the same pace.
+   * How far the army has come, 0..1: the progress of the furthest vehicle. A docked vehicle counts as
+   * arrived; lost ones no longer count; with none left, 1. Derived from the saved vehicles alone, so a
+   * reload resumes the same pace.
    */
   private armyProgress(): number {
-    let least = 1
+    let most = -1
     for (const ramp of this.fourGateSiege?.ramps.values() ?? []) {
       const { state, distance, travelDistance } = ramp.controller
-      if (state === 'DOCKED' || fourGateSiegeVehicleDisabled(state) || !ramp.controller.assigned) continue
-      least = Math.min(least, travelDistance > 0 ? distance / travelDistance : 1)
+      if (fourGateSiegeVehicleDisabled(state) || !ramp.controller.assigned) continue
+      most = Math.max(most, state === 'DOCKED' || travelDistance <= 0 ? 1 : distance / travelDistance)
     }
-    return least
+    return most < 0 ? 1 : most
   }
 
   /** The fastest rolling vehicle's speed: a held block that has fallen behind catches up at it. */
@@ -699,7 +699,7 @@ export class CommanderFourGateDefenseController {
 
   /**
    * The four gate testudos close on the gate in step with the vehicles: a block never gets further
-   * ahead than the slowest rolling vehicle, and halts until it catches up. Each block storms the gate
+   * ahead than the furthest vehicle, and halts until it catches up. Each block storms the gate
    * once it stands before it; all of them go in once the gate is down.
    */
   private updateVanguardTestudos(dt: number): void {
@@ -717,7 +717,7 @@ export class CommanderFourGateDefenseController {
         const { position, stop } = vanguard
         const remaining = Math.hypot(stop.x - position.x, stop.z - position.z)
         if (remaining < .5) { this.releaseVanguard(block); continue }
-        // In step: no further from the gate than the share of the march the slowest vehicle has made.
+        // In step: no further from the gate than the share of the march the furthest vehicle has made.
         const halt = this.outwardDistance(stop), muster = MUSTER.vanguard + (block > 2 ? GATE_TESTUDO.rearGap : 0)
         const ahead = this.outwardDistance(position) - (halt + (1 - progress) * Math.max(0, muster - halt))
         if (ahead <= 0) continue
