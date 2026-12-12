@@ -1316,6 +1316,13 @@ export class TownMissionCombat {
       if (actor.faction === Faction.ENEMY) this.defenseEnemyGrid.insert(actor)
       else this.defenseTownGrid.insert(actor)
     }
+    // Co-op guests are never updated here, but the attackers acquire them, and the siege
+    // reads their contact, like the host's own player.
+    for (const partner of this.livingCoopPartners()) {
+      this.grid.insert(partner)
+      if (partner.faction === Faction.ENEMY) this.defenseEnemyGrid.insert(partner)
+      else this.defenseTownGrid.insert(partner)
+    }
     if (devProf) devProf.add('gridBuildMs', performance.now() - tGrid)
     // PR7 owns carrier motion, dock topology, per-gate releases and convoy routing.
     // The scene's existing grid is shared by all eight ramps.

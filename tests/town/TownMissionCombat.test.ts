@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Box3, Vector3 } from 'three'
 import { TownMissionCombat } from '../../src/town/TownMissionCombat'
 import type { NPC } from '../../src/world/NPC'
+import { Faction } from '../../src/combat/CombatFaction'
 import type { ObstacleData } from '../../src/world/Terrain'
 
 type Inputs = ConstructorParameters<typeof TownMissionCombat>
@@ -46,5 +47,32 @@ describe('Town runtime combat roster', () => {
     expect(a.combatPosition.distanceTo(b.combatPosition)).toBeGreaterThanOrEqual(1 - 1e-6)
     expect(a.combatPosition.z).toBeGreaterThanOrEqual(0.5 - 1e-6)
     expect(b.combatPosition.z).toBeGreaterThanOrEqual(0.5 - 1e-6)
+  })
+})
+
+describe('Town four-gate defense combat', () => {
+  it('lets the attackers and the siege see a living co-op guest in battle', () => {
+    const guest = { dead: false, faction: Faction.PLAYER, combatPosition: new Vector3(3, 0, 0) } as unknown as NPC
+    let attackerHostiles: NPC[] = [], siegeNearby: NPC[] = []
+    const attacker = {
+      dead: false, faction: Faction.ENEMY, combatantId: 1, combatPosition: new Vector3(0, 0, 0), group: { position: new Vector3(0, 0, 0) },
+      update: (...args: unknown[]) => { attackerHostiles = (args[11] as { getNearby(p: Vector3, r: number): NPC[] }).getNearby(new Vector3(0, 0, 0), 10) },
+    } as unknown as NPC
+    const combat = new TownMissionCombat({
+      field: { fieldNpcs: [], ambientBandits: [], veteranEnemySquads: [] },
+      defense: {
+        active: { kind: 'commander-four-gate-defense', targetActorIds: [1] }, combatEnabled: true, phase: 'ATTACKING',
+        fieldNpcs: [attacker], waitingEnemies: [], enemyMounts: [], updateFlow: () => {}, updateCivilianOrder: () => {},
+        peersFor: () => [], updateSiege: (_dt: number, grid: { getNearby(p: Vector3, r: number): NPC[] }) => { siegeNearby = grid.getNearby(new Vector3(0, 0, 0), 10) },
+      },
+      duel: { fieldNpcs: [], isParkedResident: () => false },
+    } as unknown as Inputs[0], {
+      residents: [], obstacles: [], cameraPosition: new Vector3(0, 0, 0), coopPartners: () => [guest],
+      player: () => ({ dead: true, combatPosition: new Vector3(100, 0, 100) }),
+      navigation: { resumePathSearches: () => {} }, updateCommandCue: () => {}, careerMounts: { update: () => {} },
+    } as unknown as Inputs[1])
+    combat['updateDefense'](1 / 60, 0, 0)
+    expect(siegeNearby).toContain(guest)
+    expect(attackerHostiles).toEqual([guest])
   })
 })
