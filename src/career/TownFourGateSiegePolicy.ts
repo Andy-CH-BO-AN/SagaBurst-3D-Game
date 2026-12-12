@@ -56,6 +56,10 @@ export const TOWN_FOUR_GATE_SIEGE_LANES: readonly TownSiegeLaneSpec[] = TOWN_GAT
  * (inner about 40m out, outer about 90m) rather than bunched by the gate. */
 export const TOWN_SOUTH_GATE_SIEGE_LANES: readonly TownSiegeLaneSpec[] = ([[-1, 0], [-1, 1], [1, 0], [1, 1]] as const)
   .map(([side, lane]) => ({ gateId: 'south' as const, side, lane, spread: lane ? 90 : 40 }))
+/** Farthest along-wall distance from its gate a vehicle may dock (m): a spread lane may use the whole wall. */
+export function townSiegeLaneMaxLateral(spec: Pick<TownSiegeLaneSpec, 'spread'>): number {
+  return spec.spread === undefined ? 65 : 130
+}
 /** Least along-wall distance between two vehicles docking on the same side of a gate (m). */
 export const TOWN_SIEGE_LANE_GAP = 12
 export interface TownSiegeRampAssignment extends SiegeRampAssignment<TownSiegeRampId> { gateId: TownGateId; lane: TownSiegeLane }
@@ -333,9 +337,10 @@ export function planTownSiegeRamps(layout: TownRampartLayout, obstacles: readonl
       const wanted = [...sides.get(`${gate.id}:${side}`) ?? []].sort((a, b) => a.lane - b.lane)
       if (!wanted.length) continue
       const taken: number[] = []
-      for (const { lane, spread } of wanted) {
+      for (const spec of wanted) {
+        const { lane, spread } = spec
         // Nearest the gate by default; a spread lane takes the legal lateral nearest its preferred distance.
-        const candidates = laterals.filter(lateral => lateral * side >= TOWN_CITY.gateWidth / 2 + 10 && (spread !== undefined || lateral * side <= 65))
+        const candidates = laterals.filter(lateral => lateral * side >= TOWN_CITY.gateWidth / 2 + 10 && lateral * side <= townSiegeLaneMaxLateral(spec))
           .sort((a, b) => spread === undefined ? Math.abs(a) - Math.abs(b) : Math.abs(Math.abs(a) - spread) - Math.abs(Math.abs(b) - spread))
         let chosen: TownSiegeRampPlacement | undefined
         for (const lateral of candidates) {

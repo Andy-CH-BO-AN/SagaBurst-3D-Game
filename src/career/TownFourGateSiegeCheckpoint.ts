@@ -6,7 +6,7 @@ import { TOWN_GATE_MAX_HP, TOWN_GATES } from '../town/TownLayout'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../town/TownBounds'
 import type { PersonalActorCheckpoint } from './CareerPersonalSquadMission'
 import type { TownGateBreachState } from './TownGateBreachPolicy'
-import { TOWN_FOUR_GATE_SIEGE_LANES, townSiegeFrame, townSiegeRampId, TOWN_SIEGE_DOCK_INWARD, type TownSiegeLaneSpec, type TownSiegeRampAssignment } from './TownFourGateSiegePolicy'
+import { TOWN_FOUR_GATE_SIEGE_LANES, townSiegeFrame, townSiegeLaneMaxLateral, townSiegeRampId, TOWN_SIEGE_DOCK_INWARD, type TownSiegeLaneSpec, type TownSiegeRampAssignment } from './TownFourGateSiegePolicy'
 
 export interface TownSiegeActorCheckpoint extends PersonalActorCheckpoint { entranceId: string | null; breachCompleted: boolean }
 export interface TownFourGateSiegeCheckpoint {
@@ -34,7 +34,7 @@ export function parseTownFourGateSiegeCheckpoint(value: unknown, actorLimit = 10
   lanes: readonly TownSiegeLaneSpec[] = TOWN_FOUR_GATE_SIEGE_LANES): TownFourGateSiegeCheckpoint | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const raw = value as TownFourGateSiegeCheckpoint
-  const laneIds = new Set<string>(lanes.map(lane => townSiegeRampId(lane.gateId, lane.side, lane.lane)))
+  const laneById = new Map<string, TownSiegeLaneSpec>(lanes.map(lane => [townSiegeRampId(lane.gateId, lane.side, lane.lane), lane]))
   if (raw.version !== 1 || !['roman', 'viking'].includes(raw.faction) || !Array.isArray(raw.ramps) || raw.ramps.length !== lanes.length
     || !Array.isArray(raw.gates) || raw.gates.length !== 4 || !raw.actors || typeof raw.actors !== 'object' || Array.isArray(raw.actors)
     || Object.keys(raw.actors).length > actorLimit || !uniqueIds(raw.playerCommandedActorIds, actorLimit)) return undefined
@@ -42,7 +42,7 @@ export function parseTownFourGateSiegeCheckpoint(value: unknown, actorLimit = 10
   for (const ramp of raw.ramps) {
     const a = ramp?.assignment
     if (!a || !TOWN_GATES.some(g => g.id === a.gateId) || ![-1, 1].includes(a.side) || ![0, 1].includes(a.lane)
-      || a.id !== townSiegeRampId(a.gateId, a.side, a.lane) || !laneIds.has(a.id)
+      || a.id !== townSiegeRampId(a.gateId, a.side, a.lane) || !laneById.has(a.id)
       || rampIds.has(a.id) || !uniqueIds(a.pusherIds, 4) || a.pusherIds.length !== 4 || !uniqueIds(a.assaultIds, 6) || a.assaultIds.length !== 6
       || !point(ramp.position) || !finite(ramp.hp, DAMAGEABLE_OBSTACLE_HP.siege_ramp) || !finite(ramp.travelDistance, 700) || ramp.travelDistance <= 0
       || !finite(ramp.distance, ramp.travelDistance) || !finite(ramp.dockingProgress, 1) || typeof ramp.stagingZ !== 'number' || !Number.isFinite(ramp.stagingZ)
@@ -92,7 +92,7 @@ export function parseTownFourGateSiegeCheckpoint(value: unknown, actorLimit = 10
     const outwardDistance = (front.x - frame.gate.x) * frame.outward.x + (front.z - frame.gate.z) * frame.outward.z
     if (Math.abs(outwardDistance - (SIEGE_RAMP.bridgeLength - TOWN_SIEGE_DOCK_INWARD + ramp.travelDistance - ramp.distance)) > .01) return undefined
     const lateral = (front.x - frame.gate.x) * frame.tangent.x + (front.z - frame.gate.z) * frame.tangent.z
-    if (lateral * ramp.assignment.side < 17 || Math.abs(lateral) > 65) return undefined
+    if (lateral * ramp.assignment.side < 17 || Math.abs(lateral) > townSiegeLaneMaxLateral(laneById.get(ramp.assignment.id)!)) return undefined
   }
   return { version: 1, faction: raw.faction, playerCommandedActorIds: [...raw.playerCommandedActorIds],
     ramps: raw.ramps.map(r => ({ assignment: { id: r.assignment.id, gateId: r.assignment.gateId, side: r.assignment.side, lane: r.assignment.lane,

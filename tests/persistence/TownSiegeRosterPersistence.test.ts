@@ -1,6 +1,6 @@
 import { TOWN_GATE_MAX_HP } from '../../src/town/TownLayout'
 import { Vector3 } from 'three'
-import { allocateTownSiegeCrews, createTownSiegeCrewSlots, townSiegeFrame } from '../../src/career/TownFourGateSiegePolicy'
+import { allocateTownSiegeCrews, createTownSiegeCrewSlots, townSiegeFrame, TOWN_FOUR_GATE_SIEGE_LANES, TOWN_SOUTH_GATE_SIEGE_LANES, type TownSiegeRampAssignment } from '../../src/career/TownFourGateSiegePolicy'
 import { parseTownFourGateSiegeCheckpoint, type TownFourGateSiegeCheckpoint } from '../../src/career/TownFourGateSiegeCheckpoint'
 import { TownGateBreachPolicy } from '../../src/career/TownGateBreachPolicy'
 import { describe, expect, it } from 'vitest'
@@ -120,12 +120,12 @@ describe('siege checkpoint ownership', () => {
   })
 })
 
-function fourGateCheckpoint(): TownFourGateSiegeCheckpoint {
-  const assignments = allocateTownSiegeCrews(createTownSiegeCrewSlots('roman'))
+function fourGateCheckpoint(lanes = TOWN_FOUR_GATE_SIEGE_LANES, lateral = (_: TownSiegeRampAssignment) => 25): TownFourGateSiegeCheckpoint {
+  const assignments = allocateTownSiegeCrews(createTownSiegeCrewSlots('roman', lanes), lanes)
   const policy = new TownGateBreachPolicy(() => [])
   return { version: 1, faction: 'roman', ramps: assignments.map(assignment => {
     const f = townSiegeFrame(assignment.gateId)
-    const position = new Vector3(f.gate.x, 10, f.gate.z).addScaledVector(f.outward, 41.9).addScaledVector(f.tangent, assignment.side * 25)
+    const position = new Vector3(f.gate.x, 10, f.gate.z).addScaledVector(f.outward, 41.9).addScaledVector(f.tangent, assignment.side * lateral(assignment))
     return { assignment, stagingZ: position.z, position: { x: position.x, y: position.y, z: position.z },
       hp: 3000, state: 'PUSHING', distance: 0, travelDistance: 40, dockingProgress: 0 }
   }), gates: policy.snapshot().map(gate => ({ ...gate, hp: TOWN_GATE_MAX_HP })), playerCommandedActorIds: [],
@@ -165,6 +165,12 @@ describe('four-gate checkpoint boundary', () => {
     expect(parseTownFourGateSiegeCheckpoint(undocked)).toBeUndefined()
     east.position.x -= 40
     expect(parseTownFourGateSiegeCheckpoint(undocked)).toEqual(undocked)
+  })
+
+  it('accepts the south-gate siege vehicles spread along the whole wall, but no farther than 65m for the four-gate layout', () => {
+    const spread = fourGateCheckpoint(TOWN_SOUTH_GATE_SIEGE_LANES, a => a.lane ? 100 : 40)
+    expect(parseTownFourGateSiegeCheckpoint(spread, 1024, TOWN_SOUTH_GATE_SIEGE_LANES)).toEqual(spread)
+    expect(parseTownFourGateSiegeCheckpoint(fourGateCheckpoint(undefined, () => 100))).toBeUndefined()
   })
 
   it('accepts an expanded >1024-actor checkpoint in TownFourGateSiege while still rejecting oversized saves', () => {
