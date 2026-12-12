@@ -1,6 +1,6 @@
 import { GATEHOUSE_SHELL, gatehouseLocal } from '../../src/town/TownGatehouse'
 import { SpatialGrid } from '../../src/world/SpatialGrid'
-import { commanderFourGateCurtainArcherIds, commanderFourGateMissionSquads, fourGateHallCivilianLoadout, fourGateHallDefenderIds, fourGateHallHeavyLoadout, fourGateReserveOfficerShield, fourGateReserveTrooperLoadout } from '../../src/career/CommanderFourGateDefenseRoster'
+import { commanderFourGateCurtainArcherIds, commanderFourGateHeroAssetIds, commanderFourGateMissionSquads, createCommanderFourGateDefenseRoster, fourGateHallCivilianLoadout, fourGateHallDefenderIds, fourGateHallHeavyLoadout, fourGateReserveOfficerShield, fourGateReserveTrooperLoadout } from '../../src/career/CommanderFourGateDefenseRoster'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../../src/town/TownBounds'
 import type { Player } from '../../src/player/Player'
 import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
@@ -74,6 +74,11 @@ describe('Siege deployment and shared rule ownership', () => {
     expect(curtain.every(id => uncommanded.has(id) && isAutonomousTownGuard(id) && !officialCommandIsPlayerControlled(mission.officialSquad!, id))).toBe(true)
     const archers = [...post('wall-archer'), ...curtain]
     const docks = [...deployment.docks.values()].map(along)
+    // The four vehicles spread along the wall, two either side, instead of bunching by the gate.
+    for (const side of [-1, 1]) {
+      const out = docks.filter(d => d * side > 0).map(d => Math.abs(d)).sort((a, b) => a - b)
+      expect(out.length === 2 && out[0] >= 30 && out[1] - out[0] >= 30).toBe(true)
+    }
     // Aggregate checks: one expectation per rule keeps this leaf inside the per-case budget.
     expect(archers.filter(id => {
       const station = deployment.stations.get(id)!
@@ -105,6 +110,15 @@ describe('Siege deployment and shared rule ownership', () => {
     expect(hall.every(id => !commanded.has(id) && deployment.stations.get(id)?.kind === 'hall'
       && !officialCommandIsPlayerControlled(mission.officialSquad!, id))).toBe(true)
     expect(hall.filter(isCommanderFourGateHallTrooper).every(isAutonomousTownGuard)).toBe(true)
+  })
+
+  it('lists every hero body the south-gate troops wear, heavy cavalry included, for the Town preload', () => {
+    const ids = new Set(commanderFourGateHeroAssetIds('preload'))
+    for (const faction of ['roman', 'viking'] as const) {
+      const roster = createCommanderFourGateDefenseRoster('preload', faction)
+      expect(roster.heavyCavalry.some(spec => spec.visualAssetId)).toBe(true)
+      expect(roster.all.filter(spec => spec.visualAssetId && !ids.has(spec.visualAssetId))).toEqual([])
+    }
   })
 
   it('starts every gate\'s vehicles equally far out, even at the off-centre east gate', () => {

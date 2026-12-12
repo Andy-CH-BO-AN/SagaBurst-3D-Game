@@ -44,14 +44,18 @@ export interface TownSiegeEscortClearance {
 
 /** 0 is the vehicle nearest the gate on its side; 1 a second vehicle farther out on the same side. */
 export type TownSiegeLane = 0 | 1
-/** One siege vehicle's place: its gate, the side of the gate and the lane on that side. */
-export interface TownSiegeLaneSpec { gateId: TownGateId; side: -1 | 1; lane: TownSiegeLane }
+/**
+ * One siege vehicle's place: its gate, the side of the gate and the lane on that side. `spread` is the
+ * preferred along-wall distance from the gate (m); without it the vehicle docks as near the gate as it can.
+ */
+export interface TownSiegeLaneSpec { gateId: TownGateId; side: -1 | 1; lane: TownSiegeLane; spread?: number }
 /** The original four-gate layout: one vehicle either side of every gate. */
 export const TOWN_FOUR_GATE_SIEGE_LANES: readonly TownSiegeLaneSpec[] = TOWN_GATES.flatMap(gate =>
   ([-1, 1] as const).map(side => ({ gateId: gate.id, side, lane: 0 as const })))
-/** Commander V's single-gate siege: two vehicles either side of the south gate. */
+/** Commander V's single-gate siege: two vehicles either side of the south gate, spread along the wall
+ * (inner about 40m out, outer about 90m) rather than bunched by the gate. */
 export const TOWN_SOUTH_GATE_SIEGE_LANES: readonly TownSiegeLaneSpec[] = ([[-1, 0], [-1, 1], [1, 0], [1, 1]] as const)
-  .map(([side, lane]) => ({ gateId: 'south' as const, side, lane }))
+  .map(([side, lane]) => ({ gateId: 'south' as const, side, lane, spread: lane ? 90 : 40 }))
 /** Least along-wall distance between two vehicles docking on the same side of a gate (m). */
 export const TOWN_SIEGE_LANE_GAP = 12
 export interface TownSiegeRampAssignment extends SiegeRampAssignment<TownSiegeRampId> { gateId: TownGateId; lane: TownSiegeLane }
@@ -328,10 +332,11 @@ export function planTownSiegeRamps(layout: TownRampartLayout, obstacles: readonl
     for (const side of [-1, 1] as const) {
       const wanted = [...sides.get(`${gate.id}:${side}`) ?? []].sort((a, b) => a.lane - b.lane)
       if (!wanted.length) continue
-      const candidates = laterals.filter(lateral => lateral * side >= TOWN_CITY.gateWidth / 2 + 10 && lateral * side <= 65)
-        .sort((a, b) => Math.abs(a) - Math.abs(b))
       const taken: number[] = []
-      for (const { lane } of wanted) {
+      for (const { lane, spread } of wanted) {
+        // Nearest the gate by default; a spread lane takes the legal lateral nearest its preferred distance.
+        const candidates = laterals.filter(lateral => lateral * side >= TOWN_CITY.gateWidth / 2 + 10 && (spread !== undefined || lateral * side <= 65))
+          .sort((a, b) => spread === undefined ? Math.abs(a) - Math.abs(b) : Math.abs(Math.abs(a) - spread) - Math.abs(Math.abs(b) - spread))
         let chosen: TownSiegeRampPlacement | undefined
         for (const lateral of candidates) {
           if (taken.some(other => Math.abs(other - lateral) < TOWN_SIEGE_LANE_GAP)) continue

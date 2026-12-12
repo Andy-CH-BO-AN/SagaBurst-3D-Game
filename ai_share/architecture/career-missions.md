@@ -59,10 +59,11 @@
   - 5、6 隊：門後拒馬龜甲陣（100 人，堵住門洞）；7 隊：門後前排遠程（羅馬標槍、維京弓）；8 隊：門後後排弓兵；7、8 隊站在距城門 30m 起的弧線上。
   - 0 號中央機動騎兵隊（50 騎）：在城鎮中心北側（背面）集結，避開流矢。平民與商人不在這隊。
   - 城鎮中心守軍、巨鷹、指揮塔與私兵規則不變；自主守衛（`autonomousActorIds`）包含巨鷹、指揮塔、城垛弓兵與城鎮中心守軍。
+- Town 預載 `commanderFourGateHeroAssetIds` 列出的全部英雄模型（含重騎兵 T4），再排入任何任務部隊。
 - 攻方 800 人：4 台攻城車 ×（10 名 Crew＋90 人護車龜甲陣），4 個門前龜甲陣 ×50（`<mission>:south:vanguard:<block>:…`），190 名弓兵（`:south:archer:<n>`），10 名重騎兵（T5 隊長＋9 名 T4，`:south:heavy-cavalry:…`）。
 - 階段：DEPLOYING 等待本城／HR／坐騎 → 保存 PREPARING 後準備 → 零秒保存 SPAWNING 才部署敵軍 → 全部就緒並保存 ATTACKING 才進攻。勝利：消滅全部目標，或有效戰鬥達時限且守方仍有人。時間、傷亡、命令、護航收據與勝利原因都在現行 checkpoint。
 - 新任務一律滿編滿血進場：`freshCommanderFourGateDefenseEntry` 不帶入小鎮當下的 Player／坐騎／居民／HR 傷勢。
-- 部署：`CommanderFourGateDefenseDeployment` 依真實 walk surfaces 與實體障礙選站。攻城車以 `COMMANDER_FOUR_GATE_SIEGE_LANES`（南門左右各兩條車道）規劃；`FOUR_GATE_SIEGE_ESCORT_CLEARANCE.edgeReserve` 讓車隊集結點離開南方邊界的山賊營地。城牆龜甲陣佔各車接牆口最近的走道；城樓遊俠佔 gatehouse 窗口；城牆弓兵三排（後排只需較遠的射線越過城垛）避開接牆口、樓梯、城樓與牆角後平均散開。
+- 部署：`CommanderFourGateDefenseDeployment` 依真實 walk surfaces 與實體障礙選站。攻城車以 `COMMANDER_FOUR_GATE_SIEGE_LANES`（南門左右各兩條車道，依 `spread` 偏好沿城牆分散在離門約 40m 與 90m 處，取最接近的合法位置）規劃；`FOUR_GATE_SIEGE_ESCORT_CLEARANCE.edgeReserve` 讓車隊集結點離開南方邊界的山賊營地。城牆龜甲陣佔各車接牆口最近的走道；城樓遊俠佔 gatehouse 窗口；城牆弓兵三排（後排只需較遠的射線越過城垛）避開接牆口、樓梯、城樓與牆角後平均散開。
 - 攻方行為：
   - 護車龜甲陣（`CommanderInfantryEscort`，checkpoint v2）跟在本車後方，本車 DOCKED／毀棄／停滯／全組死亡時保存 receipt，再經 `TownFourGateSiege.resumeExternalMovement` 從本車接牆口入城。
   - 門前龜甲陣與最慢的攻城車同步推進（不比它的推進比例更靠前），到門前、城門開啟或陣形散掉即 Charge。

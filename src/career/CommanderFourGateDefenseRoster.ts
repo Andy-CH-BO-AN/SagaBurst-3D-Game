@@ -1,3 +1,4 @@
+import type { HeroAssetId } from '../world/HeroAssetCatalog'
 import type { NpcSpawnSpec } from '../battle/BattleSpawner'
 import { HEAVY_T4_HERO, resolveT4UnitLoadout, T4_UNIT_PROFILES } from '../battle/T4HeroCatalog'
 import { UNIT_PRESETS, type UnitPresetId } from '../battle/UnitPresetCatalog'
@@ -408,4 +409,16 @@ export function createCommanderFourGateDefenseRoster(missionId: string, faction:
   const ground = [...crew.map(slot => slot.spec), ...infantry, ...vanguard, ...archers, ...heavyCavalry]
   return { crew, infantry, vanguard, archers, heavyCavalry, ground, all: [...ground],
     gateByActorId: new Map(slots.map(slot => [slot.actorId, slot.gateId])), slotByActorId: new Map(slots.map(slot => [slot.actorId, slot])) }
+}
+
+/** Every hero body this mission's spawned troops (attackers, garrison, curtain and hall) can wear, for
+ * either faction: the Town preloads them all before any of these troops is queued. */
+export function commanderFourGateHeroAssetIds(missionId: string): HeroAssetId[] {
+  const ids = new Set<HeroAssetId>()
+  for (const faction of ['roman', 'viking'] as const) {
+    const specs = [...createCommanderFourGateDefenseRoster(missionId, faction).all, ...createCommanderFourGateGarrison(missionId, faction),
+      ...createCommanderFourGateCurtainArchers(missionId, faction), ...createCommanderFourGateHallTroops(missionId, faction)]
+    for (const spec of specs) if (spec.visualAssetId) ids.add(spec.visualAssetId)
+  }
+  return [...ids]
 }
