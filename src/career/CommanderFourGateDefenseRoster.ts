@@ -19,8 +19,9 @@ export const COMMANDER_FOUR_GATE_DEFENSE_ID = 'commander-four-gate-defense'
  * with their T3 cavalry, eagle archers). */
 export const COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION = 7 as const
 export type CommanderEnemyRosterVersion = typeof COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION
-/** 7: every gate squad defends the south gate (wall testudos, archers, barricade testudo, ranged arc). */
-export const COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION = 7 as const
+/** 8: every gate squad defends the south gate (wall testudos, archers, barricade testudo, ranged arc),
+ * with a reserve of archers on the north wall. */
+export const COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION = 8 as const
 export const FOUR_GATE_SQUAD_SIZE = 50
 export const FOUR_GATE_RESERVE_SQUAD = 10
 /** The only gate under attack; the other three stay shut and are never assaulted. */
@@ -44,6 +45,8 @@ export const COMMANDER_FOUR_GATE_DEFENSE_ENEMIES = COMMANDER_FOUR_GATE_SIEGE_LAN
   + COMMANDER_FOUR_GATE_ARCHERS + COMMANDER_FOUR_GATE_HEAVY_CAVALRY + COMMANDER_FOUR_GATE_LIGHT_CAVALRY + COMMANDER_FOUR_GATE_EAGLE_ARCHERS
 /** Uncommanded T3 archers spread along the south wall. They are not squad members. */
 export const COMMANDER_FOUR_GATE_CURTAIN_ARCHERS = 50
+/** Uncommanded T3 archers spread along the north wall as a reserve. They are not squad members. */
+export const COMMANDER_FOUR_GATE_NORTH_RESERVE_ARCHERS = 50
 export const COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS = 180
 
 /** `heavy-cavalry` is the whole cavalry reserve: the T4/T5 heavy cavalry and the T3 cavalry riding with them. */
@@ -375,9 +378,21 @@ export function commanderFourGateCurtainArcherIds(missionId: string): string[] {
   return Array.from({ length: COMMANDER_FOUR_GATE_CURTAIN_ARCHERS }, (_, i) => `${missionId}:${COMMANDER_FOUR_GATE_ATTACKED_GATE}:curtain:archer:${i + 1}`)
 }
 
-/** Permanent eagle and watchtower guards, plus this mission's curtain archers. */
+export function commanderFourGateNorthReserveArcherIds(missionId: string): string[] {
+  return Array.from({ length: COMMANDER_FOUR_GATE_NORTH_RESERVE_ARCHERS }, (_, i) => `${missionId}:north:reserve:archer:${i + 1}`)
+}
+
+/** Permanent eagle and watchtower guards, plus this mission's curtain archers, north reserve and hall company. */
 export function fourGateAutonomousActorIds(missionId: string): string[] {
-  return [...TOWN_AUTONOMOUS_GUARD_IDS, ...commanderFourGateCurtainArcherIds(missionId), ...fourGateHallDefenderIds(missionId)]
+  return [...TOWN_AUTONOMOUS_GUARD_IDS, ...commanderFourGateCurtainArcherIds(missionId), ...commanderFourGateNorthReserveArcherIds(missionId),
+    ...fourGateHallDefenderIds(missionId)]
+}
+
+export function createCommanderFourGateNorthReserveArchers(missionId: string, faction: CharacterFaction): NpcSpawnSpec[] {
+  const gate = TOWN_GATES.find(gate => gate.id === 'north')!
+  return commanderFourGateNorthReserveArcherIds(missionId).map(actorId => ({ actorId, ...townGatePoint(gate, 0, 20),
+    faction: Faction.TOWN, characterFaction: faction, aiType: AIType.RANGED, name: 'North reserve archer T3', tier: 3, characterTier: 3,
+    cavalry: false, respawnEnabled: false, ...fourGateFootLoadout(faction, 'archer', 3) }))
 }
 
 export function createCommanderFourGateCurtainArchers(missionId: string, faction: CharacterFaction): NpcSpawnSpec[] {
@@ -450,7 +465,8 @@ export function commanderFourGateHeroAssetIds(missionId: string): HeroAssetId[] 
   const ids = new Set<HeroAssetId>()
   for (const faction of ['roman', 'viking'] as const) {
     const specs = [...createCommanderFourGateDefenseRoster(missionId, faction).all, ...createCommanderFourGateGarrison(missionId, faction),
-      ...createCommanderFourGateCurtainArchers(missionId, faction), ...createCommanderFourGateHallTroops(missionId, faction)]
+      ...createCommanderFourGateCurtainArchers(missionId, faction), ...createCommanderFourGateNorthReserveArchers(missionId, faction),
+      ...createCommanderFourGateHallTroops(missionId, faction)]
     for (const spec of specs) if (spec.visualAssetId) ids.add(spec.visualAssetId)
   }
   return [...ids]

@@ -1,6 +1,6 @@
 import { GATEHOUSE_SHELL, gatehouseLocal } from '../../src/town/TownGatehouse'
 import { SpatialGrid } from '../../src/world/SpatialGrid'
-import { commanderFourGateCurtainArcherIds, commanderFourGateHeroAssetIds, commanderFourGateMissionSquads, createCommanderFourGateDefenseRoster, fourGateHallCivilianLoadout, fourGateHallDefenderIds, fourGateHallHeavyLoadout, fourGateReserveOfficerShield, fourGateReserveTrooperLoadout } from '../../src/career/CommanderFourGateDefenseRoster'
+import { commanderFourGateCurtainArcherIds, commanderFourGateNorthReserveArcherIds, commanderFourGateHeroAssetIds, commanderFourGateMissionSquads, createCommanderFourGateDefenseRoster, fourGateHallCivilianLoadout, fourGateHallDefenderIds, fourGateHallHeavyLoadout, fourGateReserveOfficerShield, fourGateReserveTrooperLoadout } from '../../src/career/CommanderFourGateDefenseRoster'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../../src/town/TownBounds'
 import type { Player } from '../../src/player/Player'
 import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
@@ -92,6 +92,12 @@ describe('Siege deployment and shared rule ownership', () => {
       closest = Math.min(closest, Math.hypot(line[i].x - line[j].x, line[i].z - line[j].z))
     }
     expect(closest).toBeGreaterThanOrEqual(2.29)
+    // The north wall's 50 reserve archers stand spread along that wall, outside every squad.
+    const north = commanderFourGateNorthReserveArcherIds(mission.id), northFrame = townSiegeFrame('north')
+    const northAlong = north.map(id => { const st = deployment.stations.get(id)!; return (st.x - northFrame.gate.x) * northFrame.tangent.x + (st.z - northFrame.gate.z) * northFrame.tangent.z })
+    expect(north.length === 50 && north.every(id => uncommanded.has(id) && isAutonomousTownGuard(id)
+      && deployment.stations.get(id)?.kind === 'wall' && townRampartHeight(layout, deployment.stations.get(id)!.x, deployment.stations.get(id)!.z) !== null)
+      && northAlong.some(d => d > 30) && northAlong.some(d => d < -30)).toBe(true)
     // Behind the gate: the barricade testudo's spears cover the portal; the ranged arc stands 50m+ back, facing the gate.
     const depth = (id: string) => gatehouseLocal(gate, deployment.stations.get(id)!)
     expect(post('barricade').every(id => deployment.stations.get(id)!.kind === 'cavalry' && -depth(id).z >= FOUR_GATE_GROUND_FRONT - .001)).toBe(true)

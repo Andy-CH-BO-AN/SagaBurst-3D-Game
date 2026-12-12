@@ -5,7 +5,7 @@ import { TOWN_CITY, TOWN_GATES, TOWN_GARRISON_EAGLE_SITES, TOWN_PRIVATE_EAGLE_SI
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import { rampartHeightIndex, surfaceBox, TOWN_RAMPART, type TownRampartLayout } from '../town/TownRamparts'
 import { COMMANDER_INFANTRY_ESCORT } from './CommanderInfantryEscort'
-import { COMMANDER_FOUR_GATE_ATTACKED_GATE, COMMANDER_FOUR_GATE_SIEGE_LANES, commanderFourGateCurtainArcherIds, commanderFourGateDefenderSlots, commanderFourGateMissionSquads, fourGateHallDefenderIds, FOUR_GATE_RESERVE_SQUAD, type CommanderFourGateGarrisonSlot } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_ATTACKED_GATE, COMMANDER_FOUR_GATE_SIEGE_LANES, commanderFourGateCurtainArcherIds, commanderFourGateNorthReserveArcherIds, commanderFourGateDefenderSlots, commanderFourGateMissionSquads, fourGateHallDefenderIds, FOUR_GATE_RESERVE_SQUAD, type CommanderFourGateGarrisonSlot } from './CommanderFourGateDefenseRoster'
 import { planFourGateHallTestudo, planFourGateRearCavalry } from './FourGateMuster'
 import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import { FOUR_GATE_GROUND_FRONT } from '../town/TownGateBarricades'
@@ -25,6 +25,8 @@ export interface CommanderFourGateDefenseDeployment {
   stations: Map<string, Station>
   /** Uncommanded curtain archers, keyed by the wall they stand on. Not members of sectors. */
   curtainArcherIds: ReadonlyMap<TownGateId, readonly string[]>
+  /** Uncommanded reserve archers on the north wall; they charge once few attackers remain. */
+  northReserveArcherIds: readonly string[]
   /** Every gate-squad seat by actor id: its post, kit and (wall testudos) vehicle. */
   seats: ReadonlyMap<string, CommanderFourGateGarrisonSlot>
   /** Each vehicle's wall testudo, keyed by the vehicle whose dock it holds. */
@@ -418,6 +420,10 @@ export function planCommanderFourGateDefenseDeployment(missionId: string, roster
   const archerIds = interleave([[...overflow, ...byPost('wall-archer').map(seat => seat.actorId)], curtainIds])
   const archerPosts = placeEvenPosts(gateId, wallArcherSamples(gateId, layout, obstacles, placements), archerIds.length, occupied)
   archerIds.forEach((id, index) => stations.set(id, archerPosts[index]))
+  // The north wall's reserve archers, spread evenly along that wall (no vehicle docks there).
+  const northIds = commanderFourGateNorthReserveArcherIds(missionId)
+  const northPosts = placeEvenPosts('north', wallArcherSamples('north', layout, obstacles, []), northIds.length, occupied)
+  northIds.forEach((id, index) => stations.set(id, northPosts[index]))
   // Behind the gate: the barricade testudo's spears and swords, then the ranged arc (javelins in front).
   const spearYard = groundStations(gateId, obstacles, 'spear'), meleeYard = groundStations(gateId, obstacles, 'melee')
   for (const seat of byPost('barricade')) assign(seat.actorId, seat.role === 'spear' ? spearYard : meleeYard)
@@ -430,7 +436,7 @@ export function planCommanderFourGateDefenseDeployment(missionId: string, roster
   const wallActorIds = sectorSquads.filter(squad => squad.squadId <= 4).flatMap(squad => squad.actorIds)
   const cavalryActorIds = sectorSquads.filter(squad => squad.squadId > 4).flatMap(squad => squad.actorIds)
   if ([...wallActorIds, ...cavalryActorIds].some(id => !stations.has(id))) throw new Error('Incomplete south gate deployment')
-  return { sectors: [{ gateId, wallActorIds, cavalryActorIds }], stations, curtainArcherIds: new Map([[gateId, curtainIds]]),
+  return { sectors: [{ gateId, wallActorIds, cavalryActorIds }], stations, curtainArcherIds: new Map([[gateId, curtainIds]]), northReserveArcherIds: northIds,
     seats, wallTestudos, docks,
     hall: { actorIds: hallIds, center: hall.center, forward: hall.forward, maxWidth: hall.maxWidth } }
 }

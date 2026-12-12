@@ -6,6 +6,7 @@ import type { MobileSiegeRampState } from '../campaign/MobileSiegeRampController
  * - the barricade testudo and the ranged arc once half the gate testudos are down;
  * - the cavalry behind the town center once half the barricade testudo is down, once anyone reaches
  *   or strikes one of them, or once the enemy heavy cavalry charge;
+ * - the north wall's reserve archers once 100 attackers remain;
  * - the town-center company once the whole attacking army is down to a handful.
  * The attackers' heavy cavalry charge once the army has lost 40%, once the gate is down, or once anyone strikes them.
  * Every trigger only ever becomes true, so a reload re-derives the same charges from saved state.
@@ -15,6 +16,8 @@ export const FOUR_GATE_DEFENDER_CHARGE = {
   halfDownShare: .5,
   /** The town-center company charges once this few attackers remain in the whole army. */
   hallEnemiesRemaining: 50,
+  /** The north wall's reserve archers charge once this few attackers remain in the whole army. */
+  northReserveEnemiesRemaining: 100,
   /** The attackers' heavy cavalry charge once the army has lost this share. */
   heavyCavalryLossShare: .4,
   /** A hostile on about the same level this close to a member is contact (m). */
@@ -33,6 +36,10 @@ export function fourGateHalfDown(total: number, down: number): boolean {
 
 export function fourGateHallShouldCharge(remainingEnemies: number): boolean {
   return remainingEnemies <= FOUR_GATE_DEFENDER_CHARGE.hallEnemiesRemaining
+}
+
+export function fourGateNorthReserveShouldCharge(remainingEnemies: number): boolean {
+  return remainingEnemies <= FOUR_GATE_DEFENDER_CHARGE.northReserveEnemiesRemaining
 }
 
 export function fourGateHeavyCavalryShouldCharge(total: number, down: number): boolean {

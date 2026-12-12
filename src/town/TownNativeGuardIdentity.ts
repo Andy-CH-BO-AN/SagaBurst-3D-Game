@@ -9,6 +9,8 @@ const EAGLE_RIDER_IDS = new Set(TOWN_EAGLE_RIDER_IDS)
 const ENEMY_TOWN_PREFIX = 'enemy-town:'
 /** Mission curtain archers: `<mission>:south:curtain:archer:<1-50>`. Not part of the permanent Town set. */
 const CURTAIN_ARCHER_ID = /:south:curtain:archer:(?:[1-9]|[1-4]\d|50)$/
+/** Mission north-wall reserve archers: `<mission>:north:reserve:archer:<1-50>`. */
+const NORTH_RESERVE_ARCHER_ID = /:north:reserve:archer:(?:[1-9]|[1-4]\d|50)$/
 /** Mission hall heavy infantry: `<mission>:hall:sword:<1-19>` and `<mission>:hall:spear:<1-10>`. */
 const HALL_TROOP_ID = /:hall:(?:sword:(?:[1-9]|1\d)|spear:(?:[1-9]|10))$/
 const canonicalGuardId = (actorId: string) =>
@@ -16,13 +18,16 @@ const canonicalGuardId = (actorId: string) =>
 export function isCommanderFourGateCurtainArcher(actorId: string): boolean {
   return CURTAIN_ARCHER_ID.test(canonicalGuardId(actorId))
 }
+export function isCommanderFourGateNorthReserveArcher(actorId: string): boolean {
+  return NORTH_RESERVE_ARCHER_ID.test(canonicalGuardId(actorId))
+}
 export function isCommanderFourGateHallTrooper(actorId: string): boolean {
   return HALL_TROOP_ID.test(canonicalGuardId(actorId))
 }
 /** Hot per-frame Town ownership check: no string allocation for ordinary IDs. */
 export function isAutonomousTownGuard(actorId: string): boolean {
   const id = canonicalGuardId(actorId)
-  return AUTONOMOUS_GUARD_IDS.has(id) || CURTAIN_ARCHER_ID.test(id) || HALL_TROOP_ID.test(id)
+  return AUTONOMOUS_GUARD_IDS.has(id) || CURTAIN_ARCHER_ID.test(id) || NORTH_RESERVE_ARCHER_ID.test(id) || HALL_TROOP_ID.test(id)
 }
 /** Native Town eagle garrison riders (巨鷹隊), independent of live mount or flight state. */
 export function isTownEagleRider(actorId: string): boolean {
