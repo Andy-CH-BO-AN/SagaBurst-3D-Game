@@ -1,6 +1,7 @@
 import type { CampaignGateState } from '../campaign/CampaignGate'
 import type { MobileSiegeRampState } from '../campaign/MobileSiegeRampController'
 import { TOWN_GATES, type TownGateId } from '../town/TownLayout'
+import { FOUR_GATE_DEFENDER_CHARGE, fourGateHalfDown } from './CommanderFourGateDefenderCharge'
 
 /** 守城 HUD 只讀資料模型：由唯讀 source 組成顯示字串與狀態，不擁有、不修改任何戰鬥狀態。 */
 export type FourGateHudGateStatus = 'intact' | 'damaged' | 'critical' | 'open' | 'breached'
@@ -57,6 +58,12 @@ export function fourGateHudPhase(input: FourGateHudPhaseInput): FourGateHudPhase
   }
 }
 
+/** The attacker groups the defenders' charges answer to, in display order. */
+export type FourGateHudEnemyGroupKey = 'climbers' | 'vanguard' | 'archers' | 'heavy-cavalry'
+export const FOUR_GATE_HUD_ENEMY_GROUP_LABELS: Readonly<Record<FourGateHudEnemyGroupKey, string>> = {
+  climbers: '登城部隊', vanguard: '門前龜甲', archers: '弓兵', 'heavy-cavalry': '重騎兵',
+}
+
 export interface FourGateHudSource {
   phase: string | null
   preparationRemaining: number
@@ -64,25 +71,40 @@ export interface FourGateHudSource {
   spectating: boolean
   friendlyAlive: number
   enemyAlive: number
+  /** The whole attacking roster, for the heavy cavalry's loss trigger. */
+  enemyTotal: number
+  heavyCavalryCharged: boolean
   gates: readonly {
     id: TownGateId
-    defendersAlive: number
-    defendersTotal: number
     gateState: CampaignGateState | undefined
     gateHpRatio: number
-    ramps: readonly [MobileSiegeRampState | undefined, MobileSiegeRampState | undefined]
+    ramps: readonly (MobileSiegeRampState | undefined)[]
   }[]
+  /** Alive counts unspawned attackers as alive, like `enemyAlive`. */
+  enemyGroups: readonly { key: FourGateHudEnemyGroupKey; alive: number; total: number }[]
 }
 
 export interface FourGateHudGateView {
   id: TownGateId
   name: string
-  count: string
-  /** 0–100，整數百分比，守軍剩餘比例。 */
+  /** Gate durability, 0–100. */
   percent: number
   status: FourGateHudGateStatus
   statusLabel: string
-  ramps: readonly [FourGateHudRampStatus, FourGateHudRampStatus]
+  /** Vehicles along the wall, left to right. */
+  ramps: readonly FourGateHudRampStatus[]
+}
+export interface FourGateHudEnemyGroupView {
+  key: FourGateHudEnemyGroupKey
+  label: string
+  count: string
+  /** 0–100, survivors of the group. */
+  percent: number
+  /** Survivor percentage at which the group's trigger fires, drawn as a mark on its bar. */
+  threshold?: number
+  /** What the group's losses set off, or that it already has. */
+  note: string
+  triggered: boolean
 }
 export interface FourGateHudView extends FourGateHudPhaseView {
   friendly: number
@@ -90,11 +112,35 @@ export interface FourGateHudView extends FourGateHudPhaseView {
   /** 0–100，我方在雙方存活總數中的比例；雙方皆為 0 時為 50。 */
   friendlyPercent: number
   gates: readonly FourGateHudGateView[]
+  enemyGroups: readonly FourGateHudEnemyGroupView[]
 }
 
 const percent = (alive: number, total: number): number => total > 0 ? Math.round(Math.max(0, Math.min(1, alive / total)) * 100) : 0
 
-/** 四門固定依 北、東、南、西 排列，不隨戰況重排。 */
+/** Half-down groups and what their losses release on the defending side. */
+const HALF_DOWN_NOTES: Partial<Record<FourGateHudEnemyGroupKey, readonly [before: string, after: string]>> = {
+  climbers: ['折半時城牆守軍衝鋒', '城牆守軍已衝鋒'],
+  vanguard: ['折半時門後守軍衝鋒', '門後守軍已衝鋒'],
+}
+
+function enemyGroupView(group: FourGateHudSource['enemyGroups'][number], source: FourGateHudSource): FourGateHudEnemyGroupView {
+  const { key, alive, total } = group
+  const base = { key, label: FOUR_GATE_HUD_ENEMY_GROUP_LABELS[key], count: `${alive}/${total}`, percent: percent(alive, total) }
+  const notes = HALF_DOWN_NOTES[key]
+  if (notes) {
+    const triggered = fourGateHalfDown(total, total - alive)
+    return { ...base, threshold: Math.round((1 - FOUR_GATE_DEFENDER_CHARGE.halfDownShare) * 100), note: notes[triggered ? 1 : 0], triggered }
+  }
+  if (key === 'heavy-cavalry') {
+    const loss = source.enemyTotal > 0 ? Math.round((source.enemyTotal - source.enemyAlive) / source.enemyTotal * 100) : 0
+    const trigger = Math.round(FOUR_GATE_DEFENDER_CHARGE.heavyCavalryLossShare * 100)
+    return { ...base, note: source.heavyCavalryCharged ? '已衝鋒' : `傷亡 ${Math.min(loss, trigger)}%／${trigger}% 或城破`,
+      triggered: source.heavyCavalryCharged }
+  }
+  return { ...base, note: '', triggered: false }
+}
+
+/** 受攻城門依 北、東、南、西 排列，不隨戰況重排；未受攻的城門不顯示。 */
 export function buildFourGateHudView(source: FourGateHudSource): FourGateHudView {
   const byId = new Map(source.gates.map(gate => [gate.id, gate]))
   const total = source.friendlyAlive + source.enemyAlive
@@ -104,15 +150,16 @@ export function buildFourGateHudView(source: FourGateHudSource): FourGateHudView
     friendly: source.friendlyAlive,
     enemy: source.enemyAlive,
     friendlyPercent: total > 0 ? Math.round(source.friendlyAlive / total * 100) : 50,
-    gates: (['north', 'east', 'south', 'west'] as const).filter(id => TOWN_GATES.some(gate => gate.id === id)).map(id => {
+    gates: (['north', 'east', 'south', 'west'] as const).filter(id => TOWN_GATES.some(gate => gate.id === id) && byId.has(id)).map(id => {
       const gate = byId.get(id)
-      const alive = gate?.defendersAlive ?? 0, defendersTotal = gate?.defendersTotal ?? 0
-      const status = fourGateHudGateStatus(gate?.gateState, gate?.gateHpRatio ?? 1)
+      const hp = gate?.gateState === 'destroyed' ? 0 : gate?.gateHpRatio ?? 1
+      const status = fourGateHudGateStatus(gate?.gateState, hp)
       return {
-        id, name: FOUR_GATE_HUD_GATE_LABELS[id], count: `${alive}/${defendersTotal}`, percent: percent(alive, defendersTotal),
+        id, name: FOUR_GATE_HUD_GATE_LABELS[id], percent: percent(hp, 1),
         status, statusLabel: FOUR_GATE_HUD_GATE_STATUS_LABELS[status],
-        ramps: [fourGateHudRampStatus(gate?.ramps[0]), fourGateHudRampStatus(gate?.ramps[1])] as const,
+        ramps: (gate?.ramps ?? []).map(fourGateHudRampStatus),
       }
     }),
+    enemyGroups: source.enemyGroups.map(group => enemyGroupView(group, source)),
   }
 }

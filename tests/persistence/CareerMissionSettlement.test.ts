@@ -256,7 +256,7 @@ describe('Town mission settlement transactions', () => {
 
   it('atomically captures Commander V final casualties and grants defense merit and Tier 5 completion once after retry', () => {
     const h = fixture('commander-four-gate-defense'), before = h.read(), active = before.activeMission!
-    const missionId = active.id, templateId = active.templateId, lastTargetId = active.targetActorIds.find(id => id.endsWith(':lancer:t4:leader'))!
+    const missionId = active.id, templateId = active.templateId, lastTargetId = active.targetActorIds.find(id => id.endsWith(':heavy-cavalry:leader:t5'))!
     expect(active.targetActorIds).toHaveLength(COMMANDER_FOUR_GATE_DEFENSE_ENEMIES)
     // The durable frame has every death but one. Only the controller boundary knows the final contact.
     fourGateCasualties(active, active.targetActorIds.filter(id => id !== lastTargetId))

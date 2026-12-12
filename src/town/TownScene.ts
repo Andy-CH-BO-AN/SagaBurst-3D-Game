@@ -71,7 +71,7 @@ import { sellTownNativeProducts, townNativeSaleGate, townNativeSaleStock, type T
 import { canStartCareerTutorial } from '../career/CareerTutorial'
 import { createCareerVeteranOutpostLaunch } from '../career/CareerVeteranOutpost'
 import { acceptCaptainCavalryCommand, acceptCavalrySweep, CAVALRY_SWEEP_BANDITS, SWEEP_YAW, sweepPlayerSpawn } from '../career/CavalrySweep'
-import { commanderFourGateGroundResidents, fourGateFootLoadout, fourGateHallCivilianLoadout, fourGateReserveOfficerShield, fourGateReserveTrooperLoadout, FOUR_GATE_RESERVE_SQUAD } from '../career/CommanderFourGateDefenseRoster'
+import { commanderFourGateGroundResidents, commanderFourGateHeroAssetIds, fourGateFootLoadout, fourGateHallCivilianLoadout, fourGateReserveOfficerShield, fourGateReserveTrooperLoadout, FOUR_GATE_RESERVE_SQUAD } from '../career/CommanderFourGateDefenseRoster'
 import { fourGateScenePopulation } from './FourGateScenePopulation'
 import { CommanderFourGateDefenseController } from '../career/CommanderFourGateDefenseController'
 import { TOWN_PERSONAL_CRITICAL_MIN_SECONDS, townPersonalCheckpointDue } from './TownPersonalCheckpointCadence'
@@ -478,8 +478,9 @@ export class TownScene {
         sceneContext.missionOnlyResidents && !entry.borrowed ? sceneContext.worldFaction : sceneContext.residentFaction))
       const commanderHero = shouldSpawnTownCommander(profile) ? townCommanderHeroAsset(sceneContext.residentFaction) : null
       const formerCommanderHero = profile.activeMission?.kind === 'commander-decapitation' ? townCommanderHeroAsset(profile.faction) : null
+      // Every hero body the siege troops may wear (crews, heavy cavalry, garrison, hall) is resident before they queue.
       const siegeHeroes = profile.activeMission?.kind === 'commander-four-gate-defense'
-        ? (['roman-hero-t5', 'viking-hero-t5'] as const).map(id => HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[id].descriptor)) : []
+        ? commanderFourGateHeroAssetIds(profile.activeMission.id).map(id => HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[id].descriptor)) : []
       const personalHeroes = new Set((profile.personalSquad?.members ?? []).flatMap(member => {
         const hero = personalMemberLoadout(member, profile.faction).hero
         return hero ? [hero.visualAssetId] : []
@@ -1184,7 +1185,7 @@ export class TownScene {
         createRamp: (assignment, placement, faction, shared) => new MobileSiegeRamp(this.scene, assignment, placement, faction, shared, () => {}),
         configureDocks: ramps => {
           const passages = this.world.siegeDockPassages
-          if (passages && !passages.isConfigured && ramps.length === 8) passages.configure(ramps.map(ramp => coopSiegePlacement(ramp).passage!))
+          if (passages && !passages.isConfigured && ramps.length) passages.configure(ramps.map(ramp => coopSiegePlacement(ramp).passage!))
         },
         setDockOpen: (ramp, open) => {
           const passages = this.world.siegeDockPassages

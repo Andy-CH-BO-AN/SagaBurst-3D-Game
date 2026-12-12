@@ -38,17 +38,40 @@ export interface TownSiegeEscortClearance {
   bodyRadius?: number
   /** Signed offset along the vehicle's inward-facing tangent, matching escort slots. */
   lateralOffset?: number
+  /** Extra world-edge room left behind the escort envelope, keeping the muster off border scenery. */
+  edgeReserve?: number
 }
 
-export interface TownSiegeRampAssignment extends SiegeRampAssignment<TownSiegeRampId> { gateId: TownGateId }
+/** 0 is the vehicle nearest the gate on its side; 1 a second vehicle farther out on the same side. */
+export type TownSiegeLane = 0 | 1
+/**
+ * One siege vehicle's place: its gate, the side of the gate and the lane on that side. `spread` is the
+ * preferred along-wall distance from the gate (m); without it the vehicle docks as near the gate as it can.
+ */
+export interface TownSiegeLaneSpec { gateId: TownGateId; side: -1 | 1; lane: TownSiegeLane; spread?: number }
+/** The original four-gate layout: one vehicle either side of every gate. */
+export const TOWN_FOUR_GATE_SIEGE_LANES: readonly TownSiegeLaneSpec[] = TOWN_GATES.flatMap(gate =>
+  ([-1, 1] as const).map(side => ({ gateId: gate.id, side, lane: 0 as const })))
+/** Commander V's single-gate siege: two vehicles either side of the south gate, spread along the wall
+ * (inner about 40m out, outer about 90m) rather than bunched by the gate. */
+export const TOWN_SOUTH_GATE_SIEGE_LANES: readonly TownSiegeLaneSpec[] = ([[-1, 0], [-1, 1], [1, 0], [1, 1]] as const)
+  .map(([side, lane]) => ({ gateId: 'south' as const, side, lane, spread: lane ? 90 : 40 }))
+/** Farthest along-wall distance from its gate a vehicle may dock (m): a spread lane may use the whole wall. */
+export function townSiegeLaneMaxLateral(spec: Pick<TownSiegeLaneSpec, 'spread'>): number {
+  return spec.spread === undefined ? 65 : 130
+}
+/** Least along-wall distance between two vehicles docking on the same side of a gate (m). */
+export const TOWN_SIEGE_LANE_GAP = 12
+export interface TownSiegeRampAssignment extends SiegeRampAssignment<TownSiegeRampId> { gateId: TownGateId; lane: TownSiegeLane }
 export interface TownSiegeRampPlacement extends SiegeRampPlacement<TownSiegeRampId> {
   gateId: TownGateId
+  lane: TownSiegeLane
   passage: TownDockSite
   clearance: THREE.Box3
   /** Ground escort sweep ends before the wall; it is not a wider vehicle/platform. */
   escortClearance?: THREE.Box3
 }
-export interface TownSiegeCrewSlot { gateId: TownGateId; side: -1 | 1; role: 'pusher' | 'assault'; spec: NpcSpawnSpec }
+export interface TownSiegeCrewSlot { gateId: TownGateId; side: -1 | 1; lane: TownSiegeLane; role: 'pusher' | 'assault'; spec: NpcSpawnSpec }
 
 /** Historical receipts record orders already delivered, not the actor's current mounted equipment/role. */
 export function townSiegeSectorReceiptsMatch(
@@ -71,7 +94,8 @@ export function withinTownSiegeSector(point: { x: number; z: number }, gateId: T
       <= 2 * Math.hypot(gate.x - own.x, gate.z - own.z) * overlap)
 }
 
-export const townSiegeRampId = (gateId: TownGateId, side: -1 | 1): TownSiegeRampId => `town-siege-ramp:${gateId}:${side < 0 ? 'left' : 'right'}`
+export const townSiegeRampId = (gateId: TownGateId, side: -1 | 1, lane: TownSiegeLane = 0): TownSiegeRampId =>
+  `town-siege-ramp:${gateId}:${side < 0 ? 'left' : 'right'}${lane ? '-outer' : ''}`
 export function townSiegeFrame(gateId: TownGateId) {
   const gate = TOWN_GATES.find(g => g.id === gateId)!
   // Cardinal snapping avoids floating-point drift at ramp/bridge seam boundaries.
@@ -80,16 +104,17 @@ export function townSiegeFrame(gateId: TownGateId) {
 }
 
 /** A PR8 caller may provide its own identities; no roster slot is inferred from array order. */
-export function allocateTownSiegeCrews(slots: readonly TownSiegeCrewSlot[]): TownSiegeRampAssignment[] {
-  if (slots.length !== 80) throw new Error('Four-gate siege requires exactly eighty crew')
+export function allocateTownSiegeCrews(slots: readonly TownSiegeCrewSlot[],
+  lanes: readonly TownSiegeLaneSpec[] = TOWN_FOUR_GATE_SIEGE_LANES): TownSiegeRampAssignment[] {
+  if (slots.length !== lanes.length * 10) throw new Error('Town siege requires exactly ten crew per vehicle')
   const ids = new Set<string>()
-  for (const { gateId, side, role, spec } of slots) {
-    if (!TOWN_GATES.some(g => g.id === gateId) || ![-1, 1].includes(side) || !['pusher', 'assault'].includes(role)
+  for (const { gateId, side, lane, role, spec } of slots) {
+    if (!lanes.some(l => l.gateId === gateId && l.side === side && l.lane === lane) || !['pusher', 'assault'].includes(role)
       || !spec.actorId || ids.has(spec.actorId) || spec.cavalry || spec.loadout?.mountId || spec.aiType !== AIType.MELEE || spec.tier !== 4) throw new Error('Invalid Town siege crew')
     ids.add(spec.actorId)
   }
-  return TOWN_GATES.flatMap(gate => ([-1, 1] as const).map(side => {
-    const crew = slots.filter(slot => slot.gateId === gate.id && slot.side === side)
+  return lanes.map(({ gateId, side, lane }) => {
+    const crew = slots.filter(slot => slot.gateId === gateId && slot.side === side && slot.lane === lane)
     const pushers = crew.filter(slot => slot.role === 'pusher'), assault = crew.filter(slot => slot.role === 'assault')
     const t5 = (spec: NpcSpawnSpec) => spec.visualAssetId === `${spec.characterFaction}-hero-t5`
       && spec.combatProfileId === `${spec.characterFaction}-commander`
@@ -98,9 +123,9 @@ export function allocateTownSiegeCrews(slots: readonly TownSiegeCrewSlot[]): Tow
     if (pushers.length !== 4 || assault.length !== 6 || !pushers.every(s => t4(s.spec))
       || assault.filter(s => t5(s.spec)).length !== 1 || assault.filter(s => t4(s.spec)).length !== 5
       || new Set(crew.map(s => s.spec.characterFaction)).size !== 1) throw new Error('Invalid Town T4/T5 crew allocation')
-    return { id: townSiegeRampId(gate.id, side), gateId: gate.id, side,
+    return { id: townSiegeRampId(gateId, side, lane), gateId, side, lane,
       pusherIds: pushers.map(s => s.spec.actorId!), assaultIds: assault.map(s => s.spec.actorId!) }
-  }))
+  })
 }
 
 /** Preview/default mission plan: T5 is an existing hero profile, never UnitTier=5. */
@@ -116,17 +141,18 @@ export function townSiegeHeroInfantry(faction: CharacterFaction, t5: boolean) {
     combatProfileId: HERO_COMBAT_PROFILE_BY_ASSET[visualAssetId] }
 }
 
-export function createTownSiegeCrewSlots(faction: CharacterFaction): TownSiegeCrewSlot[] {
-  return TOWN_GATES.flatMap(gate => ([-1, 1] as const).flatMap(side => Array.from({ length: 10 }, (_, slot) => {
+export function createTownSiegeCrewSlots(faction: CharacterFaction,
+  lanes: readonly TownSiegeLaneSpec[] = TOWN_FOUR_GATE_SIEGE_LANES): TownSiegeCrewSlot[] {
+  return lanes.flatMap(({ gateId, side, lane }) => Array.from({ length: 10 }, (_, slot) => {
     const t5 = slot === 9
-    return { gateId: gate.id, side, role: slot < 4 ? 'pusher' as const : 'assault' as const, spec: {
-      actorId: `${townSiegeRampId(gate.id, side)}:crew:${slot}`, x: 0, z: 0,
-      name: `${gate.id} ${side < 0 ? 'left' : 'right'} ${t5 ? 'T5' : 'T4'}`, ...townSiegeHeroInfantry(faction, t5),
+    return { gateId, side, lane, role: slot < 4 ? 'pusher' as const : 'assault' as const, spec: {
+      actorId: `${townSiegeRampId(gateId, side, lane)}:crew:${slot}`, x: 0, z: 0,
+      name: `${gateId} ${side < 0 ? 'left' : 'right'}${lane ? ' outer' : ''} ${t5 ? 'T5' : 'T4'}`, ...townSiegeHeroInfantry(faction, t5),
     } }
-  })))
+  }))
 }
 
-function placementAt(layout: TownRampartLayout, gateId: TownGateId, side: -1 | 1, lateral: number,
+function placementAt(layout: TownRampartLayout, gateId: TownGateId, side: -1 | 1, lane: TownSiegeLane, lateral: number,
   approach: TownSiegeApproach, escortClearance?: TownSiegeEscortClearance): TownSiegeRampPlacement | null {
   const { gate, inward } = townSiegeFrame(gateId)
   // Only the opt-in edge convoy reserves escort space. PR7/legacy approaches keep
@@ -154,8 +180,8 @@ function placementAt(layout: TownRampartLayout, gateId: TownGateId, side: -1 | 1
   const rear = dock.clone().addScaledVector(inward, -SIEGE_RAMP.platformLength - length)
   const surface: WalkRampSurface = { startX: rear.x, startZ: rear.z, dirX: inward.x, dirZ: inward.z,
     startY: getTerrainHeight(rear.x, rear.z) + .04, topY: y, length, halfWidth: SIEGE_RAMP.halfWidth, landing: SIEGE_RAMP.platformLength }
-  const id = townSiegeRampId(gateId, side)
-  const p: TownSiegeRampPlacement = { id, gateId, side, start: dock.clone(), dock, surface, deckConnection,
+  const id = townSiegeRampId(gateId, side, lane)
+  const p: TownSiegeRampPlacement = { id, gateId, side, lane, start: dock.clone(), dock, surface, deckConnection,
     dirX: inward.x, dirZ: inward.z, clearance: new THREE.Box3(),
     passage: { rampId: id, gateId, point: new THREE.Vector3(center.x, y, center.z), halfWidth: SIEGE_RAMP.halfWidth + .35 } }
   if (approach === 'world-edge') {
@@ -190,7 +216,8 @@ function placementAt(layout: TownRampartLayout, gateId: TownGateId, side: -1 | 1
       surface.startX = dock.x - inward.x * (SIEGE_RAMP.platformLength + length)
       surface.startZ = dock.z - inward.z * (SIEGE_RAMP.platformLength + length)
       surface.startY = siegeRampRearHeightAt(p, surface.startX, surface.startZ)
-      const frontBound = TOWN_PLAYABLE_WORLD_BOUND - townSiegeWorldEdgeInset(gateId) - Math.max(8, rearClearance + 2) - SIEGE_RAMP.platformLength - length
+      const frontBound = TOWN_PLAYABLE_WORLD_BOUND - townSiegeWorldEdgeInset(gateId) - (escortClearance?.edgeReserve ?? 0)
+        - Math.max(8, rearClearance + 2) - SIEGE_RAMP.platformLength - length
       p.start.copy(dock)
       if (inward.x) p.start.x = -inward.x * frontBound
       else p.start.z = -inward.z * frontBound
@@ -282,13 +309,22 @@ function wholeMetreWindowMax(rearAt: (offset: number) => number, body: number, l
   return result
 }
 
-/** All-or-nothing deterministic search over actual wall surfaces and the built Town's obstacles. */
+/** All-or-nothing deterministic search over actual wall surfaces and the built Town's obstacles.
+ * On each side of a gate its lanes take the legal laterals nearest the gate in lane order, at least
+ * `TOWN_SIEGE_LANE_GAP` apart along the wall. */
 export function planTownSiegeRamps(layout: TownRampartLayout, obstacles: readonly ObstacleData[],
   isPassageRail: (obstacle: ObstacleData) => boolean = () => false,
-  approach: TownSiegeApproach = 'near-wall', escortClearance?: TownSiegeEscortClearance): TownSiegeRampPlacement[] {
+  approach: TownSiegeApproach = 'near-wall', escortClearance?: TownSiegeEscortClearance,
+  lanes: readonly TownSiegeLaneSpec[] = TOWN_FOUR_GATE_SIEGE_LANES): TownSiegeRampPlacement[] {
   const plan: TownSiegeRampPlacement[] = []
   const clearances = (placement: TownSiegeRampPlacement) => placement.escortClearance
     ? [placement.clearance, placement.escortClearance] : [placement.clearance]
+  const sides = new Map<string, TownSiegeLaneSpec[]>()
+  for (const spec of lanes) {
+    const key = `${spec.gateId}:${spec.side}`, list = sides.get(key)
+    if (list) list.push(spec)
+    else sides.set(key, [spec])
+  }
   for (const gate of TOWN_GATES) {
     const frame = townSiegeFrame(gate.id), prefix = `${gate.id}:`
     // Both sides sample the same wall decks; each keeps its own laterals in deck order.
@@ -298,26 +334,35 @@ export function planTownSiegeRamps(layout: TownRampartLayout, obstacles: readonl
         return (x - gate.x) * frame.tangent.x + (z - gate.z) * frame.tangent.z
       }))
     for (const side of [-1, 1] as const) {
-      const candidates = laterals.filter(lateral => lateral * side >= TOWN_CITY.gateWidth / 2 + 10 && lateral * side <= 65)
-        .sort((a, b) => Math.abs(a) - Math.abs(b))
-      let chosen: TownSiegeRampPlacement | undefined
-      for (const lateral of candidates) {
-        if (layout.ramps.some(r => r.gateId === gate.id && Math.abs((r.connection.x - gate.x) * frame.tangent.x
-          + (r.connection.z - gate.z) * frame.tangent.z - lateral) < 8)) continue
-        const p = placementAt(layout, gate.id, side, lateral, approach, escortClearance)
-        if (!p || plan.some(other => clearances(other).some(a => clearances(p).some(b => a.intersectsBox(b))))) continue
-        if (obstacles.some(o => !o.walkSurface && !isPassageRail(o) && clearances(p).some(box => o.box.intersectsBox(box)))) continue
-        const bridgeBox = new THREE.Box3().setFromPoints([p.dock, p.deckConnection])
-          .expandByVector(new THREE.Vector3(Math.abs(frame.inward.z) * 2.5, 0, Math.abs(frame.inward.x) * 2.5))
-        bridgeBox.min.y += .02; bridgeBox.max.y += 2.3
-        if (obstacles.some(o => !o.walkSurface && !isPassageRail(o) && o.box.intersectsBox(bridgeBox))) continue
-        chosen = p; break
+      const wanted = [...sides.get(`${gate.id}:${side}`) ?? []].sort((a, b) => a.lane - b.lane)
+      if (!wanted.length) continue
+      const taken: number[] = []
+      for (const spec of wanted) {
+        const { lane, spread } = spec
+        // Nearest the gate by default; a spread lane takes the legal lateral nearest its preferred distance.
+        const candidates = laterals.filter(lateral => lateral * side >= TOWN_CITY.gateWidth / 2 + 10 && lateral * side <= townSiegeLaneMaxLateral(spec))
+          .sort((a, b) => spread === undefined ? Math.abs(a) - Math.abs(b) : Math.abs(Math.abs(a) - spread) - Math.abs(Math.abs(b) - spread))
+        let chosen: TownSiegeRampPlacement | undefined
+        for (const lateral of candidates) {
+          if (taken.some(other => Math.abs(other - lateral) < TOWN_SIEGE_LANE_GAP)) continue
+          if (layout.ramps.some(r => r.gateId === gate.id && Math.abs((r.connection.x - gate.x) * frame.tangent.x
+            + (r.connection.z - gate.z) * frame.tangent.z - lateral) < 8)) continue
+          const p = placementAt(layout, gate.id, side, lane, lateral, approach, escortClearance)
+          if (!p || plan.some(other => clearances(other).some(a => clearances(p).some(b => a.intersectsBox(b))))) continue
+          if (obstacles.some(o => !o.walkSurface && !isPassageRail(o) && clearances(p).some(box => o.box.intersectsBox(box)))) continue
+          const bridgeBox = new THREE.Box3().setFromPoints([p.dock, p.deckConnection])
+            .expandByVector(new THREE.Vector3(Math.abs(frame.inward.z) * 2.5, 0, Math.abs(frame.inward.x) * 2.5))
+          bridgeBox.min.y += .02; bridgeBox.max.y += 2.3
+          if (obstacles.some(o => !o.walkSurface && !isPassageRail(o) && o.box.intersectsBox(bridgeBox))) continue
+          chosen = p; taken.push(lateral); break
+        }
+        if (!chosen) throw new Error(`No legal siege ramp placement: ${townSiegeRampId(gate.id, side, lane)}`)
+        plan.push(chosen)
       }
-      if (!chosen) throw new Error(`No legal siege ramp placement: ${townSiegeRampId(gate.id, side)}`)
-      plan.push(chosen)
     }
   }
-  return plan
+  // Callers index vehicles by the lane order they asked for.
+  return lanes.map(spec => plan.find(p => p.id === townSiegeRampId(spec.gateId, spec.side, spec.lane))!)
 }
 
 /** Physical walk-surface contact is checked at Dock before publishing a topology edge. */

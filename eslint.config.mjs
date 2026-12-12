@@ -89,7 +89,7 @@ const PROTOTYPE_HARNESS_BASELINE = new Map([
   ['tests/integration/ReliefResultSettlement.test.ts', 1],
   ['tests/missions/ArenaSquadTrials.test.ts', 2],
   ['tests/missions/CareerDuelState.test.ts', 2],
-  ['tests/missions/SiegeRampPolicy.test.ts', 2],
+  ['tests/missions/SiegeRampPolicy.test.ts', 1],
   ['tests/missions/TownDefenseOutcome.test.ts', 1],
   ['tests/missions/TownSiegePolicy.test.ts', 5],
   ['tests/movement/ChaseTargetCoordinator.test.ts', 6],

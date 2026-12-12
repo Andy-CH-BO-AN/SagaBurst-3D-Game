@@ -58,7 +58,7 @@ export function townSiegeWorld(layout: TownRampartLayout, obstacles: ObstacleDat
     siegeDockPassages: {
       isRailObstacle: () => false,
       configure(sites: readonly TownDockSite[]) {
-        if (configured || sites.length !== 8 || new Set(sites.map(s => s.rampId)).size !== 8) throw new Error('Expected eight unique dock passages')
+        if (configured || !sites.length || new Set(sites.map(s => s.rampId)).size !== sites.length) throw new Error('Expected unique dock passages')
         configured = true
       },
       setOpen(id: TownSiegeRampId, value: boolean) {

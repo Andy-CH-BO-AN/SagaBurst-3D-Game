@@ -30,12 +30,15 @@ export function resolveCommanderFourGateTargetLabel(target: ArmyCommandTarget | 
   if (!target || !isSquadCommandTarget(target)) return undefined
   const id = squadIdFromCommandTarget(target)
   if (id === FOUR_GATE_RESERVE_SQUAD) return '中央機動騎兵隊'
-  if (typeof id === 'number' && id <= 8) {
-    const gate = ['北', '南', '東', '西'][Math.floor((id - 1) / 2)]
-    return gate + (id % 2 ? '門城牆守軍' : '門步兵隊')
-  }
+  if (typeof id === 'number' && id >= 1 && id <= 8) return COMMANDER_FOUR_GATE_SQUAD_LABELS[id - 1]
   return commanderTownSquadLabel(id)
 }
+
+/** Commander V: every gate squad holds the south gate. */
+const COMMANDER_FOUR_GATE_SQUAD_LABELS = [
+  '城牆左龜甲陣', '城牆右龜甲陣', '城樓與城牆弓兵', '城牆弓兵', '拒馬龜甲陣（左）', '拒馬龜甲陣（右）',
+  '門後前排遠程', '門後後排弓兵',
+] as const
 
 export const COMMANDER_TOWN_SQUAD_LABELS: Readonly<Record<SquadIdentity, string>> = Object.freeze({
   1: '北門步兵隊',

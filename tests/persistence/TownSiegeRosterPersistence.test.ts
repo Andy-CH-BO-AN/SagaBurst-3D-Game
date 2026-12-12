@@ -1,6 +1,6 @@
 import { TOWN_GATE_MAX_HP } from '../../src/town/TownLayout'
 import { Vector3 } from 'three'
-import { allocateTownSiegeCrews, createTownSiegeCrewSlots, townSiegeFrame } from '../../src/career/TownFourGateSiegePolicy'
+import { allocateTownSiegeCrews, createTownSiegeCrewSlots, townSiegeFrame, TOWN_FOUR_GATE_SIEGE_LANES, TOWN_SOUTH_GATE_SIEGE_LANES, type TownSiegeRampAssignment } from '../../src/career/TownFourGateSiegePolicy'
 import { parseTownFourGateSiegeCheckpoint, type TownFourGateSiegeCheckpoint } from '../../src/career/TownFourGateSiegeCheckpoint'
 import { TownGateBreachPolicy } from '../../src/career/TownGateBreachPolicy'
 import { describe, expect, it } from 'vitest'
@@ -67,6 +67,7 @@ describe('siege checkpoint ownership', () => {
       personalActors: { 'personal:survivor': { status: 'deployed', hp: 1 } } })?.victoryReason).toBe('survival')
   })
 
+
   it('counts only allies who can still hold the town toward a survival victory', () => {
     const alive = { status: 'deployed' as const, hp: 1 }, dead = { status: 'dead' as const, hp: 0 }
     const airborne = { ...alive, mount: { hp: 90, mounted: true, position: { x: 20, y: 30, z: 30, yaw: 0 },
@@ -85,18 +86,15 @@ describe('siege checkpoint ownership', () => {
     expect(personal({ status: 'reserve', hp: 1 })).toBe(false)
   })
 
-  it('keeps each gate reserve phase and arrival across a save', () => {
+  it('keeps the heavy cavalry charge across a save and refuses it before the attack', () => {
     const profile = createFourGateDefenseProfile('ATTACKING'), storage = new MemoryStorage(), store = new CareerProfileStore(storage)
     const state = profile.activeMission!.fourGateDefense!
-    state.combatElapsedSeconds = 100
-    const reserves = { ...state.reserves, north: { phase: 'following' as const, arrivedAt: 40 },
-      east: { phase: 'charging' as const, arrivedAt: null }, south: { phase: 'waiting' as const, arrivedAt: 100 } }
-    state.reserves = reserves
+    state.heavyCavalryCharged = true
     expect(store.save(profile)).toBe(true)
-    expect(store.load()!.activeMission!.fourGateDefense!.reserves).toEqual(reserves)
-    // An arrival later than the combat time it was saved with is not a state this mission can reach.
-    state.reserves = { ...reserves, south: { phase: 'waiting', arrivedAt: 101 } }
-    expect(store.save(profile)).toBe(false)
+    expect(store.load()!.activeMission!.fourGateDefense!.heavyCavalryCharged).toBe(true)
+    const preparing = createFourGateDefenseProfile('PREPARING')
+    preparing.activeMission!.fourGateDefense!.heavyCavalryCharged = true
+    expect(store.save(preparing)).toBe(false)
   })
 
   it('fails closed on a same-size forged Commander target roster without deleting the corrupt saved mission', () => {
@@ -109,10 +107,10 @@ describe('siege checkpoint ownership', () => {
     expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(corrupt)
   })
 
-  it('refuses the previous enemy roster without rewriting it and still offers the career behind it', () => {
-    // Roster version is checked before any actor, so a preparing save carries the case.
+  it('refuses a four-gate save from before the single-gate rosters without rewriting it and still offers the career behind it', () => {
+    // Roster versions are checked before any actor, so a preparing save carries the case.
     const previous = JSON.parse(JSON.stringify(createFourGateDefenseProfile()))
-    previous.activeMission.fourGateDefense.enemyRosterVersion = 4
+    Object.assign(previous.activeMission.fourGateDefense, { rosterVersion: 6, enemyRosterVersion: 5 })
     const storage = new MemoryStorage(), store = new CareerProfileStore(storage), bytes = JSON.stringify(previous)
     storage.setItem(CAREER_STORAGE_KEY, bytes)
     expect(store.loadChecked().profile).toBeNull()
@@ -123,12 +121,12 @@ describe('siege checkpoint ownership', () => {
   })
 })
 
-function fourGateCheckpoint(): TownFourGateSiegeCheckpoint {
-  const assignments = allocateTownSiegeCrews(createTownSiegeCrewSlots('roman'))
+function fourGateCheckpoint(lanes = TOWN_FOUR_GATE_SIEGE_LANES, lateral = (_: TownSiegeRampAssignment) => 25): TownFourGateSiegeCheckpoint {
+  const assignments = allocateTownSiegeCrews(createTownSiegeCrewSlots('roman', lanes), lanes)
   const policy = new TownGateBreachPolicy(() => [])
   return { version: 1, faction: 'roman', ramps: assignments.map(assignment => {
     const f = townSiegeFrame(assignment.gateId)
-    const position = new Vector3(f.gate.x, 10, f.gate.z).addScaledVector(f.outward, 41.9).addScaledVector(f.tangent, assignment.side * 25)
+    const position = new Vector3(f.gate.x, 10, f.gate.z).addScaledVector(f.outward, 41.9).addScaledVector(f.tangent, assignment.side * lateral(assignment))
     return { assignment, stagingZ: position.z, position: { x: position.x, y: position.y, z: position.z },
       hp: 3000, state: 'PUSHING', distance: 0, travelDistance: 40, dockingProgress: 0 }
   }), gates: policy.snapshot().map(gate => ({ ...gate, hp: TOWN_GATE_MAX_HP })), playerCommandedActorIds: [],
@@ -168,6 +166,12 @@ describe('four-gate checkpoint boundary', () => {
     expect(parseTownFourGateSiegeCheckpoint(undocked)).toBeUndefined()
     east.position.x -= 40
     expect(parseTownFourGateSiegeCheckpoint(undocked)).toEqual(undocked)
+  })
+
+  it('accepts the south-gate siege vehicles spread along the whole wall, but no farther than 65m for the four-gate layout', () => {
+    const spread = fourGateCheckpoint(TOWN_SOUTH_GATE_SIEGE_LANES, a => a.lane ? 100 : 40)
+    expect(parseTownFourGateSiegeCheckpoint(spread, 1024, TOWN_SOUTH_GATE_SIEGE_LANES)).toEqual(spread)
+    expect(parseTownFourGateSiegeCheckpoint(fourGateCheckpoint(undefined, () => 100))).toBeUndefined()
   })
 
   it('accepts an expanded >1024-actor checkpoint in TownFourGateSiege while still rejecting oversized saves', () => {

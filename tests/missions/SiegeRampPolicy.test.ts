@@ -2,7 +2,6 @@ import { careerRankFixture } from '../helpers/careerRankFixture'
 import { describe, expect, it } from 'vitest'
 import { Box3, Vector3, type Object3D, type Scene } from 'three'
 import { campaignInitialOrder } from '../../src/campaign/CampaignInitialOrder'
-import { CommanderFourGateDefenseController } from '../../src/career/CommanderFourGateDefenseController'
 import { createDefaultDefensePlayerLoadout, type DefenseCampaignLaunchConfig } from '../../src/campaign/DefenseCampaignLaunch'
 import { siegeRampDeckHeightAt, SIEGE_RAMP } from '../../src/campaign/MobileSiegeRampPolicy'
 import { MobileSiegeRamp } from '../../src/campaign/MobileSiegeRamp'
@@ -23,10 +22,7 @@ import { createCareerProfile } from '../../src/career/CareerProfile'
 import { emptyPersonalContribution } from '../../src/combat/CommandMerit'
 import { DAMAGEABLE_OBSTACLE_HP, DamageableObstacle } from '../../src/world/DamageableObstacle'
 import { createCommanderFourGateDefenseRoster } from '../../src/career/CommanderFourGateDefenseRoster'
-import { TOWN_GATES } from '../../src/town/TownLayout'
-import { CommanderInfantryWings } from '../../src/career/CommanderInfantryEscort'
-import { ActorDouble } from '../helpers/careerActorDoubles'
-import { advanceCommanderCavalryEscort, COMMANDER_CAVALRY_ESCORT, commanderCavalryEscortAssignments, commanderCavalryEscortTarget, createCommanderCavalryEscort, type CommanderCavalryEscortActorFrame, type CommanderCavalryEscortRampFrame } from '../../src/career/CommanderCavalryEscort'
+import { advanceCommanderInfantryEscort, COMMANDER_INFANTRY_ESCORT, commanderInfantryEscortAssignments, createCommanderInfantryEscort, parseCommanderInfantryEscort, type CommanderInfantryEscortRampFrame } from '../../src/career/CommanderInfantryEscort'
 import type { MobileSiegeRampId, SiegeRampPlacement, TownSiegeRampId } from '../../src/campaign/MobileSiegeRampPolicy'
 
 const noScene = {} as Scene
@@ -287,84 +283,26 @@ describe('shared siege crew and vehicle lifecycle', () => {
     }
   })
 
-  it('releases only complete fixed escort groups from their own living gate-range and bounded ramp observations', () => {
-    const assignments = commanderCavalryEscortAssignments('escort'), initial = createCommanderCavalryEscort('escort')
-    const roster = createCommanderFourGateDefenseRoster('escort', 'roman'), radius = COMMANDER_CAVALRY_ESCORT.releaseDistance
-    expect(new Set(assignments.map(a => a.actorId))).toEqual(new Set(roster.cavalry.map(actor => actor.actorId)))
-    expect(assignments.filter(a => a.gateId === 'north' && a.side === -1).map(a => a.slot)).toEqual([0, 1, 2, 3, 4, 5, 6])
-    expect(assignments.filter(a => a.gateId === 'north' && a.side === 1).map(a => a.slot)).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
-    const actors = new Map<string, CommanderCavalryEscortActorFrame>(assignments.map(a => {
-      const gate = TOWN_GATES.find(g => g.id === a.gateId)!
-      return [a.actorId, { dead: false, position: { x: gate.x + radius + 20, z: gate.z } }]
-    }))
-    const ramps = new Map<TownSiegeRampId, CommanderCavalryEscortRampFrame>(assignments.map(a => {
-      const gate = TOWN_GATES.find(g => g.id === a.gateId)!
-      return [a.rampId, { state: 'PUSHING', position: { x: gate.x + radius + 20, z: gate.z }, distance: 0, alivePushers: 4 }]
-    }))
-    const north = assignments.filter(a => a.gateId === 'north' && a.side === -1)
-    actors.get(north[0].actorId)!.position = { x: radius + .001, z: -115 }
-    actors.get(north[1].actorId)!.position = { x: 0, z: -115 }
-    actors.get(north[1].actorId)!.dead = true
-    const movingRear = { x: 270, z: 62 }, inward = { x: -1, z: 0 }
-    expect(commanderCavalryEscortTarget(0, movingRear, inward)).toEqual({ x: 276, z: 59.5, yaw: -Math.PI / 2 })
-    movingRear.x -= 13
-    expect(commanderCavalryEscortTarget(7, movingRear, inward)).toEqual({ x: 275, z: 63.5, yaw: -Math.PI / 2 })
-    const waiting = advanceCommanderCavalryEscort(initial, 19.75, actors, ramps)
+  it('releases each ramp testudo once, only on its own vehicle docking or failing, and keeps the others marching', () => {
+    const assignments = commanderInfantryEscortAssignments('escort'), initial = createCommanderInfantryEscort('escort')
+    const roster = createCommanderFourGateDefenseRoster('escort', 'roman')
+    expect(new Set(assignments.map(a => a.actorId))).toEqual(new Set(roster.infantry.map(actor => actor.actorId)))
+    const actors = new Map(assignments.map(a => [a.actorId, { dead: false }]))
+    const ramps = new Map<TownSiegeRampId, CommanderInfantryEscortRampFrame>(
+      [...new Set(assignments.map(a => a.rampId))].map(id => [id, { state: 'PUSHING', distance: 0, alivePushers: 4 }]))
+    const waiting = advanceCommanderInfantryEscort(initial, COMMANDER_INFANTRY_ESCORT.stallSeconds - .25, actors, ramps)
     expect(waiting.releasedActorIds).toEqual([])
-    expect(initial.groups['town-siege-ramp:north:left'].stallSeconds).toBe(0)
-
-    actors.get(north[0].actorId)!.position.x = radius
-    ramps.get('town-siege-ramp:north:right')!.distance = .5
-    ramps.get('town-siege-ramp:south:left')!.state = 'DESTROYED'
-    ramps.get('town-siege-ramp:south:right')!.state = 'ABANDONED'
-    ramps.get('town-siege-ramp:east:left')!.alivePushers = 0
-    for (const a of assignments.filter(a => a.gateId === 'east' && a.side === 1)) actors.get(a.actorId)!.dead = true
-    Object.assign(ramps.get('town-siege-ramp:west:right')!, { state: 'DOCKED', distance: .5 })
-    const advanced = advanceCommanderCavalryEscort(waiting.checkpoint, .25, actors, ramps)
-    const expected = {
-      'town-siege-ramp:north:left': 'gate-range', 'town-siege-ramp:south:left': 'ramp-destroyed',
-      'town-siege-ramp:south:right': 'ramp-abandoned', 'town-siege-ramp:east:left': 'no-pushers',
-      'town-siege-ramp:east:right': 'group-dead', 'town-siege-ramp:west:left': 'stalled',
-    }
+    ramps.get('town-siege-ramp:south:left')!.state = 'DOCKED'
+    ramps.get('town-siege-ramp:south:left-outer')!.state = 'DESTROYED'
+    ramps.get('town-siege-ramp:south:right')!.alivePushers = 0
+    const advanced = advanceCommanderInfantryEscort(waiting.checkpoint, .25, actors, ramps)
+    const expected = { 'town-siege-ramp:south:left': 'ramp-docked', 'town-siege-ramp:south:left-outer': 'ramp-destroyed',
+      'town-siege-ramp:south:right': 'no-pushers', 'town-siege-ramp:south:right-outer': 'stalled' }
     expect(Object.fromEntries(Object.entries(advanced.checkpoint.groups).filter(([, g]) => g.releaseReason)
       .map(([id, g]) => [id, g.releaseReason]))).toEqual(expected)
-    expect(new Set(advanced.releasedActorIds)).toEqual(new Set(assignments.filter(a => a.rampId in expected).map(a => a.actorId)))
-    expect(advanced.checkpoint.groups['town-siege-ramp:north:right']).toEqual({ lastProgressDistance: .5, stallSeconds: 0 })
-    expect(advanced.checkpoint.groups['town-siege-ramp:west:right'].releaseReason).toBeUndefined()
-    expect(advanceCommanderCavalryEscort(advanced.checkpoint, 0, actors, ramps).releasedActorIds).toEqual([])
-    expect(advanced.checkpoint.actors[north[1].actorId]).toMatchObject({ slot: 1, side: -1, mode: 'released' })
-
-    // The caller's save is the external boundary: a rejected release cannot alter
-    // live charge/routing, and a successful retry delivers the same group once.
-    let accept = false
-    const effects: string[] = []
-    const npc = { combatantId: north[0].actorId, dead: false, combatPosition: { x: 0, z: -215 }, missionMovement: true,
-      setMissionCombatTarget(value: unknown) { expect(value).toBeUndefined(); effects.push('target') },
-      setTacticalOrder(order: string) { effects.push(order) } }
-    interface ReleaseEntry {
-      state: { cavalryEscort: typeof initial; enemyRosterVersion: 2 }
-      pendingEscortReleases?: readonly string[]
-      updateCavalryEscort(dt: number): void
-    }
-    const owner = Object.assign(Object.create(CommanderFourGateDefenseController.prototype) as ReleaseEntry, {
-      state: { cavalryEscort: initial, enemyRosterVersion: 2 }, enemies: [npc], actorsById: new Map([[npc.combatantId, npc]]), escortAssignments: [],
-      fourGateSiege: { ramps: new Map([[north[0].rampId, { position: { x: 0, z: -165 },
-        controller: { state: 'PUSHING', distance: 0, alivePushers: 4 } }]]), resumeExternalMovement() { effects.push('route') } },
-      saveProgress(this: ReleaseEntry) {
-        expect(this.pendingEscortReleases).toEqual(north.map(a => a.actorId))
-        expect(this.state.cavalryEscort.actors[npc.combatantId].mode).toBe('released')
-        expect(npc.missionMovement).toBe(true)
-        effects.push(accept ? 'commit' : 'reject'); return accept
-      },
-    })
-    owner.updateCavalryEscort(0)
-    expect(owner.state.cavalryEscort).toBe(initial)
-    expect(owner.pendingEscortReleases).toBeUndefined()
-    expect(effects).toEqual(['reject'])
-    accept = true
-    owner.updateCavalryEscort(0); owner.updateCavalryEscort(0)
-    expect(effects).toEqual(['reject', 'commit', 'target', 'charge', 'route'])
-    expect(npc.missionMovement).toBe(false)
+    expect(new Set(advanced.releasedActorIds)).toEqual(new Set(assignments.map(a => a.actorId)))
+    expect(advanceCommanderInfantryEscort(advanced.checkpoint, 1, actors, ramps).releasedActorIds).toEqual([])
+    expect(parseCommanderInfantryEscort(structuredClone(advanced.checkpoint), 'escort')).toEqual(advanced.checkpoint)
   })
 
   it('reduces native speed with each lost pusher and never replaces a withdrawn/dead crew member', () => {
@@ -455,45 +393,4 @@ describe('shared siege crew and vehicle lifecycle', () => {
     expect(hiddenWalkway.falls).toHaveLength(0)
   })
 
-})
-
-it('marches four reinforcement columns beside each carrier and releases only the stopped wing', () => {
-  const roster = createCommanderFourGateDefenseRoster('wings', 'roman')
-  const wings = new CommanderInfantryWings()
-  const leftId = 'town-siege-ramp:north:left', rightId = 'town-siege-ramp:north:right'
-  const carrier = (side: -1 | 1, x: number) => ({ assignment: { side },
-    surface: { startX: x, startZ: -260, dirX: 0, dirZ: 1 },
-    controller: { assigned: true, distance: 0, currentSpeed: 2 } })
-  const left = carrier(-1, 18), right = carrier(1, -18)
-  const ramps = new Map<TownSiegeRampId, ReturnType<typeof carrier>>([[leftId, left], [rightId, right]])
-  const actors = new Map<string, ActorDouble>()
-  for (const { slot, formationSlot } of roster.flanks.filter(({ slot }) => slot.gateId === 'north')) {
-    actors.set(slot.actorId, new ActorDouble(slot.actorId))
-    wings.enlist(slot.side === -1 ? leftId : rightId, slot.actorId, formationSlot)
-  }
-  const leftWing = [...actors.values()].filter(actor => actor.combatantId.includes(':left:'))
-  const rightWing = [...actors.values()].filter(actor => actor.combatantId.includes(':right:'))
-  const returned = new Map<ActorDouble, TownSiegeRampId>()
-  const update = () => wings.update(ramps, id => actors.get(id), (actor, rampId) => returned.set(actor, rampId))
-  update()
-  for (const [group, ramp] of [[leftWing, left], [rightWing, right]] as const) {
-    expect(group).toHaveLength(25)
-    expect(new Set(group.map(actor => actor.formationDestination?.x)).size).toBe(4)
-    expect(group.every(actor => {
-      const target = actor.formationDestination!
-      return actor.missionMovement && (ramp.surface.startX - target.x) * ramp.assignment.side > 7
-        && target.z < ramp.surface.startZ && target.z >= ramp.surface.startZ - 32
-    })).toBe(true)
-  }
-  const before = leftWing[0].formationDestination!.z
-  left.surface.startZ += 3; left.controller.distance += 3
-  update()
-  expect(leftWing[0].formationDestination!.z).toBeCloseTo(before + 3)
-
-  left.controller.assigned = false
-  update()
-  expect(leftWing.every(actor => returned.get(actor) === leftId && !wings.has(actor.combatantId)
-    && !actor.missionMovement && actor.tacticalOrder === 'charge' && !actor.formationDestination)).toBe(true)
-  expect(rightWing.every(actor => !returned.has(actor) && wings.has(actor.combatantId)
-    && actor.missionMovement && actor.formationDestination)).toBe(true)
 })
