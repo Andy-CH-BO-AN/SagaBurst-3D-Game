@@ -25,8 +25,6 @@ export interface TownSiegeSectorRoster {
   /** Optional PR8 attack roster; Crew are included automatically and may also be listed here. */
   attackerActorIds?: readonly string[]
 }
-/** How far behind the front a crowding gate attacker may still strike the gate. */
-export const TOWN_SIEGE_GATE_CROWD_REACH = 6
 /** `gate-infantry` storms its own gate only: it hacks at the closed gate and never takes a docked ramp. */
 export type TownSiegeAttackerRole = 'siege-infantry' | 'gate-infantry' | 'gate-cavalry' | 'ranged' | 'air'
 export type TownSiegeGate = Pick<CampaignGateController, 'state' | 'siegeObstacle' | 'open' | 'close' | 'destroy' | 'onStateChange'>
@@ -370,8 +368,6 @@ export class TownFourGateSiege {
     const role = this.options.attackerRole?.(npc)
     // Gate attackers keep to their own gate: no chasing the wall walk before the gate falls.
     if (role === 'gate-cavalry' || role === 'gate-infantry') npc.combatTargetPriority = target => this.cavalryTargetPriority(npc, target)
-    // The gate infantry crowd the gate: ranks held back by those ahead still strike it from a few metres off.
-    npc.siegeCrowdReach = role === 'gate-infantry' ? TOWN_SIEGE_GATE_CROWD_REACH : 0
     if (npc.campaignBreachCompleted) return
     // Air keeps its flight owner; archers keep normal ranged targeting and LOS.
     // Neither is assigned a melee obstacle or a charge when a ramp docks.
@@ -455,7 +451,7 @@ export class TownFourGateSiege {
       this.options.world.siegeAirspace?.remove(ramp.obstacles)
     }
     this.entrances.clear(); this.options.navigation.townNav!.siegeActive = false
-    for (const npc of this.actorsById.values()) { npc.campaignEntranceId = null; npc.townSiegeGateId = null; npc.siegeBypassTarget = null; npc.combatTargetPriority = undefined; npc.siegeCrowdReach = 0 }
+    for (const npc of this.actorsById.values()) { npc.campaignEntranceId = null; npc.townSiegeGateId = null; npc.siegeBypassTarget = null; npc.combatTargetPriority = undefined }
     this.ramps.clear(); this.rampList.length = 0; this.crewRamps.clear(); this.pending.clear(); this.attackerIds.clear(); this.routeEligibility.clear(); this.actorsById.clear(); this.departedActors.clear()
   }
 }

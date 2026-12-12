@@ -799,9 +799,6 @@ export class NPC {
     this._clearSiegeFallback()
   }
   private assignedSiegeObstacle: ObstacleData | null = null
-  /** Extra reach (m) on the assigned siege obstacle once the crowd ahead stops this attacker short of it. */
-  siegeCrowdReach = 0
-  private readonly _siegeCrowdProbe = { x: 0, z: 0, elapsed: 0 }
   get siegeObstacle(): ObstacleData | null { return this.assignedSiegeObstacle }
   get hasTacticalCombatPriority(): boolean {
     const target = this.priorityCombatTarget
@@ -2748,20 +2745,6 @@ export class NPC {
     return out
   }
 
-  /** Within crowd reach of the obstacle and barely moved for 0.6s: the ranks ahead hold this attacker back. */
-  private _siegeCrowdStalled(dt: number, obstacle: ObstacleData): boolean {
-    const probe = this._siegeCrowdProbe, p = this.combatPosition
-    if (this.siegeCrowdReach <= 0 || !this._isObstacleInMeleeRange(obstacle, this.siegeCrowdReach)) {
-      probe.elapsed = 0; probe.x = p.x; probe.z = p.z
-      return false
-    }
-    probe.elapsed += dt
-    if (probe.elapsed < .6) return false
-    const stalled = Math.hypot(p.x - probe.x, p.z - probe.z) < .3
-    probe.elapsed = 0; probe.x = p.x; probe.z = p.z
-    return stalled
-  }
-
   private _isObstacleInMeleeRange(obstacle: ObstacleData, extraReach = 0): boolean {
     return this._distanceToObstacleXZ(obstacle) <= this.meleeAttackRadius + extraReach
   }
@@ -4296,7 +4279,7 @@ export class NPC {
           this.attackTimer = 0
           return
         }
-      } else if (this._isObstacleInMeleeRange(siegeObstacle, 0.35) || this._siegeCrowdStalled(dt, siegeObstacle)) {
+      } else if (this._isObstacleInMeleeRange(siegeObstacle, 0.35)) {
         this._clearObstacleDetour()
         this.state = AIState.ATTACK
         this.attackTimer = 0
@@ -4860,7 +4843,7 @@ export class NPC {
       this.weaponSweep.capture(this.getWeaponGripPosition(this.sweepGrip), this.getWeaponTipPosition())
       if ((meleeEvents.hitActiveStarted || this.animator.meleeHitActive) && !this.attackHitProcessed) {
         if (siegeObstacle) {
-          if (this._isObstacleInMeleeRange(siegeObstacle, 0.4 + this.siegeCrowdReach)) {
+          if (this._isObstacleInMeleeRange(siegeObstacle, 0.4)) {
             this.attackHitProcessed = true
             const rtDmgStart = rtAtk ? performance.now() : 0
             const rtDmgCovered = rtAtk ? _collector?.coveredMs ?? 0 : 0
@@ -5032,7 +5015,7 @@ export class NPC {
           this.state = AIState.CHASE
         } else {
           const stillInRange = siegeObstacle
-            ? this._isObstacleInMeleeRange(siegeObstacle, this.siegeCrowdReach)
+            ? this._isObstacleInMeleeRange(siegeObstacle)
             : this._isTargetInMeleeApproachRange(targetInfo.position, targetInfo.isPlayer ? playerBodyBaseOffset : 0)
           if (this.attackTimer <= 0 && !stillInRange) {
             this.state = AIState.CHASE
