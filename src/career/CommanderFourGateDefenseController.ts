@@ -708,12 +708,14 @@ export class CommanderFourGateDefenseController {
   /**
    * The four gate testudos close on the gate in step with the vehicles: a block never gets further
    * ahead than the furthest vehicle, and halts until it catches up. Each block storms the gate
-   * once it stands before it; all of them go in once the gate is down.
+   * once it stands before it; all of them go in as soon as a vehicle docks or the gate is down.
    */
   private updateVanguardTestudos(dt: number): void {
     const formations = this.formations, roster = this.roster
     if (!this.fourGateSiege || !roster) return
     const closed = this.southGateClosed, progress = this.armyProgress(), pace = this.armyPace()
+    // The first vehicle at the wall sends every block in: they storm the gate instead of standing as targets.
+    const docked = [...this.fourGateSiege.ramps.values()].some(ramp => ramp.controller.state === 'DOCKED')
     for (let block = 1; block <= 4; block++) {
       const key = `vanguard:${block}`, vanguard = this.vanguards.get(block)
       const members = () => roster.vanguard.flatMap(spec => {
@@ -721,7 +723,7 @@ export class CommanderFourGateDefenseController {
         return npc && !npc.dead && roster.slotByActorId.get(spec.actorId!)!.block === block ? [npc] : []
       })
       if (vanguard) {
-        if (!formations?.has(key) || !closed) { this.releaseVanguard(block); continue }
+        if (!formations?.has(key) || !closed || docked) { this.releaseVanguard(block); continue }
         const { position, stop } = vanguard
         const remaining = Math.hypot(stop.x - position.x, stop.z - position.z)
         if (remaining < .5) { this.releaseVanguard(block); continue }
@@ -735,7 +737,7 @@ export class CommanderFourGateDefenseController {
         position.z += (stop.z - position.z) / remaining * step
         continue
       }
-      if (this.attackerFormationKeys.has(key) || !closed || !formations) {
+      if (this.attackerFormationKeys.has(key) || !closed || docked || !formations) {
         for (const npc of members()) this.releaseAttacker(npc)
         continue
       }
