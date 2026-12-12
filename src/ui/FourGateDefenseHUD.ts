@@ -1,4 +1,4 @@
-import { buildFourGateHudView, FOUR_GATE_HUD_RAMP_STATUS_LABELS, type FourGateHudRampStatus, type FourGateHudSource, type FourGateHudView } from '../career/FourGateDefenseHudModel'
+import { buildFourGateHudView, FOUR_GATE_HUD_ENEMY_GROUP_LABELS, FOUR_GATE_HUD_RAMP_STATUS_LABELS, type FourGateHudEnemyGroupKey, type FourGateHudRampStatus, type FourGateHudSource, type FourGateHudView } from '../career/FourGateDefenseHudModel'
 import './four-gate-defense-hud.css'
 
 /** 低高度攻城車剪影：斜面車身、兩輪與前端衝角；已摧毀時另加叉號。 */
@@ -13,13 +13,16 @@ const RAMP_MARK: Readonly<Record<FourGateHudRampStatus, string>> = { absent: '·
 /** Commander V defends the south gate alone, against four vehicles along its wall. */
 const GATE_ORDER = ['south'] as const
 const RAMP_LABELS = ['外左', '左', '右', '外右'] as const
+const GROUP_ORDER: readonly FourGateHudEnemyGroupKey[] = ['climbers', 'vanguard', 'archers', 'heavy-cavalry']
+
+interface GroupNodes { root: HTMLElement; count: HTMLElement; fill: HTMLElement; mark: HTMLElement; note: HTMLElement }
 
 interface GateNodes {
-  root: HTMLElement; count: HTMLElement; fill: HTMLElement; status: HTMLElement
+  root: HTMLElement; fill: HTMLElement; status: HTMLElement
   ramps: HTMLElement[]; rampMarks: HTMLElement[]
 }
 
-/** 四門守城戰比分板：只依 view 更新文字／class／寬度，建立一次後不重建 DOM，不攔截輸入。 */
+/** 南門守城戰比分板（雙方總數、城門耐久與 4 台攻城車、攻方四組與衝鋒門檻）：只依 view 更新文字／class／寬度，建立一次後不重建 DOM，不攔截輸入。 */
 export class FourGateDefenseHUD {
   readonly element = document.createElement('div')
   private readonly friendly: HTMLElement
@@ -29,6 +32,7 @@ export class FourGateDefenseHUD {
   private readonly hint: HTMLElement
   private readonly balance: HTMLElement
   private readonly gates = new Map<string, GateNodes>()
+  private readonly groups = new Map<FourGateHudEnemyGroupKey, GroupNodes>()
   private last = ''
   private disposed = false
 
@@ -46,7 +50,7 @@ export class FourGateDefenseHUD {
       <div class="fg-balance" aria-hidden="true"><i data-balance></i></div>
       <div class="fg-gates">${GATE_ORDER.map(id => `
         <div class="fg-gate" data-gate="${id}" data-status="intact">
-          <div class="fg-gate-head"><span class="fg-gate-name"></span><span class="fg-gate-count"></span></div>
+          <div class="fg-gate-head"><span class="fg-gate-name"></span><span class="fg-gate-caption">城門耐久</span></div>
           <div class="fg-gate-bar" aria-hidden="true"><i></i></div>
           <div class="fg-gate-foot">
             <span class="fg-ramps">
@@ -54,6 +58,14 @@ export class FourGateDefenseHUD {
             </span>
             <span class="fg-gate-status"></span>
           </div>
+        </div>`).join('')}
+      </div>
+      <div class="fg-groups">${GROUP_ORDER.map(key => `
+        <div class="fg-group" data-group="${key}" data-triggered="false">
+          <span class="fg-group-name">${FOUR_GATE_HUD_ENEMY_GROUP_LABELS[key]}</span>
+          <span class="fg-group-count"></span>
+          <span class="fg-group-bar" aria-hidden="true"><i></i><s></s></span>
+          <span class="fg-group-note"></span>
         </div>`).join('')}
       </div>`
     this.friendly = root.querySelector('[data-friendly]')!
@@ -65,8 +77,13 @@ export class FourGateDefenseHUD {
     for (const id of GATE_ORDER) {
       const node = root.querySelector<HTMLElement>(`[data-gate="${id}"]`)!
       const ramps = [...node.querySelectorAll<HTMLElement>('.fg-ramp')]
-      this.gates.set(id, { root: node, count: node.querySelector('.fg-gate-count')!, fill: node.querySelector('.fg-gate-bar i')!,
+      this.gates.set(id, { root: node, fill: node.querySelector('.fg-gate-bar i')!,
         status: node.querySelector('.fg-gate-status')!, ramps, rampMarks: ramps.map(ramp => ramp.querySelector('b')!) })
+    }
+    for (const key of GROUP_ORDER) {
+      const node = root.querySelector<HTMLElement>(`[data-group="${key}"]`)!
+      this.groups.set(key, { root: node, count: node.querySelector('.fg-group-count')!, fill: node.querySelector('.fg-group-bar i')!,
+        mark: node.querySelector('.fg-group-bar s')!, note: node.querySelector('.fg-group-note')! })
     }
     parent.append(root)
     document.body.classList.add('four-gate-hud-active')
@@ -91,7 +108,6 @@ export class FourGateDefenseHUD {
       if (!nodes) continue
       nodes.root.dataset.status = gate.status
       nodes.root.querySelector('.fg-gate-name')!.textContent = gate.name
-      nodes.count.textContent = gate.count
       nodes.fill.style.width = `${gate.percent}%`
       nodes.status.textContent = gate.statusLabel
       gate.ramps.forEach((status, index) => {
@@ -102,6 +118,16 @@ export class FourGateDefenseHUD {
         ramp.setAttribute('aria-label', ramp.title)
         nodes.rampMarks[index].textContent = RAMP_MARK[status]
       })
+    }
+    for (const group of view.enemyGroups) {
+      const nodes = this.groups.get(group.key)
+      if (!nodes) continue
+      nodes.root.dataset.triggered = String(group.triggered)
+      nodes.count.textContent = group.count
+      nodes.fill.style.width = `${group.percent}%`
+      nodes.mark.style.display = group.threshold === undefined ? 'none' : ''
+      if (group.threshold !== undefined) nodes.mark.style.left = `${group.threshold}%`
+      nodes.note.textContent = group.note
     }
   }
 

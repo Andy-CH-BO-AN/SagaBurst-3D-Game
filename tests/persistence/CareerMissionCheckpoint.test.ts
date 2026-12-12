@@ -97,20 +97,20 @@ describe('CareerMissionCheckpoint', () => {
     expect(deployed.officialSquad!.squads!.find(squad => squad.squadId === 10)!.actorIds).toContain('hr-officer')
   })
 
-  it('HUD source counts the south gate\'s defenders from their deployed roster and reports their deaths', () => {
+  it('HUD source reports the south gate and its attacker groups, counting an attacker\'s death in its group', () => {
     const h = fourGateDefenseRuntime(createFourGateDefenseProfile('DEPLOYING')), controller = h.controller
     onTestFinished(() => controller.dispose())
     expect(controller.startActiveMission()).toBe(true)
     const gateOf = () => undefined
-    const before = controller.hudSource(false, gateOf).gates
-    // Squad 5 holds the barricades: a native member counts toward the south gate.
-    const barricade = h.profile().activeMission!.officialSquad!.squads!.find(squad => squad.squadId === 5)!.actorIds
-    const victim = barricade.find(id => h.residents.has(id))!
-    h.residents.get(victim)!.hp = 0
-    const after = controller.hudSource(false, gateOf).gates
-    expect(before.map(gate => gate.id)).toEqual(['south'])
-    expect(after[0].defendersTotal).toBe(before[0].defendersTotal)
-    expect(after[0].defendersAlive).toBe(before[0].defendersAlive - 1)
+    const before = controller.hudSource(false, gateOf)
+    expect(before.gates.map(gate => gate.id)).toEqual(['south'])
+    expect(before.enemyGroups.map(group => [group.key, group.total])).toEqual([['climbers', 400], ['vanguard', 200], ['archers', 190], ['heavy-cavalry', 10]])
+    const active = h.profile().activeMission!
+    const archer = active.targetActorIds.find(id => id.endsWith(':south:archer:1'))!
+    active.deadTargetActorIds = [...active.deadTargetActorIds ?? [], archer]
+    const after = controller.hudSource(false, gateOf).enemyGroups
+    expect(after.find(group => group.key === 'archers')!.alive).toBe(189)
+    expect(after.find(group => group.key === 'climbers')!.alive).toBe(400)
   })
 
   it('writes the latest Four-gate death snapshot on manual save and preserves the earlier save during regular frames', () => {

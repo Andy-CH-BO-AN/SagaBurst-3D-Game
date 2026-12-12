@@ -75,7 +75,7 @@
   - 門後守軍（拒馬龜甲＋弧形陣）：門前龜甲陣（200 人）傷亡 50%。
   - 中央機動騎兵：拒馬龜甲陣傷亡 50%、成員被打或附近出現敵人，或敵方重騎兵衝鋒。
   - 城鎮中心守軍：攻方全軍剩 50 人以下。
-- HUD：`FourGateDefenseHUD` 只顯示南門與四台攻城車（外左、左、右、外右），不攔截輸入；資料只來自 `CommanderFourGateDefenseController.hudSource()` 唯讀快照，經 `FourGateDefenseHudModel` 轉成字串。南門守軍固定取部署時 `sectors[]` 的名冊加城垛弓兵（不隨玩家調動改歸屬）；敵軍沿用 `remainingEnemies`（未生成者不算死亡）；城門「開啟」與「已攻破」分開。
+- HUD：`FourGateDefenseHUD` 不攔截輸入；資料只來自 `CommanderFourGateDefenseController.hudSource()` 唯讀快照，經 `FourGateDefenseHudModel` 轉成字串。顯示雙方總數與計時、南門耐久與狀態（「開啟」與「已攻破」分開）、四台攻城車（外左、左、右、外右，直接讀 `MobileSiegeRampController.state`），以及攻方四組（登城部隊、門前龜甲、弓兵、重騎兵）的剩餘人數：前兩組在 50% 處標出守軍衝鋒門檻並顯示是否已觸發，重騎兵顯示攻方傷亡對 40% 門檻或已衝鋒。守方各部傷亡由命令面板顯示，HUD 不另列。未生成的敵軍不算死亡。
 - 玩家命令與 Dismiss receipt 原子鏡像到 mission／Siege checkpoint；`fourGateDefense` parser 保留完整騎手與原坐騎資源（空軍不進地面 parser）。結算經 `snapshotActiveMission` 把最後一幀與軍功／Tier 5 勝場同次保存，保存成功才清場並重建 Home Town。正式任務隔離 ambient 敵軍。
 
 ## Game 開場陣形

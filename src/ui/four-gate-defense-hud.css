@@ -11,7 +11,7 @@
   box-sizing: border-box;
   width: clamp(400px, calc(100vw - 560px), 540px);
   max-width: calc(100vw - 16px);
-  height: 138px;
+  height: 214px;
   padding: 6px 10px 8px;
   background: rgba(24, 21, 17, 0.82);
   border: 1px solid rgba(170, 146, 112, 0.7);
@@ -52,9 +52,20 @@
 }
 #four-gate-defense-hud .fg-gate-head { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
 #four-gate-defense-hud .fg-gate-name { font-weight: 700; font-size: 13px; }
-#four-gate-defense-hud .fg-gate-count { font-size: 12px; color: #d9ccae; white-space: nowrap; }
+#four-gate-defense-hud .fg-gate-caption { font-size: 11px; color: #bfb194; white-space: nowrap; }
 #four-gate-defense-hud .fg-gate-bar { height: 4px; margin: 3px 0 4px; background: rgba(0, 0, 0, 0.55); border-radius: 2px; overflow: hidden; }
-#four-gate-defense-hud .fg-gate-bar i { display: block; height: 100%; width: 100%; background: var(--fg-blue); }
+#four-gate-defense-hud .fg-gate-bar i { display: block; height: 100%; width: 100%; background: #c9a35a; }
+#four-gate-defense-hud .fg-groups { display: grid; gap: 2px; margin-top: 5px; }
+#four-gate-defense-hud .fg-group {
+  display: grid; grid-template-columns: 58px 54px minmax(60px, 1fr) minmax(0, 1.6fr); align-items: center; gap: 6px; height: 16px;
+}
+#four-gate-defense-hud .fg-group-name { font-weight: 700; color: #ffb3a8; white-space: nowrap; }
+#four-gate-defense-hud .fg-group-count { text-align: right; color: #d9ccae; white-space: nowrap; }
+#four-gate-defense-hud .fg-group-bar { position: relative; height: 4px; background: rgba(0, 0, 0, 0.55); border-radius: 2px; }
+#four-gate-defense-hud .fg-group-bar i { display: block; height: 100%; width: 100%; background: var(--fg-red); border-radius: 2px; }
+#four-gate-defense-hud .fg-group-bar s { position: absolute; top: -3px; width: 2px; height: 10px; margin-left: -1px; background: #fff4d0; }
+#four-gate-defense-hud .fg-group-note { font-size: 11px; color: #cdbf9f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#four-gate-defense-hud .fg-group[data-triggered="true"] .fg-group-note { color: #ffd37a; font-weight: 700; }
 #four-gate-defense-hud .fg-gate-foot { display: flex; justify-content: space-between; align-items: center; height: 15px; }
 #four-gate-defense-hud .fg-gate-status { font-size: 12px; font-weight: 700; white-space: nowrap; color: #c9d8c0; }
 #four-gate-defense-hud .fg-gate[data-status="damaged"] .fg-gate-status { color: #f0c05a; }
@@ -84,8 +95,8 @@
 #four-gate-defense-hud .fg-ramp[data-ramp-status="destroyed"] b { color: #ff5d4f; }
 
 /* 羅盤在比分板下方（約 158–186px）；敵方目標（≤約 48px 高）與坐騎（約 58px 高）依序往下堆疊，不互相重疊。 */
-body.four-gate-hud-active #enemy-hud { top: 196px; }
-body.four-gate-hud-active #mount-hud { top: 252px; }
+body.four-gate-hud-active #enemy-hud { top: 272px; }
+body.four-gate-hud-active #mount-hud { top: 328px; }
 
 /* 較窄的畫面（例如 1024px，HUD 約 464px、每門約 93px）縮小攻城車圖示與間距，維持四門固定橫排。 */
 @media (max-width: 1100px) {
@@ -95,7 +106,6 @@ body.four-gate-hud-active #mount-hud { top: 252px; }
   #four-gate-defense-hud .fg-ramp svg { width: 16px; height: 10px; }
   #four-gate-defense-hud .fg-ramp b { width: 6px; font-size: 9px; }
   #four-gate-defense-hud .fg-gate-name { font-size: 12px; }
-  #four-gate-defense-hud .fg-gate-count { font-size: 11px; }
   #four-gate-defense-hud .fg-gate-status { font-size: 11px; flex: 0 0 auto; }
   #four-gate-defense-hud .fg-gate[data-status="breached"] .fg-gate-status { padding: 0 3px; }
 }

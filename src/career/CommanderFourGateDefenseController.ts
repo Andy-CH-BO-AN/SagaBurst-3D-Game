@@ -16,7 +16,7 @@ import type { BattleFormationLeader } from '../battle/BattleFormationRuntime'
 import { battleFormationTraitsOf } from '../battle/FormationController'
 import { OpeningBattleFormations, openingFormationCenter } from '../battle/OpeningBattleFormation'
 import type { CampaignGateState } from '../campaign/CampaignGate'
-import type { FourGateHudSource } from './FourGateDefenseHudModel'
+import type { FourGateHudEnemyGroupKey, FourGateHudSource } from './FourGateDefenseHudModel'
 import { isAutonomousTownGuard, isTownEagleRider } from '../town/TownNativeGuardIdentity'
 import { isCivilian } from '../town/TownRules'
 import type { TownOutskirtsWarfareController } from '../town/TownOutskirtsWarfareController'
@@ -230,32 +230,40 @@ export class CommanderFourGateDefenseController {
       if (npc.dead || friendly.has(npc.combatantId)) continue
       friendly.add(npc.combatantId); friendlyAlive++
     }
-    const rosters = this.gateRosters()
+    const gateId = COMMANDER_FOUR_GATE_ATTACKED_GATE, gate = gateOf(gateId), ramps = this.fourGateSiege?.ramps
     return {
       phase: this.phase, preparationRemaining: this.preparationRemaining, survivalRemaining: this.survivalRemaining, spectating,
-      friendlyAlive, enemyAlive: this.remainingEnemies,
-      gates: rosters.map(({ gateId, ids, npcs }) => {
-        const gate = gateOf(gateId), ramps = this.fourGateSiege?.ramps
-        return { id: gateId, defendersTotal: ids.length, defendersAlive: ids.length - npcs.reduce((n, npc) => n + (npc.dead ? 1 : 0), 0),
-          gateState: gate?.state, gateHpRatio: gate?.hpRatio ?? 1,
-          // Left to right along the wall: outer left, left, right, outer right.
-          ramps: ([[-1, 1], [-1, 0], [1, 0], [1, 1]] as const).map(([side, lane]): MobileSiegeRampState | undefined =>
-            ramps?.get(townSiegeRampId(gateId, side, lane))?.controller.state) }
-      }),
+      friendlyAlive, enemyAlive: this.remainingEnemies, enemyTotal: COMMANDER_FOUR_GATE_DEFENSE_ENEMIES,
+      heavyCavalryCharged: Boolean(this.state?.heavyCavalryCharged),
+      gates: [{ id: gateId, gateState: gate?.state, gateHpRatio: gate?.hpRatio ?? 1,
+        // Left to right along the wall: outer left, left, right, outer right.
+        ramps: ([[-1, 1], [-1, 0], [1, 0], [1, 1]] as const).map(([side, lane]): MobileSiegeRampState | undefined =>
+          ramps?.get(townSiegeRampId(gateId, side, lane))?.controller.state) }],
+      enemyGroups: this.enemyGroupCounts(),
     }
   }
-  private gateRosterCache?: { gateId: TownGateId; ids: readonly string[]; npcs: NPC[] }[]
-  /** 每門原始守軍名冊（部署時固定），NPC 實例只解析一次。 */
-  private gateRosters() {
-    if (!this.deployment) return []
-    const cached = this.gateRosterCache
-    if (cached && cached.every(g => g.npcs.length === g.ids.length)) return cached
-    // 城牆（wall）與城門地面守軍（cavalry sector）合併為該門原始守軍，依 Actor ID 去重。
-    return this.gateRosterCache = this.deployment.sectors.map(sector => {
-      const curtain = this.deployment!.curtainArcherIds.get(sector.gateId) ?? []
-      const ids = [...new Set([...sector.wallActorIds, ...sector.cavalryActorIds, ...curtain])]
-      return { gateId: sector.gateId, ids, npcs: ids.map(id => this.actorsById.get(id)).filter((npc): npc is NPC => Boolean(npc)) }
-    })
+  private hudSlots?: { missionId: string; groups: Map<string, FourGateHudEnemyGroupKey> }
+  /** Survivors of each attacker group the defenders' charges answer to; unspawned attackers count as alive. */
+  private enemyGroupCounts(): FourGateHudSource['enemyGroups'] {
+    const active = this.active
+    if (!active) return []
+    if (this.hudSlots?.missionId !== active.id) {
+      const groups = new Map<string, FourGateHudEnemyGroupKey>()
+      for (const slot of commanderFourGateDefenseSlots(active.id, this.enemyRosterVersion)) {
+        groups.set(slot.actorId, slot.role === 'vanguard' ? 'vanguard' : slot.role === 'archer' ? 'archers'
+          : slot.role === 'heavy-cavalry' ? 'heavy-cavalry' : 'climbers')
+      }
+      this.hudSlots = { missionId: active.id, groups }
+    }
+    const keys = ['climbers', 'vanguard', 'archers', 'heavy-cavalry'] as const
+    const total = new Map<FourGateHudEnemyGroupKey, number>(keys.map(key => [key, 0])), down = new Map(total)
+    const dead = new Set(active.deadTargetActorIds ?? [])
+    for (const npc of this.enemies) if (npc.dead) dead.add(npc.combatantId)
+    for (const [id, key] of this.hudSlots.groups) {
+      total.set(key, total.get(key)! + 1)
+      if (dead.has(id)) down.set(key, down.get(key)! + 1)
+    }
+    return keys.map(key => ({ key, total: total.get(key)!, alive: total.get(key)! - down.get(key)! }))
   }
 
   startActiveMission(): boolean {
@@ -1364,7 +1372,7 @@ export class CommanderFourGateDefenseController {
     this.reinforcements.length = 0
     this.enemies.length = 0; this.enemyMounts.length = 0; this.groups.length = 0; this.plannedPositions.length = 0
     this.invalidateFieldNpcCache()
-    this.gateRosterCache = undefined
+    this.hudSlots = undefined
     this.cachedResidentTownPeople = null
     this.cachedTargetsAccountedRefs = undefined
     this.escortEnemyActors.clear()
