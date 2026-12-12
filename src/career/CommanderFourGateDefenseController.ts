@@ -38,7 +38,7 @@ import type { CareerProfile } from './CareerProfile'
 import { FOUR_GATE_SIEGE_ESCORT_CLEARANCE, planCommanderFourGateDefenseDeployment } from './CommanderFourGateDefenseDeployment'
 import { COMMANDER_FOUR_GATE_ATTACKED_GATE, COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_SIEGE_LANES, FOUR_GATE_RESERVE_SQUAD, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, createCommanderFourGateCurtainArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, createCommanderFourGateHallTroops, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
 import { townSiegeFrame, townSiegeRampId } from './TownFourGateSiegePolicy'
-import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
+import { SIEGE_RAMP, type TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import type { MobileSiegeRampState } from '../campaign/MobileSiegeRampController'
 import { advanceCommanderFourGateDefenseCombat, advanceCommanderFourGateDefensePreparation, skipCommanderFourGateDefensePreparation, COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS, fourGateRemainingTargets, fourGateTargetsAccounted, recordNativeTownGuardCombat, resolveCommanderFourGateDefenseOutcome } from './CommanderFourGateDefenseState'
 import { FOUR_GATE_DEFENDER_CHARGE, fourGateHalfDown, fourGateHallShouldCharge, fourGateHeavyCavalryShouldCharge, fourGateSiegeVehicleDisabled } from './CommanderFourGateDefenderCharge'
@@ -76,7 +76,7 @@ const RAMP_TESTUDO_MAX_WIDTH = 8
  * The four gate testudos: two abreast either side of the gate lane, the second pair this far behind;
  * each halts this far outside the gate and storms it from there.
  */
-const GATE_TESTUDO = { lateral: 5, rearGap: 14, standoff: 8, minimumPace: .5 } as const
+const GATE_TESTUDO = { lateral: 5, rearGap: 14, standoff: 8, minimumPace: 1.6 } as const
 /** Attackers muster this far outside the south wall (m), on the band before the world edge. */
 const MUSTER = { vanguard: 195, archers: 236, heavyCavalry: 236 } as const
 /** The heavy cavalry halt in their wedge this far outside the wall (m). */
@@ -678,11 +678,19 @@ export class CommanderFourGateDefenseController {
     return most < 0 ? 1 : most
   }
 
-  /** The fastest rolling vehicle's speed: a held block that has fallen behind catches up at it. */
+  /**
+   * The army's marching speed: the fastest rolling vehicle's, never below a testudo's own advance. Once
+   * no vehicle is rolling (all docked or lost) the army marches at the vehicles' full speed, so the
+   * gate testudos and heavy cavalry still close in rather than crawl.
+   */
   private armyPace(): number {
-    let pace: number = GATE_TESTUDO.minimumPace
-    for (const ramp of this.fourGateSiege?.ramps.values() ?? []) pace = Math.max(pace, ramp.controller.currentSpeed)
-    return pace
+    let pace = -1
+    for (const ramp of this.fourGateSiege?.ramps.values() ?? []) {
+      const state = ramp.controller.state
+      if (state === 'DOCKED' || fourGateSiegeVehicleDisabled(state) || !ramp.controller.assigned) continue
+      pace = Math.max(pace, ramp.controller.currentSpeed)
+    }
+    return pace < 0 ? SIEGE_RAMP.speed : Math.max(GATE_TESTUDO.minimumPace, pace)
   }
 
   private get southGateClosed(): boolean {
