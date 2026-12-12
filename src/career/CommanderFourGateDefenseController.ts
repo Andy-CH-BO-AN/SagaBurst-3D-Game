@@ -557,8 +557,11 @@ export class CommanderFourGateDefenseController {
         && !this.state.actors[npc.combatantId]?.formation && !npc.isTownRampartGarrisonActive) this.returnPlayerCommand(npc)
     }
     // Formations are not saved: before the assault they snap straight onto their seats so defenders
-    // start already formed up; a battle already under way keeps everyone where they were saved.
+    // start already formed up; a battle already under way keeps everyone where they were saved, and
+    // only the town-center company (which holds until the army is nearly gone) forms up again where it
+    // stands. Its charge trigger is re-derived on the next update and breaks it up again if due.
     if (!this.state.attackStarted) this.formDefenderTestudos(true)
+    else if (!fourGateHallShouldCharge(this.remainingEnemies)) this.formHallTestudo(false)
   }
 
   /** Formations stand only in a scene that gives them its navigation (the Town scene does). */
@@ -593,6 +596,17 @@ export class CommanderFourGateDefenseController {
       .map(free).filter((npc): npc is NPC => Boolean(npc))
     formations.open({ key: 'ground:south', actors: barricade, forward, mode: 'defend', snap, maxWidth: BARRICADE_TESTUDO_MAX_WIDTH,
       at: { front: townGatePoint(gate, 0, FOUR_GATE_GROUND_FRONT + DEFENDER_TESTUDO_BARRICADE_GAP) } })
+    this.formHallTestudo(snap)
+  }
+
+  /** The town-center company's testudo facing the door. */
+  private formHallTestudo(snap: boolean): void {
+    const formations = this.formations, deployment = this.deployment
+    if (!deployment || !formations) return
+    const free = (id: string): NPC | undefined => {
+      const npc = this.actorsById.get(id)
+      return npc && !npc.dead && !this.isPlayerCommanded(npc) ? npc : undefined
+    }
     const hall = deployment.hall
     const company = hall.actorIds.flatMap(id => {
       const npc = free(id), station = deployment.stations.get(id)
