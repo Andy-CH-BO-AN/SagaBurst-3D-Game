@@ -76,7 +76,8 @@ const RAMP_TESTUDO_MAX_WIDTH = 8
  * The four gate testudos: two abreast either side of the gate lane, the second pair this far behind;
  * each halts this far outside the gate and storms it from there.
  */
-const GATE_TESTUDO = { lateral: 5, rearGap: 14, standoff: 8, minimumPace: 1.6 } as const
+/** `chargeDistance`: a block breaks into its charge at the gate this far out (m). */
+const GATE_TESTUDO = { lateral: 5, rearGap: 20, standoff: 8, minimumPace: 1.6, chargeDistance: 50 } as const
 /** Archers and heavy cavalry muster this far outside the south wall (m), behind the army; the gate
  * testudos start level with the vehicles' fronts (`vanguardFront`). */
 const MUSTER = { archers: 196, heavyCavalry: 226 } as const
@@ -741,7 +742,7 @@ export class CommanderFourGateDefenseController {
   /**
    * The four gate testudos close on the gate in step with the vehicles: a block never gets further
    * ahead than the furthest vehicle, and halts until it catches up. Each block storms the gate
-   * once it stands before it; all of them go in as soon as a vehicle docks or the gate is down.
+   * once it is 50m out; all of them go in as soon as a vehicle docks or the gate is down.
    */
   private updateVanguardTestudos(dt: number): void {
     const formations = this.formations, roster = this.roster
@@ -759,7 +760,8 @@ export class CommanderFourGateDefenseController {
         if (!formations?.has(key) || !closed || docked) { this.releaseVanguard(block); continue }
         const { position, stop } = vanguard
         const remaining = Math.hypot(stop.x - position.x, stop.z - position.z)
-        if (remaining < .5) { this.releaseVanguard(block); continue }
+        // 50m out, the block charges the gate.
+        if (remaining < .5 || this.outwardDistance(position) <= GATE_TESTUDO.chargeDistance) { this.releaseVanguard(block); continue }
         // In step: no further from the gate than the share of the march the furthest vehicle has made.
         const halt = this.outwardDistance(stop), muster = this.vanguardFront + (block > 2 ? GATE_TESTUDO.rearGap : 0)
         const ahead = this.outwardDistance(position) - (halt + (1 - progress) * Math.max(0, muster - halt))

@@ -15,9 +15,9 @@ import type { OfficialCommandSquad } from './CareerCommandAuthority'
 import { commanderGateDefenseSlots } from './CommanderTownRoster'
 
 export const COMMANDER_FOUR_GATE_DEFENSE_ID = 'commander-four-gate-defense'
-/** 8: the single south-gate assault (four vehicles, ramp testudos, gate testudos, archers, heavy cavalry
- * with their T3 cavalry). */
-export const COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION = 8 as const
+/** 9: the single south-gate assault (four vehicles, ramp testudos, four gate testudos of 75, archers,
+ * heavy cavalry with their T3 cavalry). */
+export const COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION = 9 as const
 export type CommanderEnemyRosterVersion = typeof COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION
 /** 9: every gate squad defends the south gate (wall testudos, archers, barricade testudo, ranged arc),
  * with a reserve of archers in three groups inside the town. */
@@ -29,8 +29,8 @@ export const COMMANDER_FOUR_GATE_ATTACKED_GATE = 'south' as const satisfies Town
 export const COMMANDER_FOUR_GATE_SIEGE_LANES = TOWN_SOUTH_GATE_SIEGE_LANES
 /** Per vehicle: its ramp testudo, 54 swords (the first ten T4) and 36 spears. */
 export const COMMANDER_FOUR_GATE_RAMP_TESTUDO = { sword: 54, spear: 36, t4Swords: 10 } as const
-/** Four gate testudos of fifty: 30 swords (the first seven T4) and 20 spears; block 1's first sword is the T5 leader. */
-export const COMMANDER_FOUR_GATE_GATE_TESTUDO = { blocks: 4, sword: 30, spear: 20, t4Swords: 7 } as const
+/** Four gate testudos of 75: 45 swords (the first ten T4) and 30 spears; block 1's first sword is the T5 leader. */
+export const COMMANDER_FOUR_GATE_GATE_TESTUDO = { blocks: 4, sword: 45, spear: 30, t4Swords: 10 } as const
 export const COMMANDER_FOUR_GATE_ARCHERS = 190
 /** One T4 leader per this many archers. */
 export const COMMANDER_FOUR_GATE_ARCHER_GROUP = 19
