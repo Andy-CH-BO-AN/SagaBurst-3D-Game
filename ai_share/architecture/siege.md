@@ -23,7 +23,7 @@
 - 所有顯式玩家命令（含 Defend）須呼叫 `notifyPlayerOrder`。接管中的 Crew 從 carrier 解除，原車**不補人**；退出者由 caller 呼叫 `exit(npc)` 保存 receipt，**不復生或補入其他車**。
 - `TownSiegeAirspace` 保持飛行 caller 已捕獲的 `airspaceObstacles` 陣列，以事件更新結構 collider membership，**不複製整個地面集合**。
 - `TownGateBreachPolicy` 按 Gate 分開保存 wall 與 cavalry one-shot。單車 Destroyed 只關自身 passage；**只有該 Gate Destroyed 才釋放其 cavalry**。
-- `TownLayeredNavigation` 經真實可達的 approach 接入斜坡與橋，**不建立第二套 A\***；攻方自動改道限所屬 Gate，遠程保留 Attack、近戰 Charge。
+- `TownLayeredNavigation` 經真實可達的 approach 接入斜坡與橋，**不建立第二套 A\***；攻方自動改道限所屬 Gate，遠程保留 Attack、近戰 Charge；`gate-cavalry`／`gate-infantry` 只走城門入口，城門關閉時攻擊城門。
 - `TownFourGateSiegeCheckpoint` 與 Campaign schema 分開。bounded parser 驗證穩定 ID、Crew、狀態、Dock Progress、事件與玩家命令 receipt。只在全部署 ready 時 snapshot；restore 時**不 replay breach 或重複註冊 damageable**。
 - DEV `/?fourgatepreview=1&nolock&faction=roman`（或 `viking`）使用真實 TownWorld 與守軍。只寫專用 session key `sagaburst_dev_four_gate_siege_v2`，**不讀寫 Career save**。
 

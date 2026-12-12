@@ -327,7 +327,7 @@ export class CommanderFourGateDefenseController {
     if (!active || !this.state || !this.roster || !this.deployment || this.spawnBatch || this.fourGateSiege) return
     const roster = this.roster, state = this.state
     const crewIds = new Set(roster.crew.map(slot => slot.spec.actorId!))
-    const rangedIds = new Set(roster.archers.map(spec => spec.actorId!))
+    const rangedIds = new Set(roster.archers.map(spec => spec.actorId!)), vanguardIds = new Set(roster.vanguard.map(spec => spec.actorId!))
     const enemyIds = new Set(roster.all.map(spec => spec.actorId!))
     const sectors = this.deployment.sectors.map(sector => ({ ...sector,
       attackerActorIds: roster.ground.filter(spec => roster.gateByActorId.get(spec.actorId!) === sector.gateId).map(spec => spec.actorId!) }))
@@ -336,7 +336,8 @@ export class CommanderFourGateDefenseController {
       sectors, lanes: COMMANDER_FOUR_GATE_SIEGE_LANES,
       // Defenders answer only to this mission (their formations and charge rules), never to the siege's breach orders.
       acceptsOrders: npc => enemyIds.has(npc.combatantId) && !this.civilianCommandOwns(npc),
-      attackerRole: npc => rangedIds.has(npc.combatantId) ? 'ranged' : 'siege-infantry', allowMountedRamps: true, approach: 'world-edge',
+      // The gate testudos storm the gate itself, never a docked ramp.
+      attackerRole: npc => rangedIds.has(npc.combatantId) ? 'ranged' : vanguardIds.has(npc.combatantId) ? 'gate-infantry' : 'siege-infantry', allowMountedRamps: true, approach: 'world-edge',
       // The siege plans each vehicle with rear room for its ramp testudo.
       escortClearance: FOUR_GATE_SIEGE_ESCORT_CLEARANCE,
       externalMovementOwns: npc => this.isEscorting(npc) || this.heldAttackers.has(npc.combatantId),

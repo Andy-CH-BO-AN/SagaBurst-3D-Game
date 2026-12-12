@@ -25,7 +25,8 @@ export interface TownSiegeSectorRoster {
   /** Optional PR8 attack roster; Crew are included automatically and may also be listed here. */
   attackerActorIds?: readonly string[]
 }
-export type TownSiegeAttackerRole = 'siege-infantry' | 'gate-cavalry' | 'ranged' | 'air'
+/** `gate-infantry` storms its own gate only: it hacks at the closed gate and never takes a docked ramp. */
+export type TownSiegeAttackerRole = 'siege-infantry' | 'gate-infantry' | 'gate-cavalry' | 'ranged' | 'air'
 export type TownSiegeGate = Pick<CampaignGateController, 'state' | 'siegeObstacle' | 'open' | 'close' | 'destroy' | 'onStateChange'>
   & { readonly damageable: { readonly currentHp: number; takeDamage(amount: number): unknown } }
 /** The opt-in siege TownWorld parts this adapter reads and mutates. */
@@ -365,7 +366,8 @@ export class TownFourGateSiege {
   private route(npc: NPC, preferred?: TownSiegeRampId): void {
     if (!this.attackerIds.has(npc.combatantId) || npc.siegeTransport || !this.accepts(npc)) return
     const role = this.options.attackerRole?.(npc)
-    if (role === 'gate-cavalry') npc.combatTargetPriority = target => this.cavalryTargetPriority(npc, target)
+    // Gate attackers keep to their own gate: no chasing the wall walk before the gate falls.
+    if (role === 'gate-cavalry' || role === 'gate-infantry') npc.combatTargetPriority = target => this.cavalryTargetPriority(npc, target)
     if (npc.campaignBreachCompleted) return
     // Air keeps its flight owner; archers keep normal ranged targeting and LOS.
     // Neither is assigned a melee obstacle or a charge when a ramp docks.
@@ -387,7 +389,7 @@ export class TownFourGateSiege {
     // Same-gate routes only. PR8 may explicitly opt into a verified cross-sector policy later.
     const entry = this.entrances.select(routePosition, npc.isMounted, npc.characterFaction,
       point => nav.townNav!.isElevated(routePosition) || nav.areConnected(routePosition, point), preferredId,
-      candidate => candidate.gateId === gateId && (role !== 'gate-cavalry' || candidate.type === 'gate'))
+      candidate => candidate.gateId === gateId && (role !== 'gate-cavalry' && role !== 'gate-infantry' || candidate.type === 'gate'))
     const previous = npc.campaignEntranceId
     npc.campaignEntranceId = entry?.id ?? null
     if (entry) {

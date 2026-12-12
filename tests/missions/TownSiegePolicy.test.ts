@@ -300,7 +300,8 @@ it('四門騎兵先攔截本區城外敵人，清除後恢復攻門，突破後�
     }, _isAttackableObstacle: NPC.prototype['_isAttackableObstacle'],
     assignSiegeObstacle(target: unknown) { this.assignedSiegeObstacle = target }, setTacticalOrder() {},
   }
-  const roles = { attackerRole: (): TownSiegeAttackerRole => 'gate-cavalry' }
+  let role: TownSiegeAttackerRole = 'gate-infantry'
+  const roles = { attackerRole: (): TownSiegeAttackerRole => role }
   let connected = true
   const { siege, world } = townSiege({ sectors: [{ gateId: 'east', wallActorIds: [], cavalryActorIds: [], attackerActorIds: [actor.combatantId] }],
     ...roles, navigation: { townNav: town, areConnected: () => connected, sync: () => false } })
@@ -312,6 +313,10 @@ it('四門騎兵先攔截本區城外敵人，清除後恢復攻門，突破後�
   entries.set({ id: 'east:ramp', gateId: 'east', type: 'siege-ramp', position: wall.combatPosition,
     approach: ground.combatPosition, exit: wall.combatPosition, walkable: true, mounted: true, faction: null, connectionId: 'east' })
   town.siegeEntrances.set(entries.entries.get('east:ramp')!)
+  // Gate infantry (Commander V's gate testudos) hack at the closed gate too, rather than taking the ramp.
+  route()
+  expect([actor.campaignEntranceId, actor.assignedSiegeObstacle]).toEqual([null, eastGate.siegeObstacle])
+  role = 'gate-cavalry'; actor.assignedSiegeObstacle = null
   route()
   expect(actor.campaignEntranceId).toBeNull()
   expect(actor.assignedSiegeObstacle).toBe(eastGate.siegeObstacle)

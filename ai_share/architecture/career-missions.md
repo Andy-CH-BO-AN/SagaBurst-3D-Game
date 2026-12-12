@@ -66,7 +66,7 @@
 - 部署：`CommanderFourGateDefenseDeployment` 依真實 walk surfaces 與實體障礙選站。攻城車以 `COMMANDER_FOUR_GATE_SIEGE_LANES`（南門左右各兩條車道，依 `spread` 偏好沿城牆分散在離門約 40m 與 90m 處，取最接近的合法位置）規劃；`FOUR_GATE_SIEGE_ESCORT_CLEARANCE.edgeReserve` 讓車隊集結點離開南方邊界的山賊營地。城牆龜甲陣佔各車接牆口最近的走道；城樓遊俠佔 gatehouse 窗口；城牆弓兵三排（後排只需較遠的射線越過城垛）避開接牆口、樓梯、城樓與牆角後平均散開。
 - 攻方行為：
   - 護車龜甲陣（`CommanderInfantryEscort`，checkpoint v2）跟在本車後方，本車 DOCKED／毀棄／停滯／全組死亡時保存 receipt，再經 `TownFourGateSiege.resumeExternalMovement` 從本車接牆口入城。
-  - 門前龜甲陣與最慢的攻城車同步推進（不比它的推進比例更靠前），到門前、城門開啟或陣形散掉即 Charge。
+  - 門前龜甲陣與最慢的攻城車同步推進（不比它的推進比例更靠前），到門前、城門開啟或陣形散掉即 Charge。散陣後以 `gate-infantry` 角色只攻本門：城門關閉時砍城門，不改走已接牆的坡道，也不追城牆上的守軍。
   - 弓兵在全軍後方集結，開戰即與其他攻方一樣下 Attack，不跟攻城車的推進同步，自行走到弓箭射程內射擊。
   - 重騎兵以錐形陣在全軍後方跟進，停在城外 100m。攻方傷亡達 40% 或有騎手先被打，保存一次性的 `heavyCavalryCharged` 後衝鋒：城門仍關時散陣交給攻城 AI：有車接牆就走接牆坡道，沒有就跟門前步兵一起砍城門；城門已開則錐形陣下 Attack 命令衝向城鎮中心，遇敵自動衝鋒。
 - 開場陣形（`OpeningBattleFormations`，不存檔，reload 後依現況重結）：城牆龜甲陣在本車接牆時改下 Attack；本車毀棄則改到最近一台已接牆的車口。拒馬龜甲陣在城門關閉期間守住門洞。陣形中的盾牌、城牆值勤與弓兵選敵規則沿用共用陣形。
