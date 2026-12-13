@@ -176,7 +176,7 @@ describe('Career Duel independent arena', () => {
     const expected = claimCareerMission(cloneCareerProfile(host.profile), 'arena-settle', 'victory', { ...stats }).meritAwarded
     scene.settleFrame.call(host, 'victory')
     // The failed save releases the pointer and held input and opens one stable panel.
-    expect([panels, exitPointerLock.mock.calls.length, vi.mocked(host.input.clear).mock.calls.length]).toEqual([['單挑結算尚未保存'], 1, 1])
+    expect([panels, exitPointerLock.mock.calls.length, vi.mocked(host.input.clear).mock.calls.length]).toEqual([['單挑戰果還沒存好'], 1, 1])
     live.player.survived = false // A later hit would change the live stats; the frozen claim must not.
     for (let frame = 0; frame < 30; frame++) {
       scene.update.call(host, 1 / 60)
@@ -184,12 +184,12 @@ describe('Career Duel independent arena', () => {
     }
     expect(player.hp).toBe(150) // No shot, AI or player combat advanced.
     expect(vi.mocked(host.arena.update).mock.calls.length).toBe(30) // Presentation still moves.
-    expect(panels).toEqual(['單挑結算尚未保存'])
+    expect(panels).toEqual(['單挑戰果還沒存好'])
     expect([host.profile.totalMerit, host.profile.activeMission!.result, host.profile.claimedBattleIds]).toEqual([merit, undefined, []])
     failSave = false
     retry!()
     for (let frame = 0; frame < 30; frame++) scene.settleFrame.call(host, 'victory')
-    expect(panels).toEqual(['單挑結算尚未保存', 'result:victory'])
+    expect(panels).toEqual(['單挑戰果還沒存好', 'result:victory'])
     expect(host.profile.claimedBattleIds).toEqual(['arena-settle'])
     expect(host.profile.activeMission!.result!.stats.survived).toBe(true) // The decided snapshot, not the later one.
     expect(host.profile.totalMerit - merit).toBe(expected)

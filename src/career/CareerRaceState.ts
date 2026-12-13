@@ -247,7 +247,7 @@ export function advanceRaceRider(rider: RaceRider, previous: RacePosition, elaps
 /** Losing the referee changes guidance, never the session or town-event outcome. */
 export function updateRaceGuidance(session: CareerRaceSession, available: boolean, attacked: boolean): void {
   if ((session.phase === 'guiding' || session.phase === 'countdown') && (!available || attacked || session.phaseSeconds > 180))
-    session.guideFallback = 'Captain 無法繼續引導，請依箭頭自行前往北門；賽事繼續。'
+    session.guideFallback = '隊長走不開了，跟著箭頭自己去北門。比賽照常。'
 }
 export function advanceRaceClock(session: CareerRaceSession, dt: number, ready: boolean): void {
   if (session.result && session.phase !== 'finishing' || !Number.isFinite(dt) || dt < 0) return
@@ -328,4 +328,18 @@ export function parseRaceRecords(value: unknown): CareerRaceRecord[] | null {
     if (!ids.has(r.sessionId)) { ids.add(r.sessionId); records.push(structuredClone(r) as unknown as CareerRaceRecord) }
   }
   return records
+}
+
+/** Player-facing wording for the saved race reason / DNF strings, which stay unchanged in the save. */
+export function raceReasonLabel(reason: string | undefined): string {
+  switch (reason) {
+    case undefined: case '': case '合法完賽': return ''
+    case '雙方皆無法合法完賽': return '兩邊都沒跑完。'
+    case '不合法路線或位移': return '抄了捷徑，判負。'
+    case '未在合法起跑區': return '起跑時不在起跑線上。'
+    case '倒數結束仍在北門外': return '倒數結束時還在北門外。'
+    case '超過賽事時間': return '跑太久，超過時限了。'
+    case '路線阻塞，賽手無法繼續': return '路被堵住了，跑不下去。'
+    default: return reason
+  }
 }

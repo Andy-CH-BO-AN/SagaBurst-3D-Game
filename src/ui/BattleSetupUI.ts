@@ -304,7 +304,7 @@ export class BattleSetupUI {
                     <div class="unit-cell-content">
                       <div class="unit-title-line">
                         <span class="unit-role-badge">${role.icon} ${role.tag}</span>
-                        <strong class="unit-name-zh">${isAerial ? '鷹騎兵 (xongkoro)' : p.nameZh}</strong>
+                        <strong class="unit-name-zh">${isAerial ? '鷹騎兵' : p.nameZh}</strong>
                         <span class="unit-name-en">${isAerial ? 'Eagle Rider' : p.nameEn}</span>
                       </div>
                       <div class="unit-desc" title="${desc}">${desc}</div>
@@ -394,8 +394,8 @@ export class BattleSetupUI {
           <div class="aerial-mount-notice">
             <div class="aerial-notice-icon">🦅</div>
             <div class="aerial-notice-content">
-              <h4>空戰模式專屬配置：巨鷹神禽 (xongkoro)</h4>
-              <p>高空戰場（35m–55m）已鎖定配賦巨鷹英雄坐騎，且開局姿態必定為<strong>騎乘出征</strong>。地面陸行坐騎與徒步選項已停用；切回地面戰鬥時將自動還原原本選擇的坐騎與姿態。</p>
+              <h4>空戰：全員騎乘巨鷹</h4>
+              <p>空戰在高空開打，每個人都<strong>騎著巨鷹出征</strong>。切回地面戰鬥後，會換回你原本選的坐騎。</p>
             </div>
           </div>
           <section class="equipment-group">
@@ -627,7 +627,7 @@ export class BattleSetupUI {
       <div class="battle-setup-content">
         <header class="setup-header">
           <h1 class="setup-title">SAGABURST</h1>
-          <div class="setup-subtitle">CUSTOM BATTLE CONFIGURATION 2.0</div>
+          <div class="setup-subtitle">CUSTOM BATTLE</div>
         </header>
 
         <!-- Tactical Command Bar -->
@@ -1920,7 +1920,7 @@ export class BattleSetupUI {
 
     if (isAerial) {
       if (mountTierEl) mountTierEl.textContent = '空戰'
-      if (mountNameEl) mountNameEl.textContent = '巨鷹 (xongkoro)'
+      if (mountNameEl) mountNameEl.textContent = '巨鷹'
       if (mountStatEl) mountStatEl.textContent = '高空飛行 · 空域制霸'
       if (deployBadgeEl) deployBadgeEl.textContent = '必選'
       if (deployTextEl) deployTextEl.textContent = '必定騎乘 (MOUNTED)'

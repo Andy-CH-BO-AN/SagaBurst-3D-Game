@@ -1010,7 +1010,7 @@ export class CareerArenaCombatScene {
         this.subtitle.style.cssText = 'position:fixed;bottom:14%;left:50%;transform:translateX(-50%);color:#eee;background:#111b;padding:12px 22px;font:19px system-ui;z-index:10003;pointer-events:none'
         document.body.append(this.subtitle)
       },
-      showUnsaved: retry => { this.openPanel('逃脫結果尚未保存', '保存失敗；逃脫軍功尚未入帳。'); this.button('重試保存結算', retry) },
+      showUnsaved: retry => { this.openPanel('逃脫結果尚未保存', '還沒存好，逃脫軍功也還沒發。'); this.button('再存一次', retry) },
       settled: () => { this.settled = true; this.coopHost?.notifySettled(); this.openPrisonResult() },
       townReturn: () => townRoster().map(spec => ({ spec })),
     }
@@ -1081,7 +1081,7 @@ export class CareerArenaCombatScene {
     if (!active) { this.leave(); return }
     const saved = this.encounter ? this.encounter.commitReturn() : this.commit(clearCareerMission(this.profile, active.id))
     if (!saved) {
-      this.openPanel('返回狀態尚未保存', '結算仍安全保留。請重試保存後返回小鎮。')
+      this.openPanel('還沒存好', '戰果都還在。再存一次，就能回城鎮。')
       this.button('重試返回小鎮', () => this.returnToTown())
       return
     }
@@ -1134,7 +1134,7 @@ export class CareerArenaCombatScene {
       this.button('離開房間', () => { this.closePauseMenu(); void leaveCoopGuestRoom() })
       return
     }
-    const body = message ?? '按 S 手動存檔目前任務進度；直接返回主選單不會自動存檔，下次進入將從任務開頭重新開始。'
+    const body = message ?? '按 S 存檔。不存就離開，下次會從任務開頭重來。'
     this.openPanel('生涯模式 · 暫停', body)
     this.pauseMenuOpen = true
     if (this.phase === 'countdown') this.opening.pauseIfUnlocked()
@@ -1158,7 +1158,7 @@ export class CareerArenaCombatScene {
   private saveMissionManually(): void {
     if (!this.pauseMenuOpen || this.coopGuest || this.settlementPending || this.phase === 'result') return
     const saved = this.persistNow()
-    this.openPauseMenu(saved ? '已保存目前任務進度。' : '任務存檔失敗，請確認儲存空間後再按 S 重試。')
+    this.openPauseMenu(saved ? '存好了。' : '存檔失敗。檢查一下瀏覽器空間，再按 S 試一次。')
   }
 
   private returnToMainMenuWithoutSave(): void {

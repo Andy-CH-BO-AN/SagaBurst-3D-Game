@@ -43,7 +43,7 @@ const T4_POLEARM: Omit<WeaponData, 'id' | 'name'> = {
   type: 'melee', tier: 4, combatKind: 'lance', animationKind: 'lance',
   damageMin: 75, damageMax: 75, speedOrCharge: .42, meleeCycleSeconds: .42,
   range: 3.9, isLance: true,
-  description: '徒步反騎兵傷害 ×2，高速騎乘衝鋒 ×3；騎乘命中盾面造成 60 點衝擊。',
+  description: '專剋騎兵的長槍。步戰對騎兵傷害 ×2，策馬衝鋒 ×3，能狠狠撞開盾牌。',
 }
 
 export const WEAPONS: Record<string, WeaponData> = {
@@ -51,44 +51,44 @@ export const WEAPONS: Record<string, WeaponData> = {
     id: 'byzantine_standard_lance_t5', name: '拜占庭帝國軍旗槍', type: 'melee', tier: 5,
     combatKind: 'lance', animationKind: 'lance', damageMin: 105, damageMax: 105,
     speedOrCharge: .42, meleeCycleSeconds: .42, range: 3.9, isLance: true,
-    description: '高速騎乘衝鋒 ×3。帝國軍旗長槍；外觀長 3.3m，實際判定距離 3.9m。',
+    description: '掛著帝國軍旗的長槍，比看起來搆得更遠。策馬衝鋒傷害 ×3。',
   },
   sword_t5: {
     id: 'sword_t5', name: '帝國終誓 Imperial Oathblade', type: 'melee', tier: 5,
     combatKind: 'sword', animationKind: 'sword', damageMin: 80, damageMax: 80,
     speedOrCharge: .48, meleeCycleSeconds: .48, shieldImpact: 1, range: 1.8,
-    description: '帝國終誓長劍；命中盾面造成 1 點固定衝擊。',
+    description: '帝國衛士立誓時所持的長劍，鋒利而輕巧。',
   },
   axe_t5: {
     id: 'axe_t5', name: '戰貓裂爪斧 Warcat Clawreaver', type: 'melee', tier: 5,
     combatKind: 'sword', animationKind: 'axe', damageMin: 80, damageMax: 80,
     speedOrCharge: .54, meleeCycleSeconds: .54, shieldImpact: 15, range: 1.8,
-    description: '貓咪圖騰的戰貓裂爪斧；命中盾面造成 15 點固定衝擊，無護甲穿透。',
+    description: '刻著貓咪圖騰的戰斧，劈在盾上格外沉重。',
   },
   spear_t5: {
     id: 'spear_t5', name: '破曉神槍 Dawnpiercer Spear', type: 'melee', tier: 5,
     combatKind: 'lance', animationKind: 'lance', damageMin: 95, damageMax: 95,
     speedOrCharge: .42, meleeCycleSeconds: .42, range: 3.9, isLance: true,
-    description: '徒步反騎兵傷害 ×2，高速騎乘衝鋒 ×3；騎乘命中盾面造成 80 點衝擊。',
+    description: '傳說能刺穿黎明的神槍。步戰對騎兵傷害 ×2，策馬衝鋒 ×3，一擊就能撞碎盾牌。',
   },
   spear_t4: { ...T4_POLEARM, id: 'spear_t4', name: '影鋼破軍槍 Shadowsteel Spear' },
   bow_t5: {
     id: 'bow_t5', name: '逐星獵弓 Starhunter Bow', type: 'ranged', tier: 5,
     combatKind: 'bow', animationKind: 'bow', damageMin: 50, damageMax: 120,
     speedOrCharge: 1.8, arrowSpeedMin: 45, arrowSpeedMax: 120,
-    description: '逐星獵弓；1.8 秒滿蓄力，沿用既有箭矢與騎射。',
+    description: '據說能射落星辰的獵弓，拉滿只要 1.8 秒，馬上也能射。',
   },
   paladin_sword_t4: {
     id: 'paladin_sword_t4', name: '銀誓長劍 Silver Oathblade', type: 'melee', tier: 4,
     combatKind: 'sword', animationKind: 'sword', damageMin: 60, damageMax: 60,
     speedOrCharge: .48, meleeCycleSeconds: .48, shieldImpact: 1, range: 1.8,
-    description: '羅馬與維京 T4 共用長劍；命中盾面造成 1 點固定衝擊。',
+    description: '銀光閃耀的誓約長劍，羅馬與維京的精銳都愛用。',
   },
   paladin_mace_t4: {
     id: 'paladin_mace_t4', name: '破陣狂斧 Linebreaker Axe', type: 'melee', tier: 4,
     combatKind: 'sword', animationKind: 'axe', damageMin: 55, damageMax: 55,
     speedOrCharge: .54, meleeCycleSeconds: .54, shieldImpact: 12, range: 1.8,
-    description: '羅馬與維京 T4 共用雙刃戰斧；可單手或雙手揮砍，命中盾面造成 12 點固定衝擊，無護甲穿透。',
+    description: '專門破陣的雙刃戰斧，單手雙手都能揮，劈在盾上格外沉重。',
   },
   // ── Melee Weapons (Swords) ──
   rusty_dagger: {
@@ -136,19 +136,19 @@ export const WEAPONS: Record<string, WeaponData> = {
     id: 'viking_axe_t1', name: '舊式丹麥長斧 Worn Dane Axe', type: 'melee', tier: 1,
     combatKind: 'sword', damageMin: 12, damageMax: 12, speedOrCharge: 0.35,
     animationKind: 'axe', range: 1.8,
-    description: '長柄單刃丹麥斧，沿用同階長劍的近戰性能。',
+    description: '長柄單刃的丹麥斧，用了好幾代人，依舊趁手。',
   },
   viking_axe_t2: {
     id: 'viking_axe_t2', name: '精鋼丹麥長斧 Steel Dane Axe', type: 'melee', tier: 2,
     combatKind: 'sword', damageMin: 25, damageMax: 25, speedOrCharge: 0.35,
     animationKind: 'axe', range: 1.8,
-    description: '精鋼長柄單刃丹麥斧，沿用同階長劍的近戰性能。',
+    description: '精鋼打造的丹麥長斧，維京戰士的標準配備。',
   },
   viking_axe_t3: {
     id: 'viking_axe_t3', name: '符文丹麥長斧 Runic Dane Axe', type: 'melee', tier: 3,
     combatKind: 'sword', damageMin: 45, damageMax: 45, speedOrCharge: 0.35,
     animationKind: 'axe', range: 1.8,
-    description: '符文長柄單刃丹麥斧，沿用同階長劍的近戰性能。',
+    description: '刻滿符文的丹麥長斧，只有老練的戰士才配得上。',
   },
 
   // ── Melee Weapons (Lances / Spears) ──
@@ -164,7 +164,7 @@ export const WEAPONS: Record<string, WeaponData> = {
     animationKind: 'lance',
     range: 3.9,
     isLance: true,
-    description: '輕型長木桿鋼頭長矛，擁有長攻擊距離。徒步對騎兵造成2倍傷害，高速衝刺時能造成3倍貫穿傷害。騎乘命中盾面扣 10 衝擊耐久；耐久不足時按比例穿透。',
+    description: '輕巧的獵用長矛，搆得遠。步戰對騎兵傷害 ×2，策馬衝鋒 ×3。',
   },
   steel_lance: {
     id: 'steel_lance',
@@ -178,7 +178,7 @@ export const WEAPONS: Record<string, WeaponData> = {
     animationKind: 'lance',
     range: 3.9,
     isLance: true,
-    description: '專為騎兵設計的長木桿鋼頭長槍，擁有極長攻擊距離。徒步對騎兵造成2倍傷害，高速衝刺時能造成3倍貫穿傷害。騎乘命中盾面扣 20 衝擊耐久；耐久不足時按比例穿透。',
+    description: '騎兵用的鋼頭長槍，搆得很遠。步戰對騎兵傷害 ×2，策馬衝鋒 ×3，能撞開盾牌。',
   },
   heavy_lance: {
     id: 'heavy_lance',
@@ -192,7 +192,7 @@ export const WEAPONS: Record<string, WeaponData> = {
     animationKind: 'lance',
     range: 3.9,
     isLance: true,
-    description: '重型加固騎兵長槍，擁有極長攻擊距離與強大穿透力。徒步對騎兵造成2倍傷害，高速衝刺時能造成3倍貫穿傷害。騎乘命中盾面扣 40 衝擊耐久；耐久不足時按比例穿透。',
+    description: '加固過的重型騎槍，搆得極遠。步戰對騎兵傷害 ×2，策馬衝鋒 ×3，盾牌也擋不太住。',
   },
 
   // ── Ranged Bows ──
@@ -236,7 +236,7 @@ export const WEAPONS: Record<string, WeaponData> = {
     animationKind: 'bow',
     arrowSpeedMin: 25,
     arrowSpeedMax: 65,
-    description: '精靈工匠打造的符文弓，箭矢射速極快且帶有強大打擊力。',
+    description: '符文工匠打造的戰弓，箭快而沉。',
   },
   [T4_RANGER_BOW_RANGED_ID]: {
     id: T4_RANGER_BOW_RANGED_ID,
@@ -250,7 +250,7 @@ export const WEAPONS: Record<string, WeaponData> = {
     animationKind: 'bow',
     arrowSpeedMin: 40,
     arrowSpeedMax: 110,
-    description: '遊俠使用的長弓，可作為遠程武器裝備。',
+    description: '遊俠慣用的長弓，在暗處也射得準。',
   },
 
   // ── Roman Enemy Melee (Gladius) ──

@@ -37,7 +37,7 @@ import { careerTownSceneRoster, isCareerEnemyTerritoryFieldMission, resolveCaree
 import { HERO_CLASS_NAMES } from '../career/CareerHeroClasses'
 import { availableCareerItem, careerItemTotal, MAX_PLAYER_OWNED_XONGKORO } from '../career/CareerInventory'
 import { availableRecruitMissions, getCareerMissionTemplate } from '../career/CareerMissionCatalog'
-import { RECRUIT_MISSION_MERIT_RULES } from '../career/CareerMissionMeritPolicy'
+import { meritLine, missionVerdict, playerPerformanceLine, UNARMED_FOUL_LINE } from '../career/MissionResultCopy'
 import { fieldMissionHud, missionPhaseLabel, personalSquadStateLabel, townCommandStateLabel } from '../career/CareerMissionPresentation'
 import { type CareerMissionOutcome, type CareerMissionResult } from '../career/CareerMissionState'
 import { CAREER_MOUNT_INTERACTION_DISTANCE, CareerMountController, careerMountType } from '../career/CareerMountController'
@@ -57,7 +57,7 @@ import { townDeploymentReady } from './TownDeploymentReady'
 import { MobileSiegeRamp } from '../campaign/MobileSiegeRamp'
 import { raceReturnAction } from '../career/CareerRaceReturn'
 import { RACE_LINES } from '../career/CareerRaceRoute'
-import { RACE_STORY_RACE_ID, raceDefinitionForSchedule, type RaceId } from '../career/CareerRaceState'
+import { RACE_STORY_RACE_ID, raceDefinitionForSchedule, raceReasonLabel, type RaceId } from '../career/CareerRaceState'
 import { resolvePersonalRecruitment, type PersonalRecruitmentChoice } from '../career/CareerRecruitmentCatalog'
 import { areOrdinaryTownServicesPeaceful, canStartOrdinaryTownHostility, startCommanderRetirement } from '../career/CareerRetirement'
 import { isTownCommandRevokedByRetirement } from '../career/CareerRetirementCommand'
@@ -226,7 +226,7 @@ import { retainCorpsesWhile } from '../world/DeathFade'
 let sound: SoundManager
 const COOP_GUEST_SERVICE_IDS = ['merchant', 'hr-officer', 'captain', 'commander', 'ranger', 'cat', 'eagle-trainer'] as const
 interface Shot { arrow: ArrowProjectile; readonly training: boolean; readonly player: boolean; readonly source?: NPC; readonly sourceRef?: CombatActorRef; age: number; maxLifetimeSeconds?: number }
-const NAMES: Record<string, string> = { captain: '騎兵隊長', commander: '指揮官', deployment: '士官長', merchant: '武器店主', ranger: '遊俠 Shadow Warden', cat: '黑貓店主', civilian: '平民 Civilian', 'hr-officer': '人力資源官 HR Officer', 'eagle-trainer': 'xongkoro 遊俠場主' }
+const NAMES: Record<string, string> = { captain: '騎兵隊長', commander: '指揮官', deployment: '士官長', merchant: '武器店主', ranger: '遊俠 Shadow Warden', cat: '黑貓店主', civilian: '平民 Civilian', 'hr-officer': '人力資源官 HR Officer', 'eagle-trainer': '巨鷹馴養師' }
 
 /** The stable horse index in a co-op borrowed-mount key (`stable:<index>`), or -1. */
 function stableIndex(key: string | null | undefined): number {
@@ -622,7 +622,7 @@ export class TownScene {
     const missionReturnPlan = missionReturn?.status === 'placed' ? missionReturn : null
     // A blocked mission return never starts play on the ordinary entry: hold at the nearest verified point and keep retrying.
     const heldAt = missionReturn?.status === 'blocked' ? resolveNearestLegalPoint(townPlayerEntryPoint(), this.sergeantReturnOptions(false)) : null
-    if (missionReturn?.status === 'blocked' && !heldAt) throw new Error('鎮內沒有合法的返回落點，請稍後重試。')
+    if (missionReturn?.status === 'blocked' && !heldAt) throw new Error('城裡暫時找不到落腳處，請稍後再試。')
     const townEntry = missionReturnPlan?.point ?? heldAt ?? townPlayerEntryPoint()
     const entryGround = missionReturnPlan?.point.y ?? heldAt?.y ?? getTerrainHeight(townEntry.x, townEntry.z)
     this.player.standOn(townEntry.x, entryGround, townEntry.z)
@@ -952,7 +952,7 @@ export class TownScene {
           next.skills = this.skills.skillState
           next.personalSquadRuntime = this.personalSquad?.checkpoint() ?? next.personalSquadRuntime
           next.playerAerialState = captureCareerAerialState(this.player, this.personalSquad?.sceneKey ?? 'town-home')
-          if (!this.store.save(next)) { this.careerSaveFailures++; this.notice = '退役動員保存失敗，尚未進行整補。'; return false }
+          if (!this.store.save(next)) { this.careerSaveFailures++; this.notice = '退役動員沒存好，還沒整補。'; return false }
           this.profile = next
           this.careerSkillSave.clearDirty()
           this.applyRetirementDeparture()
@@ -993,7 +993,7 @@ export class TownScene {
         complete: next => { this.dispose(); this.onRestart(next) },
         failed: message => { this.notice = message },
       })
-      if (!this.retirementFinale.reconcile()) this.notice = '退役戰鬥紀錄尚未恢復，請重新載入。'
+      if (!this.retirementFinale.reconcile()) this.notice = '最後一戰的紀錄還沒讀回來，請重新載入。'
     }
     if (this.defense instanceof CommanderFourGateDefenseController && !this.profile.activeMission?.result) {
       this.defense.preparePlayerDeployment()
@@ -1005,7 +1005,7 @@ export class TownScene {
     document.body.append(this.hud, this.hint, this.pointerPrompt, this.ambientLabel)
     this.syncFourGateHud(this.profile.activeMission?.kind === 'commander-four-gate-defense' && !this.coopGuest)
     this.compass = new CompassUI(this.camera, this.fourGateHud?.element ?? this.raceHud.element)
-    if (!this.spectator) document.getElementById('controls-hint')!.textContent = 'WASD 移動 · Shift 奔跑 · 滾輪 換裝 · 右鍵 舉盾／瞄準 · Tab 裝備 · E 交談 · Q 關閉面板 · Esc 暫停／上一頁'
+    if (!this.spectator) document.getElementById('controls-hint')!.textContent = 'E 交談 · Tab 背包 · 滾輪 換武器 · Shift 奔跑 · Esc 選單'
     const opts = { capture: true, signal: this.listeners.signal }
     document.addEventListener('visibilitychange', () => this.preparationClock.reset(), opts)
     window.addEventListener('blur', () => this.preparationClock.reset(), opts)
@@ -1264,7 +1264,7 @@ export class TownScene {
     this.coopGuestRaceText = phase === 'guiding' ? '主機報名了賽馬 · 騎上坐騎前往北門起跑線'
       : phase === 'countdown' ? `賽馬即將開始 · ${Math.ceil(Number(message.countdown) || 0)}`
       : phase === 'racing' || phase === 'finishing'
-        ? typeof message.dnf === 'string' ? `賽馬：${message.dnf}` : next ? `賽馬 · 下一站：${next}` : '已完賽，等待其他騎手'
+        ? typeof message.dnf === 'string' ? `賽馬：${raceReasonLabel(message.dnf) || message.dnf}` : next ? `賽馬 · 下一站：${next}` : '已完賽，等待其他騎手'
       : phase === 'result' ? `賽馬結束 · ${typeof message.winner === 'number'
         ? message.winner === coopSession().seat ? '你最先完賽！' : `隊友 ${message.winner} 最先完賽`
         : message.result === 'win' ? '主機獲勝' : '指揮官獲勝或無人完賽'}`
@@ -1588,7 +1588,7 @@ export class TownScene {
 
   private openCoopGuestMenu(): void {
     if (this.disposed || this.panel || this.equipment.visible) return
-    const panel = this.openPanel('合作模式', '你正在主機的城鎮裡。任務接取與部隊指揮由主機操作；城鎮和平時你可以使用自己的商店、馬廄、HR 與晉升服務。')
+    const panel = this.openPanel('合作模式', '你在主機的城鎮裡。接任務、指揮部隊由主機負責；城裡沒在打仗時，商店、馬廄、人資中心和晉升都能自己用。')
     const resume = panel.querySelector('button')
     if (resume) resume.textContent = '繼續'
     this.button(panel, '離開房間', () => { void leaveCoopGuestRoom() })
@@ -1737,7 +1737,7 @@ export class TownScene {
     const latest = this.store.loadChecked()
     if (latest.error || !latest.profile || latest.profile.tutorial?.careerId !== this.profile.tutorial?.careerId
       || profile.tutorial?.careerId !== this.profile.tutorial?.careerId) {
-      this.notice = '角色存檔已更新，尚未保存這次操作，請重新載入。'; return false
+      this.notice = '存檔在別處更新過了，這次操作沒存到。請重新載入。'; return false
     }
     const ownership = (value: CareerProfile) => JSON.stringify([
       value.activeMission?.id, value.activeOutpostMission?.id, value.activeRace?.id,
@@ -1745,7 +1745,7 @@ export class TownScene {
       value.townEvent?.id, value.townEvent?.state,
     ])
     if (ownership(latest.profile) !== ownership(this.profile)) {
-      this.notice = '生涯活動已在其他畫面更新，請重新載入後再操作。'; return false
+      this.notice = '存檔在別處更新過了，請重新載入。'; return false
     }
     // Reject a concurrent tutorial commit as a whole: merging only its receipt into an old
     // balance would retain the receipt while erasing the associated merit award.
@@ -1922,7 +1922,7 @@ export class TownScene {
     this.equipment.close()
     this.target = null
     this.hasPreviousTip = false
-    document.getElementById('controls-hint')!.textContent = 'Observer · WASD 移動 · Mouse 視角 · Space 上升 · Ctrl 下降 · Shift 加速'
+    document.getElementById('controls-hint')!.textContent = '觀戰 · WASD 移動 · Space／Ctrl 升降 · Shift 加速'
   }
   private key(e: KeyboardEvent): void {
     if (this.retirementFinale?.frozen) { e.preventDefault(); e.stopImmediatePropagation(); return }
@@ -1994,15 +1994,15 @@ export class TownScene {
     if (this.disposed || this.retirementFinale?.frozen || this.panel || this.equipment.visible || this.result || this.missionResultOpen) return
     const activeMission = this.hasActiveCareerMission() && !this.coopGuest
     const body = message ?? (activeMission
-      ? '按 S 手動存檔目前任務進度；直接返回主選單不會自動存檔，下次進入將從任務開頭重新開始。'
-      : '返回主選單後，可再次進入 Career 繼續生涯。')
+      ? '按 S 存檔。不存就離開，下次會從任務開頭重來。'
+      : '你的生涯都記著，隨時可以回來。')
     const panel = this.openPanel('生涯模式 · 暫停', body)
     this.pauseMenuOpen = true
     const resume = panel.querySelector('button')
     if (resume) resume.textContent = '繼續遊戲'
     if (activeMission) this.button(panel, '存檔 (S)', () => this.saveMissionManually())
     if (this.profile.activeMission?.duelTutorialCareerId && !this.profile.activeMission.result) {
-      this.button(panel, '取消新兵切磋 · 不結算獎勵', () => this.returnToTown('direct'))
+      this.button(panel, '取消切磋（不算勝負）', () => this.returnToTown('direct'))
     }
     const race = this.race
     if (race?.canCancelFailedStoryRace) {
@@ -2028,7 +2028,7 @@ export class TownScene {
     const saved = this.commit(this.profile)
     this.panel?.remove(); this.panel = null; this.pauseMenuOpen = false
     const ok = raceSaved && skillsSaved && saved && this.careerSaveFailures === failures
-    this.openPauseMenu(ok ? '已保存目前任務進度。' : '任務存檔失敗，請確認儲存空間後再按 S 重試。')
+    this.openPauseMenu(ok ? '存好了。' : '存檔失敗。檢查一下瀏覽器空間，再按 S 試一次。')
   }
 
   private returnHome(): void {
@@ -2052,7 +2052,7 @@ export class TownScene {
     const saved = this.commit(this.profile)
     if (!raceSaved || !skillsSaved || !saved || this.careerSaveFailures !== failures) {
       this.panel?.remove(); this.panel = null; this.pauseMenuOpen = false
-      this.openPauseMenu('進度保存失敗，尚未返回主選單。請確認儲存空間後，再按「上一頁」重試。')
+      this.openPauseMenu('進度沒存好，還沒回主選單。檢查一下瀏覽器空間，再按「上一頁」試一次。')
       return
     }
     this.coopHost?.dispose()
@@ -2106,7 +2106,7 @@ export class TownScene {
     const classAppointable = id === 'captain' && p.rank === 'veteran' && T4_CLASSES_BY_FACTION[p.faction].some(target => t4ClassOffer(p, target).kind === 'appoint')
       || id === 'commander' && p.rank === 'captain' && CAREER_CLASSES_BY_FACTION[p.faction].some(target => careerClassOffer(p, target).kind === 'appoint')
     const context: DialogueContext = { townFaction: p.faction, npcRole: role, playerRank: p.rank, firstMeet, promotionEligible: canAppointCareerRank(p, id) || classAppointable }
-    const greeting = response ?? (id === 'eagle-trainer' ? `巨鷹訓練場\n隊長與指揮官可用 ${XONGKORO_PRODUCT.price.toLocaleString()} 軍功購買 xongkoro 巨鷹（最多持有 ${MAX_PLAYER_OWNED_XONGKORO} 隻）。請在開闊的起降區召喚；按 W 起飛，滑鼠轉向，按 S 減速降落。` : selectTownDialogue(context))
+    const greeting = response ?? (id === 'eagle-trainer' ? `巨鷹訓練場\n隊長以上可以花 ${XONGKORO_PRODUCT.price.toLocaleString()} 軍功馴養一隻巨鷹（最多 ${MAX_PLAYER_OWNED_XONGKORO} 隻）。到空曠處召喚牠：W 起飛、滑鼠轉向、S 減速降落。` : selectTownDialogue(context))
     if (id === 'captain' || id === 'commander') {
       if (!this.tutorialBypass && !this.coopGuest && this.story?.hasDialogue(id)) {
         const panel = this.openPanel(NAMES[id], '')
@@ -2130,7 +2130,7 @@ export class TownScene {
       if (t5Roads) {
         panel.querySelector('h2')!.textContent = '選擇你的晉升道路'
         panel.querySelector('p')!.textContent = '選擇職業，查看能力與解鎖進度。'
-        detail.textContent = `首次任命依本次入伍累積軍功（${firstMerits(CAREER_CLASSES_BY_FACTION[p.faction], CAREER_CLASS_HERO, CAREER_CLASS_FIRST_MERIT)}），免費；第二職業需消耗可用軍功永久解鎖，解鎖後切換免費。`
+        detail.textContent = `戰功夠了就能免費任命（${firstMerits(CAREER_CLASSES_BY_FACTION[p.faction], CAREER_CLASS_HERO, CAREER_CLASS_FIRST_MERIT)}）。另一種職業要花軍功解鎖，之後隨時免費切換。`
         panel.style.width = 'min(94vw, 800px)'
         this.promotionPreviewCleanup = appendCareerPromotionCards(panel, () => this.profile, target => this.confirmCareerRoad(target))
       }
@@ -2141,8 +2141,8 @@ export class TownScene {
         // Short header, as on the T5 road, so both cards stay near the top of the panel.
         panel.querySelector('p')!.textContent = '選擇職業，查看能力與解鎖進度。'
         detail.textContent = p.rank === 'veteran'
-          ? `首次任命依本次入伍累積軍功（${firstMerits(T4_CLASSES_BY_FACTION[p.faction], T4_CLASS_HERO, T4_CLASS_FIRST_MERIT)}），免費；之後可用可用軍功購買另一職業。`
-          : `目前職業與已解鎖職業如下。第二職業需消耗可用軍功永久解鎖（目前可用 ${p.availableMerit.toLocaleString()}），解鎖後切換免費。`
+          ? `戰功夠了就能免費任命（${firstMerits(T4_CLASSES_BY_FACTION[p.faction], T4_CLASS_HERO, T4_CLASS_FIRST_MERIT)}）。另一種職業以後可以花軍功解鎖。`
+          : `另一種職業花軍功就能解鎖（你有 ${p.availableMerit.toLocaleString()}），解鎖後隨時免費切換。`
         panel.style.width = 'min(94vw, 800px)'
         this.promotionPreviewCleanup = appendT4PromotionCards(panel, () => this.profile, target => this.confirmCareerRoad(target))
       }
@@ -2202,14 +2202,14 @@ export class TownScene {
         const products = !mount && page === 'buy' ? sections.flatMap(section => section.items)
           : catalog.filter(i => page === 'buy' || isTownProductOwned(this.profile, i))
         if (page === 'sell') {
-          summary.textContent += ' · 已裝備或分配給士兵的物品不能賣出，請先卸下'
+          summary.textContent += ' · 穿在身上或發給士兵的要先卸下才能賣'
           appendTownSaleDropdown(panel, products.filter(item => availableCareerItem(this.profile, item.id) > 0).map(item => {
             const quantity = availableCareerItem(this.profile, item.id)
             return { id: item.id, name: item.name, quantity, refund: townResalePrice(this.profile, item.id) * quantity }
           }), ids => {
             if (this.player.dead || !this.serviceAvailable(id)) return
             const result = sellTownProducts(this.profile, ids)
-            if (!result.sold) { this.talk(id, '目前沒有可賣出的物品；已裝備或分配給士兵的物品不能賣出。', 'sell'); return }
+            if (!result.sold) { this.talk(id, '沒有能賣的東西。穿在身上或發給士兵的都不能賣。', 'sell'); return }
             if (!this.commit(result.profile)) { this.talk(id, this.notice, 'sell'); return }
             this.inventory.syncOwnership()
             this.careerMounts.syncOwnership()
@@ -2264,7 +2264,7 @@ export class TownScene {
             button.onclick = () => {
               if (this.player.dead || !this.serviceAvailable(id)) return
               const result = sellTownProduct(this.profile, item.id)
-              if (!result.sold) { this.talk(id, result.reason === 'allocated' ? '這件物品已裝備或分配給士兵，請先卸下才能賣出。' : '這件物品已不存在，無法賣出。', 'sell'); return }
+              if (!result.sold) { this.talk(id, result.reason === 'allocated' ? '這件還在身上或在士兵手上，先卸下才能賣。' : '這件物品已不存在，無法賣出。', 'sell'); return }
               if (!this.commit(result.profile)) { this.talk(id, this.notice, 'sell'); return }
               this.inventory.syncOwnership()
               this.careerMounts.syncOwnership()
@@ -2348,7 +2348,7 @@ export class TownScene {
     const sell = (requests: TownNativeSaleRequest[]) => {
       const result = sellTownNativeProducts(() => this.profile, () => this.nativeSaleContext(), requests, next => this.commit(next))
       if (!result.sold) {
-        this.talk('merchant', result.reason === 'save-failed' ? this.notice : '城鎮舊裝備的狀態已改變，請重新選擇。', 'sell'); return
+        this.talk('merchant', result.reason === 'save-failed' ? this.notice : '這批舊裝備已經變動過，請重新挑選。', 'sell'); return
       }
       this.player.clearTownAction()
       this.talk('merchant', `已賣出 ${result.soldCount} 件城鎮舊裝備，收回 ${result.earnedMerit.toLocaleString()} 軍功。`, 'sell')
@@ -2701,25 +2701,25 @@ export class TownScene {
     const members = this.profile.personalSquad?.members ?? []
     const summary = document.createElement('p'); summary.className = 'town-summary'; summary.style.whiteSpace = 'pre-line'
     summary.textContent = `私兵：${members.length} / 30 人 · ${personalSquadStateLabel(this.personalSquad?.state ?? 'RESERVE')}\n可用軍功：${this.profile.availableMerit.toLocaleString()}`
-      + (members.length === 30 ? '\n你的隊伍已經滿了。三十人，是目前允許你的上限。' : '')
-      + '\n出隊：按 Q 選擇私兵部隊（快捷鍵 9），下令「Follow me · 跟隨」。\n回營：回到城鎮後下令「Dismiss · 收隊」，才能整補與遣散。'
+      + (members.length === 30 ? '\n你的隊伍滿了，三十人。' : '')
+      + '\n出發：按 Q 選私兵（9），下令「跟隨」。\n回營：在城裡下令「收隊」，才能整補或遣散。'
     panel.append(summary)
     const refit = this.button(panel, '整補全隊', () => {
       if (this.player.dead || !this.serviceAvailable('hr-officer')) return
       const repaired = this.personalSquad?.refit(next => this.commit(next))
-      this.openRecruitmentPanel(repaired ? '私兵全隊已恢復完整戰力：士兵、坐騎、箭矢與盾牌皆已整補。' : this.notice || '目前無法整補私兵。')
+      this.openRecruitmentPanel(repaired ? '弟兄們都歇好了：人、馬、箭和盾都補齊了。' : this.notice || '目前無法整補私兵。')
     })
     refit.disabled = !this.personalSquad?.canRefit
     if (this.personalSquad?.standbyError) {
       const failed = document.createElement('p'); failed.className = 'town-summary'
-      failed.textContent = '部分私兵尚未在人資中心就位（資源載入失敗）。重試不會重複扣款或重複生成。'
+      failed.textContent = '有些私兵還沒到人資中心報到。再試一次就好，不會重複扣軍功。'
       panel.append(failed)
       this.button(panel, '重試私兵就位', () => { this.personalSquad?.retryStandby(); this.openRecruitmentPanel() })
     }
     if (refit.disabled) {
       const why = document.createElement('p'); why.className = 'town-summary'
-      why.textContent = !members.length ? '還沒有私兵可整補。' : this.profile.activeMission || this.profile.activeOutpostMission ? '任務進行中，結算後才能整補。'
-        : '現在不能整補：私兵必須回到人資中心、脫離戰鬥。請先下令「Dismiss · 收隊」，等待全員返回。'
+      why.textContent = !members.length ? '還沒有私兵可整補。' : this.profile.activeMission || this.profile.activeOutpostMission ? '任務還沒結束，回來後才能整補。'
+        : '弟兄們還沒回營。先下令「收隊」，等大家回來再整補。'
       panel.append(why)
     }
     const list = document.createElement('div'); list.className = 'town-products'; panel.append(list)
@@ -2746,7 +2746,7 @@ export class TownScene {
     const canRelease = (this.coopGuest || this.personalSquad?.state === 'RESERVE') && !this.profile.activeMission && !this.profile.activeOutpostMission
     if (members.length && !canRelease) {
       const why = document.createElement('p'); why.className = 'town-summary'
-      why.textContent = '私兵尚未全員回營，暫時不能遣散：請先下令「Dismiss · 收隊」，等全員回到人資中心。'
+      why.textContent = '還有人沒回營，先下令「收隊」，等大家回來再遣散。'
       list.append(why)
     }
     appendTownSaleDropdown(list, members.map((member, index) => ({
@@ -2770,7 +2770,7 @@ export class TownScene {
     const members = ids.map(id => this.profile.personalSquad?.members.find(member => member.id === id))
     if (!ids.length || members.some(member => !member) || this.personalSquad?.state !== 'RESERVE'
       || this.profile.activeMission || this.profile.activeOutpostMission || !canRecruitPersonalSquad(this.profile)) {
-      this.openRecruitmentPanel('私兵必須全員回到人資中心、處於待命中，才能遣散。'); return
+      this.openRecruitmentPanel('要等私兵全員回營待命，才能遣散。'); return
     }
     const refund = members.reduce((sum, member) => sum + personalMemberRefund(this.profile, member!), 0)
     const confirm = this.openPanel(`確定遣散 ${ids.length} 名隊員？`, `將退還 ${refund.toLocaleString()} 軍功。\n注意：隊員目前攜帶的武器、盾牌與坐騎會隨他們離開，不會回到背包；想保留的裝備，請先卸下。\n（非遊俠隊員至少要帶一把武器離開。）\n此操作無法復原。`)
@@ -2780,11 +2780,11 @@ export class TownScene {
       const authority = this.coopGuest ? { state: 'RESERVE' as const } : this.personalSquad!
       const result = sellPersonalSquadMembers(() => this.profile, authority, ids, next => this.commit(next))
       if (result.sold) { this.inventory.syncOwnership(); this.careerMounts.syncOwnership(); if (!this.coopGuest) this.personalSquad?.materializeStandby() }
-      this.openRecruitmentPanel(result.sold ? `已遣散 ${result.soldCount} 人，退還 ${result.refund.toLocaleString()} 軍功。` : result.reason === 'save-failed' ? this.notice : result.reason === 'last-weapon' ? '非遊俠隊員至少要帶一把武器離開，請先為他們換上武器。' : '目前無法遣散隊員。')
+      this.openRecruitmentPanel(result.sold ? `已遣散 ${result.soldCount} 人，退還 ${result.refund.toLocaleString()} 軍功。` : result.reason === 'save-failed' ? this.notice : result.reason === 'last-weapon' ? '遣散的人至少要帶一把武器走（遊俠除外），先替他們換上武器。' : '目前無法遣散隊員。')
     })
     this.button(confirm, '取消', () => this.openRecruitmentPanel())
   }
-  private openSquadRefitPanel(message = '選擇要整補的正式小隊。全滅部隊也保留原本編制。'): void {
+  private openSquadRefitPanel(message = '選一支要整補的小隊。全滅的小隊也能補回原編制。'): void {
     if (this.player.dead || !this.serviceAvailable('deployment')) return
     const panel = this.openPanel('城防部隊整補', message)
     for (const squad of this.townCommand?.refitSquads ?? []) {
@@ -2793,7 +2793,7 @@ export class TownScene {
       title.textContent = `第 ${squad.squadId} 小隊：${squad.alive}/${squad.total} 人`
       const state = document.createElement('small')
       const allowed = this.townCommand!.canRefitSquad(squad.squadId)
-      state.textContent = squad.pending ? '整補進行中 · 等待原生部隊安全返回／復原' : `${squad.alive === 0 ? '全滅 · ' : ''}${allowed ? '可整補' : '目前無法整補：請先脫離戰鬥並等待返回'}`
+      state.textContent = squad.pending ? '整補中 · 等弟兄們回營' : `${squad.alive === 0 ? '全滅 · ' : ''}${allowed ? '可整補' : '還在打仗或在路上，等他們回來'}`
       const button = document.createElement('button'); button.className = 'town-button'; button.textContent = '整補此隊'
       button.disabled = !allowed
       button.onclick = () => {
@@ -2802,7 +2802,7 @@ export class TownScene {
         const repaired = this.townCommand!.refit(squad.squadId)
         const pending = this.townCommand!.refitSquads.find(s => s.squadId === squad.squadId)?.pending
         this.openSquadRefitPanel(repaired ? pending ? `第 ${squad.squadId} 小隊整補進行中；巡邏與巨鷹正在安全復原。`
-          : `第 ${squad.squadId} 小隊已恢復完整戰力。` : this.notice || '目前無法整補；請停止交戰，等待冷卻與返回完成。')
+          : `第 ${squad.squadId} 小隊已恢復完整戰力。` : this.notice || '還在打仗或在路上，等他們回來再整補。')
       }
       row.append(title, state, button); panel.append(row)
     }
@@ -2810,7 +2810,7 @@ export class TownScene {
       const squad = this.civilianCommand.refitSquad
       const row = document.createElement('article'); row.className = 'town-product'
       const title = document.createElement('strong'); title.textContent = `平民小隊：${squad.alive}/${squad.total} 人`
-      const state = document.createElement('small'); state.textContent = this.civilianCommand.canRefit() ? '可整補' : '目前無法整補：請先脫離戰鬥並等待返回'
+      const state = document.createElement('small'); state.textContent = this.civilianCommand.canRefit() ? '可整補' : '還在打仗或在路上，等他們回來'
       const button = document.createElement('button'); button.className = 'town-button'; button.textContent = '整補平民小隊'
       button.disabled = !this.civilianCommand.canRefit()
       button.onclick = () => {
@@ -2818,7 +2818,7 @@ export class TownScene {
         button.disabled = true
         if (!this.civilianCommand!.canRefit()) { this.openSquadRefitPanel('目前無法整補'); return }
         const repaired = this.civilianCommand!.refit()
-        this.openSquadRefitPanel(repaired ? '平民小隊已恢復完整編制：21/21。' : '平民小隊整補失敗，原有狀態未變更。')
+        this.openSquadRefitPanel(repaired ? '平民小隊已恢復完整編制：21/21。' : '平民小隊沒補上，一切照舊。')
       }
       row.append(title, state, button); panel.append(row)
     }
@@ -2848,7 +2848,7 @@ export class TownScene {
   }
   private openDeploymentServices(greeting: string, context: DialogueContext, firstOutpost: boolean, bypassIntro: boolean, reopen: () => void): void {
     const active = this.profile.activeMission
-    const line = this.profile.tutorial?.town.step === 'weapon' ? '空手也可以接取任務；武器購買教學可稍後完成。' : greeting
+    const line = this.profile.tutorial?.town.step === 'weapon' ? '空手也能接任務，武器晚點再買。' : greeting
     const panel = this.openPanel('士官長', line)
     this.tutorial?.appendPanel(panel, 'deployment', bypassIntro)
     if (this.townCommand?.commandsEnabled) {
@@ -2867,7 +2867,7 @@ export class TownScene {
     if (active) {
       const template = getCareerMissionTemplate(active.templateId)
       const badge = document.createElement('p'); badge.className = 'town-summary'
-      badge.textContent = `任務進行中：${active.kind === 'duel' ? '1v1 單挑' : template?.name ?? active.templateId}\n目前：${missionPhaseLabel(active.phase)}${active.kind === 'duel' ? ` · ${careerDuelMissionLabel(active, id => UNIT_PRESETS[id as UnitPresetId].nameZh)}${active.duelClassId ? ` · ${HERO_CLASS_NAMES[active.duelClassId].zh}` : ''}` : active.kind === 'commander-four-gate-defense' ? ' · 守住所屬城鎮' : active.kind === 'veteran-field' ? ' · 野戰任務' : active.kind === 'bandit' ? ' · 目標：盜匪營地' : ''}\n請先完成目前的任務，才能接取新任務。`
+      badge.textContent = `任務進行中：${active.kind === 'duel' ? '1v1 單挑' : template?.name ?? active.templateId}\n目前：${missionPhaseLabel(active.phase)}${active.kind === 'duel' ? ` · ${careerDuelMissionLabel(active, id => UNIT_PRESETS[id as UnitPresetId].nameZh)}${active.duelClassId ? ` · ${HERO_CLASS_NAMES[active.duelClassId].zh}` : ''}` : active.kind === 'commander-four-gate-defense' ? ' · 守住所屬城鎮' : active.kind === 'veteran-field' ? ' · 野戰任務' : active.kind === 'bandit' ? ' · 目標：盜匪營地' : ''}\n先把手上的任務做完，才能接新任務。`
       badge.style.whiteSpace = 'pre-line'
       panel.append(badge)
       return
@@ -2958,7 +2958,7 @@ export class TownScene {
     let next: CareerProfile | null = null
     if (templateId === CAPTAIN_PATROL_COMMAND_ID) {
       const selected = this.captainPatrol?.selectAvailableSquad()
-      if (!selected) { this.openPanel('巡邏隊暫時不可用', this.captainPatrol?.unavailableReason ?? '巡邏隊正式編制尚未就緒，請稍後再接受任務。'); return }
+      if (!selected) { this.openPanel('巡邏隊暫時不可用', this.captainPatrol?.unavailableReason ?? '巡邏隊還在整隊，稍後再來接任務。'); return }
       const mission = this.captainPatrol!.captureForMission(createCaptainPatrolCommandMission(fresh, selected.actorIds))
       if (!mission) return
       next = cloneCareerProfile(fresh); next.activeMission = mission
@@ -2967,12 +2967,12 @@ export class TownScene {
     else if (templateId === CAPTAIN_FRONTLINE_COMMAND_ID) next = acceptCaptainFrontline(fresh)
     else if (templateId === CAPTAIN_EAGLE_BATTLE_ID) {
       if (!this.careerMounts.list().find(mount => mount.id === 'xongkoro')?.available) {
-        this.openPanel('巨鷹目前不可用', '需要玩家可使用且仍存活的自有 xongkoro；請檢查分配與本次出城的傷亡。'); return
+        this.openPanel('巨鷹目前不可用', '你需要一隻還活著的巨鷹。看看牠是不是分給別人了，或這趟已經倒下。'); return
       }
       next = acceptCaptainEagle(fresh)
       if (next?.activeMission) next.activeMission.mountState = this.careerMounts.checkpoint()
     }
-    if (!next) { this.openPanel('無法接受任務', templateId === CAPTAIN_EAGLE_BATTLE_ID ? '需要一隻玩家可以使用的已購買 xongkoro；請檢查私兵分配與坐騎狀態。' : '部隊或坐騎目前不可用。'); return }
+    if (!next) { this.openPanel('無法接受任務', templateId === CAPTAIN_EAGLE_BATTLE_ID ? '你需要一隻自己的巨鷹。看看牠是不是分給私兵了。' : '部隊或坐騎目前不可用。'); return }
     if (!this.commit(next)) return
     if (templateId === CAPTAIN_FRONTLINE_COMMAND_ID || templateId === CAPTAIN_EAGLE_BATTLE_ID || templateId === CAPTAIN_CAVALRY_COMMAND_ID) {
       const launch = templateId === CAPTAIN_FRONTLINE_COMMAND_ID ? createCaptainFrontlineLaunch(this.profile)
@@ -2981,7 +2981,7 @@ export class TownScene {
     }
     const started = templateId === CAPTAIN_PATROL_COMMAND_ID ? this.captainPatrol!.resume(false)
       : this.mission.startActiveMission()
-    if (!started) { this.openPanel('任務部署失敗', '任務及兵權交接已保存。重新載入可恢復同一支部隊。'); return }
+    if (!started) { this.openPanel('部隊沒能出發', '任務和兵權都交接好了。'); return }
     if (templateId === CAPTAIN_CAVALRY_COMMAND_ID) this.careerMounts.activate(this.profile.selectedMountId!)
     this.inventory.prepareForCombat(); this.synchronizeCommandActors(); this.closePanel()
     if (templateId === CAPTAIN_PATROL_COMMAND_ID) this.updateCaptainPatrolGuide()
@@ -2997,7 +2997,7 @@ export class TownScene {
         this.unavailableTownCavalryActorIds())
       : undefined
     const next = acceptVeteranMission(fresh, definition.id, { townCavalryReserveActorIds })
-    if (!next) { this.openPanel('無法接受任務', getVeteranMissionAvailability(fresh, definition.id).reason ?? '請先完成目前的任務；城鎮正在交戰時也無法接取。'); return }
+    if (!next) { this.openPanel('無法接受任務', getVeteranMissionAvailability(fresh, definition.id).reason ?? '先把手上的任務做完；城裡打仗時也不能接。'); return }
     if (!this.commit(next)) return
     if (definition.kind !== 'veteran-field') {
       const launch = createCareerVeteranOutpostLaunch(this.profile)
@@ -3014,7 +3014,7 @@ export class TownScene {
       this.onRestart(this.profile)
       return
     }
-    if (!this.mission.startActiveMission()) { this.openPanel('任務部署失敗', '任務已保存，重新載入後可恢復同一支部隊。'); return }
+    if (!this.mission.startActiveMission()) { this.openPanel('部隊沒能出發', '任務已存檔。'); return }
     this.careerMounts.activate(next.selectedMountId!)
     this.inventory.prepareForCombat()
     this.notice = `已接受 ${definition.name}。前往兵營集合。`
@@ -3044,7 +3044,7 @@ export class TownScene {
   /** A technical failure has no defeat settlement: the saved duel stays resumable, with retry or a reward-free cancel. */
   private showDuelDeployFailure(): void {
     if (this.disposed) return
-    this.openPanel('單挑部署失敗', '本場尚未結算；對手的資源載入或部署失敗。可重試，或取消本次單挑（不計勝負、不扣獎勵）。')
+    this.openPanel('單挑沒能開始', '對手還沒上場。可以再試一次，或取消這場單挑（不算勝負）。')
     this.button(this.panel!, '重試開始單挑', () => void this.deployActiveDuel().then(ok => {
       if (this.disposed) return
       if (!ok) { this.showDuelDeployFailure(); return }
@@ -3123,7 +3123,7 @@ export class TownScene {
   /** No legal Sergeant/backup point yet: keep the intent and retry instead of teleporting to an unchecked spot. */
   private deferSergeantReturn(): void {
     this.sergeantReturnIntent.begin(this.player?.group.position ?? townPlayerEntryPoint())
-    this.notice = '士官長前方暫無安全位置；清出空間後將自動重試返回。'
+    this.notice = '士官長面前太擠了，空出來後會自動帶你回去。'
   }
   private updateSergeantReturnRetry(dt: number): void {
     if (!this.sergeantReturnIntent.pending || this.disposed || !this.player) return
@@ -3152,23 +3152,26 @@ export class TownScene {
       this.openPanel('無法接受賽馬', this.race?.error || '無法讀取生涯存檔。'); return
     }
     this.closePanel()
-    this.notice = '跟隨隊長前往北門。所有賽事你都可以按 Shift 衝刺。'
+    this.notice = '跟隊長去北門。比賽中可以按 Shift 衝刺。'
   }
   private showRaceResult(): void {
     const race = this.race, session = race?.session
     if (!race || !session?.result || session.phase === 'finishing') return
     if (!race.resultSaved && !race.persist()) {
-      const panel = this.openPanel('賽事結算尚未保存', '結果已鎖定。保存失敗，請重試；尚未發表賽果。')
+      const panel = this.openPanel('賽果還沒存好', '成績已經定了，只是還沒存好。再試一次就會公布。')
       this.button(panel, '重試保存結果', () => { if (race.persist()) { this.closePanel(); this.showRaceResult() } })
       return
     }
     const name = raceDefinitionForSchedule(session.raceId, session.scheduleVersion)!.name
     const merit = this.profile.raceRecords?.find(record => record.sessionId === session.id)?.merit ?? 0
-    const panel = this.openPanel(`${name} · ${session.result === 'win' ? 'Victory' : session.result === 'loss' ? 'Defeat' : 'Draw'}`,
-      `${session.reason ?? ''}\n玩家：${session.player.finishSeconds !== undefined ? `${session.player.finishSeconds.toFixed(2)} 秒` : 'DNF'} · ${session.opponent.actorId === 'commander' ? '指揮官' : 'NPC'}：${session.opponent.finishSeconds !== undefined ? `${session.opponent.finishSeconds.toFixed(2)} 秒` : 'DNF'}\n本場軍功：+${merit}${this.profile.raceRecords?.find(record => record.sessionId === session.id)?.story ? '（指揮官邀請賽固定獎勵）' : ''}\n結果已保存。城鎮敵對與戰損維持實際狀態。`)
+    const time = (seconds: number | undefined): string => seconds !== undefined ? `${seconds.toFixed(2)} 秒` : '沒跑完'
+    const verdict = session.result === 'win' ? '「好馬，好騎手。這圈是你的。」' : session.result === 'loss' ? '「還差一點。多跟你的馬培養感情吧。」' : '「平手？那就改天再分高下。」'
+    const reason = raceReasonLabel(session.reason)
+    const panel = this.openPanel(`${name} · ${session.result === 'win' ? '勝利' : session.result === 'loss' ? '落敗' : '平手'}`,
+      `${verdict}${reason ? `\n${reason}` : ''}\n\n你：${time(session.player.finishSeconds)} · ${session.opponent.actorId === 'commander' ? '指揮官' : '對手'}：${time(session.opponent.finishSeconds)}\n\n軍功 +${merit}${this.profile.raceRecords?.find(record => record.sessionId === session.id)?.story ? '（指揮官邀請賽獎勵）' : ''}`)
     this.button(panel, '直接返回小鎮', () => this.leaveRace())
     if (race.canWalkBack) this.button(panel, '跟隊長走回去', () => {
-      if (!race.startReturning()) { this.notice = '返回狀態保存失敗，請重試。'; return }
+      if (!race.startReturning()) { this.notice = '還沒存好，請再試一次。'; return }
       this.closePanel()
     })
   }
@@ -3176,7 +3179,7 @@ export class TownScene {
   private showRaceDeployFailure(): void {
     const race = this.race
     if (!race?.session || race.ready) return
-    const panel = this.openPanel('賽手部署失敗', `${race.error || '賽手部署失敗。'}\n本場賽事尚未開跑，不記勝負、不發軍功。`)
+    const panel = this.openPanel('賽手沒能就位', `${race.error || '賽手部署失敗。'}\n本場賽事尚未開跑，不記勝負、不發軍功。`)
     if (race.canCancelFailedStoryRace) this.button(panel, '取消本次賽馬（不計勝負）', () => this.leaveRace(true, true))
   }
   private leaveRace(direct = true, cancelFailed = false): void {
@@ -3185,7 +3188,7 @@ export class TownScene {
     const dead = this.player.dead
     const left = cancelFailed ? this.race?.cancelFailedStoryRace() : this.race?.clear(direct)
     if (!left) {
-      this.notice = this.race?.error || '返回狀態保存失敗，請重試。'
+      this.notice = this.race?.error || '還沒存好，請再試一次。'
       if (cancelFailed) {
         const canRetry = this.race?.canCancelFailedStoryRace
         const panel = this.openPanel('賽馬尚未取消', canRetry
@@ -3220,7 +3223,7 @@ export class TownScene {
     }
     this.player.faceDirection(Math.sin(saved.position.yaw), Math.cos(saved.position.yaw))
     this.orbit.setYaw(saved.position.yaw + Math.PI)
-    this.closePanel(); this.notice = cancelFailed ? '本次賽馬已取消，不計勝負。仍可向指揮官接受邀請。' : '賽事已結束，已返回小鎮。'
+    this.closePanel(); this.notice = cancelFailed ? '賽馬取消了，不算勝負。想再跑，指揮官還在等你。' : '賽事已結束，已返回小鎮。'
   }
   private updateRaceHud(): void {
     const race = this.race
@@ -3239,10 +3242,10 @@ export class TownScene {
     const fresh = this.store.loadChecked().profile
     if (!fresh || fresh.tutorial?.careerId !== this.profile.tutorial?.careerId || !canStartCareerTutorial(fresh)
       || fresh.tutorial?.town.step !== 'duel') {
-      this.openPanel('無法開始新兵切磋', '請先完成士官長的購買武器引導，並結束其他活動。'); return
+      this.openPanel('無法開始新兵切磋', '先照士官長說的去買武器，也先結束手上的事。'); return
     }
     const mission = this.duel.createTutorialMission()
-    if (!mission) { this.openPanel('無法開始新兵切磋', '隊長或裁判暫時無法出場，請稍後再來。'); return }
+    if (!mission) { this.openPanel('無法開始新兵切磋', '隊長或裁判暫時走不開，晚點再來。'); return }
     const next = cloneCareerProfile(fresh); next.activeMission = mission
     if (!this.commit(next)) { this.openPanel('切磋尚未開始', '保存失敗，請重試。'); return }
     this.deployTutorialDuel()
@@ -3252,13 +3255,13 @@ export class TownScene {
     if (!this.profile.activeMission) return
     if (!this.duel.startActiveMission()) {
       // Technical deployment failure has no defeat settlement and no consolation reward.
-      this.openPanel('新兵切磋部署失敗', '本場尚未結算；重新載入可重試相同切磋，或取消後稍後再來。')
+      this.openPanel('切磋沒能開始', '重新載入可以再打同一場，或先取消、晚點再來。')
       this.button(this.panel!, '重試開始切磋', () => this.deployTutorialDuel())
       this.button(this.panel!, '取消本次切磋', () => this.returnToTown('direct'))
       return
     }
     this.inventory.prepareForCombat()
-    this.notice = '跟隨實際隊長前往單挑場地；新兵切磋使用步戰，30 秒超時判負。'
+    this.notice = '跟隊長去場地。這場步戰，30 秒內分不出勝負就算輸。'
     this.closePanel()
   }
   /** The veteran's invitation: the ordinary T1 trial in the faction's default arena, accepted together with its story receipt. */
@@ -3272,23 +3275,23 @@ export class TownScene {
       this.openPanel('無法接受賽馬', this.race?.error || '無法讀取生涯存檔。'); return
     }
     this.closePanel()
-    this.notice = '跟隨隊長前往北門。指揮官會衝刺，你也可以按 Shift 加速。'
+    this.notice = '跟隊長去北門。指揮官會衝刺，你也可以按 Shift。'
   }
   private acceptArenaTrial(tier: ArenaTrialTier, arena: DuelArenaId, story = false): void {
     if (this.player.dead || !this.serviceAvailable('deployment')) return
     const fresh = this.store.load()
-    const blocker = fresh ? arenaTrialBlocker(fresh, tier) : '無法讀取 Career 存檔。'
+    const blocker = fresh ? arenaTrialBlocker(fresh, tier) : '讀不到你的生涯存檔。'
     const accepted = fresh && !blocker ? story ? acceptArenaStoryTrial(fresh, arena) : (() => {
       const mission = createArenaTrialMission(fresh, tier, arena)
       if (!mission) return null
       const staged = cloneCareerProfile(fresh); staged.activeMission = mission
       return staged
     })() : null
-    if (!fresh || !accepted) { this.openPanel(story ? '無法接受小隊切磋' : '無法接受試煉', blocker ?? '試煉資料建立失敗，或邀請已不可用。'); return }
+    if (!fresh || !accepted) { this.openPanel(story ? '無法接受小隊切磋' : '無法接受試煉', blocker ?? '這場試煉開不了，邀請可能已經過期。'); return }
     const next = accepted
     // The trial leaves the private squad untouched: keep its latest live Town snapshot for the return.
     next.personalSquadRuntime = this.personalSquad?.checkpoint() ?? next.personalSquadRuntime
-    if (!this.commit(next)) { this.openPanel('試煉保存失敗', '試煉尚未開始。請確認瀏覽器儲存空間後重試。'); return }
+    if (!this.commit(next)) { this.openPanel('試煉保存失敗', '試煉沒能開始。檢查一下瀏覽器空間再試一次。'); return }
     this.playMissionVoice('missionAccepted')
     // The saved trial is loaded by its own arena scene; Town is released, not hidden.
     this.dispose(); this.onRestart(this.profile)
@@ -3296,11 +3299,11 @@ export class TownScene {
   private async acceptDuel(presetId: UnitPresetId | undefined, tier: CareerDuelTier, mode: 'armed' | 'unarmed' = 'armed', classId?: HeroCombatProfileId): Promise<void> {
     if (this.player.dead || !this.serviceAvailable('deployment')) return
     // Assets come first: a failed load must never leave a saved mission that cannot be deployed.
-    if (mode === 'armed' && presetId && !await this.preloadDuelOpponent(presetId, tier, classId)) { this.openPanel('單挑部署失敗', '對手的角色資源載入失敗，單挑尚未開始。請稍後再試。'); return }
+    if (mode === 'armed' && presetId && !await this.preloadDuelOpponent(presetId, tier, classId)) { this.openPanel('單挑沒能開始', '對手還沒準備好，單挑還沒開始。請稍後再試。'); return }
     if (this.disposed || this.player.dead || !this.serviceAvailable('deployment')) return
     const fresh = this.store.load()
     if (!fresh || this.player.dead || this.event.hostile || !(mode === 'unarmed' ? isUnarmedDuelUnlocked(fresh, tier) : presetId && isCareerDuelUnlocked(fresh, presetId, tier)) || fresh.activeRace || fresh.activeMission || fresh.activeOutpostMission || fresh.townEvent?.state === 'hostile') {
-      this.openPanel('無法接受單挑', '該兵種的這個等級尚未解鎖、目前正在交戰，或已有進行中的任務。'); return
+      this.openPanel('無法接受單挑', '這一級還沒解鎖，或你正在打仗、手上還有任務。'); return
     }
     // Every new formal duel names its arena; the arena never changes the opponent, rules or rewards.
     const arena = this.missionBoard.selectedDuelArena
@@ -3309,7 +3312,7 @@ export class TownScene {
     // The ridden ground mount comes along to an armed duel; an unarmed duel only remembers it.
     mission.mountState = this.careerMounts.checkpoint()
     const next = cloneCareerProfile(fresh); next.activeMission = mission
-    if (!this.commit(next)) { this.openPanel('單挑保存失敗', '單挑尚未開始。請確認瀏覽器儲存空間後重試。'); return }
+    if (!this.commit(next)) { this.openPanel('單挑保存失敗', '單挑沒能開始。檢查一下瀏覽器空間再試一次。'); return }
     this.playMissionVoice('missionAccepted')
     // The saved duel is loaded by its own arena scene; Town is released, not hidden.
     this.dispose(); this.onRestart(this.profile)
@@ -3318,7 +3321,7 @@ export class TownScene {
     if (this.player.dead || !this.serviceAvailable('deployment')) return
     const fresh = this.store.loadChecked().profile
     const next = fresh && acceptCareerOutpostRelief(fresh)
-    if (!next) { this.openPanel('無法接受任務', '需先晉升為士兵、擁有一匹可使用的自有坐騎，且沒有進行中的任務或交戰事件。'); return }
+    if (!next) { this.openPanel('無法接受任務', '要先升為士兵、有一匹自己的馬，手上也不能有任務。'); return }
     if (!this.commit(next)) return
     const launch = createCareerOutpostLaunch(this.profile)
     this.dispose(true)
@@ -3328,9 +3331,9 @@ export class TownScene {
   private acceptOutpost(stageId: CareerOutpostStageId): void {
     if (this.player.dead || !this.serviceAvailable('deployment')) return
     const fresh = this.store.loadChecked().profile
-    if (!fresh) { this.openPanel('無法接受任務', '無法讀取 Career profile。'); return }
+    if (!fresh) { this.openPanel('無法接受任務', '讀不到你的生涯存檔。'); return }
     const next = acceptCareerOutpost(fresh, stageId)
-    if (!next) { this.openPanel('無法接受任務', '任務尚未解鎖或已有任務進行中。'); return }
+    if (!next) { this.openPanel('無法接受任務', '這個任務還沒解鎖，或你手上還有任務。'); return }
     if (!this.commit(next)) return
     const launch = createCareerOutpostLaunch(this.profile)
     this.dispose(true)
@@ -3581,8 +3584,8 @@ export class TownScene {
     if (getVeteranMissionDefinition(templateId)) { this.acceptVeteranCareerMission(templateId); return }
     const fresh = this.store.load()
     const template = availableRecruitMissions(fresh ?? this.profile).find(candidate => candidate.id === templateId)
-    if (!fresh || !template) { this.openPanel('無法接受任務', '生涯存檔已變更，請重新與士官長交談。'); return }
-    if (fresh.activeMission || this.event.hostile || fresh.townEvent?.state === 'hostile') { this.openPanel('無法接受任務', '目前已有任務或小鎮處於敵對狀態。'); return }
+    if (!fresh || !template) { this.openPanel('無法接受任務', '存檔更新過了，請再跟士官長說一次話。'); return }
+    if (fresh.activeMission || this.event.hostile || fresh.townEvent?.state === 'hostile') { this.openPanel('無法接受任務', '你手上還有任務，或城裡正在打仗。'); return }
     if (this.player.dead) { this.openPanel('無法接受任務', '你目前仍在另一場交戰中。'); return }
     if (template.kind === 'cavalry-sweep') {
       const next = acceptCavalrySweep(fresh, undefined, selectMissionCavalryActorIds(this.residents, 59, this.unavailableTownCavalryActorIds()))
@@ -3593,7 +3596,7 @@ export class TownScene {
     }
     const mission = this.mission.createMission(template, template.preferredCampIndex ?? 0, this.unavailableTownCavalryActorIds())
     const next = cloneCareerProfile(fresh); next.activeMission = mission
-    if (!this.commit(next)) { this.openPanel('任務保存失敗', '任務尚未開始。請確認瀏覽器儲存空間後重試。'); return }
+    if (!this.commit(next)) { this.openPanel('任務保存失敗', '任務沒能開始。檢查一下瀏覽器空間再試一次。'); return }
     this.dispose(true)
     this.onCampaign(createCareerFieldBattleLaunch(this.profile))
   }
@@ -3617,10 +3620,10 @@ export class TownScene {
       if (success) {
         const hero = HERO_ASSETS[t4 ? T4_CLASS_HERO[target] : CAREER_CLASS_HERO[target]]
         const result = this.openPanel(`${hero.nameZh} ${hero.nameEn}`,
-          `${hero.nameEn.toUpperCase()}\n${hero.nameZh} · ${t4 ? 'T4 Captain' : target === 'byzantine-cataphract' ? 'T5+' : 'T5 Commander'}\n\n職業已保存並永久解鎖；已解鎖的職業可再找${t4 ? '騎兵隊長' : ' Commander '}免費切換。`)
+          `${hero.nameEn.toUpperCase()}\n${hero.nameZh} · ${t4 ? 'T4 隊長' : target === 'byzantine-cataphract' ? 'T5+' : 'T5 指揮官'}\n\n從今天起，你就是${hero.nameZh}。想換回另一種職業，隨時找${t4 ? '騎兵隊長' : '指揮官'}，不花軍功。`)
         this.button(result, '返回遊戲', () => this.closePanel())
       } else {
-        const error = document.createElement('p'); error.textContent = this.notice || '目前不符合條件、餘額不足，或準備失敗；原職業與軍功已保留。'; panel.append(error)
+        const error = document.createElement('p'); error.textContent = this.notice || '條件不夠或軍功不足，職業和軍功都沒變。'; panel.append(error)
         accept.disabled = false
       }
     })
@@ -3727,8 +3730,8 @@ export class TownScene {
     if (finished.status === 'ignored') return
     if (finished.status === 'save-failed') {
       this.missionResultOpen = true
-      const panel = this.openPanel('任務結算尚未保存', '保存失敗；軍功尚未入帳，任務結果已保留在目前場景。')
-      this.button(panel, '重試保存結算', () => this.finishMission(outcome))
+      const panel = this.openPanel('戰果還沒存好', '戰果還沒存好，軍功也還沒發。成績都還在，再試一次就好。')
+      this.button(panel, '再存一次', () => this.finishMission(outcome))
       return
     }
     // The host's claim is saved: the guest earns its own merit for this mission now.
@@ -3740,36 +3743,33 @@ export class TownScene {
     this.missionResultOpen = true
     const complete = result.outcome === 'victory'
     const merit = result.merit
-    const defenseText = result.defense ? `\n\n平民\n存活：${result.defense.civilianSurvived} 人\n死亡：${result.defense.civilianDeaths} 人` : ''
-    const combined = result.meritStats ? `\n\n全隊貢獻（你與受你指揮的部隊）\n擊殺敵人：${result.meritStats.kills}\n造成傷害：${Math.round(result.meritStats.damageDealt)}\n破壞建築傷害：${Math.round(result.meritStats.structureDamage)}\n攻破城門：${result.meritStats.gateBreaches} 次` : ''
-    const illegalText = this.profile.activeMission?.duelFailureReason === 'illegal_attack' ? '\n\n失敗原因：空手對決中使用了拳擊以外的攻擊' : ''
-    const zeroMeritReason = merit.total !== 0 ? '' : (result.meritStats ?? result.stats).damageDealt > 0
-      ? `\n\n軍功為 0：有效傷害不足 ${RECRUIT_MISSION_MERIT_RULES.damagePerPoint} 點，還換不到 1 軍功。`
-      : '\n\n軍功為 0：本次沒有對任務目標造成有效貢獻。'
-    if (this.profile.activeMission?.duelTutorialCareerId) {
-      const panel = this.openPanel(complete ? '新兵切磋 · 勝利' : '新兵切磋 · 練習結束',
-        `本次已保存獎勵 ${merit.total} 軍功。教學獎勵每個角色只領一次。\n之後可找士官長 → 1v1，選擇兵種並依序挑戰 T1–T5。\n接下來向士官長了解目前軍階的正式戰鬥任務。`)
+    const active = this.profile.activeMission
+    const verdict = missionVerdict(this.profile.faction, active?.kind, complete, Boolean(result.defense))
+    const defenseText = result.defense ? `\n居民：平安 ${result.defense.civilianSurvived} 人・遇害 ${result.defense.civilianDeaths} 人` : ''
+    const combined = result.meritStats ? `\n全隊戰果：擊倒 ${result.meritStats.kills} 人｜造成 ${Math.round(result.meritStats.damageDealt)} 傷害${result.meritStats.structureDamage > 0 ? `｜破壞工事 ${Math.round(result.meritStats.structureDamage)}` : ''}${result.meritStats.gateBreaches > 0 ? `｜攻破城門 ${result.meritStats.gateBreaches} 次` : ''}` : ''
+    const illegalText = active?.duelFailureReason === 'illegal_attack' ? `\n\n${UNARMED_FOUL_LINE}` : ''
+    const dealtDamage = (result.meritStats ?? result.stats).damageDealt > 0
+    if (active?.duelTutorialCareerId) {
+      const panel = this.openPanel(complete ? '新兵切磋 · 勝利' : '新兵切磋 · 結束',
+        `${verdict}\n\n軍功 +${merit.total}\n\n想再切磋，隨時找士官長安排 1v1。現在先回去找士官長，接你的第一個正式任務。`)
       this.button(panel, `返回 ${townName(this.profile.faction)}`, () => this.returnToTown('direct'))
       return
     }
-    const failureText = complete || result.objective ? '' : '\n\n未能達成任務目標。'
     const objectiveMerit = result.objective ? result.objective.merit : 0
-    const battleMeritTotal = merit.total - objectiveMerit
     const objectiveText = result.objective
-      ? `\n\n【任務目標 · ${result.objective.achieved ? '已達成' : '未達成'}】\n${result.objective.summary}\n目標達成軍功：${objectiveMerit}`
+      ? `\n\n${result.objective.achieved ? '✔' : '✘'} ${result.objective.summary}${objectiveMerit ? `（+${objectiveMerit} 軍功）` : ''}`
       : ''
     const meritSection = result.objective
-      ? `\n\n【守城戰果 · ${complete ? '成功' : '失敗'}】\n傷害軍功：${merit.damage}\n擊殺軍功：${merit.kills}\n守城勝敗／存活貢獻：${merit.contribution}\n守城軍功小計：${battleMeritTotal}${objectiveText}\n\n本次總軍功：${merit.total}`
-      : `\n\n軍功獎勵（每 ${RECRUIT_MISSION_MERIT_RULES.damagePerPoint} 點有效傷害 = 1 軍功）\n傷害軍功：${merit.damage}\n擊殺軍功：${merit.kills}\n任務貢獻：${merit.contribution}\n本次總軍功：${merit.total}`
+      ? `\n\n軍功 +${merit.total}\n（守城 ${merit.total - objectiveMerit}・目標 ${objectiveMerit}）`
+      : `\n\n${meritLine(merit, dealtDamage)}`
     playStinger(complete ? 'victory' : 'defeat')
     const panel = this.openPanel(
-      result.objective ? `守城戰 · ${complete ? '成功' : '失敗'}｜任務目標 · ${result.objective.achieved ? '已達成' : '未達成'}`
-        : result.defense ? `守城戰 · ${complete ? '成功' : '失敗'}` : complete ? '任務成功' : '任務失敗',
-      `戰鬥表現（你）\n擊殺敵人：${result.stats.kills}\n造成傷害：${Math.round(result.stats.damageDealt)}\n是否存活：${result.stats.survived ? '存活' : '陣亡'}${defenseText}${combined}${meritSection}${zeroMeritReason}${illegalText}${failureText}`)
+      result.defense || result.objective ? `守城戰 · ${complete ? '勝利' : '失利'}` : complete ? '任務成功' : '任務失敗',
+      `${verdict}\n\n你的表現\n${playerPerformanceLine(result.stats)}${combined}${defenseText}${objectiveText}${meritSection}${illegalText}`)
     this.button(panel, this.profile?.activeMission?.kind === 'captain-patrol-command' ? '直接返回城鎮' : `返回 ${townName(this.profile.faction)}`, () => this.returnToTown('direct'))
     if (this.profile?.activeMission?.kind === 'captain-patrol-command') {
       if (complete && result.stats.survived) this.button(panel, '跟隊伍走回去', () => {
-        if (!this.captainPatrol?.startReturning()) { this.notice = '返回狀態保存失敗，請重試。'; return }
+        if (!this.captainPatrol?.startReturning()) { this.notice = '還沒存好，請再試一次。'; return }
         this.clearMissionCombatShots()
         this.missionResultOpen = false; this.closePanel(); this.updateCaptainPatrolGuide()
       })
@@ -3778,7 +3778,7 @@ export class TownScene {
     }
     if (this.profile?.activeMission?.kind === 'duel') {
       if (complete && result.stats.survived) this.button(panel, '跟隊長返回市政廳', () => {
-        if (!this.duel.startReturning()) { this.notice = '返回狀態保存失敗，請重試。'; return }
+        if (!this.duel.startReturning()) { this.notice = '還沒存好，請再試一次。'; return }
         this.clearMissionCombatShots()
         this.missionResultOpen = false
         this.closePanel()
@@ -3788,7 +3788,7 @@ export class TownScene {
     if (!result.defense && !isCommanderTownMission(this.profile?.activeMission)
       && !isCareerEnemyTerritoryFieldMission(this.profile?.activeMission) && complete && result.stats.survived) this.button(panel, this.mission.friendlies.some(npc => !npc.dead) ? '跟隊伍走回去' : '自行走回小鎮', () => {
       if (this.mission.phase === 'RETURNING') return
-      if (!this.mission.startReturning()) { this.notice = '返回狀態保存失敗，請重試。'; return }
+      if (!this.mission.startReturning()) { this.notice = '還沒存好，請再試一次。'; return }
       if (this.mission.friendlies.some(npc => !npc.dead)) this.playMissionVoice('return')
       this.missionResultOpen = false
       this.closePanel()
@@ -3810,7 +3810,7 @@ export class TownScene {
     }
     if (this.spectator) {
       this.spectator = null
-      document.getElementById('controls-hint')!.textContent = 'WASD 移動 · Shift 奔跑 · 滾輪 換裝 · 右鍵 舉盾／瞄準 · Tab 裝備 · E 交談 · Q 關閉面板 · Esc 暫停／上一頁'
+      document.getElementById('controls-hint')!.textContent = 'E 交談 · Tab 背包 · 滾輪 換武器 · Shift 奔跑 · Esc 選單'
       this.orbit.update(this.input, 0.016, this.world?.obstacles ?? [])
     }
     this.hp.setFill(1)
@@ -3827,11 +3827,11 @@ export class TownScene {
     const returned = this.missionSettlement.returnToTown(intent)
     if (returned.status === 'ignored' || returned.status === 'restarted') return
     if (returned.status === 'save-failed') {
-      const message = returned.destination === 'defense' ? '守城結算仍安全保留。請重試，軍功不會重複發放。'
-        : returned.destination === 'party' ? '隊伍已返抵小鎮，但任務結算尚未寫入。請重試，軍功不會重複發放。'
-        : '任務結算仍安全保留。請重試保存後返回小鎮。'
-      const panel = this.openPanel('返回狀態尚未保存', message)
-      this.button(panel, returned.destination === 'restart' ? '重試返回小鎮' : '重試原地結算', () => this.returnToTown(intent))
+      const message = returned.destination === 'defense' ? '守城戰果都還在。再試一次，軍功不會重複發。'
+        : returned.destination === 'party' ? '隊伍回城了，但戰果還沒存好。再試一次，軍功不會重複發。'
+        : '戰果都還在。再存一次，就能回城鎮。'
+      const panel = this.openPanel('還沒存好', message)
+      this.button(panel, returned.destination === 'restart' ? '重試返回小鎮' : '再存一次', () => this.returnToTown(intent))
       return
     }
     this.missionResultOpen = false
@@ -4152,7 +4152,7 @@ export class TownScene {
     const next = cloneCareerProfile(this.profile)
     next.townEvent = { ...current, deadActorIds, destroyedBuildingIds }
     if (!this.commit(next)) {
-      const panel = this.openPanel('事件保存失敗', '本次死亡／破壞尚未保存。重試成功後繼續；重新載入可能丟失這次變化，但追擊不會解除。')
+      const panel = this.openPanel('事件保存失敗', '剛才的傷亡還沒存好。再試一次就能繼續；直接重新載入的話，追兵不會因此消失。')
       this.button(panel, '重試保存事件', () => { if (this.commit(next)) this.closePanel() })
     }
   }
@@ -4825,15 +4825,15 @@ export class TownScene {
    * captured into it, unlike the ordinary Town commit.
    */
   private commitCoopGuestProfile(profile: CareerProfile): boolean {
-    if (!this.coopOwnSave) { this.notice = '這台電腦沒有生涯存檔，合作中無法使用城鎮服務。'; return false }
+    if (!this.coopOwnSave) { this.notice = '這台電腦沒有生涯存檔，合作時不能用城鎮服務。'; return false }
     const latest = this.store.loadChecked()
     if (latest.error || !latest.profile || latest.profile.tutorial?.careerId !== this.profile.tutorial?.careerId
       || profile.tutorial?.careerId !== this.profile.tutorial?.careerId) {
-      this.notice = '角色存檔已更新，尚未保存這次操作，請重新載入。'; return false
+      this.notice = '存檔在別處更新過了，這次操作沒存到。請重新載入。'; return false
     }
     const next = cloneCareerProfile(profile)
     next.skills = this.skills.skillState
-    if (!this.store.save(next)) { this.careerSaveFailures++; this.notice = '保存失敗，資料尚未變更。請確認瀏覽器儲存空間後重試。'; return false }
+    if (!this.store.save(next)) { this.careerSaveFailures++; this.notice = '沒存好，什麼都沒變。檢查一下瀏覽器空間再試一次。'; return false }
     this.profile = next
     this.careerSkillSave.clearDirty()
     return true
@@ -4860,14 +4860,14 @@ export class TownScene {
     this.result = result
     const finished = this.townResult.finish(result)
     if (finished.status === 'ignored') return
-    if (finished.status === 'save-failed') { const p = this.openPanel('結算尚未保存', '保存失敗；尚未扣款或轉場。'); this.button(p, '重試保存', () => this.finish(result)); return }
+    if (finished.status === 'save-failed') { const p = this.openPanel('戰果還沒存好', '沒存好，軍功沒有扣，你也還在原地。'); this.button(p, '重試保存', () => this.finish(result)); return }
     this.showTownResult(result)
   }
   private showTownResult(result: TownResult): void {
     this.result = result
     const next = this.profile
     this.temporaryMounts.cleanup()
-    const panel = this.openPanel(result === 'player_defeated' ? '弱者必須服從法律' : '小鎮已擊敗', result === 'player_defeated' ? '實際扣除 ' + next.townEvent!.penalty + ' 可用軍功，餘額 ' + next.availableMerit : '轉投 ' + next.faction + '，軍階 Recruit。本次入伍軍功歸零；歷史軍功與收藏保留。')
+    const panel = this.openPanel(result === 'player_defeated' ? '弱者必須服從法律' : '小鎮已擊敗', result === 'player_defeated' ? '實際扣除 ' + next.townEvent!.penalty + ' 可用軍功，餘額 ' + next.availableMerit : '轉投 ' + next.faction + '，從新兵重新開始。這趟的軍功歸零，過去的戰績和收藏都還在。')
     this.button(panel, (result === 'player_defeated' ? '返回 ' : '前往 ') + (next.faction === 'viking' ? 'økse 村' : 'vinum 村'), () => this.townResult.leave(result))
   }
   private showAmbientDefeat(): void {
@@ -4908,8 +4908,8 @@ export class TownScene {
       const remaining = Math.max(0, Math.ceil(120 - (this.mission?.survivalElapsedSeconds ?? active.survivalElapsed ?? 0)))
       return `\n${definition.name}\n撐住 ${String(Math.floor(remaining / 60)).padStart(2, '0')}:${String(remaining % 60).padStart(2, '0')}`
     }
-    const orders = active.phase === 'ASSEMBLING' ? '前往兵營集合' : active.phase === 'MARCHING' ? '跟隨隊長行軍' : active.phase === 'ENGAGING' ? '衝鋒' : missionPhaseLabel(active.phase)
-    return `\n${definition.name} · 剩餘敵軍 ${this.mission.remainingEnemies}\n${orders}`
+    const orders = active.phase === 'ASSEMBLING' ? '前往兵營集合' : active.phase === 'MARCHING' ? '跟隨隊長行軍' : active.phase === 'ENGAGING' ? '衝鋒！' : missionPhaseLabel(active.phase)
+    return `\n${definition.name} · 敵軍還剩 ${this.mission.remainingEnemies}\n${orders}`
   }
   private updatePlayerCommands(): void {
     this.civilianCommand?.synchronize()
@@ -4997,7 +4997,7 @@ export class TownScene {
     const outcome = this.event.evaluate(this.coopTeamDown)
     if (!outcome) return true
     if (this.commit(deferTownResult(this.profile, outcome))) return true
-    const panel = this.openPanel('城鎮結果尚未保存', '賽事仍保留。請重試保存後繼續觀戰或返回。')
+    const panel = this.openPanel('城鎮結果尚未保存', '比賽還在。再存一次就能繼續觀戰或回去。')
     this.button(panel, '重試保存', () => { if (this.checkpointRaceTownResult()) this.closePanel() })
     return false
   }
@@ -5125,7 +5125,7 @@ export class TownScene {
     if (this.raceDeployFailedOnLoad && !this.panel && !this.result) { this.raceDeployFailedOnLoad = false; this.showRaceDeployFailure() }
     if (this.deploymentFailed && !this.spawnErrorShown) {
       this.spawnErrorShown = true
-      const panel = this.openPanel('部隊建立失敗', '本次部署已停止，存檔仍保留完整名冊。請重試空軍部署或重新載入以恢復任務。')
+      const panel = this.openPanel('部隊建立失敗', '空軍沒能出發，名冊都還在。再試一次，或重新載入繼續任務。')
       if (this.defense instanceof CommanderFourGateDefenseController) this.button(panel, '重試敵軍部署', () => {
         this.dispose(); this.onRestart(this.profile)
       })
@@ -5187,19 +5187,19 @@ export class TownScene {
     if (devProf) devProf.add('presentationMs', tHud - presentationStart)
     const missionHud = this.profile.activeMission && !this.coopGuest
       ? this.mission?.travelEncounter?.active
-        ? '\n途中遇敵 · 協助全隊擊退敵人，之後繼續前進'
+        ? '\n途中遇襲\n先跟弟兄們擊退敵人，再繼續趕路'
         : this.profile.activeMission.kind === 'captain-patrol-command'
-        ? `\n指揮巡邏隊 · 有效擊殺 ${this.captainPatrol?.killCount ?? this.profile.activeMission.patrolKilledActorIds?.length ?? 0}/30\n巡邏隊 ${this.captainPatrol?.aliveCombatants ?? 0}/20 人 · 按 Q 下令`
+        ? `\n肅清巡邏路線 · 擊退敵人 ${this.captainPatrol?.killCount ?? this.profile.activeMission.patrolKilledActorIds?.length ?? 0}/30\n巡邏隊 ${this.captainPatrol?.aliveCombatants ?? 0}/20 人 · Q 下令`
         : this.profile.activeMission.kind === 'duel'
-        ? `\n單挑 · ${careerDuelMissionLabel(this.profile.activeMission, id => UNIT_PRESETS[id as UnitPresetId].nameZh)}${this.profile.activeMission.duelClassId ? ` · ${HERO_CLASS_NAMES[this.profile.activeMission.duelClassId].zh}` : ''}\n${this.duel.phase === 'PREPARING' ? '單挑倒數 ' + Math.ceil(this.duel.countdownRemaining) + ' 秒' : this.duel.phase === 'ENGAGING' ? (duelFightBannerVisible(this.duel.combatElapsedSeconds) ? '開打！\n' : '') + '剩餘時間 ' + this.duel.combatRemaining.toFixed(1) + ' 秒\n對手生命值 ' + Math.round(this.duel.opponent?.hp ?? 0) : this.duel.phase === 'RETURNING' ? '跟隨隊長返回市政廳服務點' : this.duel.phase === 'ASSEMBLING' || this.duel.phase === 'MARCHING' ? '前往單挑場地 · 等待隊長與對手就位' : missionPhaseLabel(this.duel.phase ?? 'RESULT')}`
+        ? `\n單挑 · ${careerDuelMissionLabel(this.profile.activeMission, id => UNIT_PRESETS[id as UnitPresetId].nameZh)}${this.profile.activeMission.duelClassId ? ` · ${HERO_CLASS_NAMES[this.profile.activeMission.duelClassId].zh}` : ''}\n${this.duel.phase === 'PREPARING' ? '單挑倒數 ' + Math.ceil(this.duel.countdownRemaining) + ' 秒' : this.duel.phase === 'ENGAGING' ? (duelFightBannerVisible(this.duel.combatElapsedSeconds) ? '開打！\n' : '') + '剩餘時間 ' + this.duel.combatRemaining.toFixed(1) + ' 秒\n對手生命值 ' + Math.round(this.duel.opponent?.hp ?? 0) : this.duel.phase === 'RETURNING' ? '跟隊長回市政廳' : this.duel.phase === 'ASSEMBLING' || this.duel.phase === 'MARCHING' ? '前往單挑場地' : missionPhaseLabel(this.duel.phase ?? 'RESULT')}`
         : this.profile.activeMission.kind === 'veteran-field'
         ? this.veteranMissionHud()
         : this.profile.activeMission.kind === 'cavalry-sweep'
-        ? `\n騎兵清剿 · 剩餘盜匪 ${this.mission.remainingEnemies}/${CAVALRY_SWEEP_BANDITS}\n${this.profile.activeMission.phase === 'RETURNING' ? '跟隨部隊返回軍營' : this.profile.activeMission.templateId === CAPTAIN_CAVALRY_COMMAND_ID ? '率領騎兵前往盜匪所在位置 · 接近後下令衝鋒' : this.profile.activeMission.phase === 'ASSEMBLING' ? '前往軍營集合 · 與騎兵一起出城' : this.profile.activeMission.phase === 'MARCHING' ? '跟隨隊長出城 · 接近敵軍後一起衝鋒' : '衝鋒 · 穿過敵陣後拉開距離，再次衝鋒'}`
+        ? `\n清剿盜匪 · 還剩 ${this.mission.remainingEnemies}/${CAVALRY_SWEEP_BANDITS}\n${this.profile.activeMission.phase === 'RETURNING' ? '跟部隊回營' : this.profile.activeMission.templateId === CAPTAIN_CAVALRY_COMMAND_ID ? '帶騎兵找到盜匪，靠近後下令衝鋒' : this.profile.activeMission.phase === 'ASSEMBLING' ? '到軍營集合，跟騎兵一起出城' : this.profile.activeMission.phase === 'MARCHING' ? '跟隊長出城，看到敵人一起衝' : '衝過敵陣，拉開距離再衝一次'}`
         : this.profile.activeMission.kind === 'commander-sky-raid'
-        ? `\n空襲敵城\n擊倒敵城人員：${this.profile.activeMission.deadTargetActorIds?.length ?? 0} / 100\n我方遊俠 ${this.defense.defenders.filter(npc => !npc.dead).length} / 50 · 巨鷹 ${this.defense.enemyMounts.filter(mount => !mount.dead).length} / 50`
+        ? `\n空襲敵城 · 擊倒守軍 ${this.profile.activeMission.deadTargetActorIds?.length ?? 0}/100\n遊俠 ${this.defense.defenders.filter(npc => !npc.dead).length}/50 · 巨鷹 ${this.defense.enemyMounts.filter(mount => !mount.dead).length}/50`
         : this.profile.activeMission.kind === 'commander-decapitation'
-        ? `\n斬首行動 · ${this.defense.remainingEnemies ? '敵方指揮官仍存活' : '敵方指揮官已倒下'}\n行動隊 ${this.defense.defenders.filter(npc => !npc.dead).length}/30 人`
+        ? `\n斬首行動 · ${this.defense.remainingEnemies ? '找到敵方指揮官，擊倒他' : '敵方指揮官倒下了！'}\n行動隊 ${this.defense.defenders.filter(npc => !npc.dead).length}/30 人`
         : this.profile.activeMission.kind === 'commander-four-gate-defense'
         ? ''
         : fieldMissionHud(

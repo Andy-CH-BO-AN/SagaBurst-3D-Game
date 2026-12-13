@@ -86,7 +86,7 @@ describe('Game routes Campaign and Career separately', () => {
     game._showDefenseCampaignResult('victory')
     expect(shown).toEqual([])
     expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(before)
-    expect(created.map(el => el.textContent)).toContain('Career 結算尚未保存，請重試。')
+    expect(created.map(el => el.textContent)).toContain('戰果還沒存好，請再試一次。')
     storage.failWrites = false
     created.find(el => el.textContent === '重試保存軍功')!.onclick!()
     expect(removed).toEqual(['campaign-result-modal'])
@@ -210,7 +210,7 @@ describe('Heavy field defeat capture at the production Game caller', () => {
       expect(shown).toEqual([{ merit: saved.activeMission!.result!.merit.total, guards, durableMerit: saved.activeMission!.result!.merit.total }])
       const resultMarkup = elements.at(-1)!.innerHTML
       expect(resultMarkup).toContain('戰鬥統計')
-      expect(resultMarkup).toContain(`Career 軍功 +${saved.activeMission!.result!.merit.total}`)
+      expect(resultMarkup).toContain(`軍功 +${saved.activeMission!.result!.merit.total}`)
       if (outcome === 'failure') {
         expect(resultMarkup).toContain('你被俘虜了')
         expect(resultMarkup).toContain(`擊倒 ${guards} 名看守`)

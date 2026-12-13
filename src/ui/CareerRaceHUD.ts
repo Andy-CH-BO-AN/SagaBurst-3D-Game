@@ -92,7 +92,7 @@ export class CareerRaceHUD {
     }
     if (root.dataset.phase !== session.phase) root.dataset.phase = session.phase
     setText(this.title, `${definition.name} · 繞城賽馬`)
-    const deploymentPhase = options.canCancelFailedStoryRace ? '賽手部署失敗' : '賽手準備中'
+    const deploymentPhase = options.canCancelFailedStoryRace ? '賽手沒能就位' : '賽手準備中'
     setText(this.phase, !options.ready ? deploymentPhase
       : session.phase === 'returning' ? '返回小鎮'
       : finishing ? '等待完賽'
@@ -102,11 +102,11 @@ export class CareerRaceHUD {
     setText(this.timer, countdown ? String(Math.ceil(session.countdownSeconds))
       : session.phase === 'guiding' ? '—' : session.phase === 'racing' && session.elapsedSeconds < 1 ? 'GO' : raceTime(session.elapsedSeconds))
     const target = !options.ready ? options.error || '等待對手就緒'
-      : session.phase === 'returning' ? '跟隨 Captain 返回鎮內 · Esc 可改為直接返回'
-      : finishing ? session.player.finishSeconds !== undefined ? '玩家已完賽，等待對手返回終點' : `對手已完賽；下一站：${RACE_LINES[session.player.checkpoint]?.label ?? '完成'}`
-      : session.result ? announced ? session.reason || '比賽結束' : '結果已鎖定，等待保存'
-      : observing ? '等待對手合法完賽'
-      : session.phase === 'guiding' ? session.guideFallback ? '自行前往北門起跑區' : '跟隨 Captain 前往北門'
+      : session.phase === 'returning' ? '跟隊長回城 · Esc 直接回去'
+      : finishing ? session.player.finishSeconds !== undefined ? '你衝線了！等對手跑完' : `對手已完賽；下一站：${RACE_LINES[session.player.checkpoint]?.label ?? '完成'}`
+      : session.result ? announced ? session.reason || '比賽結束' : '成績已定，正在記錄'
+      : observing ? '等對手衝線'
+      : session.phase === 'guiding' ? session.guideFallback ? '自行前往北門起跑區' : '跟隊長去北門'
       : countdown ? '留在北門內側起跑區' : `下一站：${RACE_LINES[session.player.checkpoint]?.label ?? '完成'}`
     const distance = (!session.result || finishing) && !observing && options.distance !== null ? ` · ${Math.round(options.distance)} m` : ''
     setText(this.objective, target + distance)
@@ -115,11 +115,11 @@ export class CareerRaceHUD {
     const rewards = storyRewards ? `勝利 +${storyRewards.victory}／敗北 +${storyRewards.defeat} 軍功` : `勝利 ${definition.merit} 軍功`
     setText(this.mode, `${session.opponent.actorId === 'commander' ? '指揮官' : '對手'}：${RACE_MOUNT_NAMES[session.opponent.mountId]} · ${pace} · ${rewards} · 玩家可 Shift 衝刺`)
     this.updateRider(session.player, 0); this.updateRider(session.opponent, 1)
-    const warning = options.canCancelFailedStoryRace ? '按 Esc 可取消本次賽馬，不計勝負。'
-      : options.saveFailed && !options.ready ? '部署保存失敗；請重新載入以重試同場賽事。'
-      : options.saveFailed ? '保存失敗，將重試；結果保存成功後才公布。'
-      : countdown && !observing && !legalRaceStart(session.player.position) ? '搶跑！倒數結束前返回北門內側，否則判負。'
-      : session.guideFallback && session.phase === 'guiding' && !observing ? 'Captain 無法引導，請依箭頭前往北門。'
+    const warning = options.canCancelFailedStoryRace ? '按 Esc 取消賽馬（不算勝負）。'
+      : options.saveFailed && !options.ready ? '比賽沒存好，重新載入可以再跑同一場。'
+      : options.saveFailed ? '還沒存好，正在重試，存好就公布成績。'
+      : countdown && !observing && !legalRaceStart(session.player.position) ? '搶跑了！倒數結束前退回北門內，不然判負。'
+      : session.guideFallback && session.phase === 'guiding' && !observing ? '隊長走不開，跟著箭頭去北門。'
       : ''
     setText(this.warning, warning)
     if (this.warning.hidden !== !warning) this.warning.hidden = !warning
@@ -128,7 +128,7 @@ export class CareerRaceHUD {
   private updateRider(rider: RaceRider, index: number): void {
     const row = this.racers[index]
     setText(row.status, rider.finishSeconds !== undefined ? `完賽 ${raceTime(rider.finishSeconds)}`
-      : rider.dead ? '已陣亡' : rider.dnf ? 'DNF · 無法完賽' : `${rider.checkpoint} / 5 檢查點`)
+      : rider.dead ? '已陣亡' : rider.dnf ? '未能完賽' : `${rider.checkpoint} / 5 檢查點`)
     if (row.progress.value !== rider.checkpoint) row.progress.value = rider.checkpoint
   }
 

@@ -411,7 +411,7 @@ export class CareerProfileStore {
       const raw = this.storage.getItem(CAREER_STORAGE_KEY)
       if (raw === null) return { profile: null }
       const parsed = parseStoredCareerBytes(this.storage, raw)
-      return parsed ? { profile: structuredClone(parsed) } : { profile: null, error: '生涯存檔損壞或版本不支援；原資料已保留。' }
+      return parsed ? { profile: structuredClone(parsed) } : { profile: null, error: '這份生涯存檔讀不了，但原檔沒有動過。' }
     } catch { return { profile: null, error: '無法讀取生涯存檔；原資料已保留。' } }
   }
 

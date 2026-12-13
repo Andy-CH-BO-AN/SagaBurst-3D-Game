@@ -58,11 +58,11 @@ function handleCareerTutorialError(context: CareerTutorialLaunch, error: unknown
   const game = (window as unknown as { game?: unknown }).game
   if (game instanceof Game) game.abortCareerDeployment()
   console.error('[Career tutorial] Scene failure; saved progress retained', error)
-  showCareerRecoveryError('教學載入或執行失敗；已保存的操作與獎勵紀錄保留，這次不會被當作戰敗。', () => window.location.reload(), '重試教學')
-  const back = document.createElement('button'); back.textContent = '稍後繼續，返回城鎮'
+  showCareerRecoveryError('訓練場出了點狀況。練過的進度和獎勵都還在，這次不算輸。', () => window.location.reload(), '重試教學')
+  const back = document.createElement('button'); back.textContent = '晚點再練，先回城'
   back.onclick = () => {
     const result = commitCareerTutorial(store, context.careerId, next => deferCareerTutorial(next, context.stage), context.sessionId)
-    if (!result.ok) { back.textContent = '保存失敗，點擊重試返回'; return }
+    if (!result.ok) { back.textContent = '沒存好，點一下再試'; return }
     sessionStorage.setItem(TOWN_ENTRY_KEY, '1')
     window.location.assign(window.location.pathname)
   }
@@ -84,7 +84,7 @@ function showCareerRecoveryError(message: string, retry: () => void, label = '�
 }
 
 function handleCareerMissionError(missionId: string, error: unknown): void {
-  if (isCoopGuestLaunch()) { console.error('[coop] guest mission failed', error); showCoopGuestEnd('合作任務載入失敗'); return }
+  if (isCoopGuestLaunch()) { console.error('[coop] guest mission failed', error); showCoopGuestEnd('合作任務開不了'); return }
   if (recoveringCareerMission) return
   console.error('[Career] Technical mission deployment failure', { missionId }, error)
   const store = new CareerProfileStore()
@@ -95,17 +95,17 @@ function handleCareerMissionError(missionId: string, error: unknown): void {
   const game = (window as unknown as { game?: unknown }).game
   if (game instanceof Game) game.abortCareerDeployment()
   if (loaded.profile?.activeMission?.id === missionId && isCareerBridgeBattle(loaded.profile.activeMission)) {
-    showCareerRecoveryError('橋頭任務載入失敗。已保存的編制與戰鬥進度保留，請重新載入重試。', () => window.location.reload(), '重試載入橋頭任務')
+    showCareerRecoveryError('橋頭戰場沒能載入。部隊和戰況都還在，重新載入再試一次。', () => window.location.reload(), '重新載入')
     return
   }
   const recovered = recoverFailedCareerMission(store, missionId)
   if (recovered === 'retry-required') {
-    showCareerRecoveryError('守城任務載入失敗。已接受的任務、準備時間與部隊進度均保留，請重新載入重試。', () => window.location.reload(), '重試載入守城任務')
+    showCareerRecoveryError('守城戰場沒能載入。任務和部隊都還在，重新載入再試一次。', () => window.location.reload(), '重新載入')
     return
   }
   if (recovered === 'stale') return
   if (recovered !== 'recovered') {
-    showCareerRecoveryError('任務部署失敗，但生涯存檔尚未能安全保存。原始存檔未刪除。', () => handleCareerMissionError(missionId, error))
+    showCareerRecoveryError('部隊沒能出發，存檔也還沒存好。原本的存檔還在。', () => handleCareerMissionError(missionId, error))
     return
   }
   recoveringCareerMission = true
@@ -115,14 +115,14 @@ function handleCareerMissionError(missionId: string, error: unknown): void {
     sessionStorage.removeItem('sagaburst_campaign_config_v2')
     sessionStorage.removeItem('sagaburst_battle_config_v2')
     sessionStorage.removeItem(DEFENSE_CAMPAIGN_SETUP_TARGET_STORAGE_KEY)
-    sessionStorage.setItem(CAREER_RECOVERY_NOTICE_KEY, '任務部署失敗，已返回城鎮。角色、私兵與軍功資料均已保留。')
+    sessionStorage.setItem(CAREER_RECOVERY_NOTICE_KEY, '部隊沒能出發，你回到了城鎮。角色、私兵和軍功都還在。')
     sessionStorage.setItem(TOWN_ENTRY_KEY, '1')
     // Reload disposes even a partially constructed WebGL scene and all stale RAF jobs.
     window.location.assign(window.location.pathname)
   } catch (routeError) {
     recoveringCareerMission = false
     console.error('[Career] Could not navigate back to Town', routeError)
-    showCareerRecoveryError('任務已安全取消，但無法自動返回城鎮。', () => window.location.assign(window.location.pathname))
+    showCareerRecoveryError('任務已取消，但沒能自動回城。', () => window.location.assign(window.location.pathname))
   }
 }
 
@@ -169,7 +169,7 @@ async function launchGame(
   loading.id = 'asset-loading-status'
   loading.style.cssText = 'position:fixed;inset:0;display:grid;place-items:center;color:#eee;background:#171411;z-index:9998;font:16px system-ui'
   loading.setAttribute('role', 'status')
-  loading.textContent = bridgeLaunch ? '正在部署橋頭決戰部隊…' : battleConfig?.careerFelineMissionId ? '正在部署任務部隊…' : battleConfig?.careerEagleMissionId ? '正在部署巨鷹空戰部隊…' : campaignConfig?.careerMissionId ? '正在載入 Outpost 任務、駐軍與敵軍…' : '正在載入寫實人物與戰馬資產…'
+  loading.textContent = bridgeLaunch ? '部隊正在趕往石橋…' : battleConfig?.careerFelineMissionId ? '部隊正在出發…' : battleConfig?.careerEagleMissionId ? '巨鷹正在升空…' : campaignConfig?.careerMissionId ? '正在趕往前哨…' : '戰場準備中…'
   document.body.appendChild(loading)
 
   try {
@@ -197,7 +197,7 @@ async function launchCareerTutorial(context: CareerTutorialLaunch): Promise<void
   announceCoopHostAway()
   const loaded = new CareerProfileStore().loadChecked(), profile = loaded.profile
   if (!profile || profile.tutorial?.careerId !== context.careerId || profile.tutorial.session?.id !== context.sessionId) {
-    showCareerRecoveryError('教學所屬的角色或存檔已變更，請重新進入生涯。', () => window.location.reload(), '重新載入')
+    showCareerRecoveryError('這段訓練跟你目前的角色對不上，請重新進入生涯。', () => window.location.reload(), '重新載入')
     return
   }
   try {
@@ -347,7 +347,7 @@ async function bootstrap(): Promise<void> {
     || activeCareerMission?.templateId === CAPTAIN_EAGLE_BATTLE_ID && activeCareerMission.kind === 'captain-eagle-battle'
   if (outpostProfile && activeCareerMission && captainStandalone) {
     if (outpostProfile.claimedBattleIds.includes(activeCareerMission.id)) {
-      if (!settleClaimedOnStartup(clearCareerMission(outpostProfile, activeCareerMission.id), activeCareerMission.personalSquad, '無法保存 Captain 任務返回狀態，已領獎紀錄與軍功均已保留。')) return
+      if (!settleClaimedOnStartup(clearCareerMission(outpostProfile, activeCareerMission.id), activeCareerMission.personalSquad, '回城狀態沒存好，軍功都還在。')) return
     } else {
       await resumeStoredCareerMission(activeCareerMission.id, () => activeCareerMission.kind === 'captain-eagle-battle'
         ? createCaptainEagleLaunch(outpostProfile) : createCaptainFrontlineLaunch(outpostProfile))
@@ -357,7 +357,7 @@ async function bootstrap(): Promise<void> {
   const veteranAction = outpostProfile ? careerVeteranOutpostResumeAction(activeCareerMission, outpostProfile.claimedBattleIds) : null
   if (outpostProfile && activeCareerMission && veteranAction) {
     if (veteranAction === 'settle') {
-      if (!settleClaimedOnStartup(clearCareerMission(outpostProfile, activeCareerMission.id), activeCareerMission.personalSquad, '無法保存 Veteran Outpost 返回狀態，已領獎紀錄與軍功均已保留。')) return
+      if (!settleClaimedOnStartup(clearCareerMission(outpostProfile, activeCareerMission.id), activeCareerMission.personalSquad, '回城狀態沒存好，軍功都還在。')) return
     } else {
       // A defeat lock or a terminal battle whose claim could not be saved must return to its battle for spectating or retry.
       await resumeStoredCareerMission(activeCareerMission.id, () => createCareerVeteranOutpostLaunch(outpostProfile))
@@ -366,7 +366,7 @@ async function bootstrap(): Promise<void> {
   }
   if (outpostProfile && activeCareerMission && isCareerCommanderOutpostMission(activeCareerMission)) {
     if (outpostProfile.claimedBattleIds.includes(activeCareerMission.id)) {
-      if (!settleClaimedOnStartup(clearCareerMission(outpostProfile, activeCareerMission.id), activeCareerMission.personalSquad, '無法保存 Commander Last Stand 返回狀態，已領獎紀錄與軍功均已保留。')) return
+      if (!settleClaimedOnStartup(clearCareerMission(outpostProfile, activeCareerMission.id), activeCareerMission.personalSquad, '回城狀態沒存好，軍功都還在。')) return
     } else {
       await resumeStoredCareerMission(activeCareerMission.id, () => createCareerCommanderOutpostLaunch(outpostProfile))
       return
@@ -374,7 +374,7 @@ async function bootstrap(): Promise<void> {
   }
   if (outpostProfile && activeCareerMission && isCareerFelineBattle(activeCareerMission)) {
     if (outpostProfile.claimedBattleIds.includes(activeCareerMission.id)) {
-      if (!settleClaimedOnStartup(clearCareerMission(outpostProfile, activeCareerMission.id), activeCareerMission.personalSquad, '無法保存野外／騎兵任務返回狀態，已領獎紀錄與軍功均已保留。')) return
+      if (!settleClaimedOnStartup(clearCareerMission(outpostProfile, activeCareerMission.id), activeCareerMission.personalSquad, '回城狀態沒存好，軍功都還在。')) return
     } else {
       await resumeStoredCareerMission(activeCareerMission.id, () => createCareerFelineBattleLaunch(outpostProfile))
       return
@@ -383,7 +383,7 @@ async function bootstrap(): Promise<void> {
   if (outpostProfile && activeCareerMission && isCareerBridgeBattle(activeCareerMission)) {
     const recovery = recoverClaimedCareerBridgeBattle(outpostProfile, careerStore)
     if (recovery === 'save-failed') {
-      showCareerRecoveryError('無法保存橋頭任務返回狀態，已領獎紀錄與軍功均已保留。', () => window.location.reload())
+      showCareerRecoveryError('回城狀態沒存好，軍功都還在。', () => window.location.reload())
       return
     }
     if (recovery === 'return-to-town') {
@@ -398,7 +398,7 @@ async function bootstrap(): Promise<void> {
   if (!completedCareer && outpostProfile?.activeOutpostMission) {
     const mission = outpostProfile.activeOutpostMission
     if (outpostProfile.claimedBattleIds.includes(mission.id)) {
-      if (!settleClaimedOnStartup(clearCareerOutpost(outpostProfile), mission.personalSquad, '無法保存 Outpost 返回狀態，已領獎紀錄與軍功均已保留。')) return
+      if (!settleClaimedOnStartup(clearCareerOutpost(outpostProfile), mission.personalSquad, '回城狀態沒存好，軍功都還在。')) return
     } else {
       // Rebuild from Career state rather than trusting a free Campaign setup loadout.
       await resumeStoredCareerMission(mission.id, () => createCareerOutpostLaunch(outpostProfile))

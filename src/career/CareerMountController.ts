@@ -29,7 +29,7 @@ const MOUNTS: Readonly<Record<ReturnType<typeof canonicalCareerMountId>, Omit<Eq
   serval: { id: 'serval', name: '藪貓英雄坐騎', tier: 5 },
   caracal: { id: 'caracal', name: '獰貓英雄坐騎', tier: 5 },
   'snow-leopard': { id: 'snow-leopard', name: '重甲雪豹', tier: 5 },
-  xongkoro: { id: 'xongkoro', name: 'xongkoro · 巨鷹英雄坐騎', tier: 4 },
+  xongkoro: { id: 'xongkoro', name: '巨鷹 · 英雄坐騎', tier: 4 },
 }
 
 export function ownedCareerMountIds(profile: Pick<CareerProfile, 'ownedMounts'>): CareerMountId[] {
@@ -235,7 +235,7 @@ export class CareerMountController implements EquipmentMountAdapter {
       active: this.active?.id === id && this.player().currentMount === this.active.mount,
       available: canUseCareerMount(profile, id) && !this.unavailable.has(id),
       quantityText: `總持有 ${careerItemTotal(profile, id)} · 可用 ${availableCareerItem(profile, id)}${mountArmorImpactMax(careerMountType(id)) ? ` · 護甲 ${Math.ceil(this.active?.id === id ? this.active.mount.armorImpactRemaining : this.armorImpact.get(id) ?? mountArmorImpactMax(careerMountType(id)))}/${mountArmorImpactMax(careerMountType(id))}` : ''}`,
-      ...(!isCareerShopItemUseUnlocked(profile, canonicalCareerMountId(id)) ? { unavailableReason: '巨鷹訓練需 Captain / Commander 軍階' } : {}),
+      ...(!isCareerShopItemUseUnlocked(profile, canonicalCareerMountId(id)) ? { unavailableReason: '隊長以上才能馴養巨鷹' } : {}),
       allocated: profile.selectedMountId === id,
       ...(id === 'horse' ? { appearanceVariant: careerMountAppearanceVariant(profile), appearanceEditable: !profile.activeRace } : {}),
     }))
@@ -243,11 +243,11 @@ export class CareerMountController implements EquipmentMountAdapter {
 
   setAppearanceVariant(variant: HorseAppearanceVariant): boolean {
     const profile = this.readProfile()
-    if (profile.activeRace) return this.fail('賽馬期間不能變更戰馬毛色。')
+    if (profile.activeRace) return this.fail('比賽中不能換馬毛色。')
     if (![0, 1, 2].includes(variant) || !ownsCareerHorse(profile)) return this.fail('無法變更戰馬毛色。')
     const next = cloneCareerProfile(profile)
     next.horseAppearanceVariant = variant
-    if (!this.commit(next)) return this.fail('保存失敗，戰馬毛色沒有變更。')
+    if (!this.commit(next)) return this.fail('沒存好，毛色沒換。')
     this.active?.mount.setAppearanceVariant(variant)
     this.statusText = '戰馬毛色已保存。'
     return true
@@ -261,20 +261,20 @@ export class CareerMountController implements EquipmentMountAdapter {
   }
 
   activate(rawId: string): boolean {
-    if (this.readProfile().activeMission?.duelMode === 'unarmed') return this.fail('空手對戰期間不能召喚或切換坐騎。')
-    if (this.readProfile().activeRace) return this.fail('賽馬期間不能召喚或切換坐騎。')
+    if (this.readProfile().activeMission?.duelMode === 'unarmed') return this.fail('空手對決時不能叫馬。')
+    if (this.readProfile().activeRace) return this.fail('比賽中不能換馬。')
     if (this.player().isFalling || this.player().currentMount?.isAirborne) return this.fail('請先安全降落，再召喚或切換坐騎。')
     const id = canonicalCareerMountId(rawId as CareerMountId)
     const config = MOUNTS[id]
     const profile = this.readProfile()
     if (!config || !ownedCareerMountIds(profile).includes(id)) return this.fail('尚未擁有這匹坐騎。')
-    if (!canUseCareerMount(profile, id)) return this.fail(!isCareerShopItemUseUnlocked(profile, id) ? '巨鷹訓練需 Captain / Commander 軍階。' : '這匹坐騎已分配給其他單位。')
-    if (this.unavailable.has(id)) return this.fail('這匹坐騎本次出城已倒下，回到和平小鎮休整後才能再用。')
-    if (id === 'armored-horse' && !HorseAssetRegistry.armoredReady) return this.fail('重甲戰馬資源尚未就緒，請重新載入場景。')
+    if (!canUseCareerMount(profile, id)) return this.fail(!isCareerShopItemUseUnlocked(profile, id) ? '隊長以上才能馴養巨鷹。' : '這匹坐騎已分配給其他單位。')
+    if (this.unavailable.has(id)) return this.fail('這匹坐騎這趟已經倒下了，回城休養後才能再騎。')
+    if (id === 'armored-horse' && !HorseAssetRegistry.armoredReady) return this.fail('重甲戰馬還沒準備好，請重新載入。')
     const feline = felineVariantFromMountId(id)
     if (feline && !BlackCatVisual.isPreloaded(feline)) {
       // Repeated clicks on the same loading mount coalesce; any other request supersedes it.
-      if (this.pending?.id === id) return this.fail('正在載入坐騎資源…')
+      if (this.pending?.id === id) return this.fail('正在牽馬…')
       const token = ++this.requestSeq
       this.pending = { id, token }
       void BlackCatVisual.preload(feline).then(() => {
@@ -285,10 +285,10 @@ export class CareerMountController implements EquipmentMountAdapter {
       }).catch(() => {
         if (this.pending?.token !== token) return
         this.pending = null
-        this.statusText = '坐騎資源載入失敗，請稍後重試。'
+        this.statusText = '坐騎沒牽來，請稍後再試。'
         this.onChange?.()
       })
-      return this.fail('正在載入坐騎資源…')
+      return this.fail('正在牽馬…')
     }
     this.cancelPending()
     if (this.active?.id === id && !this.active.mount.dead) {
@@ -311,7 +311,7 @@ export class CareerMountController implements EquipmentMountAdapter {
       : findSafeCareerMountPosition(this.riderFeet(), this.obstacles(), occupied, { underRider: true })
     if (!position) {
       if (pad && !previousPad) this.options.eaglePads?.release(PLAYER_EAGLE_PAD_OWNER)
-      return this.fail('附近空間不足，請移到較空曠的位置。')
+      return this.fail('這裡太擠，換個空曠的地方。')
     }
 
     const previous = this.active
@@ -370,7 +370,7 @@ export class CareerMountController implements EquipmentMountAdapter {
     const id = savedId ? canonicalCareerMountId(savedId) : undefined
     if (!id || !MOUNTS[id] || !canUseCareerMount(profile, id) || this.unavailable.has(id) || (this.hp.get(id) ?? 1) <= 0) return false
     if (id === 'armored-horse' && !HorseAssetRegistry.armoredReady) {
-      this.statusText = '重甲戰馬資源載入失敗，請稍後重試。'
+      this.statusText = '重甲戰馬沒牽來，請稍後再試。'
       return false
     }
     syncCareerEaglePads(this.options.eaglePads, profile, this.sceneKey())
@@ -419,7 +419,7 @@ export class CareerMountController implements EquipmentMountAdapter {
 
   release(rawId: string): boolean {
     this.cancelPending()
-    if (this.readProfile().activeRace) return this.fail('賽馬期間不能解除坐騎分配。')
+    if (this.readProfile().activeRace) return this.fail('比賽中不能收回坐騎。')
     if (this.player().isFalling || this.active?.mount.isAirborne) return this.fail('請先安全降落，再解除坐騎分配。')
     const id = canonicalCareerMountId(rawId as CareerMountId)
     const next = cloneCareerProfile(this.readProfile())

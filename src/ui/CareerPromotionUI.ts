@@ -15,8 +15,8 @@ const CLASS_NAMES: Record<CareerRoadId, string> = { 'roman-commander': '羅馬�
   varangian: '瓦良格隊長 Varangian Captain · T4', 'dragon-oathguard': '龍誓重衛 Dragon Oathguard · T4' }
 /** Card-only notes; every number on a card comes from the class's real combat profile. */
 const CLASS_NOTES: Partial<Record<CareerRoadId, string>> = {
-  'byzantine-cataphract': '軍旗槍與鷹盾另行購買。', centurion: '百夫長鷹盾可於商店另行購買。',
-  'dragon-oathguard': '重甲：步行與騎乘移動較慢。雙龍鐵衛盾可於商店另行購買。', 'ironblood-warlord': '重甲：步行與騎乘移動較慢。',
+  'byzantine-cataphract': '軍旗槍與鷹盾另行購買。', centurion: '百夫長鷹盾要另外到商店買。',
+  'dragon-oathguard': '重甲在身，走路騎馬都慢一些。雙龍鐵衛盾要另外到商店買。', 'ironblood-warlord': '重甲：步行與騎乘移動較慢。',
 }
 
 /** One road per promotion stage: same cards and confirmation; the faction's classes and offers come from the road owner. */
@@ -38,11 +38,11 @@ export function careerClassConfirmation(target: CareerRoadId, offer: CareerClass
   const name = CLASS_NAMES[target], rank = isT4ClassId(target) ? T4_ROAD.rank : T5_ROAD.rank
   switch (offer.kind) {
     case 'appoint': return { title: `接受${name}任命？`, accept: '確認免費任命',
-      body: `首次任命免費，不扣除軍功。\n將成為正式 ${rank}，保留指揮權與任務資格。\n之後可再購買另一職業。` }
+      body: `這次任命不花軍功。\n你將成為正式${rank}。另一種職業以後也能再買。` }
     case 'purchase': return { title: `購買${name}？`, accept: `確認購買 · ${offer.cost.toLocaleString()}`,
-      body: `本次扣除 ${offer.cost.toLocaleString()} 可用軍功（不影響累計軍功）。\n購買後永久解鎖，之後可免費切換兩種職業。\n保留現有裝備、坐騎、軍功與 ${rank} 權限；不會贈送額外裝備。` }
+      body: `花費 ${offer.cost.toLocaleString()} 軍功，永久解鎖。\n之後兩種職業可以免費切換。裝備、坐騎和軍階都不變。` }
     case 'switch': return { title: `切換為${name}？`, accept: '確認切換',
-      body: `此職業已永久解鎖，切換免費。\n保留現有裝備、坐騎、軍功與 ${rank} 權限。` }
+      body: `已經解鎖了，切換不花軍功。\n裝備、坐騎和軍階都不變。` }
     default: return null
   }
 }
@@ -66,7 +66,7 @@ function portrait(parent: HTMLElement): { select(heroId: HeroAssetId): void; dis
   }
   const fail = () => {
     clearModel(); clearRenderer()
-    status.textContent = '模型預覽載入失敗；仍可閱讀職業資料及操作任命。'
+    status.textContent = '外觀預覽沒載入，不影響任命。'
   }
   const initialize = () => {
     if (renderer) return
@@ -75,7 +75,7 @@ function portrait(parent: HTMLElement): { select(heroId: HeroAssetId): void; dis
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.setSize(360, 200)
     const canvas = renderer.domElement
     canvas.style.cssText = 'width:100%;height:200px;object-fit:contain;touch-action:none;cursor:grab'
-    canvas.setAttribute('aria-label', '拖曳旋轉目前選取職業，查看正面與背面')
+    canvas.setAttribute('aria-label', '拖曳可以轉動，看看前後')
     canvas.onpointerdown = event => { pointerX = event.clientX; canvas.setPointerCapture(event.pointerId) }
     canvas.onpointermove = event => {
       if (pointerX !== undefined && root) { root.rotation.y += (event.clientX - pointerX) * .015; pointerX = event.clientX }
@@ -124,12 +124,12 @@ function offerView(p: CareerProfile, first: number, offer: CareerClassOffer): { 
   const merit = enlistmentMerit(p)
   switch (offer.kind) {
     case 'current': return { status: '目前使用中', label: '目前職業', enabled: false }
-    case 'switch': return { status: '已永久解鎖 · 切換免費', label: '切換職業', enabled: true }
-    case 'purchase': return { status: `購買價 ${offer.cost.toLocaleString()} 可用軍功 · 目前 ${p.availableMerit.toLocaleString()}`, label: `購買職業 · ${offer.cost.toLocaleString()}`, enabled: true }
-    case 'insufficient-merit': return { status: `購買價 ${offer.cost.toLocaleString()} 可用軍功 · 目前 ${p.availableMerit.toLocaleString()}\n尚差 ${offer.shortfall.toLocaleString()} 可用軍功`, label: `購買職業 · ${offer.cost.toLocaleString()}`, enabled: false }
-    case 'appoint': return { status: `首次任命免費 · 本次入伍累計 ${merit.toLocaleString()} / ${first.toLocaleString()} 軍功\n已達首次任命門檻`, label: '免費接受任命', enabled: true }
-    case 'merit-locked': return { status: `首次任命門檻 ${first.toLocaleString()} · 本次入伍累計 ${merit.toLocaleString()}\n距離首次任命尚差 ${offer.shortfall.toLocaleString()} 軍功`, label: '免費接受任命', enabled: false }
-    default: return { status: '目前無法服務', label: '暫不可用', enabled: false }
+    case 'switch': return { status: '已解鎖 · 免費切換', label: '切換職業', enabled: true }
+    case 'purchase': return { status: `解鎖 ${offer.cost.toLocaleString()} 軍功 · 你有 ${p.availableMerit.toLocaleString()}`, label: `購買職業 · ${offer.cost.toLocaleString()}`, enabled: true }
+    case 'insufficient-merit': return { status: `解鎖 ${offer.cost.toLocaleString()} 軍功 · 還差 ${offer.shortfall.toLocaleString()}`, label: `購買職業 · ${offer.cost.toLocaleString()}`, enabled: false }
+    case 'appoint': return { status: `戰功已足夠 · ${merit.toLocaleString()} / ${first.toLocaleString()}\n可以免費任命`, label: '免費接受任命', enabled: true }
+    case 'merit-locked': return { status: `戰功 ${merit.toLocaleString()} / ${first.toLocaleString()}\n再立 ${offer.shortfall.toLocaleString()} 軍功就能任命`, label: '免費接受任命', enabled: false }
+    default: return { status: '暫時不能任命', label: '暫不可用', enabled: false }
   }
 }
 

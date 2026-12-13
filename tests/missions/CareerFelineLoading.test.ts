@@ -247,8 +247,8 @@ describe('Town feline equipment asynchronous refit', () => {
     expect(resident.homeMount).toBe(mount)
     expect(npc.dismountFromMount).not.toHaveBeenCalled()
     expect(mount.dispose).not.toHaveBeenCalled()
-    expect(getTownEquipmentRuntimeStatus()).toBe('配置保存成功，坐騎資源載入失敗，可重試套用')
-    expect(onStatusChange).toHaveBeenCalledWith('配置保存成功，坐騎資源載入失敗，可重試套用')
+    expect(getTownEquipmentRuntimeStatus()).toBe('配置存好了，但坐騎還沒到。可以再套用一次。')
+    expect(onStatusChange).toHaveBeenCalledWith('配置存好了，但坐騎還沒到。可以再套用一次。')
   })
 
   it('drops delayed refit when the town scene is disposed before preload finishes', async () => {

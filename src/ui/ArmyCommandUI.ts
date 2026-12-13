@@ -207,9 +207,9 @@ export class ArmyCommandUI {
       ['4', '列陣', 'formation'],
     ]
     if (personalCommands) {
-      actions.push(['5', 'Follow me · 跟隨', 'follow'], ['6', 'Dismiss · 收隊', 'dismiss'])
+      actions.push(['5', '跟隨', 'follow'], ['6', '收隊', 'dismiss'])
     } else if (campaignFollowEnabled) {
-      actions.push(['5', 'Follow me · 跟隨', 'follow'])
+      actions.push(['5', '跟隨', 'follow'])
     }
     actions.forEach(([key, label, order], index) => {
       const row = document.createElement('div')

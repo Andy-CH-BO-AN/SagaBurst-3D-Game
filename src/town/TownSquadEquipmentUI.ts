@@ -19,7 +19,7 @@ export function squadEquipmentUI(read: () => CareerProfile, state: () => Persona
     const profile = read(), currentState = state()
     if (!canRecruitPersonalSquad(profile)) {
       const locked = document.createElement('p'); locked.className = 'inv-item-desc inventory-wide'
-      locked.textContent = '晉升為隊長後，可到人力資源中心招募私兵。'
+      locked.textContent = '升上隊長後，就能到人資中心招募私兵。'
       container.append(locked)
       return
     }
@@ -31,16 +31,16 @@ export function squadEquipmentUI(read: () => CareerProfile, state: () => Persona
     heading.textContent += ` · 可換裝 ${canChange ? profile.personalSquad?.members.length ?? 0 : 0} 人`
     const lockNotice = access?.allowed === false ? access.reason : missionActive
       ? profile.activeMission?.kind === 'duel' && profile.activeMission.phase === 'RETURNING'
-        ? '單挑尚未結算。請先關閉面板，跟隨裁判回營完成結算後，再替小隊換裝。'
-        : '任務尚未結算。請先關閉面板，完成任務並返回小鎮結算後，再替小隊換裝。'
-      : '私兵必須全員回到人資中心（待命中）才能換裝；請先下令「Dismiss · 收隊」。'
+        ? '單挑還沒結束。跟裁判回營後，再替小隊換裝。'
+        : '任務還沒結束。回城後，再替小隊換裝。'
+      : '弟兄們還沒回營。先下令「收隊」，回來再換裝。'
     const notice = document.createElement('p'); notice.className = 'inv-item-desc inventory-wide'; notice.setAttribute('role', 'status')
-    notice.textContent = canChange ? message || '換裝只使用背包可用份數。裝備遠程會退回盾牌；裝備盾牌會退回遠程武器。' : lockNotice
+    notice.textContent = canChange ? message || '只會用背包裡現有的裝備。弓和盾不能同時帶，換一個就會退回另一個。' : lockNotice
     container.append(notice)
     appendBulkControls(container, bulk, () => canRecruitPersonalSquad(read()) && management?.().allowed !== false && state() === 'RESERVE' && !read().activeMission && !read().activeOutpostMission, lockNotice, value => { message = value; refresh() })
     if (!profile.personalSquad?.members.length) {
       const empty = document.createElement('p'); empty.className = 'inv-item-desc inventory-wide'
-      empty.textContent = '尚未招募私兵。到人力資源中心招募後，可在此管理私兵裝備。'
+      empty.textContent = '你還沒有私兵。到人資中心招人後，就能在這裡替他們換裝。'
       container.append(empty)
     }
     for (const [index, member] of (profile.personalSquad?.members ?? []).entries()) {
@@ -190,7 +190,7 @@ export function townEquipmentUI(bindings: TownEquipmentUIBindings): EquipmentTow
       if (squad.id === 'personal') { bindings.personal.render(panel, refresh); return }
       const notice = document.createElement('p'); notice.className = 'inv-item-desc squad-equipment-summary'
       notice.setAttribute('role', 'status'); notice.setAttribute('data-town-equipment-status', '')
-      notice.textContent = message || getTownEquipmentRuntimeStatus() || squad.reason || '全隊規劃，不降低任何成員的裝備 Tier；成功保存後套用。'
+      notice.textContent = message || getTownEquipmentRuntimeStatus() || squad.reason || '一次替全隊換裝，只會換更好的，不會降級。'
       panel.append(notice)
       const currentSquad = () => bindings.read().squads.find(current => current.id === squad.id)
       const initiallyAllowed = view.allowed && Boolean(squad.refittable) && !squad.reason
@@ -201,7 +201,7 @@ export function townEquipmentUI(bindings: TownEquipmentUIBindings): EquipmentTow
       appendBulkControls(panel, {
         change: category => bindings.bulk(squad.id, category),
         availability: category => bindings.bulkAvailability?.(squad.id, category) ?? { enabled: true },
-      }, canChange, squad.reason || '此小隊目前沒有可整補成員。', value => { message = value; refresh() })
+      }, canChange, squad.reason || '這支小隊現在沒人需要整補。', value => { message = value; refresh() })
       const members = document.createElement('div'); members.className = 'inventory-grid town-equipment-members'; panel.append(members)
       for (const member of squad.members) {
         const card = document.createElement('article'); card.className = 'inventory-card squad-card'; card.dataset.memberId = member.id; card.dataset.tier = String(member.tier || 1)
@@ -257,7 +257,7 @@ export function updateTownEquipmentVisibleStatus(status: string): boolean {
 export function bulkEquipmentMessage(result: { changed: boolean; reason?: string; summary: { equipped: number; upgraded: number; unchanged: number; insufficient: number; ineligible: number } }): string {
   const heading = result.changed ? '換裝已保存。' : result.reason === 'no-op' ? '已達最佳分配，保持原裝備。'
     : result.reason === 'no-available-item' ? '無適用庫存，保持原裝備。'
-    : result.reason === 'save-failed' ? '保存失敗，所有裝備保持不變。' : '目前無法換裝，所有裝備保持不變。'
+    : result.reason === 'save-failed' ? '沒存好，裝備都沒變。' : '現在換不了，裝備都沒變。'
   const summary = result.summary
   return `${heading}\n成功換裝：${result.changed ? summary.equipped : 0} 人 · 升級：${result.changed ? summary.upgraded : 0} 人\n保持不變：${summary.unchanged} 人 · 裝備不足：${summary.insufficient} 人 · 不適用／無法整補：${summary.ineligible} 人`
 }
