@@ -4721,6 +4721,14 @@ export class Game {
       this.lockOverlay.classList.remove('hidden')
     }
 
+    // Esc in a plain battle releases the cursor onto this overlay; it carries the presentation switches.
+    const overlaySettings = document.getElementById('lock-overlay-settings')
+    if (overlaySettings) {
+      overlaySettings.replaceChildren()
+      appendCombatPresentationToggles(overlaySettings, 'lock-overlay-setting', this.sceneListeners.signal)
+      // A switch flips a setting; it must not also resume the battle.
+      overlaySettings.addEventListener('click', event => event.stopPropagation(), { signal: this.sceneListeners.signal })
+    }
     this.lockOverlay.addEventListener('click', () => {
       if (!this.equipmentUI?.visible) {
         this.lockOverlay.style.display = 'none'

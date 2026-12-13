@@ -5,6 +5,7 @@ import { publicAssetUrl } from '../assets/publicAssetUrl'
 import { XONGKORO, XONGKORO_VISUAL } from '../movement/XongkoroConfig'
 import { WingbeatPhaseTracker } from '../audio/WingbeatPhase'
 import { loadXongkoroRenderBounds, xongkoroMeshLocalSphere, type XongkoroRenderBounds, type XongkoroBoundsDiagnostics } from './XongkoroRenderBounds'
+import { bindBattlefieldAllegianceRim, type AllegianceRimAttitude } from '../rendering/AllegianceRimLight'
 import { buildEagleGroundPose, captureEaglePose, eagleFootVertices, EAGLE_GROUND_BONES, type EagleBonePose } from './XongkoroGroundPose'
 
 const BASE = publicAssetUrl('models/mounts/v2/xongkoro')
@@ -101,6 +102,7 @@ export class XongkoroVisual {
   private posed = false
   private heldPose: 'grounded' | 'dead' | null = null
   private disposed = false
+  private allegianceRimSync: (() => void) | null = null
   private readonly worldPosition = new THREE.Vector3()
   private readonly offset = new THREE.Vector3()
   private readonly rootRotation = new THREE.Quaternion()
@@ -160,6 +162,11 @@ export class XongkoroVisual {
     this.wingReference = this.groundPose.filter(pose => WING_BONES.includes(pose.node.name))
   }
 
+  /** Friend-or-foe rim on every eagle LOD, visible across the whole battlefield. */
+  bindAllegianceRim(attitude: () => AllegianceRimAttitude): void {
+    this.allegianceRimSync = bindBattlefieldAllegianceRim(this.lod.levels.map(level => level.object as THREE.SkinnedMesh), attitude)
+  }
+
   setCameraDistance(distance: number): void {
     const level = distance >= LOD_DISTANCES[2] ? 2 : distance >= LOD_DISTANCES[1] ? 1 : 0
     for (const [index, entry] of this.lod.levels.entries()) entry.object.visible = index === level
@@ -209,6 +216,7 @@ export class XongkoroVisual {
   /** Physics supplies the attack envelope; LOD never owns its time or contacts. */
   update(dt: number, state: XongkoroVisualState): void {
     if (this.disposed || !Number.isFinite(dt) || dt < 0) return
+    this.allegianceRimSync?.()
     // Death holds the current flight/standing base and cancels only attack.
     // Corpse physics still owns descent, support and cleanup.
     if (!state.dead) {

@@ -217,6 +217,7 @@ import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import { measureGpuRender } from '../debug/HeroBenchmarkRenderMetrics'
 import { countSkinnedMeshes, RenderSubmitProbe } from '../debug/RenderSubmitProbe'
 import { setDevCareerSaveTelemetrySink, TownDevProfiler } from '../debug/TownDevProfiler'
+import { setAllegianceRimTownAllied } from '../rendering/AllegianceRimLight'
 import { appendCombatPresentationToggles } from '../ui/CombatPresentationToggles'
 import { retainCorpsesWhile } from '../world/DeathFade'
 
@@ -5011,6 +5012,8 @@ export class TownScene {
     // A settled mission cannot resolve again, and a corpse cannot finish the walk home.
     // Use the result panel's direct return, including when restoring a saved return.
     const active = this.profile.activeMission
+    // In the four-gate siege the Town's armed residents are the Player's allies; show them blue.
+    setAllegianceRimTownAllied(active?.kind === 'commander-four-gate-defense' && !active.result)
     if (this.player.dead && active?.result && active.phase === 'RETURNING' && !this.event.hostile && !this.panel) {
       this.cancelPendingSpawns()
       this.returnToTown('direct')
@@ -5283,6 +5286,7 @@ export class TownScene {
     const quiverHud = document.getElementById('quiver-hud')
     if (quiverHud) quiverHud.style.display = ''
     this.temporaryMounts.cleanup()
+    setAllegianceRimTownAllied(false)
     this.disposed = true; cancelAnimationFrame(this.raf); this.listeners.abort(); this.input?.dispose(); this.panel?.remove(); this.equipment?.close(); this.careerHud.dispose(); this.fourGateHud?.dispose(); this.fourGateHud = undefined; this.hint?.remove(); this.pointerPrompt?.remove(); this.careerMounts?.dispose(); this.mission?.dispose(); this.defense?.dispose(); this.duel?.dispose(); this.player?.dispose(); document.getElementById('mount-hud')?.classList.remove('visible'); document.getElementById('enemy-hud')?.classList.remove('visible'); this.ambientLabel?.remove(); this.damageNumbers.update(100, this.camera); this.combatFeedback?.dispose(); this.combatFeedback = undefined; this.releaseDefensePresentation?.(); this.releaseCorpseRetention?.(); this.residents.forEach(r => r.npc.dispose()); this.mounts.forEach(m => m.dispose()); this.shots.forEach(s => s.arrow.destroy()); this.coopGuestArrows.forEach(a => a.destroy()); this.coopVisualArrows.forEach(a => a.destroy()); ProjectileInstanceBatch.dispose(this.scene); this.lod2EquipmentBatcher.dispose(); this.world.dispose(); this.renderer.dispose(); this.renderer.domElement.remove()
     if (!preservePointerLock) document.exitPointerLock?.()
   }
