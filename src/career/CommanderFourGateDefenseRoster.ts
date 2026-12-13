@@ -377,7 +377,13 @@ export function createCommanderFourGateNorthReserveArchers(missionId: string, fa
   const gate = TOWN_GATES.find(gate => gate.id === 'north')!
   return commanderFourGateNorthReserveArcherIds(missionId).map(actorId => ({ actorId, ...townGatePoint(gate, 0, 20),
     faction: Faction.TOWN, characterFaction: faction, aiType: AIType.RANGED, name: 'Town reserve archer T3', tier: 3, characterTier: 3,
-    cavalry: false, respawnEnabled: false, ...fourGateFootLoadout(faction, 'archer', 3) }))
+    cavalry: false, respawnEnabled: false, ...fourGateReserveArcherLoadout(faction) }))
+}
+
+/** The town reserve archers carry a faction T3 shield: slung while they shoot, on the arm once they close to melee. */
+function fourGateReserveArcherLoadout(faction: CharacterFaction) {
+  const { presetId, loadout } = fourGateFootLoadout(faction, 'archer', 3)
+  return { presetId, loadout: { ...loadout, shieldId: faction === 'viking' ? 'round_shield_t3' : 'scutum_t3' } }
 }
 
 export function createCommanderFourGateCurtainArchers(missionId: string, faction: CharacterFaction): NpcSpawnSpec[] {
