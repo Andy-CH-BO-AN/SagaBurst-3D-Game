@@ -4,12 +4,22 @@ import { Box3, Vector3 } from 'three'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { CareerBridgeBattleRuntime, commitCareerBridgeBattleResult, createCareerBridgeOrphanMountPlan, createCareerBridgeSpawnPlan, createCareerFelineSpawnPlan, felineInitialTacticalOrder, markFelineVanguardCharge, recoverClaimedCareerBridgeBattle, shouldTriggerFelineVanguardCharge } from '../../src/career/CareerBridgeBattle'
 import { acceptsCareerMissionStat, careerMissionCommandMeritPolicy } from '../../src/career/CareerMissionState'
-import { claimCareerMission, clearCareerMission, createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
+import { CAREER_RANK_THRESHOLDS, claimCareerMission, clearCareerMission, createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
 import { CAREER_STORAGE_KEY, CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
 import { decapitationOpeningThreat, needsDecapitationDeployment, planDecapitationDeployment } from '../../src/career/CommanderDecapitationDeployment'
 import { townEagleRoster } from '../../src/town/TownEagleGarrison'
 import { advanceCommanderFourGateDefensePreparation, createCommanderFourGateDefenseState } from '../../src/career/CommanderFourGateDefenseState'
 import { acceptCommanderMission, availableCommanderMissions, COMMANDER_BRIDGEHEAD_ID, COMMANDER_DECAPITATION_ID, COMMANDER_FELINE_CAVALRY_ID, COMMANDER_FORMER_COMMANDER_SLOT, COMMANDER_MISSION_CATALOG, COMMANDER_SKY_RAID_ID, recordCommanderObjectiveDeath } from '../../src/career/CommanderMissionCatalog'
+import { buildCommanderAuthorityForMission } from '../../src/career/CommanderMissionAcceptance'
+import { officialCommandHudLabel } from '../../src/career/CommanderTownSquadLabels'
+import { commanderRetirementEligibility } from '../../src/career/CareerRetirement'
+import {
+  acceptTieredFourGateDefenseMission,
+  CAPTAIN_FOUR_GATE_DEFENSE_ID,
+  SOLDIER_FOUR_GATE_DEFENSE_ID,
+  VETERAN_FOUR_GATE_DEFENSE_ID,
+} from '../../src/career/FourGateSiegeAssignment'
+import { FOUR_GATE_RESERVE_SQUAD } from '../../src/career/CommanderFourGateDefenseRoster'
 import { BattleStatsTracker } from '../../src/combat/BattleStatsTracker'
 import { CombatEventStream, type CombatActorRef, type CombatEvent } from '../../src/combat/CombatAttribution'
 import { Faction } from '../../src/combat/CombatFaction'
@@ -368,6 +378,66 @@ describe('Commander VI Six Feline Cavalry', () => {
     expect(clearCareerMission(victory.profile, restored.id).activeMission).toBeUndefined()
     const failure = claimCareerMission(loaded, restored.id, 'failure', { ...zeroStats, survived: false })
     expect(failure.profile.activeMission?.result?.outcome).toBe('failure')
+  })
+
+  it('persists tiered four-gate assignments with rank-scoped squad rules, mount gating, fail-closed parsing, and separate tier victory tracking', () => {
+    const withRank = (rank: 'soldier' | 'veteran' | 'captain'): CareerProfile => {
+      const profile = createCareerProfile('roman')
+      Object.assign(profile, careerRankFixture('roman', rank))
+      profile.totalMerit = CAREER_RANK_THRESHOLDS[rank]; profile.availableMerit = CAREER_RANK_THRESHOLDS[rank]
+      return profile
+    }
+    const soldier = withRank('soldier')
+    expect(acceptTieredFourGateDefenseMission(soldier, SOLDIER_FOUR_GATE_DEFENSE_ID, 1)).toBeNull()
+    const soldierAccepted = acceptTieredFourGateDefenseMission(soldier, SOLDIER_FOUR_GATE_DEFENSE_ID, 4, 'test:soldier-fg')!
+    expect(soldierAccepted.activeMission?.officialSquad).toBeUndefined()
+    expect(soldierAccepted.activeMission?.personalSquad).toBeUndefined()
+    expect(soldierAccepted.activeMission?.fourGateDefense?.assignedSquadId).toBe(4)
+    expect(soldierAccepted.activeMission?.fourGateDefense?.preparationRemainingSeconds).toBe(30)
+    expect(parseCareerProfile(JSON.parse(JSON.stringify(soldierAccepted)))?.activeMission?.fourGateDefense?.assignedSquadId).toBe(4)
+
+    // Forged officialSquad on a Soldier siege save must be rejected fail-closed.
+    const forgedSoldier = JSON.parse(JSON.stringify(soldierAccepted))
+    forgedSoldier.activeMission.officialSquad = {
+      type: 'mission-official', missionId: 'test:soldier-fg', townFaction: 'roman', squadId: 1,
+      actorIds: soldierAccepted.activeMission!.friendlyActorIds.slice(0, 5),
+      contribution: { damageDealt: 0, damageTaken: 0, kills: 0, structureDamage: 0, structuresDestroyed: 0, gateBreaches: 0 },
+    }
+    expect(parseCareerProfile(forgedSoldier)).toBeNull()
+
+    const veteran = withRank('veteran')
+    expect(acceptTieredFourGateDefenseMission(veteran, VETERAN_FOUR_GATE_DEFENSE_ID, 4)).toBeNull()
+    expect(acceptTieredFourGateDefenseMission(veteran, VETERAN_FOUR_GATE_DEFENSE_ID, FOUR_GATE_RESERVE_SQUAD)).toBeNull()
+    veteran.inventory!.quantities.horse = 1
+    veteran.ownedMounts = ['horse']
+    const veteranAccepted = acceptTieredFourGateDefenseMission(veteran, VETERAN_FOUR_GATE_DEFENSE_ID, FOUR_GATE_RESERVE_SQUAD, 'test:vet-fg')!
+    expect(parseCareerProfile(JSON.parse(JSON.stringify(veteranAccepted)))?.activeMission?.fourGateDefense?.assignedSquadId).toBe(FOUR_GATE_RESERVE_SQUAD)
+
+    const captain = withRank('captain')
+    captain.personalSquad = personalSquadFixture(captain, [{ id: 'personal:hr-1', type: 'soldier' }])
+    const captainAccepted = acceptTieredFourGateDefenseMission(captain, CAPTAIN_FOUR_GATE_DEFENSE_ID, 5, 'test:cap-fg')!
+    expect(captainAccepted.activeMission?.officialSquad?.commandRank).toBeUndefined()
+    expect(captainAccepted.activeMission?.officialSquad?.actorIds).toHaveLength(50)
+    expect(captainAccepted.activeMission?.officialSquad?.commandedSquadIds).toEqual([])
+    expect(captainAccepted.activeMission?.personalSquad?.memberIds).toEqual(['personal:hr-1'])
+    expect(parseCareerProfile(JSON.parse(JSON.stringify(captainAccepted)))?.activeMission?.fourGateDefense?.preparationRemainingSeconds).toBe(60)
+
+    const stats = { damageDealt: 200, damageTaken: 10, kills: 3, structureDamage: 0, structuresDestroyed: 0, gateBreaches: 0, survived: true }
+    const claimed = claimCareerMission(captainAccepted, 'test:cap-fg', 'victory', stats).profile
+    expect(claimed.careerMissionCompletionsByTier?.[4]).toBe(1)
+    expect(claimed.careerMissionCompletionsByTier?.[5] ?? 0).toBe(0)
+    expect(commanderRetirementEligibility(claimed).fourGateDefenseCompleted).toBe(false)
+  })
+
+  it('labels Captain assigned four-gate squad on HUD and prevents Commander escalation on lower-tier four-gate missions', () => {
+    const captain = createCareerProfile('roman')
+    Object.assign(captain, careerRankFixture('roman', 'captain'))
+    const captainAccepted = acceptTieredFourGateDefenseMission(captain, CAPTAIN_FOUR_GATE_DEFENSE_ID, 5, 'test:cap-hud')!
+    expect(officialCommandHudLabel(captainAccepted.activeMission?.officialSquad, captainAccepted.activeMission?.fourGateDefense?.assignedSquadId)).toBe('拒馬龜甲陣（左）')
+
+    const cmd = commander('roman')
+    const asSoldier = acceptTieredFourGateDefenseMission(cmd, SOLDIER_FOUR_GATE_DEFENSE_ID, 7, 'test:cmd-as-soldier')!
+    expect(buildCommanderAuthorityForMission(cmd, asSoldier.activeMission!, [])).toBeUndefined()
   })
 
 })

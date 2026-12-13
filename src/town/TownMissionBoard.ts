@@ -15,6 +15,7 @@ import { MOUNTED_RACES,raceStageOpponentLabel,type RaceId } from '../career/Care
 import { selectTownDialogue,type DialogueContext } from '../career/CareerTownDialogue'
 import { CAVALRY_SWEEP_BANDITS } from '../career/CavalrySweep'
 import { COMMANDER_DECAPITATION_ID,COMMANDER_MISSION_CATALOG,getCommanderMissionAvailability } from '../career/CommanderMissionCatalog'
+import { getFourGateSquadOptionAvailability,getTieredFourGateDefenseAvailability,getTieredFourGateDefenseDefinition,selectableFourGateSquadOptions,TIERED_FOUR_GATE_DEFENSE_CATALOG,type FourGateDefenseSquadId,type TieredFourGateDefenseDefinition,type TieredFourGateDefenseId } from '../career/FourGateSiegeAssignment'
 import { HEAVY_FIELD_MISSION_CATALOG,getHeavyFieldMissionAvailability } from '../career/HeavyFieldMission'
 import { VETERAN_MISSION_CATALOG,getVeteranMissionAvailability } from '../career/VeteranMission'
 import { ARENA_TRIAL_INTRO,RECRUIT_BOARD_OUTRO,missionBoardCopy } from './MissionBoardCopy'
@@ -23,6 +24,7 @@ import type { TownTutorialController } from './TownTutorialController'
 /** A mission the player chose on the board; the scene runs the matching accept transaction. */
 export type MissionBoardRequest =
   | { kind: 'mission' | 'veteran' | 'captain' | 'commander' | 'heavy-field'; templateId: string }
+  | { kind: 'four-gate-tier'; templateId: TieredFourGateDefenseId; squadId: FourGateDefenseSquadId }
   | { kind: 'outpost'; stageId: CareerOutpostStageId }
   | { kind: 'outpost-relief' }
   | { kind: 'duel'; presetId: UnitPresetId | undefined; tier: CareerDuelTier; mode: 'armed' | 'unarmed'; classId?: HeroCombatProfileId }
@@ -94,6 +96,8 @@ export class TownMissionBoard {
   private duelSubjectKey = 'unarmed'
   /** Arena chosen on the Duel page; kept across subject/tier changes and reset when the page is reopened. */
   private duelArenaChoice: DuelArenaId | null = null
+  /** Tiered four-gate defense mission currently opened for squad selection. */
+  private selectedFourGateTemplateId: TieredFourGateDefenseId | null = null
 
   constructor(private readonly host: MissionBoardHost) {}
 
@@ -113,14 +117,20 @@ export class TownMissionBoard {
       tab.setAttribute('aria-pressed', String(page === selectedPage))
       tab.disabled = page !== 'duel' && page !== 'trial' && !isCareerMissionPageUnlocked(this.host.profile, page)
       if (tab.disabled) tab.textContent += ` · 需晉升為${CAREER_RANK_LABELS[page as CareerRank]}`
-      tab.onclick = () => { this.page = page; view.reopen() }
+      tab.onclick = () => { this.page = page; this.selectedFourGateTemplateId = null; view.reopen() }
       tabs.append(tab)
     }
     panel.append(tabs)
+    const activeFourGatePicker = this.selectedFourGateTemplateId ? getTieredFourGateDefenseDefinition(this.selectedFourGateTemplateId) : null
+    if (activeFourGatePicker && activeFourGatePicker.minRank === selectedPage) {
+      this.renderFourGateSquadPicker(panel, activeFourGatePicker, view)
+      return
+    }
+    this.selectedFourGateTemplateId = null
     if (selectedPage === 'duel') { this.renderOneVOnePage(panel); return }
     if (selectedPage === 'trial') { this.renderArenaTrialPage(panel); return }
-    if (selectedPage === 'veteran') { this.renderVeteranPage(panel); return }
-    if (selectedPage === 'captain') { this.renderCaptainPage(panel); return }
+    if (selectedPage === 'veteran') { this.renderVeteranPage(panel, view); return }
+    if (selectedPage === 'captain') { this.renderCaptainPage(panel, view); return }
     if (selectedPage === 'commander') { this.renderCommanderPage(panel); return }
     if (selectedPage === 'soldier') {
       if (firstOutpost) {
@@ -148,8 +158,10 @@ export class TownMissionBoard {
         '殲滅全部敵軍。你戰死後可繼續觀戰。')
       if (reliefUnlocked && reliefMountReady) button(relief, '接受騎兵救援', () => this.host.accept({ kind: 'outpost-relief' }))
       panel.append(relief)
+      this.appendTieredFourGateRows(panel, 'soldier', view)
     }
     const missions = availableCareerMissionsForPage(this.host.profile, selectedPage)
+      .filter(template => template.kind !== 'commander-four-gate-defense')
     if (selectedPage === 'recruit' && !resolveCareerReliefMount(this.host.profile)) {
       const row = missionCard(this.host.profile.faction, '騎兵清剿', 'career-cavalry-sweep', '需要一匹自有坐騎（可到馬店購買）',
         getRecruitMissionTemplate('career-cavalry-sweep')?.briefing ?? '')
@@ -172,7 +184,7 @@ export class TownMissionBoard {
       panel.append(summary)
     }
   }
-  private renderVeteranPage(panel: HTMLElement): void {
+  private renderVeteranPage(panel: HTMLElement, view: MissionBoardView): void {
     for (const definition of VETERAN_MISSION_CATALOG) {
       const row = missionCard(this.host.profile.faction, definition.name, definition.id, `我方 ${definition.friendlyCombatants} 人（含你）｜敵軍 ${definition.enemyCombatants} 人`,
         `${definition.briefing}\n你無指揮權；戰死後可觀戰。`)
@@ -183,6 +195,7 @@ export class TownMissionBoard {
       accept.onclick = () => this.host.accept({ kind: 'veteran', templateId: definition.id })
       row.append(accept); panel.append(row)
     }
+    this.appendTieredFourGateRows(panel, 'veteran', view)
     this.appendHeavyFieldRows(panel, 'veteran')
   }
   private appendCommandHowTo(panel: HTMLElement): void {
@@ -190,7 +203,7 @@ export class TownMissionBoard {
     tip.textContent = '指揮方式：戰鬥中按 Q 進入命令模式，滾輪選擇部隊、中鍵確認，再選擇攻擊、防禦等命令。'
     panel.append(tip)
   }
-  private renderCaptainPage(panel: HTMLElement): void {
+  private renderCaptainPage(panel: HTMLElement, view: MissionBoardView): void {
     this.appendCommandHowTo(panel)
     for (const definition of CAPTAIN_MISSION_CATALOG) {
       const availability = getCaptainMissionAvailability(this.host.profile, definition.id)
@@ -207,6 +220,7 @@ export class TownMissionBoard {
       accept.onclick = () => this.host.accept({ kind: 'captain', templateId: definition.id })
       row.append(accept); panel.append(row)
     }
+    this.appendTieredFourGateRows(panel, 'captain', view)
     this.appendHeavyFieldRows(panel, 'captain')
   }
   private renderCommanderPage(panel: HTMLElement): void {
@@ -222,6 +236,59 @@ export class TownMissionBoard {
       accept.textContent = availability.unlocked ? '接受任務' : availability.reason ?? '目前無法接取'
       accept.onclick = () => this.host.accept({ kind: 'commander', templateId: definition.id })
       row.append(accept); panel.append(row)
+    }
+  }
+  private appendTieredFourGateRows(panel: HTMLElement, minRank: 'soldier' | 'veteran' | 'captain', view: MissionBoardView): void {
+    for (const definition of TIERED_FOUR_GATE_DEFENSE_CATALOG.filter(entry => entry.minRank === minRank)) {
+      const availability = getTieredFourGateDefenseAvailability(this.host.profile, definition.id)
+      const roleNote = definition.leadsAssignedSquad
+        ? `可從全部 ${definition.selectableSquadIds.length} 支守城部隊中擇一領導，並可攜帶 HR 私兵；備戰 ${definition.preparationSeconds} 秒。`
+        : `可從 ${definition.selectableSquadIds.length} 支守城部隊中擇一加入，無指揮權；開局直接部署在該部隊旁，備戰 ${definition.preparationSeconds} 秒。`
+      const row = missionCard(
+        this.host.profile.faction,
+        definition.name,
+        definition.id,
+        `我方 ${definition.friendlyCombatants} 人（含你）｜敵軍 ${definition.enemyCombatants} 人｜風險 ${definition.risk}`,
+        `${definition.briefing}\n${roleNote}`,
+      )
+      const open = document.createElement('button'); open.className = 'town-button'
+      open.textContent = availability.unlocked
+        ? definition.leadsAssignedSquad ? '選擇領導部隊' : '選擇加入部隊'
+        : availability.reason ?? '目前無法接取'
+      open.disabled = !availability.unlocked
+      open.onclick = () => { this.selectedFourGateTemplateId = definition.id; view.reopen() }
+      row.append(open); panel.append(row)
+    }
+  }
+  private renderFourGateSquadPicker(panel: HTMLElement, definition: TieredFourGateDefenseDefinition, view: MissionBoardView): void {
+    button(panel, '← 返回任務列表', () => { this.selectedFourGateTemplateId = null; view.reopen() })
+    const heading = document.createElement('h3')
+    heading.textContent = definition.leadsAssignedSquad ? `${definition.name} · 選擇要領導的部隊` : `${definition.name} · 選擇要加入的部隊`
+    panel.append(heading)
+    const summary = document.createElement('p'); summary.className = 'town-summary'
+    summary.textContent = definition.leadsAssignedSquad
+      ? `開局將直接部署在你所選部隊旁（備戰 ${definition.preparationSeconds} 秒，可按 H 跳過）。按 Q 只能指揮所選部隊與你的 HR 私兵，其餘 8 隊交由守城 AI 作戰。`
+      : `開局將直接部署在你所選部隊旁（備戰 ${definition.preparationSeconds} 秒，可按 H 跳過）。此身分無指揮權，戰死後可繼續觀戰。`
+    panel.append(summary)
+    const list = document.createElement('div'); list.className = 'town-products'; panel.append(list)
+    for (const option of selectableFourGateSquadOptions(definition.id)) {
+      const availability = getFourGateSquadOptionAvailability(this.host.profile, definition.id, option.squadId)
+      const row = document.createElement('article'); row.className = 'town-product'
+      const title = document.createElement('strong')
+      title.textContent = `${option.label} · 難度：${option.difficulty}`
+      const detail = document.createElement('small'); detail.className = 'town-mission-facts'
+      detail.textContent = option.requiresMount ? `${option.positionSummary}｜需自有坐騎` : option.positionSummary
+      const choose = document.createElement('button'); choose.className = 'town-button'
+      choose.disabled = !availability.unlocked
+      choose.textContent = availability.unlocked
+        ? definition.leadsAssignedSquad ? '領導此部隊並出戰' : '加入此部隊並出戰'
+        : availability.reason ?? '目前無法選擇'
+      choose.onclick = () => {
+        this.selectedFourGateTemplateId = null
+        this.host.accept({ kind: 'four-gate-tier', templateId: definition.id, squadId: option.squadId })
+      }
+      row.append(title, detail, choose)
+      list.append(row)
     }
   }
   private appendHeavyFieldRows(panel: HTMLElement, minRank: 'soldier' | 'veteran' | 'captain'): void {

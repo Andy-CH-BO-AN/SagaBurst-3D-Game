@@ -20,6 +20,8 @@ export interface CommanderFourGateDefenseState {
   rosterVersion: typeof COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION
   /** Current enemy roster, independent of the defender roster. */
   enemyRosterVersion: CommanderEnemyRosterVersion
+  /** Soldier / Veteran / Captain assigned squad; omitted for Commander V. */
+  assignedSquadId?: number
   /** Accepted native defenders outside official command; casualties live in actors. */
   autonomousActorIds?: string[]
   nativeCombatStats?: NativeTownGuardCombatStats
@@ -57,8 +59,14 @@ export function recordNativeTownGuardCombat(stats: NativeTownGuardCombatStats, e
   if (event.type === 'actor_killed' && event.target.targetType === 'npc') stats.kills++
 }
 
-export function createCommanderFourGateDefenseState(missionId: string = COMMANDER_FOUR_GATE_DEFENSE_ID): CommanderFourGateDefenseState {
-  return { version: 1, rosterVersion: COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, enemyRosterVersion: COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, autonomousActorIds: fourGateAutonomousActorIds(missionId), phase: 'DEPLOYING', combatElapsedSeconds: 0, preparationRemainingSeconds: COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS,
+export function createCommanderFourGateDefenseState(
+  missionId: string = COMMANDER_FOUR_GATE_DEFENSE_ID,
+  preparationSeconds: number = COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS,
+  assignedSquadId?: number,
+): CommanderFourGateDefenseState {
+  return { version: 1, rosterVersion: COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, enemyRosterVersion: COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION,
+    ...(assignedSquadId !== undefined ? { assignedSquadId } : {}),
+    autonomousActorIds: fourGateAutonomousActorIds(missionId), phase: 'DEPLOYING', combatElapsedSeconds: 0, preparationRemainingSeconds: preparationSeconds,
     deploymentComplete: false, attackStarted: false, registeredTargetActorIds: [], actors: {} }
 }
 
@@ -176,6 +184,8 @@ export interface CommanderFourGateDefenseParseContext {
   personalActorIds?: readonly string[]
   personalActors?: Record<string, PersonalActorCheckpoint>
   deadTargetActorIds?: readonly string[]
+  expectedPreparationSeconds?: number
+  allowedAssignedSquadIds?: readonly number[]
 }
 
 /** Closed and bounded mission parser. Current actor ownership and resources must be complete before combat. */
@@ -199,6 +209,11 @@ export function parseCommanderFourGateDefenseState(value: unknown,
   const combatElapsedSeconds = raw.combatElapsedSeconds
   const enemyVersion: CommanderEnemyRosterVersion = raw.enemyRosterVersion
   if (enemyVersion !== COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION) return undefined
+  const expectedPrep = context.expectedPreparationSeconds ?? COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS
+  const assignedSquadId = raw.assignedSquadId
+  if (context.allowedAssignedSquadIds) {
+    if (typeof assignedSquadId !== 'number' || !Number.isInteger(assignedSquadId) || !context.allowedAssignedSquadIds.includes(assignedSquadId)) return undefined
+  } else if (assignedSquadId !== undefined) return undefined
   const slots = commanderFourGateDefenseSlots(context.missionId, enemyVersion), targets = new Set(slots.map(slot => slot.actorId))
   if (context.targetActorIds.length !== targets.size || new Set(context.targetActorIds).size !== targets.size
     || context.targetActorIds.some(id => !targets.has(id))
@@ -206,14 +221,14 @@ export function parseCommanderFourGateDefenseState(value: unknown,
     || !finite(combatElapsedSeconds, COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS)
     || !raw.attackStarted && combatElapsedSeconds !== 0
     || raw.victoryReason !== undefined && !['elimination', 'survival'].includes(raw.victoryReason)
-    || !finite(raw.preparationRemainingSeconds, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS)
+    || !finite(raw.preparationRemainingSeconds, expectedPrep)
     || typeof raw.deploymentComplete !== 'boolean' || typeof raw.attackStarted !== 'boolean'
     || !ids(raw.registeredTargetActorIds, targets.size) || raw.registeredTargetActorIds.some(id => !targets.has(id))
     || !raw.actors || typeof raw.actors !== 'object' || Array.isArray(raw.actors)
     || raw.phase !== 'RESULT' && raw.phase !== context.phase
     || raw.phase === 'RESULT' && !['RESULT', 'VICTORY_LOCKED', 'FAILURE_LOCKED', 'RETURNING'].includes(context.phase)
     || raw.phase === 'DEPLOYING' && (raw.deploymentComplete || raw.attackStarted
-      || raw.preparationRemainingSeconds !== COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS)
+      || raw.preparationRemainingSeconds !== expectedPrep)
     || raw.phase === 'DEPLOYING' && (raw.registeredTargetActorIds.length !== 0 || raw.siege !== undefined)
     || raw.phase === 'PREPARING' && (raw.attackStarted || raw.deploymentComplete
       || raw.registeredTargetActorIds.length !== 0 || raw.siege !== undefined)
@@ -297,7 +312,9 @@ export function parseCommanderFourGateDefenseState(value: unknown,
     if (raw.victoryReason === 'elimination' ? enemiesRemaining !== 0
       : enemiesRemaining === 0 || combatElapsedSeconds < COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS || !allySurvives) return undefined
   }
-  return { version: 1, rosterVersion, enemyRosterVersion: enemyVersion, autonomousActorIds: [...autonomousActorIds], phase: raw.phase, preparationRemainingSeconds: raw.preparationRemainingSeconds,
+  return { version: 1, rosterVersion, enemyRosterVersion: enemyVersion,
+    ...(assignedSquadId !== undefined ? { assignedSquadId } : {}),
+    autonomousActorIds: [...autonomousActorIds], phase: raw.phase, preparationRemainingSeconds: raw.preparationRemainingSeconds,
     ...(nativeCombatStats ? { nativeCombatStats: { ...nativeCombatStats } } : {}),
     combatElapsedSeconds, ...(raw.victoryReason ? { victoryReason: raw.victoryReason } : {}),
     deploymentComplete: raw.deploymentComplete, attackStarted: raw.attackStarted,

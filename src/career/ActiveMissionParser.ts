@@ -27,11 +27,12 @@ import { parseCareerOutpostCheckpoint } from './CareerOutpostMission'
 import type { PersonalSquadMission } from './CareerPersonalSquadMission'
 import { parsePersonalMission } from './CareerPersonalSquadMission'
 import { parsePrisonBreakState } from './CareerPrisonBreak'
-import type { CareerProfile } from './CareerProfile'
+import { CAREER_RANKS, type CareerProfile } from './CareerProfile'
 import { nonNegativeInteger, nonNegativeNumber, parseMissionMountState, parseMissionPlayerStats, uniqueStrings } from './CareerSaveFields'
 import { COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, commanderFourGateDefenseActorIds, commanderFourGateMissionSquads } from './CommanderFourGateDefenseRoster'
 import { parseCommanderFourGateDefenseState } from './CommanderFourGateDefenseState'
 import { COMMANDER_FELINE_CAVALRY_KIND, COMMANDER_IRON_LEGION_KIND, FELINE_ENEMY_TOTAL, FELINE_FRIENDLY_SQUAD_SIZES, FELINE_FRIENDLY_TOTAL, felineCavalryActorIds, felineVanguardActorId } from './CommanderMissionCatalog'
+import { getTieredFourGateDefenseDefinition, isTieredFourGateDefenseId, type TieredFourGateDefenseDefinition } from './FourGateSiegeAssignment'
 import { HEAVY_FIELD_KIND, heavyActorIds, heavyNpcGroups, ironLegionEnemyActorIds, ironLegionVanguardActorId, isHeavyFieldMissionId, parseHeavyFieldState } from './HeavyCavalryMissions'
 import { careerHeavyFieldMissionRankOk, heavyMissionOfficialCommandPolicy } from './HeavyFieldMission'
 
@@ -204,6 +205,33 @@ function rejectsCommanderRoster({ raw, template, fourGateMission, friendlyActorI
       const expectedIds = new Set(expected.actorIds)
       return saved.actorIds.some(id => !expectedIds.has(id))
     }))) return true
+  return false
+}
+
+/** Soldier / Veteran / Captain four-gate defense: full battle roster, assigned squad, and rank-scoped authority. */
+function rejectsTieredFourGateRoster(
+  { raw, friendlyActorIds, targetActorIds, acceptedOfficialSquad }: MissionParseContext,
+  definition: TieredFourGateDefenseDefinition,
+): boolean {
+  const defense = raw.fourGateDefense as { rosterVersion?: unknown; enemyRosterVersion?: unknown; assignedSquadId?: unknown } | undefined
+  if (defense?.rosterVersion !== COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION
+    || defense?.enemyRosterVersion !== COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION) return true
+  const nativeSquads = commanderFourGateMissionSquads(raw.id as string)
+  const nativeActorIds = nativeSquads.flatMap(squad => squad.actorIds)
+  const nativeIds = new Set(nativeActorIds)
+  if (friendlyActorIds.length !== nativeActorIds.length || friendlyActorIds.some(id => !nativeIds.has(id))) return true
+  const exactTargets = new Set(commanderFourGateDefenseActorIds(raw.id as string))
+  if (targetActorIds.length !== exactTargets.size || targetActorIds.some(id => !exactTargets.has(id))) return true
+  const assigned = nativeSquads.find(squad => squad.squadId === defense.assignedSquadId)
+  if (!assigned || !definition.selectableSquadIds.includes(assigned.squadId as TieredFourGateDefenseDefinition['selectableSquadIds'][number])) return true
+  if (definition.leadsAssignedSquad) {
+    if (!acceptedOfficialSquad || acceptedOfficialSquad.commandRank !== undefined
+      || acceptedOfficialSquad.actorIds.length !== assigned.actorIds.length) return true
+    const expectedIds = new Set(assigned.actorIds)
+    if (acceptedOfficialSquad.actorIds.some(id => !expectedIds.has(id))) return true
+  } else if (raw.officialSquad !== undefined || raw.personalSquad !== undefined) {
+    return true
+  }
   return false
 }
 
@@ -424,12 +452,13 @@ export function parseActiveMission(value: unknown, faction: CareerProfile['facti
   const outpostMission = template?.kind === 'veteran-outpost-defense' || template?.kind === 'veteran-outpost-assault' || template?.kind === 'captain-outpost-defense'
   const captainStandalone = template?.kind === 'captain-patrol-command' || template?.kind === 'captain-eagle-battle'
   const commanderMission = Boolean(template?.id.startsWith('commander-'))
+  const tieredFourGate = template && isTieredFourGateDefenseId(template.id) ? getTieredFourGateDefenseDefinition(template.id) : null
   const heavyMission = template?.kind === HEAVY_FIELD_KIND
   const migratedFieldMission = typeof template?.id === 'string' && isMigratedCareerFieldTemplate(template.id)
   if (
     typeof raw.id !== 'string' || !raw.id
     || (!template && !duel && !trialRoster)
-    || !Number.isInteger(raw.targetCampId) || ((duel || trialRoster || outpostMission || captainStandalone || commanderMission || heavyMission)
+    || !Number.isInteger(raw.targetCampId) || ((duel || trialRoster || outpostMission || captainStandalone || commanderMission || tieredFourGate || heavyMission)
       ? raw.targetCampId !== -1
       : (raw.targetCampId as number) < 0 || (raw.targetCampId as number) > 4)
     || !MISSION_PHASES.includes(raw.phase as CareerMissionPhase) || raw.phase === 'SPAWNING' && !fourGateMission
@@ -453,6 +482,7 @@ export function parseActiveMission(value: unknown, faction: CareerProfile['facti
   if (raw.outpostSiege !== undefined && !outpostSiege) return undefined
   const commanderState = parseCommanderMissionState(raw.commanderMission, template?.kind, template?.id)
   if (commanderMission && (!commanderState || rank !== 'commander')) return undefined
+  if (tieredFourGate && (!commanderState || CAREER_RANKS.indexOf(rank) < CAREER_RANKS.indexOf(tieredFourGate.minRank))) return undefined
   if (heavyMission && (!commanderState || !careerHeavyFieldMissionRankOk({ rank }, template!.id))) return undefined
   const officialSquad = parseOfficialCommandAuthority(raw.officialSquad)
   const friendlyIds = new Set(allFriendlyActorIds)
@@ -464,6 +494,7 @@ export function parseActiveMission(value: unknown, faction: CareerProfile['facti
   const ctx: MissionParseContext = { raw, template, faction, rank, fourGateMission, targetActorIds, friendlyActorIds, knownActorIds,
     officialSquad, acceptedOfficialSquad, personalSquad }
   if (commanderMission && rejectsCommanderRoster(ctx)) return undefined
+  if (tieredFourGate && rejectsTieredFourGateRoster(ctx, tieredFourGate)) return undefined
   const battle = parseCareerOutpostCheckpoint(raw.battle)
   const eagleBattle = parseCaptainEagleCheckpoint(raw.eagleBattle)
   const bridgeBattle = parseCaptainEagleCheckpoint(raw.bridgeBattle, BRIDGEHEAD_FRIENDLIES + BRIDGEHEAD_ENEMIES)
@@ -473,6 +504,7 @@ export function parseActiveMission(value: unknown, faction: CareerProfile['facti
   const fourGateDefense = fourGateMission ? parseCommanderFourGateDefenseState(raw.fourGateDefense, {
     missionId: raw.id, faction, phase: raw.phase as CareerMissionPhase, targetActorIds, friendlyActorIds, civilianActorIds,
     personalActorIds: personalSquad?.memberIds, personalActors: personalSquad?.members, deadTargetActorIds: uniqueStrings(raw.deadTargetActorIds),
+    ...(tieredFourGate ? { expectedPreparationSeconds: tieredFourGate.preparationSeconds, allowedAssignedSquadIds: tieredFourGate.selectableSquadIds } : {}),
   }) : undefined
   if (fourGateMission && rejectsFourGateDefense(ctx, fourGateDefense, commanderState, civilianActorIds, nativeCivilianIds)) return undefined
   const bridgeDeployment = parseBridgeDeployment(raw)
