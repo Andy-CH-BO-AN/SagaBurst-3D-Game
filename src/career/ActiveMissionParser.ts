@@ -404,11 +404,17 @@ function parseMissionResult(raw: Record<string, unknown>): ActiveCareerMission['
       damage: nonNegativeInteger(merit.damage),
       kills: nonNegativeInteger(merit.kills),
       contribution: nonNegativeInteger(merit.contribution),
+      ...(merit.objective !== undefined ? { objective: nonNegativeInteger(merit.objective) } : {}),
       total: nonNegativeInteger(merit.total),
     },
     ...(result.defense && typeof result.defense === 'object' ? { defense: {
       civilianSurvived: nonNegativeInteger((result.defense as Record<string, unknown>).civilianSurvived),
       civilianDeaths: nonNegativeInteger((result.defense as Record<string, unknown>).civilianDeaths),
+    } } : {}),
+    ...(result.objective && typeof result.objective === 'object' && typeof (result.objective as Record<string, unknown>).summary === 'string' ? { objective: {
+      achieved: (result.objective as Record<string, unknown>).achieved === true,
+      merit: nonNegativeInteger((result.objective as Record<string, unknown>).merit),
+      summary: ((result.objective as Record<string, unknown>).summary as string).slice(0, 200),
     } } : {}),
   }
 }

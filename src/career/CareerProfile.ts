@@ -16,6 +16,7 @@ import { hasFormalVictoryEvidence, recordCareerStoryFormalVictory, recordCareerS
 import { cloneTownEquipment } from './CareerTownEquipmentState'
 import { claimCareerTutorialReward, createCareerTutorialState, recordCareerTutorialAppointment, recordCareerTutorialMissionSettlement, recordCareerTutorialOperation, recordCareerTutorialPurchase } from './CareerTutorialState'
 import { cloneCivilianCommandSquad } from './CivilianCommandAuthority'
+import { evaluateFourGateObjective } from './FourGateSiegeObjectives'
 import { calculateMerit } from './MeritCalculator'
 
 // The Career profile model lives in a type-only module that emits no JavaScript; this facade keeps every existing import path.
@@ -215,8 +216,16 @@ export function claimCareerMission(
   // The veteran's invitation settles in this same claim: its fixed award replaces the damage/kill reward of this one trial.
   const storyMerit = active.storyEventId && active.kind === 'arena-squad-trial'
     ? settleCareerStoryEvent(profile, active.storyEventId, missionId, outcome === 'victory' ? 'victory' : 'defeat') : null
-  const merit = storyMerit !== null ? { damage: 0, kills: 0, contribution: storyMerit, total: storyMerit }
+  const battleMerit = storyMerit !== null ? { damage: 0, kills: 0, contribution: storyMerit, total: storyMerit }
     : careerMissionMerit(active.kind, outcome, contribution)
+  const objectiveEval = active.kind === 'commander-four-gate-defense'
+    ? evaluateFourGateObjective(active.templateId, active.fourGateDefense?.objectiveProgress, stats, contribution) : undefined
+  const objectiveMerit = objectiveEval?.achieved ? objectiveEval.bonusMerit : 0
+  const merit = {
+    ...battleMerit,
+    ...(objectiveEval ? { objective: objectiveMerit } : {}),
+    total: battleMerit.total + objectiveMerit,
+  }
   profile.totalMerit += merit.total
   profile.availableMerit += merit.total
   profile.claimedBattleIds.push(missionId)
@@ -255,7 +264,8 @@ export function claimCareerMission(
     targetActorIds: [...active.targetActorIds],
     friendlyActorIds: [...active.friendlyActorIds],
     result: { outcome, stats: { ...stats }, merit, claimed: true,
-      ...(active.personalSquad || active.officialSquad ? { meritStats: contribution } : {}) },
+      ...(active.personalSquad || active.officialSquad ? { meritStats: contribution } : {}),
+      ...(objectiveEval ? { objective: { achieved: objectiveEval.achieved, merit: objectiveMerit, summary: objectiveEval.summary } } : {}) },
   }
   return { profile, meritAwarded: merit.total, alreadyClaimed: false }
 }

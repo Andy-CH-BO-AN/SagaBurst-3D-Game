@@ -57,6 +57,7 @@ export interface CareerMissionMeritBreakdown {
   damage: number
   kills: number
   contribution: number
+  objective?: number
   total: number
 }
 
@@ -67,6 +68,7 @@ export interface CareerMissionResult {
   claimed: boolean
   meritStats?: BattleStatsSnapshot['player']
   defense?: { civilianSurvived: number; civilianDeaths: number }
+  objective?: { achieved: boolean; merit: number; summary: string }
 }
 
 export interface CareerMissionMountState {

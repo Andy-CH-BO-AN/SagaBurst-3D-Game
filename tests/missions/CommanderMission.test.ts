@@ -16,7 +16,9 @@ import { commanderRetirementEligibility } from '../../src/career/CareerRetiremen
 import {
   acceptTieredFourGateDefenseMission,
   CAPTAIN_FOUR_GATE_DEFENSE_ID,
+  evaluateFourGateObjective,
   SOLDIER_FOUR_GATE_DEFENSE_ID,
+  TIERED_FOUR_GATE_OBJECTIVES,
   VETERAN_FOUR_GATE_DEFENSE_ID,
 } from '../../src/career/FourGateSiegeAssignment'
 import { FOUR_GATE_RESERVE_SQUAD } from '../../src/career/CommanderFourGateDefenseRoster'
@@ -438,6 +440,47 @@ describe('Commander VI Six Feline Cavalry', () => {
     const cmd = commander('roman')
     const asSoldier = acceptTieredFourGateDefenseMission(cmd, SOLDIER_FOUR_GATE_DEFENSE_ID, 7, 'test:cmd-as-soldier')!
     expect(buildCommanderAuthorityForMission(cmd, asSoldier.activeMission!, [])).toBeUndefined()
+  })
+
+  it('decouples Soldier, Veteran, and Captain four-gate objectives from battle win/loss and persists separate objective merit', () => {
+    const soldier = createCareerProfile('roman')
+    Object.assign(soldier, careerRankFixture('roman', 'soldier'))
+    soldier.totalMerit = CAREER_RANK_THRESHOLDS.soldier; soldier.availableMerit = CAREER_RANK_THRESHOLDS.soldier
+    const soldierAccepted = acceptTieredFourGateDefenseMission(soldier, SOLDIER_FOUR_GATE_DEFENSE_ID, 4, 'test:soldier-obj')!
+    soldierAccepted.activeMission!.fourGateDefense!.objectiveProgress = { arrowHits: 10, cavalryKills: 0 }
+    expect(parseCareerProfile(JSON.parse(JSON.stringify(soldierAccepted)))?.activeMission?.fourGateDefense?.objectiveProgress).toEqual({ arrowHits: 10, cavalryKills: 0 })
+
+    // Siege defeat still grants the independent objective bonus when the Soldier objective is met.
+    const lowStats = { damageDealt: 100, damageTaken: 50, kills: 0, structureDamage: 0, structuresDestroyed: 0, gateBreaches: 0, survived: false }
+    const defeatWithObj = claimCareerMission(soldierAccepted, 'test:soldier-obj', 'failure', lowStats)
+    const soldierBonus = TIERED_FOUR_GATE_OBJECTIVES[SOLDIER_FOUR_GATE_DEFENSE_ID].bonusMerit
+    expect(defeatWithObj.profile.activeMission?.result?.outcome).toBe('failure')
+    expect(defeatWithObj.profile.activeMission?.result?.objective).toMatchObject({ achieved: true, merit: soldierBonus })
+    expect(defeatWithObj.profile.activeMission?.result?.merit.objective).toBe(soldierBonus)
+    expect(defeatWithObj.profile.activeMission?.result?.merit.total).toBeGreaterThanOrEqual(soldierBonus)
+
+    // Siege victory without meeting Veteran objective still wins the siege with 0 objective bonus.
+    const veteran = createCareerProfile('roman')
+    Object.assign(veteran, careerRankFixture('roman', 'veteran'))
+    veteran.totalMerit = CAREER_RANK_THRESHOLDS.veteran; veteran.availableMerit = CAREER_RANK_THRESHOLDS.veteran
+    const veteranAccepted = acceptTieredFourGateDefenseMission(veteran, VETERAN_FOUR_GATE_DEFENSE_ID, 1, 'test:vet-obj')!
+    veteranAccepted.activeMission!.fourGateDefense!.objectiveProgress = { arrowHits: 19, cavalryKills: 0 }
+    const vetWinNoObj = claimCareerMission(veteranAccepted, 'test:vet-obj', 'victory', { ...lowStats, damageDealt: 1499, kills: 4, survived: true })
+    expect(vetWinNoObj.profile.activeMission?.result?.outcome).toBe('victory')
+    expect(vetWinNoObj.profile.activeMission?.result?.objective).toMatchObject({ achieved: false, merit: 0 })
+    expect(evaluateFourGateObjective(VETERAN_FOUR_GATE_DEFENSE_ID, { arrowHits: 20, cavalryKills: 0 }, { damageDealt: 0, kills: 0 })?.achieved).toBe(true)
+
+    // Captain objective uses combined command stats (player + commanded squad + personal squad) and cavalry kills.
+    const captain = createCareerProfile('roman')
+    Object.assign(captain, careerRankFixture('roman', 'captain'))
+    captain.totalMerit = CAREER_RANK_THRESHOLDS.captain; captain.availableMerit = CAREER_RANK_THRESHOLDS.captain
+    const captainAccepted = acceptTieredFourGateDefenseMission(captain, CAPTAIN_FOUR_GATE_DEFENSE_ID, 5, 'test:cap-obj')!
+    captainAccepted.activeMission!.fourGateDefense!.objectiveProgress = { arrowHits: 0, cavalryKills: 20 }
+    const capClaim = claimCareerMission(captainAccepted, 'test:cap-obj', 'failure', lowStats, { ...lowStats, kills: 12, damageDealt: 5_000 })
+    const capBonus = TIERED_FOUR_GATE_OBJECTIVES[CAPTAIN_FOUR_GATE_DEFENSE_ID].bonusMerit
+    expect(capClaim.profile.activeMission?.result?.objective).toMatchObject({ achieved: true, merit: capBonus })
+    expect(evaluateFourGateObjective(CAPTAIN_FOUR_GATE_DEFENSE_ID, { arrowHits: 0, cavalryKills: 0 }, { damageDealt: 0, kills: 0 }, { damageDealt: 30_000, kills: 10 })?.achieved).toBe(true)
+    expect(evaluateFourGateObjective(CAPTAIN_FOUR_GATE_DEFENSE_ID, { arrowHits: 0, cavalryKills: 19 }, { damageDealt: 0, kills: 0 }, { damageDealt: 29_999, kills: 49 })?.achieved).toBe(false)
   })
 
 })

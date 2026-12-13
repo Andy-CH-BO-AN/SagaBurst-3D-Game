@@ -37,7 +37,7 @@ import type { PersonalActorCheckpoint } from './CareerPersonalSquadMission'
 import type { CareerProfile } from './CareerProfile'
 import { FOUR_GATE_SIEGE_ESCORT_CLEARANCE, planCommanderFourGateDefenseDeployment } from './CommanderFourGateDefenseDeployment'
 import { COMMANDER_FOUR_GATE_ATTACKED_GATE, COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_SIEGE_LANES, FOUR_GATE_RESERVE_SQUAD, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, createCommanderFourGateCurtainArchers, createCommanderFourGateNorthReserveArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, createCommanderFourGateHallTroops, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
-import { fourGatePreparationSeconds } from './FourGateSiegeAssignment'
+import { evaluateFourGateObjective, fourGatePreparationSeconds, isTieredFourGateDefenseId } from './FourGateSiegeAssignment'
 import { townSiegeFrame, townSiegeRampId, TOWN_SIEGE_DOCK_INWARD } from './TownFourGateSiegePolicy'
 import { SIEGE_RAMP, type TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import type { MobileSiegeRampState } from '../campaign/MobileSiegeRampController'
@@ -243,6 +243,19 @@ export class CommanderFourGateDefenseController {
       friendly.add(npc.combatantId); friendlyAlive++
     }
     const gateId = COMMANDER_FOUR_GATE_ATTACKED_GATE, gate = gateOf(gateId), ramps = this.fourGateSiege?.ramps
+    const active = this.active
+    let objective: FourGateHudSource['objective']
+    if (active && isTieredFourGateDefenseId(active.templateId)) {
+      const player = this.tracker?.checkpoint() ?? active.playerStats ?? { damageDealt: 0, kills: 0 }
+      const official = this.officialContribution ?? active.officialSquad?.contribution
+      const personal = this.personalContribution ?? active.personalSquad?.contribution
+      const command = {
+        damageDealt: player.damageDealt + (official?.damageDealt ?? 0) + (personal?.damageDealt ?? 0),
+        kills: player.kills + (official?.kills ?? 0) + (personal?.kills ?? 0),
+      }
+      const evaluation = evaluateFourGateObjective(active.templateId, this.state?.objectiveProgress, player, command)
+      if (evaluation) objective = { achieved: evaluation.achieved, summary: evaluation.summary }
+    }
     return {
       phase: this.phase, preparationRemaining: this.preparationRemaining, survivalRemaining: this.survivalRemaining, spectating,
       friendlyAlive, enemyAlive: this.remainingEnemies, enemyTotal: COMMANDER_FOUR_GATE_DEFENSE_ENEMIES,
@@ -252,6 +265,7 @@ export class CommanderFourGateDefenseController {
         ramps: ([[-1, 1], [-1, 0], [1, 0], [1, 1]] as const).map(([side, lane]): MobileSiegeRampState | undefined =>
           ramps?.get(townSiegeRampId(gateId, side, lane))?.controller.state) }],
       enemyGroups: this.enemyGroupCounts(),
+      ...(objective ? { objective } : {}),
     }
   }
   private hudSlots?: { missionId: string; groups: Map<string, FourGateHudEnemyGroupKey> }
@@ -311,10 +325,24 @@ export class CommanderFourGateDefenseController {
       active.playerStats, careerMissionCommandMeritPolicy(active, () => this.active ?? active))
     for (const npc of [...this.military, ...this.personalActors()]) this.tracker.registerNpc(npc, true)
     const nativeIds = new Set(this.military.filter(npc => isAutonomousTownGuard(npc.combatantId)).map(npc => npc.combatantId))
+    const cavalryTargetIds = new Set(attackerSlots.filter(slot => slot.role === 'heavy-cavalry').map(slot => slot.actorId))
+    const countedCavalryKills = new Set<string>()
     this.releaseNativeEventBindings.push(this.events.subscribe(event => {
       if (!this.state || this.nativeStatsFrozen || !this.combatEnabled) return
       const stats = this.state.nativeCombatStats ??= { damageDealt: 0, damageTaken: 0, kills: 0 }
       recordNativeTownGuardCombat(stats, event, nativeIds, targetIds)
+      const current = this.active ?? active
+      if (!isTieredFourGateDefenseId(current.templateId) || !acceptsCareerMissionStat(current, event)) return
+      if (event.type === 'damage_applied' && event.source.actorType === 'player' && event.method === 'projectile' && event.appliedDamage > 0
+        && (targetIds.has(event.target.targetId) || Boolean(event.target.ownerActorId && targetIds.has(event.target.ownerActorId)))) {
+        const progress = this.state.objectiveProgress ??= { arrowHits: 0, cavalryKills: 0 }
+        progress.arrowHits += 1
+      } else if (event.type === 'actor_killed' && event.target.targetType === 'npc'
+        && cavalryTargetIds.has(event.target.targetId) && !countedCavalryKills.has(event.target.targetId)) {
+        countedCavalryKills.add(event.target.targetId)
+        const progress = this.state.objectiveProgress ??= { arrowHits: 0, cavalryKills: 0 }
+        progress.cavalryKills += 1
+      }
     }))
     if (this.state.phase === 'SPAWNING' || this.state.phase === 'ATTACKING') this.beginAttackers()
     return true

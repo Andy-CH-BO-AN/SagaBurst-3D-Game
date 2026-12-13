@@ -33,6 +33,9 @@ export class FourGateDefenseHUD {
   private readonly balance: HTMLElement
   private readonly gates = new Map<string, GateNodes>()
   private readonly groups = new Map<FourGateHudEnemyGroupKey, GroupNodes>()
+  private readonly objectiveRoot: HTMLElement
+  private readonly objectiveLabel: HTMLElement
+  private readonly objectiveSummary: HTMLElement
   private last = ''
   private disposed = false
 
@@ -67,6 +70,10 @@ export class FourGateDefenseHUD {
           <span class="fg-group-bar" aria-hidden="true"><i></i><s></s></span>
           <span class="fg-group-note"></span>
         </div>`).join('')}
+      </div>
+      <div class="fg-objective" data-achieved="false" hidden>
+        <span class="fg-objective-label" data-objective-label></span>
+        <span class="fg-objective-summary" data-objective-summary></span>
       </div>`
     this.friendly = root.querySelector('[data-friendly]')!
     this.enemy = root.querySelector('[data-enemy]')!
@@ -85,6 +92,9 @@ export class FourGateDefenseHUD {
       this.groups.set(key, { root: node, count: node.querySelector('.fg-group-count')!, fill: node.querySelector('.fg-group-bar i')!,
         mark: node.querySelector('.fg-group-bar s')!, note: node.querySelector('.fg-group-note')! })
     }
+    this.objectiveRoot = root.querySelector('.fg-objective')!
+    this.objectiveLabel = root.querySelector('[data-objective-label]')!
+    this.objectiveSummary = root.querySelector('[data-objective-summary]')!
     parent.append(root)
     document.body.classList.add('four-gate-hud-active')
   }
@@ -128,6 +138,14 @@ export class FourGateDefenseHUD {
       nodes.mark.style.display = group.threshold === undefined ? 'none' : ''
       if (group.threshold !== undefined) nodes.mark.style.left = `${group.threshold}%`
       nodes.note.textContent = group.note
+    }
+    if (view.objective) {
+      this.objectiveRoot.hidden = false
+      this.objectiveRoot.dataset.achieved = String(view.objective.achieved)
+      this.objectiveLabel.textContent = view.objective.label
+      this.objectiveSummary.textContent = view.objective.summary
+    } else {
+      this.objectiveRoot.hidden = true
     }
   }
 

@@ -82,6 +82,8 @@ export interface FourGateHudSource {
   }[]
   /** Alive counts unspawned attackers as alive, like `enemyAlive`. */
   enemyGroups: readonly { key: FourGateHudEnemyGroupKey; alive: number; total: number }[]
+  /** Optional Soldier / Veteran / Captain objective progress, independent of battle outcome. */
+  objective?: { achieved: boolean; summary: string }
 }
 
 export interface FourGateHudGateView {
@@ -113,6 +115,7 @@ export interface FourGateHudView extends FourGateHudPhaseView {
   friendlyPercent: number
   gates: readonly FourGateHudGateView[]
   enemyGroups: readonly FourGateHudEnemyGroupView[]
+  objective?: { achieved: boolean; label: string; summary: string }
 }
 
 const percent = (alive: number, total: number): number => total > 0 ? Math.round(Math.max(0, Math.min(1, alive / total)) * 100) : 0
@@ -161,5 +164,10 @@ export function buildFourGateHudView(source: FourGateHudSource): FourGateHudView
       }
     }),
     enemyGroups: source.enemyGroups.map(group => enemyGroupView(group, source)),
+    ...(source.objective ? { objective: {
+      achieved: source.objective.achieved,
+      label: source.objective.achieved ? '任務目標：已達成' : '任務目標（任一達成）',
+      summary: source.objective.summary,
+    } } : {}),
   }
 }
