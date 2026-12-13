@@ -140,11 +140,15 @@ export class FourGateDefenseHUD {
       nodes.note.textContent = group.note
     }
     if (view.objective) {
+      this.element.dataset.hasObjective = 'true'
+      document.body.classList.add('four-gate-hud-has-objective')
       this.objectiveRoot.hidden = false
       this.objectiveRoot.dataset.achieved = String(view.objective.achieved)
       this.objectiveLabel.textContent = view.objective.label
       this.objectiveSummary.textContent = view.objective.summary
     } else {
+      delete this.element.dataset.hasObjective
+      document.body.classList.remove('four-gate-hud-has-objective')
       this.objectiveRoot.hidden = true
     }
   }
@@ -153,6 +157,6 @@ export class FourGateDefenseHUD {
     if (this.disposed) return
     this.disposed = true
     this.element.remove()
-    document.body.classList.remove('four-gate-hud-active')
+    document.body.classList.remove('four-gate-hud-active', 'four-gate-hud-has-objective')
   }
 }

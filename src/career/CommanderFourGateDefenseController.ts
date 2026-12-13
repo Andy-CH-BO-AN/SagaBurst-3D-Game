@@ -17,7 +17,7 @@ import { battleFormationTraitsOf } from '../battle/FormationController'
 import { OpeningBattleFormations, openingFormationCenter } from '../battle/OpeningBattleFormation'
 import type { CampaignGateState } from '../campaign/CampaignGate'
 import type { FourGateHudEnemyGroupKey, FourGateHudSource } from './FourGateDefenseHudModel'
-import { isAutonomousTownGuard, isTownEagleRider } from '../town/TownNativeGuardIdentity'
+import { isAutonomousTownGuard, isCommanderFourGateHallTrooper, isTownEagleRider } from '../town/TownNativeGuardIdentity'
 import { isCivilian } from '../town/TownRules'
 import type { TownOutskirtsWarfareController } from '../town/TownOutskirtsWarfareController'
 import { townWartimePeers } from '../town/TownWartime'
@@ -37,7 +37,7 @@ import type { PersonalActorCheckpoint } from './CareerPersonalSquadMission'
 import type { CareerProfile } from './CareerProfile'
 import { FOUR_GATE_SIEGE_ESCORT_CLEARANCE, planCommanderFourGateDefenseDeployment } from './CommanderFourGateDefenseDeployment'
 import { COMMANDER_FOUR_GATE_ATTACKED_GATE, COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_SIEGE_LANES, FOUR_GATE_RESERVE_SQUAD, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, createCommanderFourGateCurtainArchers, createCommanderFourGateNorthReserveArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, createCommanderFourGateHallTroops, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
-import { evaluateFourGateObjective, fourGatePreparationSeconds, isTieredFourGateDefenseId } from './FourGateSiegeAssignment'
+import { evaluateFourGateObjective, fourGateAssignedSquadActorIds, fourGatePreparationSeconds, isTieredFourGateDefenseId, type FourGateDefenseSquadId } from './FourGateSiegeAssignment'
 import { townSiegeFrame, townSiegeRampId, TOWN_SIEGE_DOCK_INWARD } from './TownFourGateSiegePolicy'
 import { SIEGE_RAMP, type TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import type { MobileSiegeRampState } from '../campaign/MobileSiegeRampController'
@@ -324,7 +324,8 @@ export class CommanderFourGateDefenseController {
     this.tracker = new BattleStatsTracker(this.events, false, event => acceptsCareerMissionStat(this.active ?? active, event),
       active.playerStats, careerMissionCommandMeritPolicy(active, () => this.active ?? active))
     for (const npc of [...this.military, ...this.personalActors()]) this.tracker.registerNpc(npc, true)
-    const nativeIds = new Set(this.military.filter(npc => isAutonomousTownGuard(npc.combatantId)).map(npc => npc.combatantId))
+    const officialIds = new Set(active.officialSquad?.actorIds)
+    const nativeIds = new Set(this.military.filter(npc => isAutonomousTownGuard(npc.combatantId) && !officialIds.has(npc.combatantId)).map(npc => npc.combatantId))
     const cavalryTargetIds = new Set(attackerSlots.filter(slot => slot.role === 'heavy-cavalry').map(slot => slot.actorId))
     const countedCavalryKills = new Set<string>()
     this.releaseNativeEventBindings.push(this.events.subscribe(event => {
@@ -475,7 +476,7 @@ export class CommanderFourGateDefenseController {
       this.actorsById.set(spec.id, npc)
       if (homeMount ?? npc.mount) this.actorMounts.set(spec.id, (homeMount ?? npc.mount)!)
       npc.respawnEnabled = false
-      if (active.officialSquad && officialIds.has(spec.id) && !isAutonomousTownGuard(spec.id)) {
+      if (active.officialSquad && officialIds.has(spec.id) && (!isAutonomousTownGuard(spec.id) || isCommanderFourGateHallTrooper(spec.id))) {
         this.originalSquads.set(npc, npc.squadId)
         npc.setCommandSquad(officialActorSquadId(active.officialSquad, spec.id)); npc.combatOwnership = 'mission-official'
       }
@@ -491,7 +492,7 @@ export class CommanderFourGateDefenseController {
         if (station.kind === 'wall') npc.activateTownRampartGarrison('defend', true)
       }
       if (sectorIds.has(spec.id) && (!npc.dead || !this.state!.siege?.actors[spec.id])) this.fourGateSiege?.register(npc)
-      if (!isAutonomousTownGuard(spec.id)
+      if ((!isAutonomousTownGuard(spec.id) || isCommanderFourGateHallTrooper(spec.id))
         && (this.state!.siege?.playerCommandedActorIds.includes(spec.id) || saved && this.isPlayerCommanded(npc))) {
         this.playerIssuedCommands.add(spec.id); this.fourGateSiege?.notifyPlayerOrder(npc)
         if (saved?.order === 'follow') this.assignOfficialFollow(npc)
@@ -535,7 +536,7 @@ export class CommanderFourGateDefenseController {
       npc.setMissionCombatTarget(null)
       this.reinforcements.push(npc); this.actorsById.set(id, npc); this.invalidateFieldNpcCache()
       if (sectorIds.has(id) && !npc.dead) this.fourGateSiege?.register(npc)
-      if (!isAutonomousTownGuard(id) && (this.state!.siege?.playerCommandedActorIds.includes(id) || saved && this.isPlayerCommanded(npc))) {
+      if ((!isAutonomousTownGuard(id) || isCommanderFourGateHallTrooper(id)) && (this.state!.siege?.playerCommandedActorIds.includes(id) || saved && this.isPlayerCommanded(npc))) {
         this.playerIssuedCommands.add(id); this.fourGateSiege?.notifyPlayerOrder(npc)
         if (saved?.order === 'follow') this.assignOfficialFollow(npc)
       }
@@ -1281,7 +1282,8 @@ export class CommanderFourGateDefenseController {
     for (const npc of this.personalActors()) this.tracker?.registerNpc(npc, true)
     const snapshot = this.tracker?.snapshot([...this.fieldNpcs, ...this.personalActors()], this.player()) ?? {
       player: { damageDealt: 0, damageTaken: 0, kills: 0, structureDamage: 0, structuresDestroyed: 0, gateBreaches: 0, survived: !this.player().dead }, squads: [] }
-    const native = this.military.filter(npc => isAutonomousTownGuard(npc.combatantId))
+    const officialIds = new Set(this.active?.officialSquad?.actorIds)
+    const native = this.military.filter(npc => isAutonomousTownGuard(npc.combatantId) && !officialIds.has(npc.combatantId))
     return { ...snapshot, nativeDefenders: { startingMembers: native.length, survivors: native.filter(npc => !npc.dead).length,
       casualties: native.filter(npc => npc.dead).length, ...(this.state?.nativeCombatStats ?? { damageDealt: 0, damageTaken: 0, kills: 0 }) } }
   }
@@ -1305,6 +1307,7 @@ export class CommanderFourGateDefenseController {
     if (!this.isPlayerCommanded(npc) || npc.dead || this.actorsById.get(npc.combatantId) !== npc) return
     this.nativeReturns.delete(npc.combatantId)
     this.playerIssuedCommands.add(npc.combatantId); this.fourGateSiege?.notifyPlayerOrder(npc)
+    if (this.deployment?.hall.actorIds.includes(npc.combatantId)) this.openingFormations?.dissolve('hall')
     npc.releaseOutpostRampartGarrison()
     npc.missionMovement = false; npc.assignSiegeObstacle(null); npc.setMissionCombatTarget(undefined)
   }
@@ -1372,12 +1375,13 @@ export class CommanderFourGateDefenseController {
       const assignedSquadId = this.state?.assignedSquadId
       const active = this.active
       if (assignedSquadId === undefined || !active || !this.deployment) return
-      const squad = commanderFourGateMissionSquads(active.id).find(entry => entry.squadId === assignedSquadId)
-      const stations = squad?.actorIds.map(id => this.deployment!.stations.get(id)).filter((station): station is NonNullable<typeof station> => Boolean(station)) ?? []
+      const assignedIds = fourGateAssignedSquadActorIds(active.id, assignedSquadId as FourGateDefenseSquadId)
+      const stations = assignedIds?.map(id => this.deployment!.stations.get(id)).filter((station): station is NonNullable<typeof station> => Boolean(station)) ?? []
       const station = stations[Math.floor(stations.length / 2)]
       if (!station) return
-      if (station.kind === 'wall' && player.currentMount) player.dismountFromMount()
-      if (station.kind !== 'wall' && player.currentMount && !player.currentMount.isFlyingMount) {
+      const footOnly = station.kind === 'wall' || station.kind === 'hall'
+      if (footOnly && player.currentMount) player.dismountFromMount()
+      if (!footOnly && player.currentMount && !player.currentMount.isFlyingMount) {
         const mount = player.currentMount
         mount.group.position.set(station.x, getTerrainHeight(station.x, station.z), station.z)
         mount.group.rotation.y = station.yaw
@@ -1451,7 +1455,8 @@ export class CommanderFourGateDefenseController {
       }
       state.siege.playerCommandedActorIds = [...this.playerIssuedCommands].filter(id => Boolean(state.siege!.actors[id]))
     }
-    if (state.siege) state.siege.playerCommandedActorIds = state.siege.playerCommandedActorIds.filter(id => !isAutonomousTownGuard(id))
+    if (state.siege) state.siege.playerCommandedActorIds = state.siege.playerCommandedActorIds.filter(id =>
+      !isAutonomousTownGuard(id) || (isCommanderFourGateHallTrooper(id) && Boolean(active.officialSquad?.actorIds.includes(id))))
     // The durable start transaction includes initial AI intent before any live combat is released.
     // Reload can then retain those orders without replaying the start or gate events.
     if (state.attackStarted && !active.fourGateDefense?.attackStarted) {

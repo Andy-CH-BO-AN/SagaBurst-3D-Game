@@ -32,7 +32,7 @@ import { nonNegativeInteger, nonNegativeNumber, parseMissionMountState, parseMis
 import { COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, commanderFourGateDefenseActorIds, commanderFourGateMissionSquads } from './CommanderFourGateDefenseRoster'
 import { parseCommanderFourGateDefenseState } from './CommanderFourGateDefenseState'
 import { COMMANDER_FELINE_CAVALRY_KIND, COMMANDER_IRON_LEGION_KIND, FELINE_ENEMY_TOTAL, FELINE_FRIENDLY_SQUAD_SIZES, FELINE_FRIENDLY_TOTAL, felineCavalryActorIds, felineVanguardActorId } from './CommanderMissionCatalog'
-import { getTieredFourGateDefenseDefinition, isTieredFourGateDefenseId, type TieredFourGateDefenseDefinition } from './FourGateSiegeAssignment'
+import { FOUR_GATE_HALL_SQUAD, fourGateAssignedSquadActorIds, getTieredFourGateDefenseDefinition, isTieredFourGateDefenseId, type FourGateDefenseSquadId, type TieredFourGateDefenseDefinition } from './FourGateSiegeAssignment'
 import { HEAVY_FIELD_KIND, heavyActorIds, heavyNpcGroups, ironLegionEnemyActorIds, ironLegionVanguardActorId, isHeavyFieldMissionId, parseHeavyFieldState } from './HeavyCavalryMissions'
 import { careerHeavyFieldMissionRankOk, heavyMissionOfficialCommandPolicy } from './HeavyFieldMission'
 
@@ -222,12 +222,14 @@ function rejectsTieredFourGateRoster(
   if (friendlyActorIds.length !== nativeActorIds.length || friendlyActorIds.some(id => !nativeIds.has(id))) return true
   const exactTargets = new Set(commanderFourGateDefenseActorIds(raw.id as string))
   if (targetActorIds.length !== exactTargets.size || targetActorIds.some(id => !exactTargets.has(id))) return true
-  const assigned = nativeSquads.find(squad => squad.squadId === defense.assignedSquadId)
-  if (!assigned || !definition.selectableSquadIds.includes(assigned.squadId as TieredFourGateDefenseDefinition['selectableSquadIds'][number])) return true
+  const assignedSquadId = defense.assignedSquadId as FourGateDefenseSquadId
+  if (!definition.selectableSquadIds.includes(assignedSquadId)) return true
+  const assignedActorIds = fourGateAssignedSquadActorIds(raw.id as string, assignedSquadId)
+  if (!assignedActorIds?.length) return true
   if (definition.leadsAssignedSquad) {
     if (!acceptedOfficialSquad || acceptedOfficialSquad.commandRank !== undefined
-      || acceptedOfficialSquad.actorIds.length !== assigned.actorIds.length) return true
-    const expectedIds = new Set(assigned.actorIds)
+      || acceptedOfficialSquad.actorIds.length !== assignedActorIds.length) return true
+    const expectedIds = new Set(assignedActorIds)
     if (acceptedOfficialSquad.actorIds.some(id => !expectedIds.has(id))) return true
   } else if (raw.officialSquad !== undefined || raw.personalSquad !== undefined) {
     return true
@@ -491,7 +493,9 @@ export function parseActiveMission(value: unknown, faction: CareerProfile['facti
   if (tieredFourGate && (!commanderState || CAREER_RANKS.indexOf(rank) < CAREER_RANKS.indexOf(tieredFourGate.minRank))) return undefined
   if (heavyMission && (!commanderState || !careerHeavyFieldMissionRankOk({ rank }, template!.id))) return undefined
   const officialSquad = parseOfficialCommandAuthority(raw.officialSquad)
-  const friendlyIds = new Set(allFriendlyActorIds)
+  const hallSquadIds = tieredFourGate && (raw.fourGateDefense as { assignedSquadId?: unknown } | undefined)?.assignedSquadId === FOUR_GATE_HALL_SQUAD
+    ? fourGateAssignedSquadActorIds(raw.id as string, FOUR_GATE_HALL_SQUAD) ?? [] : []
+  const friendlyIds = new Set([...allFriendlyActorIds, ...hallSquadIds])
   const acceptedOfficialSquad = officialSquad?.type === 'mission-official' && officialSquad.missionId === raw.id
     && officialSquad.townFaction === faction
     && (officialSquad.commandRank !== 'commander' || rank === 'commander')

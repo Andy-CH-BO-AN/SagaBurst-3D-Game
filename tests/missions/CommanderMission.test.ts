@@ -17,10 +17,12 @@ import {
   acceptTieredFourGateDefenseMission,
   CAPTAIN_FOUR_GATE_DEFENSE_ID,
   evaluateFourGateObjective,
+  FOUR_GATE_HALL_SQUAD,
   SOLDIER_FOUR_GATE_DEFENSE_ID,
   TIERED_FOUR_GATE_OBJECTIVES,
   VETERAN_FOUR_GATE_DEFENSE_ID,
 } from '../../src/career/FourGateSiegeAssignment'
+import { officialCommandIsPlayerControlled } from '../../src/career/CareerCommandAuthority'
 import { FOUR_GATE_RESERVE_SQUAD } from '../../src/career/CommanderFourGateDefenseRoster'
 import { BattleStatsTracker } from '../../src/combat/BattleStatsTracker'
 import { CombatEventStream, type CombatActorRef, type CombatEvent } from '../../src/combat/CombatAttribution'
@@ -481,6 +483,29 @@ describe('Commander VI Six Feline Cavalry', () => {
     expect(capClaim.profile.activeMission?.result?.objective).toMatchObject({ achieved: true, merit: capBonus })
     expect(evaluateFourGateObjective(CAPTAIN_FOUR_GATE_DEFENSE_ID, { arrowHits: 0, cavalryKills: 0 }, { damageDealt: 0, kills: 0 }, { damageDealt: 30_000, kills: 10 })?.achieved).toBe(true)
     expect(evaluateFourGateObjective(CAPTAIN_FOUR_GATE_DEFENSE_ID, { arrowHits: 0, cavalryKills: 19 }, { damageDealt: 0, kills: 0 }, { damageDealt: 29_999, kills: 49 })?.achieved).toBe(false)
+  })
+
+  it('allows Soldier, Veteran, and Captain to join or lead the town-center hall squad with save round-trip and HUD labeling', () => {
+    const withRank = (rank: 'soldier' | 'veteran' | 'captain'): CareerProfile => {
+      const profile = createCareerProfile('roman')
+      Object.assign(profile, careerRankFixture('roman', rank))
+      profile.totalMerit = CAREER_RANK_THRESHOLDS[rank]; profile.availableMerit = CAREER_RANK_THRESHOLDS[rank]
+      return profile
+    }
+    const soldierHall = acceptTieredFourGateDefenseMission(withRank('soldier'), SOLDIER_FOUR_GATE_DEFENSE_ID, FOUR_GATE_HALL_SQUAD, 'test:soldier-hall')!
+    expect(parseCareerProfile(JSON.parse(JSON.stringify(soldierHall)))?.activeMission?.fourGateDefense?.assignedSquadId).toBe(FOUR_GATE_HALL_SQUAD)
+
+    const veteranHall = acceptTieredFourGateDefenseMission(withRank('veteran'), VETERAN_FOUR_GATE_DEFENSE_ID, FOUR_GATE_HALL_SQUAD, 'test:vet-hall')!
+    expect(parseCareerProfile(JSON.parse(JSON.stringify(veteranHall)))?.activeMission?.fourGateDefense?.assignedSquadId).toBe(FOUR_GATE_HALL_SQUAD)
+
+    const captainHall = acceptTieredFourGateDefenseMission(withRank('captain'), CAPTAIN_FOUR_GATE_DEFENSE_ID, FOUR_GATE_HALL_SQUAD, 'test:cap-hall')!
+    const parsedCaptain = parseCareerProfile(JSON.parse(JSON.stringify(captainHall)))!
+    const authority = parsedCaptain.activeMission!.officialSquad!
+    const hallTrooperId = authority.actorIds.find(id => id.includes(':hall:sword:'))!
+    expect(hallTrooperId).toBeTruthy()
+    expect(officialCommandHudLabel(authority, parsedCaptain.activeMission!.fourGateDefense?.assignedSquadId)).toBe('城鎮中心守軍')
+    expect(officialCommandIsPlayerControlled(authority, hallTrooperId)).toBe(false)
+    expect(officialCommandIsPlayerControlled({ ...authority, commandedSquadIds: [1] }, hallTrooperId)).toBe(true)
   })
 
 })
