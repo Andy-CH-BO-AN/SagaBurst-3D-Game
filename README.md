@@ -8,7 +8,7 @@ Fight alongside Viking and Roman armies, command troops, build a persistent mili
 
 [**Play in your browser**](https://andy-ch-bo-an.github.io/SagaBurst-3D-Game/) · [**Download the desktop game**](https://github.com/Andy-CH-BO-AN/SagaBurst-3D-Game/releases/latest)
 
-This guide describes **SagaBurst v2.0.0**. See the [release notes](./docs/releases/v2.0.0.md) for what changed since v1.5.0.
+This guide describes the current **`dev` branch** (building on [**SagaBurst v2.1.0**](./docs/releases/v2.1.0.md); see [v2.0.0 release notes](./docs/releases/v2.0.0.md) for the v1.x upgrade).
 
 > **Upgrading from v1.x:** v2.0.0 uses a new Career save format. Career characters from v1.x are not loaded; start a new Career. Old data is left untouched on the device. Defense Campaign progress carries over.
 
@@ -50,17 +50,22 @@ To learn the controls first, try **Training Ground**. To set up your own armies,
 | Mouse wheel | Switch weapons / shields; select targets or orders in command mode |
 | `Q` | Toggle the wheel between weapons and commands; close an order submenu / cancel formation placement; close Career panels |
 | Middle Mouse | Confirm the highlighted command target or order |
+| `V` | On-foot shield bash with an equipped shield (shoves enemies and breaks a raised guard) |
 | `G` | Open / close an outpost gate when gate control is available |
-| `Esc` | Close UI / release the cursor; pause in Career and Training Ground |
+| `H` | Skip the 3-minute deployment countdown in Bridgehead Battle and South Gate Siege (solo / co-op host) |
+| `P` | Toggle Photo Mode in battle (freezes combat, hides HUD, free camera; `P` or `Esc` to exit) |
+| `Esc` | Close UI / release the cursor; pause in Career and Training Ground (also offers manual mission save `S` and presentation toggles) |
 
 **Spectator:** use movement keys and the mouse, `Space` / `Ctrl` to rise / descend, and `Shift` to move faster.
 
 ### Combat tips
 
 - **Bows:** hold Right Mouse to aim, hold Left Mouse to draw, then release Left Mouse to fire. Pilum uses a click while aiming. On a trackpad, hold `F` instead of Right Mouse and click to draw and release.
-- **Shields:** only attacks that physically hit the shield are blocked. Side and rear attacks can still hit your body, and shields have limited battle durability.
-- Ranged weapons and shields cannot be equipped together; switching with the wheel stows the conflicting item.
+- **Shields:** only attacks that physically hit the shield are blocked. Side and rear attacks can still hit your body, and shields have limited battle durability. Press **`V`** on foot to **shield bash** and break an enemy's raised guard. Raising your shield just before a melee strike lands triggers a **perfect parry**, staggering on-foot attackers (mounted and eagle attacks cannot be parried).
+- Ranged weapons and shields cannot be equipped together; switching with the wheel stows the conflicting item. **Headshots** deal bonus damage, and firing from elevated ground extends bow reach.
 - **Cavalry charges:** mounted melee keeps moving through the enemy line, striking with the weapon and the mount's impact. Armored Horses and Armored Snow Leopards carry their own armor that absorbs hits until it wears down.
+- **Weather and terrain:** steep slopes affect ground movement speed. In field battles, mist reduces ranged reach and rain reduces both ranged reach and ground movement speed (town, arenas, and co-op stay clear).
+- **Presentation toggles:** the main menu and pause menus let you toggle **Hit Feel**, **Blood Mist**, **Dynamic Music**, and **Friend-or-Foe Rim Light** (blue for allies, orange for enemies; disable for hardcore play).
 - Battlefield camps provide equipment, ammunition, and spare horses.
 
 ### Flying xongkoro
@@ -83,7 +88,7 @@ New characters begin with movement, equipment, melee, shields, archery, and hors
 
 Back in town, follow the marker to the Sergeant. Buying your first weapon awards **20 merit once**, and you can spar with the Cavalry Captain (**500 merit for a win, 20 for a normal defeat**, without affecting formal duel unlocks). After two normally settled battle missions and enough merit for a horse, the Sergeant introduces the horse shop; your first horse purchase awards **50 merit once**.
 
-Your first formal **Captain** appointment unlocks a 30-soldier command drill, followed by HR recruitment and giving orders to your personal squad. Your first formal **Commander** appointment introduces the watchtower and the ALL → Defend order.
+Your first formal **Captain** appointment unlocks a 30-soldier command drill (including **Testudo** and **Circle** formations), followed by HR recruitment and giving orders to your personal squad. Your first formal **Commander** appointment introduces the watchtower and the ALL → Defend order.
 
 Tutorial progress belongs to the current character. Tutorials can be resumed or replayed; replay does not repeat rewards. Existing characters keep their saves. Drills do not count as formal mission wins and do not consume official troops or private squad resources.
 
@@ -129,8 +134,8 @@ Visit the **Sergeant** for missions. They are grouped by rank, and earlier tiers
 | I · Sky Raid | Lead T4 Rangers on xongkoro against the enemy town and defeat 100 enemy-town personnel. |
 | II · Operation Decapitation | Enter the enemy town with the former Commander and T4 cavalry; defeat the enemy's T5 Commander. |
 | III · Outpost Last Stand | Deploy four infantry squads to hold the Outpost and defeat 100 enemy cavalry. |
-| IV · Bridgehead Battle | Position eight infantry squads on the north bank, hold the stone bridge, and repel 300 enemy cavalry. |
-| V · Four-Gate Town Defense | Defend your town against 280 attackers and eight siege ramps. Win by holding out for 15 minutes or by defeating every attacker first. |
+| IV · Bridgehead Battle | Position eight infantry squads on the north bank, hold the stone bridge, and repel 300 enemy cavalry. Press `H` to skip the 3-minute preparation countdown early. |
+| V · South Gate Siege | Defend your town's south gate against 920 attackers, four siege ramps, four gate testudos, archers, and a cavalry reserve. You have 3 minutes to prepare (`H` to skip); win by holding out for 15 minutes or by defeating every attacker first. Command the mobile reserve cavalry with `0` and your personal squad with `9`. |
 | VI · Six Feline Cavalry | Lead 200 mounted Rangers on feline mounts against 300 horse cavalry. |
 | VII · Iron Legion | Lead the same feline legion against 300 heavy cavalry. |
 
@@ -167,7 +172,7 @@ At Captain or Commander rank, visit the town's **Eagle Trainer** to buy xongkoro
 
 - **Captain:** command a **30-person Town Command Squad** in town.
 - **Commander:** command **eight official ground squads**, with an infantry squad and a cavalry squad for each of the north, south, east, and west gates. Native eagle patrols and watchtower archers defend autonomously.
-- **Personal Squad:** at Captain or Commander, recruit up to **30 members** from the **HR Center**. Choose soldiers, T4 Captains of either class, and T4 Rangers; Commander rank also unlocks **T5 recruits of either class**. Allocate weapons, shields, and mounts from your stock. Press `Q`, select the personal squad (hotkey `9`), and order **Follow me** to deploy them; after returning to town, order **Dismiss** before you can refit, re-equip, or release them. **Releasing a member sends their current equipment away with them; it does not return to your inventory**, so unequip anything you want to keep first.
+- **Personal Squad:** at Captain or Commander, recruit up to **30 members** from the **HR Center** (with batch hiring for 1, 5, 10, 20, or fill-to-cap at once). Choose soldiers, T4 Captains of either class, and T4 Rangers; Commander rank also unlocks **T5 recruits of either class**. Allocate weapons, shields (including one-click **bulk shield swap** in the `Tab` bag for both town and personal squads), and mounts from your stock. Press `Q`, select the personal squad (hotkey `9`), and order **Follow me** to deploy them; after returning to town, order **Dismiss** before you can refit, re-equip, or release them. **Releasing a member sends their current equipment away with them; it does not return to your inventory**, so unequip anything you want to keep first.
 - **Civilian Squad:** as Commander in your own town, you can also order civilians and merchants when the group is available. Dismiss returns them to their normal duties.
 
 Formal missions grant their own command authority and rosters. Check the command HUD for the troops assigned to you; in command mode, a cyan diamond marks every soldier who will receive your order. Equipment changes can be locked during missions; in peacetime, ask the HR officer to refit your Personal Squad or the Sergeant to refit eligible town squads.
@@ -191,7 +196,17 @@ Race results and your best legal finish times are saved.
 
 #### Retirement
 
-After **10 Commander mission victories**, including at least one victory in **Four-Gate Town Defense**, speak to the town's **Commander** and choose **Apply for retirement (申請退休)**. Finish any mission or race first and apply while the town is peaceful. Read the in-game confirmation before accepting, then follow the on-screen guide.
+After **10 Commander mission victories**, including at least one victory in **South Gate Siege**, speak to the town's **Commander** and choose **Apply for retirement (申請退休)**. Finish any mission or race first and apply while the town is peaceful. Read the in-game confirmation before accepting, then follow the on-screen guide.
+
+### LAN Co-op
+
+Choose **LAN Co-op** on the main menu to play Career with up to **3 friends** (4 computers total) on the same WiFi or LAN.
+
+- **Hosting and joining:** in the desktop app, creating a room automatically opens port `47820`; guests enter the host's LAN IP address to join. For local browser testing, run `npm run coop:hub` (HTTPS browsers block plain `ws://` LAN connections).
+- **Shared sessions:** guests follow the host into the same Career Town, battlefields, arena duels (up to **4v1**), arena squad trials, mounted races (all players plus the Commander; the fastest legal finisher wins the reward), and prison break.
+- **Characters and troops:** the host commands the official mission troops and its own HR personal squad; each guest fights with its own character, equipment, mount, and HR personal squad from its own save. A guest without a Career save joins as a fresh Recruit of the host's faction.
+- **Peaceful town services:** guests with their own Career save can use shops, stables, HR, appointments, and `Tab` equipment while the host's town is peaceful, and can borrow available stable horses.
+- **Save isolation:** guests keep their own combat skill XP, mission merit, race rewards, and personal town service changes in their own save. The host's mission progress and town hostility or betrayal outcomes never overwrite a guest's save.
 
 ### Training Ground
 
@@ -252,20 +267,20 @@ After selecting a target:
 | Key | Order | Effect |
 | --- | --- | --- |
 | `1` | Attack | Pursue and fight enemies |
-| `2` | Charge | Pursue aggressively and sprint when possible |
+| `2` | Charge | Pursue aggressively and sprint until stamina runs out (then switches to Attack; disabled for cavalry wedges) |
 | `3` | Defend | Hold position and fight enemies within range |
-| `4` | Formation | Move into formation at a chosen ground position |
+| `4` | Formation | Open the formation submenu: **Gather** (`1`), battle formations (**Testudo** `2` / **Circle** `3` for melee infantry, or **Wedge** `2` for up to 50 cavalry), or **Disband** |
 | `5` | Follow me | Follow the player, when offered for the selected troops |
 | `6` | Dismiss | Return assigned troops, when offered for the selected troops |
 | `Q` / <kbd>&#96;</kbd> | Back | Close the order submenu |
 
-For **Formation**, aim the crosshair at the ground, check the preview, then press `E`, Left Mouse, or Middle Mouse to confirm. Invalid or blocked positions cannot be confirmed; `Q` cancels placement.
+For **Formation**, choose **Gather** or a battle formation (**Testudo** and **Circle** reduce incoming damage while soldiers hold their seats; **Wedge** cavalry use **Attack** to charge through the enemy line and automatically regroup behind them), aim the crosshair at the ground, check the preview, then press `E`, Left Mouse, or Middle Mouse to confirm. Invalid or blocked positions cannot be confirmed; `Q` cancels placement.
 
 ## Saves
 
-Career automatically saves your faction, appointed rank, unlocked classes, merit, equipment, mounts, combat skills, troops, duel and trial progression, race results and best times, mission checkpoints, and tutorial progress. Enter Career again to resume your saved progress. Campaign saves each faction's stage progression. Free Training Ground and ordinary Custom Battle do not advance Career.
+Career automatically saves your faction, appointed rank, unlocked classes, merit, equipment, mounts, combat skills, troops, duel and trial progression, race results and best times, and tutorial progress. Enter Career again to resume your saved progress. During an active Career mission, press `Esc` and choose **Save (`S`)** to manually save mid-mission progress; returning directly to the main menu does not auto-save and restarts the mission from the beginning next time. Campaign saves each faction's stage progression. Free Training Ground and ordinary Custom Battle do not advance Career.
 
-Saves stay on the device. **Browser and desktop saves are separate and do not sync.** Desktop saves persist when you replace the app with a newer version. Clearing browser site data or the app's user data removes the corresponding saves.
+Saves stay on the device. **Browser and desktop saves are separate and do not sync.** Desktop saves persist when you replace the app with a newer version. Clearing browser site data or the app's user data removes the corresponding saves. In **LAN Co-op**, each player's save stays isolated: guests play on an in-memory mirror of the host's world and save only their own character, skills, and earned rewards.
 
 The game only reads saves written in its current format. v2.0.0 starts Career on a new save slot, so v1.x Career characters do not appear; their data is not converted or deleted. Custom Battle and Campaign setup screens also start from their defaults once, while Defense Campaign stage progress is kept.
 
