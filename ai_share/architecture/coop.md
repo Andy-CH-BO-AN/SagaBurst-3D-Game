@@ -23,6 +23,7 @@
 - 主機先載入客機英雄與裝備再建傀儡（`lookReady`），傀儡最大 HP 用客機實際值（`applyCoopMaxHp`）；各場景以 `coopGuestCharacterAssets` 預載。
 - `CoopHostMission`：每個 NPC／坐騎分配 wire ID，生成訊息帶 `NPC.networkDescriptor` 與目前武裝，武裝改變時重送。每個客機座位一個 slot（傀儡、坐騎、私兵、戰績、已送出的 actor／建物 HP），生成與快照逐座位送出，快照的客機 HP 是該座位自己的。每位客機另外收到**其他客機**的傀儡與坐騎（`partner`，只供顯示與碰撞，命中不受理）與其他客機的投射物。敵軍照一般規則鎖定並傷害傀儡。客機的命中由主機以該座位的傀儡為來源經 `damageNpc`／`damageMount` 套用。客機斷線只移除它的傀儡與私兵，戰績留著供重連。場景以 `guestProxies`／`seatOf`／`proxyOf` 取得各座位傀儡；`applyGuestHit`／`applyGuestStructureHit` 帶出手的傀儡。
 - `CoopGuestMission`：建出場景後移除本機 NPC 與坐騎（只留自己的坐騎），略過生成排程、任務規則、`battleController` 與 AI，由 `updateWorld` 套用快照。`NPC.updateCoopPuppet`／`Mount.updateCoopPuppet` 只負責呈現。`DamageRouter.setDamageInterceptor` 把客機 Player 的命中轉給主機，回傳結果只用於畫面回饋。客機 HP 以主機為準，**只有墜落傷害**在本機先扣再同步。投射物只用顯示用的 `ArrowProjectile`。
+- 敵我光暈：城鎮反擊、決鬥、指揮權與四門守城只存在主機，所以主機對每個世界 NPC 算 `allegianceRimAttitude`，只在改變時以 `rim` 訊息（`[wire id, 代碼]`）逐座位送出，客機重建場景時全部重送。客機把它存進鏡像的 `NPC.coopRimAttitude`（收到前為中立，換裝重建沿用），**只供光暈顯示**，`hostileToPlayer`、AI 與命中都不讀。主機身體與其他客機不帶此值，照傀儡規則顯示為友軍。
 - 玩家之間的碰撞：各場景在本機碰撞後呼叫 `separateLocalPlayerFromPeer`（戰場用 `separateLocalPlayerFromPeers`，主機對所有傀儡、客機對 `peerBodies`），只推自己（騎乘時連同坐騎），把其他玩家視為固定，避免互相拉扯。
 
 ## 攻城車、城門與可破壞建物
