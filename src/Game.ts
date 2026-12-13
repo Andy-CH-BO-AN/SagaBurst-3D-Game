@@ -1006,6 +1006,7 @@ export class Game {
       visualKind,
       {
         source: createNpcCombatActorRef(npc),
+        hostileToPlayer: npc.hostileToPlayer,
         weaponId: npc.rangedWeaponId,
         emit: this.combatEvents.emit,
       },

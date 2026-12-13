@@ -64,9 +64,10 @@ export function combatAllegiancesHostile(actor: CombatAllegiance, target: Combat
 export const PLAYER_COMBATANT: Readonly<CombatAllegiance> = Object.freeze({ faction: Faction.PLAYER, combatOwnership: 'player-personal' })
 
 /**
- * How an actor of `faction` regards the Player. `residentHostileToPlayer` is the Town resident's own
- * hostility (crime retaliation); it only matters for Town actors, exactly as in {@link combatAttitude}.
+ * How an actor of `faction` regards the Player. `hostileToPlayer` is the actor's own turn against the
+ * Player (a Town resident's crime retaliation, or a duel opponent of any faction); it makes the actor
+ * a foe whatever its faction. Otherwise the faction table and owned-party override decide.
  */
-export function combatAttitudeTowardPlayer(faction: Faction, residentHostileToPlayer: boolean): CombatAttitude {
-  return resolveAttitude(faction, false, residentHostileToPlayer, Faction.PLAYER, true, false)
+export function combatAttitudeTowardPlayer(faction: Faction, hostileToPlayer: boolean): CombatAttitude {
+  return hostileToPlayer ? H : resolveAttitude(faction, false, false, Faction.PLAYER, true, false)
 }

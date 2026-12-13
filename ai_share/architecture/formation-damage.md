@@ -9,7 +9,7 @@
 - 騎兵錐形陣（`BattleFormationRuntime`）沒有獨立的 Charge：Attack 以最慢坐騎全速結陣接近，前排距敵 `releaseDistance` 內（或已接敵）即放開，騎兵經 `releaseWedgeCharge` 改為 Charge，以較快、較耗耐力的疾跑衝過敵陣並全程舉盾；全員穿過或逾時後在敵陣後方 `rallyBeyond` 處面向敵人重新入座、整隊後自動再衝。集結點座位落在不可通行處或有敵人時直接解散為 Attack。放開期間騎兵不在座位上，只有 Charge 以外的命令會讓他離陣；同一命令重下不會召回騎兵，UI 的衝鋒按鈕對錐形陣反灰。坐騎死亡的騎兵單獨離陣（依陣形模式改為 Attack／Defend，跟隨時回到入陣前的命令），錐形陣補位後以剩餘坐騎的速度前進。
 - Charge 持續到衝刺耐力耗盡：任何 NPC 的 Charge 在耐力歸零時由 `NPC` 轉為 Attack（錐形陣放開的騎兵除外，其衝鋒循環由陣型結束）；整組存活成員都轉完時，`ArmyCommandController` 的 HUD／重生期望命令改為 Attack。
 - 天氣（`Weather.activeWeather()`，只由 Game 野戰依天空預設設定；Town、競技場與區網合作維持晴天效果）以同一倍率調整 NPC 與 Player 的地面移速，以及 `BattleFormationRuntime` 的陣型步速，避免座位跑在士兵前面。
-- 敵我判斷只有一個入口：`src/combat/CombatFaction.ts` 的 `combatAttitude`（陣營關係表加「玩家方部隊／合作傀儡與和平居民為友」覆寫），`combatAllegiancesHostile`、`combatAttitudeTowardPlayer`（玩家視角，`isPlayerHostileNpc` 與 NPC `hostileToPlayer` 共用）與只知陣營時用的 `factionAttitude` 都包它。守城名單、警戒範圍、決鬥等場景規則只決定「這時要不要動手」，不另寫敵我。`.github/scripts/lint-combat-faction.cjs` 以逐檔 baseline 擋新增的直接陣營比對；非敵我用途在該行或上一行加 `combat-faction: <原因>`。
+- 敵我判斷只有一個入口：`src/combat/CombatFaction.ts` 的 `combatAttitude`（陣營關係表加「玩家方部隊／合作傀儡與和平居民為友」覆寫），`combatAllegiancesHostile`、`combatAttitudeTowardPlayer`（玩家視角，`isPlayerHostileNpc`、NPC `hostileToPlayer` 與射向玩家的箭共用；城鎮報復或決鬥中的對手不論陣營都算敵人）與只知陣營時用的 `factionAttitude` 都包它。守城名單、警戒範圍、決鬥等場景規則只決定「這時要不要動手」，不另寫敵我。`.github/scripts/lint-combat-faction.cjs` 以逐檔 baseline 擋新增的直接陣營比對；非敵我用途在該行或上一行加 `combat-faction: <原因>`。
 - `CombatActorRef` 在攻擊或發射時擷取穩定 actor、allegiance、faction、preset 與 squad 身分；延遲命中的投射物保留原射手。
 - `DamageRouter` 統一角色、坐騎與建物傷害，回傳實際 HP 損失，包含盾減傷與 overkill 上限。死亡與摧毀事件**只在首次終止轉換時送出**。
 - `CombatEventStream` 同步發送歸因事件；戰鬥**不直接依賴戰績 UI 或生涯軍功**。`BattleStatsTracker` 只做串流累計，不保存完整事件歷史。

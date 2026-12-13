@@ -7,7 +7,7 @@ export interface FactionGridEntry extends SpatialEntity {
   hostileToPlayer?: boolean
 }
 
-/** Actors the Player fights: enemies, bandits and Town residents turned hostile; allies and peaceful Town stay excluded. */
+/** Actors the Player fights: enemies, bandits, Town residents turned hostile and duel opponents; allies and peaceful Town stay excluded. */
 export function isPlayerHostileNpc(npc: Pick<FactionGridEntry, 'faction' | 'hostileToPlayer'>): boolean {
   return combatAttitudeTowardPlayer(npc.faction, npc.hostileToPlayer === true) === 'hostile'
 }

@@ -1369,8 +1369,8 @@ export class NPC {
     this.bowPivot.visible = false
     this.shieldPivot.visible = false
   }
-  /** A duel opponent turns on the Player whatever its faction; otherwise the shared attitude rule decides. */
-  private get targetsPlayer(): boolean { return this.duelHostile || combatAttitudeTowardPlayer(this.faction, this.townHostile) === 'hostile' }
+  /** Town retaliation and a duel both turn this actor on the Player; the shared attitude rule decides. */
+  private get targetsPlayer(): boolean { return combatAttitudeTowardPlayer(this.faction, this.townHostile || this.duelHostile) === 'hostile' }
   get hostileToPlayer(): boolean { return this.targetsPlayer }
   /** Only town resident command handoffs change allegiance; appearance and identity stay intact. */
   setCommandAllegiance(faction: Faction.PLAYER | Faction.TOWN): void {
