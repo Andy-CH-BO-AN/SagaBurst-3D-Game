@@ -1376,7 +1376,9 @@ export class Game {
 
     const heavyMissionForObstacles = this.felineMissionId ? this.careerProfile?.activeMission : undefined
     if (isCareerHeavyFieldBattle(heavyMissionForObstacles) && heavyMissionForObstacles.templateId === VETERAN_IRON_TIDE_ID) {
-      createCaltropBarrier(this.scene, veteranCaltropWorldRects(planVeteranCaltropDefense(), this.careerProfile!.faction), obstacles)
+      const caltrops = createCaltropBarrier(this.scene, veteranCaltropWorldRects(planVeteranCaltropDefense(), this.careerProfile!.faction),
+        obstacles, { obstacleMeshes, ownerFaction: this.careerProfile!.faction })
+      damageableObstacles.push(...caltrops.damageables)
     }
     if (this.felineMissionId && this.careerProfile && isMigratedCareerFieldMission(this.careerProfile.activeMission)) {
       this.careerFieldDeployment = createCareerFieldDeployment(this.careerProfile)
