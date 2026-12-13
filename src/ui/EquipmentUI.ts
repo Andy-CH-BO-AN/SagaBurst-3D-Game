@@ -8,9 +8,11 @@ import { MAX_SKILL_LEVEL, SKILL_IDS, armorBreakPenetration, resolveMeleeSkillId,
 import { SHIELD_CONFIG } from '../combat/ShieldImpact'
 import type { InventoryManager } from '../rpg/InventoryManager'
 import { equipmentSections, EQUIPMENT_CATEGORIES, type EquipmentCategory } from '../rpg/EquipmentCatalog'
-import { getTierBadge, getTierColor } from '../rpg/WeaponDatabase'
+import { getTierBadge } from '../rpg/WeaponDatabase'
 import { mountComparisonText, type MountComparison } from '../rpg/MountComparison'
 import { compareEquipment, equipmentDetails, equipmentTraits, type ComparableEquipment } from '../rpg/EquipmentComparison'
+import { tierSealHtml } from './TierSeal'
+import './quartermaster.css'
 
 export interface EquipmentMountItem {
   id: string
@@ -219,7 +221,6 @@ export class EquipmentUI {
       for (const item of section.items) {
         const quantity = item.quantity
         const isEquipped = inventoryManager.isEquipped(item.id)
-        const tierColor  = getTierColor(item.tier)
         const tierBadge  = getTierBadge(item.tier)
 
         const current = item.type === 'shield' ? inventoryManager.equippedShield : item.type === 'ranged' ? inventoryManager.selectedRanged : inventoryManager.equippedMelee
@@ -231,20 +232,23 @@ export class EquipmentUI {
           ...(item.type === 'melee' ? [`技能加成後傷害 ${Math.round(item.damageMax * skillManager.getMultiplier(resolveMeleeSkillId(item, Boolean(inventoryManager.shieldEnabled && inventoryManager.equippedShield))))}`] : [])].join(' ｜ ')
 
         const availability = inventoryManager.itemAvailability(item.id)
-        const qtyBadge = quantity > 1 ? `<span style="background: rgba(232, 201, 106, 0.25); border: 1px solid #e8c96a; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 700; color: #fff;">x${quantity}</span>` : ''
+        const qtyBadge = quantity > 1 ? `<span class="inv-item-qty">×${quantity}</span>` : ''
 
         const card = document.createElement('div')
         card.className = `inventory-card ${isEquipped ? 'equipped' : ''}`
+        card.dataset.tier = String(item.tier)
         card.innerHTML = `
           <div class="inv-item-header">
-            <span class="inv-item-name" style="color: ${tierColor};">${item.name} ${qtyBadge}</span>
-            <span class="inv-item-tier" style="color: ${tierColor};">${tierBadge}</span>
+            ${tierSealHtml(item.tier)}
+            <span class="inv-item-name">${item.name}</span>
+            ${qtyBadge}
+            <span class="inv-item-tier">${tierBadge}</span>
           </div>
           <div class="inv-item-stats">${traitText}</div>
           ${compareText ? `<div class="inv-item-compare compare-${comparison.relation}">${compareText}</div>` : ''}
           <div class="inv-item-desc">${availability}</div>
           <details class="inv-item-details" data-details-key="item:${item.id}"><summary>詳細屬性</summary><div class="inv-item-desc">${detailText}</div><div class="inv-item-desc">${item.description}</div></details>
-          <button class="btn-equip ${isEquipped ? 'is-active' : ''}" data-focus-key="equip:${item.id}">${isEquipped ? item.type === 'shield' ? '卸下盾牌' : '已裝備' : '【裝備】'}</button>
+          <button class="btn-equip ${isEquipped ? 'is-active' : ''}" data-focus-key="equip:${item.id}">${isEquipped ? item.type === 'shield' ? '卸下盾牌' : '✓ 已裝備' : '裝備'}</button>
         `
 
         const btn = card.querySelector('.btn-equip')!
@@ -280,14 +284,15 @@ export class EquipmentUI {
         }
         const card = document.createElement('div')
         card.className = `inventory-card ${mount.active ? 'equipped' : ''}`
+        card.dataset.tier = String(mount.tier)
         card.innerHTML = `
-          <div class="inv-item-header"><span class="inv-item-name">${mount.name} T${mount.tier}</span></div>
+          <div class="inv-item-header">${tierSealHtml(mount.tier)}<span class="inv-item-name">${mount.name}</span></div>
           <div class="inv-item-stats">${mount.active ? '騎乘中' : mount.allocated ? '已分配給 Player' : mount.available ? '可騎乘' : mount.unavailableReason ?? '本次無法使用'}</div>
           ${mount.traits?.length ? `<div class="inv-item-stats">${mount.traits.join(' · ')}</div>` : ''}
           ${mount.comparison ? `<div class="inv-item-compare compare-${mount.comparison.relation}">${mountComparisonText(mount.comparison)}</div>` : ''}
           <div class="inv-item-desc">${mount.quantityText ?? ''}</div>
           ${mount.detail ? `<details class="inv-item-details" data-details-key="mount:${mount.id}"><summary>詳細屬性</summary><div class="inv-item-desc">${mount.detail}</div></details>` : ''}
-          <button class="btn-equip ${mount.active ? 'is-active' : ''}" data-focus-key="mount:${mount.id}" ${mount.available ? '' : 'disabled'}>${mount.active ? '【收起】' : '【騎乘】'}</button>
+          <button class="btn-equip ${mount.active ? 'is-active' : ''}" data-focus-key="mount:${mount.id}" ${mount.available ? '' : 'disabled'}>${mount.active ? '收起' : '騎乘'}</button>
         `
         const button = card.querySelector('button')!
         button.addEventListener('click', () => {

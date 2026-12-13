@@ -33,6 +33,7 @@ export function townEquipmentSquads(profile: CareerProfile): TownEquipmentSquad[
 }
 export function careerEquipmentCategory(itemId: string): BulkEquipmentCategory | undefined {
   if (['horse', 'armored-horse', 'corgi', 'black-cat', 'white-cat', 'orange-cat', 'serval', 'caracal', 'snow-leopard'].includes(itemId)) return 'mount'
+  if (ARMORS[itemId]?.type === 'shield') return 'shield'
   const item = WEAPONS[itemId]
   if (!item) return undefined
   if (item.type === 'ranged') return item.combatKind === 'bow' ? 'bow' : undefined
@@ -147,10 +148,10 @@ export function bulkCareerEquipment(read: () => CareerProfile, context: TownEqui
   if (gate) return fail(current, gate)
   const squad = townEquipmentSquads(current).find(squad => squad.id === target)
   if (!squad) return fail(current, 'missing-member')
-  if (!['bow', 'sword', 'axe', 'spear', 'mount'].includes(category)) return fail(current, 'invalid-item')
+  if (!['bow', 'sword', 'axe', 'spear', 'shield', 'mount'].includes(category)) return fail(current, 'invalid-item')
   const next = cloneCareerProfile(current)
   try { normalizeCareerInventory(next) } catch { return fail(current, 'invalid-item') }
-  const slot: PersonalEquipmentSlot = category === 'bow' ? 'ranged' : category === 'mount' ? 'mount' : 'melee'
+  const slot: PersonalEquipmentSlot = category === 'bow' ? 'ranged' : category === 'mount' ? 'mount' : category === 'shield' ? 'shield' : 'melee'
   const actorIds = squad.actorIds.filter(id => context.safeActorIds.has(id) && !memberFixed(next, context, target, id, slot)).sort(naturalActorCompare)
   const summary = { ...emptySummary(), ineligible: squad.actorIds.length - actorIds.length }
   if (!actorIds.length) return fail(current, 'not-safe', summary)
@@ -186,7 +187,7 @@ export function bulkCareerEquipment(read: () => CareerProfile, context: TownEqui
   }
   const effectiveTier = (actorId: string, refs: TownEquipmentRefs) => {
     const view = scored(actorId, refs)
-    return slot === 'mount' ? townEquipmentRefTier(next, view.mount, context.townFaction) : townEquipmentWeaponTier(next, view, context.townFaction)
+    return slot === 'mount' || slot === 'shield' ? townEquipmentRefTier(next, view[slot], context.townFaction) : townEquipmentWeaponTier(next, view, context.townFaction)
   }
   const actors = actorIds.map(actorId => ({ actorId, tier: effectiveTier(actorId, before.get(actorId)!), currentKey: `current/${actorId}`,
     currentRequested: Boolean(seen.get(actorId)![slot] && careerEquipmentCategory(seen.get(actorId)![slot]!.itemId) === category) }))

@@ -26,34 +26,43 @@ export function canRecruitPersonalSquad(profile: Pick<CareerProfile, 'rank'>, ty
   return profile.rank === 'commander' || profile.rank === 'captain' && type !== 'commander'
 }
 export type RecruitmentFailure = 'rank-locked' | 'invalid-product' | 'insufficient-merit' | 'squad-full' | 'invalid-id' | 'save-failed'
-export interface RecruitmentResult { profile: CareerProfile; recruited: boolean; reason?: RecruitmentFailure }
+export interface RecruitmentResult { profile: CareerProfile; recruited: boolean; recruitedCount: number; reason?: RecruitmentFailure }
 /** Catalog-owned prices; ownership and currency are staged on a clone before one save. */
 export function recruitPersonalSquadMember(current: CareerProfile, choice: PersonalRecruitmentChoice | PersonalSquadMemberType,
   save: (profile: CareerProfile) => boolean, createId: () => string = () => `personal:${crypto.randomUUID()}`): RecruitmentResult {
-  const fail = (reason: RecruitmentFailure): RecruitmentResult => ({ profile: current, recruited: false, reason })
+  return recruitPersonalSquadMembers(current, choice, 1, save, createId)
+}
+/** Hires `count` identical members as one transaction: either every hire and its full price are saved, or nothing changes. */
+export function recruitPersonalSquadMembers(current: CareerProfile, choice: PersonalRecruitmentChoice | PersonalSquadMemberType, count: number,
+  save: (profile: CareerProfile) => boolean, createId: () => string = () => `personal:${crypto.randomUUID()}`): RecruitmentResult {
+  const fail = (reason: RecruitmentFailure): RecruitmentResult => ({ profile: current, recruited: false, recruitedCount: 0, reason })
   const input = typeof choice === 'string' && PERSONAL_SQUAD_PRODUCTS.some(item => item.type === choice)
     ? defaultPersonalRecruitmentChoice(choice, current.faction) : typeof choice === 'object' ? choice : undefined
   const product = input && resolvePersonalRecruitment(current.faction, input)
-  if (!product) return fail('invalid-product')
+  if (!product || !Number.isSafeInteger(count) || count < 1) return fail('invalid-product')
   const type = product.type
   if (!canRecruitPersonalSquad(current, type)) return fail('rank-locked')
   const members = current.personalSquad?.members ?? []
-  if (members.length >= PERSONAL_SQUAD_LIMIT) return fail('squad-full')
-  if (current.availableMerit < product.price) return fail('insufficient-merit')
-  const id = createId()
-  if (!/^personal:[A-Za-z0-9-]+$/.test(id) || members.some(member => member.id === id)) return fail('invalid-id')
+  if (members.length + count > PERSONAL_SQUAD_LIMIT) return fail('squad-full')
+  if (current.availableMerit < product.price * count) return fail('insufficient-merit')
+  const ids = new Set(members.map(member => member.id)), hires: CareerPersonalSquadMember[] = []
+  for (let i = 0; i < count; i++) {
+    const id = createId()
+    if (!/^personal:[A-Za-z0-9-]+$/.test(id) || ids.has(id)) return fail('invalid-id')
+    ids.add(id)
+    hires.push({ id, type, characterFaction: product.characterFaction, characterTier: product.characterTier,
+      ...(product.heroArchetype ? { heroArchetype: product.heroArchetype } : {}), ...(product.visualAssetId ? { visualAssetId: product.visualAssetId } : {}), recruitmentRole: product.recruitmentRole,
+      originalHirePrice: product.price, equipment: { ...product.equipment } })
+  }
   const next = cloneCareerProfile(current)
   normalizeCareerInventory(next)
-  const equipment = { ...product.equipment }
-  for (const id of Object.values(equipment)) if (id) addCareerItem(next, id, 1)
-  next.availableMerit -= product.price
-  next.personalSquad = { members: [...(next.personalSquad?.members ?? []), { id, type, characterFaction: product.characterFaction, characterTier: product.characterTier,
-    ...(product.heroArchetype ? { heroArchetype: product.heroArchetype } : {}), ...(product.visualAssetId ? { visualAssetId: product.visualAssetId } : {}), recruitmentRole: product.recruitmentRole,
-    originalHirePrice: product.price, equipment }] }
+  for (const hire of hires) for (const id of Object.values(hire.equipment)) if (id) addCareerItem(next, id, 1)
+  next.availableMerit -= product.price * count
+  next.personalSquad = { members: [...(next.personalSquad?.members ?? []), ...hires] }
   const key = `${next.faction}:hr-recruit-${type}`
   next.townDialogueSeen = [...new Set([...(next.townDialogueSeen ?? []), key])]
   try { if (!save(next)) return fail('save-failed') } catch { return fail('save-failed') }
-  return { profile: next, recruited: true }
+  return { profile: next, recruited: true, recruitedCount: count }
 }
 export function parsePersonalSquad(value: unknown, _faction: CareerProfile['faction'] = 'roman'): { members: CareerPersonalSquadMember[] } | undefined {
   if (value === undefined) return undefined

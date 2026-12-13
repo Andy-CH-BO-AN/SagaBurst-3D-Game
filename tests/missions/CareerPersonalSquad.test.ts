@@ -1,7 +1,7 @@
 import { personalSquadFixture } from '../helpers/personalSquadFixture'
 import { careerRankFixture } from '../helpers/careerRankFixture'
 import { describe, expect, it, vi } from 'vitest'
-import { recruitPersonalSquadMember } from '../../src/career/CareerPersonalSquad'
+import { recruitPersonalSquadMember, recruitPersonalSquadMembers } from '../../src/career/CareerPersonalSquad'
 import { cloneCareerProfile, createCareerProfile, type CareerRank } from '../../src/career/CareerProfile'
 import { MemoryStorage } from '../helpers/memoryStorage'
 import { CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
@@ -17,6 +17,21 @@ describe('Personal Squad recruitment and durable identity', () => {
     const save = vi.fn(() => true), old = cloneCareerProfile(current)
     expect(recruitPersonalSquadMember(current, 'commander', save)).toMatchObject({ recruited: false, reason: 'squad-full' })
     expect(current).toEqual(old); expect(save).not.toHaveBeenCalled()
+  })
+  it('hires a batch in one save that fills the squad, and refuses a batch that overflows it without spending', () => {
+    let current = profile('captain')
+    current.personalSquad = personalSquadFixture(current, Array.from({ length: 4 }, (_, index) => ({ id: 'personal:' + index, type: 'soldier' as const })))
+    const before = cloneCareerProfile(current), save = vi.fn(() => true)
+    expect(recruitPersonalSquadMembers(current, 'soldier', 27, save)).toMatchObject({ recruited: false, reason: 'squad-full' })
+    expect(current).toEqual(before); expect(save).not.toHaveBeenCalled()
+    let n = 0
+    const result = recruitPersonalSquadMembers(current, 'soldier', 26, save, () => `personal:batch-${n++}`)
+    expect(result).toMatchObject({ recruited: true, recruitedCount: 26 }); expect(save).toHaveBeenCalledTimes(1)
+    current = result.profile
+    const price = before.availableMerit - current.availableMerit
+    expect(current.personalSquad!.members).toHaveLength(30)
+    expect(price).toBe(26 * current.personalSquad!.members[29].originalHirePrice)
+    expect(new Set(current.personalSquad!.members.map(member => member.id)).size).toBe(30)
   })
   it('stages commander roster, inventory and deduction atomically and preserves all on storage failure', () => {
     const type = 'commander', merit = 58000
