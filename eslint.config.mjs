@@ -64,6 +64,7 @@ const PRESENTATION_ONLY_MODULES = [
   '/src/world/SkinnedSeatContact',
   '/src/world/XongkoroRenderBounds',
   '/src/world/QuadrupedMountAnimation',
+  '/src/ui/VitalHud',
 ]
 // A save-format conversion case: the current schema never reads, converts or rewrites history.
 const HISTORICAL_MIGRATION_TITLE = /\bmigrat(?:es?|ion|ing)\b|遷移|\b(?:adapts?|converts?|upgrades?)\b[^,.;]{0,40}\b(?:legacy|old|historical)\b/i

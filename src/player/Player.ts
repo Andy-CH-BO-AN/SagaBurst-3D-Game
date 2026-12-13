@@ -70,6 +70,7 @@ import {
 } from '../movement/MovementBalance'
 import { slopeSpeedMultiplier } from '../movement/SlopeSpeed'
 import { activeWeather } from '../world/Weather'
+import { ShieldVitalHud } from '../ui/VitalHud'
 
 export { positionArrowCenterFromNock, sampleBowBodyLocal } from '../world/CharacterBowVisual'
 
@@ -137,7 +138,7 @@ export class Player {
   blockingLevel = 1
   armorBreakLevel = 1
   onShieldBlock?: (impact: number) => void
-  private shieldHud: HTMLElement | null = typeof document === 'undefined' ? null : document.getElementById('shield-hud')
+  private readonly shieldHud = new ShieldVitalHud()
   private currentShieldId: string | null = null
 
   private velY = 0
@@ -972,11 +973,7 @@ export class Player {
       return
     }
 
-    if (this.shieldHud) {
-      this.shieldHud.hidden = this.isDead || this.shield.shieldImpactMax === 0
-      const text = this.shield.shieldBroken ? 'Shield Broken' : `Shield: ${this.shield.shieldImpactRemaining} / ${this.shield.shieldImpactMax} · 按住右鍵舉盾`
-      if (this.shieldHud.textContent !== text) this.shieldHud.textContent = text
-    }
+    this.shieldHud.update(this.shield, this.isDead)
 
     if (this.isDead) {
       const hidden = this.deathFade.update(this.group, dt)

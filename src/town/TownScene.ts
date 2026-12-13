@@ -133,6 +133,7 @@ import { FourGateDefenseHUD } from '../ui/FourGateDefenseHUD'
 import { DamageNumbers } from '../ui/DamageNumbers'
 import { EquipmentUI } from '../ui/EquipmentUI'
 import { HpBar } from '../ui/HpBar'
+import { MountVitalHud } from '../ui/VitalHud'
 import { QuiverUI } from '../ui/QuiverUI'
 import { StaminaBar } from '../ui/StaminaBar'
 import { personalUnitDisplayName } from '../ui/UnitDisplayName'
@@ -280,6 +281,7 @@ export class TownScene {
   private npcObstacles: ObstacleData[] = []
   private readonly navigation = new NavigationWorld(TOWN_NAVIGATION_BOUNDS)
   private readonly combatTargetHud = new CombatTargetHud()
+  private mountVital?: MountVitalHud
   private readonly hp = new HpBar()
   /** LAN co-op: the host bridge, or this page's mirror of the host's Town. */
   private coopHost?: CoopHostMission
@@ -4026,12 +4028,8 @@ export class TownScene {
   private updateMountHud(): void {
     if (typeof document === 'undefined') return
     const mount = this.player.isMounted ? this.player.currentMount : null
-    const hud = document.getElementById('mount-hud'), label = document.getElementById('mount-name'), fill = document.getElementById('mount-hp-fill')
-    hud?.classList?.toggle('visible', Boolean(mount && !mount.dead && !this.player.dead))
-    if (mount) {
-      if (label) label.textContent = `坐騎：${mount.displayName}${mount.armorImpactMax > 0 ? ` · 護甲 ${Math.ceil(mount.armorImpactRemaining)}/${mount.armorImpactMax}` : ''}`
-      if (fill) fill.style.width = `${Math.max(0, mount.currentHp / mount.maxHp * 100)}%`
-    }
+    this.mountVital ??= new MountVitalHud()
+    this.mountVital.sync(mount, Boolean(mount && !mount.dead && !this.player.dead))
   }
   private get townServiceMounts(): Mount[] {
     return isCareerEnemyTerritoryFieldMission(this.profile?.activeMission) ? [] : [...(this.cat ? [this.cat] : []), ...(this.stableHorses ?? [])]
