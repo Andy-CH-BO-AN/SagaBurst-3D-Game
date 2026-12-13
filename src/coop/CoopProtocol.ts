@@ -3,6 +3,7 @@
  * world snapshot is binary so a few hundred actors stay well under LAN budgets.
  */
 import type { CombatAction } from '../world/CharacterCombatAnimator'
+import type { AllegianceRimAttitude } from '../rendering/AllegianceRimLight'
 
 export const COOP_PROTOCOL_VERSION = 2
 export const COOP_SNAPSHOT_HZ = 20
@@ -137,6 +138,27 @@ export function decodeSnapshot(bytes: Uint8Array): CoopSnapshot | null {
     mounts.push({ id, x, y, z, yaw, pitch, speed, flags, hp })
   }
   return { time, guestHp, guestMaxHp, actors, mounts }
+}
+
+/**
+ * Allegiance rim attitude of a host actor as the host's rules see it (Town retaliation, Duel,
+ * ownership, the four-gate siege). The guest only shows it; its own AI and hits never read it.
+ * Sent as a JSON `rim` message of `[wireId, code]` pairs when it changes, not in every snapshot.
+ */
+const RIM_ATTITUDES: readonly AllegianceRimAttitude[] = ['neutral', 'ally', 'hostile']
+export type CoopRimUpdate = [id: number, code: number]
+export function encodeRimAttitude(attitude: AllegianceRimAttitude): number { return RIM_ATTITUDES.indexOf(attitude) }
+/** Valid `[id, attitude]` pairs of a `rim` message; anything malformed is dropped. */
+export function parseCoopRimUpdates(value: unknown): Array<[number, AllegianceRimAttitude]> {
+  if (!Array.isArray(value)) return []
+  const updates: Array<[number, AllegianceRimAttitude]> = []
+  for (const entry of value) {
+    if (!Array.isArray(entry) || entry.length !== 2) continue
+    const [id, code] = entry
+    const attitude = Number.isInteger(code) ? RIM_ATTITUDES[code as number] : undefined
+    if (Number.isInteger(id) && id > 0 && id < COOP_NO_ID && attitude) updates.push([id as number, attitude])
+  }
+  return updates
 }
 
 /** Shortest signed turn from `from` to `to`. */

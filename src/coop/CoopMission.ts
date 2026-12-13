@@ -57,8 +57,9 @@ import type { MobileSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import type { PrisonBattleId } from '../career/CareerPrisonBreak'
 import {
   ACTOR_DEAD, ACTOR_HIDDEN, ACTOR_MELEE_STOWED, ACTOR_RANGED, ACTOR_SHIELD_STOWED, ACTOR_SHIELD, ACTOR_SPRINT, COOP_NO_ID, COOP_SNAPSHOT_HZ, CoopIdRegistry, MOUNT_AIRBORNE, MOUNT_DEAD, MOUNT_HIDDEN,
-  angleDelta, decodeSnapshot, encodeSnapshot, type CoopActorFrame, type CoopMountFrame,
+  angleDelta, decodeSnapshot, encodeRimAttitude, encodeSnapshot, parseCoopRimUpdates, type CoopActorFrame, type CoopMountFrame, type CoopRimUpdate,
 } from './CoopProtocol'
+import { allegianceRimAttitude, type AllegianceRimAttitude } from '../rendering/AllegianceRimLight'
 import type { CombatAction } from '../world/CharacterCombatAnimator'
 
 /** What the co-op controllers may touch in a scene (Game, Town, arena); built with live getters. */
@@ -302,6 +303,8 @@ class CoopGuestSlot {
   meritSent = false
   /** World actors this guest has been sent, by wire id, with the equipment key they were sent with. */
   readonly sentNpcs = new Map<number, { npc: NPC; key: string }>()
+  /** Allegiance rim attitude code last sent to this guest, by wire id. */
+  readonly sentRim = new Map<number, number>()
   readonly sentMounts = new Map<number, Mount>()
   /** The other guests' puppets (by wire id, with their look key) and mounts this guest shows. */
   readonly sentPartners = new Map<number, string>()
@@ -315,6 +318,7 @@ class CoopGuestSlot {
   /** The guest (re)built its scene: everything is sent again. */
   resetSent(): void {
     this.sentNpcs.clear()
+    this.sentRim.clear()
     this.sentMounts.clear()
     this.sentPartners.clear()
     this.sentPartnerMounts.clear()
@@ -325,7 +329,8 @@ class CoopGuestSlot {
 
 /** This tick's shared view of the host world, built once and sent to every ready guest. */
 interface HostWorldView {
-  npcs: Array<{ id: number; npc: NPC; key: string }>
+  /** `rim`: the host's allegiance rim attitude code for the actor (see encodeRimAttitude). */
+  npcs: Array<{ id: number; npc: NPC; key: string; rim: number }>
   mounts: Array<{ id: number; mount: Mount }>
   actorFrames: CoopActorFrame[]
   mountFrames: CoopMountFrame[]
@@ -537,6 +542,7 @@ export class CoopHostMission {
     this.fire = []
     for (const slot of ready) {
       this.sendSpawns(slot, world)
+      this.sendRim(slot, world)
       this.sendSnapshot(slot, world)
       this.sendStructures(slot, structures)
       if (siege) this.link.send({ t: 'siege', siege }, slot.seat)
@@ -661,7 +667,7 @@ export class CoopHostMission {
       if (npc.coopPuppet) continue
       const { id } = this.npcIds.ensure(npc)
       const eq = npc.networkEquipment
-      view.npcs.push({ id, npc, key: `${eq.melee ?? ''}|${eq.ranged ?? ''}|${eq.shield ?? ''}` })
+      view.npcs.push({ id, npc, key: `${eq.melee ?? ''}|${eq.ranged ?? ''}|${eq.shield ?? ''}`, rim: encodeRimAttitude(allegianceRimAttitude(npc)) })
       const p = npc.group.position
       const action = npc.combatAnimationAction
       let flags = 0
@@ -740,6 +746,23 @@ export class CoopHostMission {
     if (actors.length || mounts.length || goneNpcs.length || goneMounts.length) {
       this.link.send({ t: 'spawn', actors, mounts, goneNpcs, goneMounts }, slot.seat)
     }
+  }
+
+  /**
+   * Rim attitudes that changed since this guest last heard: Town retaliation and Duel hostility live
+   * only on the host, so the guest cannot work them out. Sent after the spawns they refer to.
+   */
+  private sendRim(slot: CoopGuestSlot, world: HostWorldView): void {
+    const updates: CoopRimUpdate[] = []
+    const live = new Set<number>()
+    for (const { id, rim } of world.npcs) {
+      live.add(id)
+      if (slot.sentRim.get(id) === rim) continue
+      slot.sentRim.set(id, rim)
+      updates.push([id, rim])
+    }
+    for (const id of slot.sentRim.keys()) if (!live.has(id)) slot.sentRim.delete(id)
+    if (updates.length) this.link.send({ t: 'rim', a: updates }, slot.seat)
   }
 
   private sendSnapshot(slot: CoopGuestSlot, world: HostWorldView): void {
@@ -931,6 +954,8 @@ export class CoopGuestMission {
   private readonly mountsById = new Map<number, MirrorMount>()
   private readonly mountIdOf = new WeakMap<Mount, number>()
   private readonly actorIdOf = new WeakMap<NPC, number>()
+  /** The host's rim attitude per wire id; outlives a mirror rebuilt for new equipment. */
+  private readonly rimAttitudes = new Map<number, AllegianceRimAttitude>()
   private sendTimer = 0
   private lastPos = new THREE.Vector3()
   private speed = 0
@@ -961,6 +986,7 @@ export class CoopGuestMission {
         if (typeof id === 'string' && id === coopGuestLaunchId() && !this.ended) this.join()
       }),
       link.on('spawn', message => this.applySpawns(message)),
+      link.on('rim', message => this.applyRim(message.a)),
       link.on('ev', message => this.applyEvents(message)),
       link.on('end', () => this.end('主機已結束任務')),
       link.on('missionMerit', message => {
@@ -1108,7 +1134,7 @@ export class CoopGuestMission {
   }
 
   private applySpawns(message: CoopMessage): void {
-    for (const id of (message.goneNpcs as number[] | undefined) ?? []) this.removeActor(id)
+    for (const id of (message.goneNpcs as number[] | undefined) ?? []) { this.removeActor(id); this.rimAttitudes.delete(id) }
     for (const id of (message.goneMounts as number[] | undefined) ?? []) this.removeMount(id)
     for (const spawn of (message.mounts as SpawnMount[] | undefined) ?? []) {
       if (this.mountsById.has(spawn.id)) continue
@@ -1128,6 +1154,8 @@ export class CoopGuestMission {
       let npc: NPC
       try { npc = NPC.fromNetworkDescriptor(this.port.scene, spawn.d) } catch (error) { console.warn('[coop] could not mirror actor', error); continue }
       npc.coopPuppet = true
+      // The host's body and the other guests keep the puppet rule (ally); world actors show the host's answer.
+      if (!spawn.avatar && !spawn.partner) npc.coopRimAttitude = this.rimAttitudes.get(spawn.id) ?? 'neutral'
       if (spawn.hp < npc.maxHp) npc.takeFallDamage(Math.max(0, npc.maxHp - Math.max(1, spawn.hp)))
       if (previous?.frame) npc.group.position.set(previous.frame.x, previous.frame.y, previous.frame.z)
       this.actors.set(spawn.id, { npc, frame: previous?.frame ?? null })
@@ -1143,6 +1171,14 @@ export class CoopGuestMission {
       }
       this.port.npcs.push(npc)
       this.port.registerNpc(npc)
+    }
+  }
+
+  private applyRim(value: unknown): void {
+    for (const [id, attitude] of parseCoopRimUpdates(value)) {
+      this.rimAttitudes.set(id, attitude)
+      const npc = this.actors.get(id)?.npc
+      if (npc && npc.coopRimAttitude) npc.coopRimAttitude = attitude
     }
   }
 

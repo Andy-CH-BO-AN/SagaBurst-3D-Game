@@ -146,7 +146,7 @@ export enum AIState {
 
 export { Faction } from '../combat/CombatFaction'
 import { Faction } from '../combat/CombatFaction'
-import { allegianceRimAttitude, bindAllegianceRimLight } from '../rendering/AllegianceRimLight'
+import { allegianceRimAttitude, bindAllegianceRimLight, type AllegianceRimAttitude } from '../rendering/AllegianceRimLight'
 import { ReactiveGuard, guardChance, guardThreatFrom } from '../combat/ReactiveGuard'
 import { selectShieldBashTargets, shieldBashOutcome, shieldBashPushAt, SHIELD_BASH_DAMAGE, SHIELD_BASH_GUARD_BREAK_SECONDS, SHIELD_BASH_PUSH_SECONDS, SHIELD_BASH_RECOVERY_SECONDS } from '../combat/ShieldBash'
 
@@ -1563,6 +1563,11 @@ export class NPC {
   coopPuppet = false
   /** Co-op host: the guest commands this actor (its proxy and its own squad); the host's command menu never does. */
   coopRemoteCommand = false
+  /**
+   * Co-op guest mirror only: the host's allegiance rim attitude for this actor. Presentation only;
+   * `hostileToPlayer`, targeting and damage never read it.
+   */
+  coopRimAttitude?: AllegianceRimAttitude
   /** Co-op proxy: the guest player's own Blocking skill level, used by DamageRouter shield mitigation. */
   coopBlockingLevel?: number
   private coopLastAction: CombatAction = 'idle'

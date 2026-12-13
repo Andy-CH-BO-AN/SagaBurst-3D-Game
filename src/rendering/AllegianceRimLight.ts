@@ -28,6 +28,11 @@ export interface AllegianceRimActor {
   readonly combatOwnership?: CombatOwnership
   readonly coopPuppet?: boolean
   readonly townCategory?: 'civilian'
+  /**
+   * Co-op guest mirror: the attitude the host computed for this actor. The guest page has none of
+   * the host's Town retaliation, Duel, ownership or siege state, so it shows the host's answer.
+   */
+  readonly coopRimAttitude?: AllegianceRimAttitude
 }
 
 let townFightsForPlayer = false
@@ -47,6 +52,7 @@ export function setAllegianceRimTownAllied(value: boolean): void { townFightsFor
  */
 export function allegianceRimAttitude(actor: AllegianceRimActor): AllegianceRimAttitude {
   if (actor.dead) return 'neutral'
+  if (actor.coopRimAttitude) return actor.coopRimAttitude
   if (actor.hostileToPlayer) return 'hostile'
   // combat-faction: rim tier only (player side vs bystander); hostility is decided above.
   if (actor.faction === Faction.PLAYER || actor.combatOwnership || actor.coopPuppet) return 'ally'
