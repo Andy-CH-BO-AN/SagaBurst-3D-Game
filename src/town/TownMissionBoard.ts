@@ -438,7 +438,7 @@ export class TownMissionBoard {
       const row = document.createElement('article'); row.className = 'town-product'
       const name = document.createElement('strong'); name.textContent = `${race.name} · 指揮官 · ${raceStageOpponentLabel(race)}`
       const details = document.createElement('small')
-      details.textContent = `指揮官 ${race.sprint ? 'Sprint' : 'Normal（不衝刺）'} · 玩家可衝刺 · 勝利 ${race.merit} 軍功 · ${this.host.profile.completedRaceIds?.includes(race.id) ? '已完成' : '未完成'}`
+      details.textContent = `指揮官${race.sprint ? '會衝刺' : '不衝刺'} · 勝利 ${race.merit} 軍功 · ${this.host.profile.completedRaceIds?.includes(race.id) ? '已完成' : '未完成'}`
       const accept = button(row, '接受賽馬', () => this.host.accept({ kind: 'race', raceId: race.id }))
       accept.disabled = Boolean(this.host.profile.activeRace || this.host.profile.activeMission || this.host.profile.activeOutpostMission)
       row.prepend(name, details); panel.append(row)

@@ -139,9 +139,9 @@ export class CareerRaceController {
 
   accept(id: RaceId, fresh: CareerProfile, options: { story?: boolean } = {}): boolean {
     const definition = MOUNTED_RACES.find(race => race.id === id), p = this.player(), mount = p.currentMount
-    if (!definition || !mount || !this.canEnter(fresh)) { this.error = '需實際騎乘自己持有、可用的地面坐騎，且沒有其他任務或賽馬。'; return false }
+    if (!definition || !mount || !this.canEnter(fresh)) { this.error = '騎上你自己的馬再來，手上也不能有別的任務。'; return false }
     if (options.story && (id !== RACE_STORY_RACE_ID || !this.canEnterStoryRace(fresh))) {
-      this.error = '指揮官的邀請需要騎乘你自己持有的普通軍用戰馬，並且沒有其他任務或賽馬。'; return false
+      this.error = '指揮官要你騎自己的軍用戰馬來，手上也不能有別的任務。'; return false
     }
     this.navigation.sync(this.obstacles)
     const captain = this.residents.find(r => r.spec.id === 'captain' && !r.npc.dead && !r.npc.hostileToPlayer)
@@ -149,7 +149,7 @@ export class CareerRaceController {
     if (!captain || !commander || !this.startSlotsLegal() || !this.routePlanValid()
       || !this.navigation.areConnected(captain.npc.combatPosition, RACE_START)
       || !this.navigation.areConnected(commander.npc.combatPosition, RACE_START)) {
-      this.error = 'Captain、指揮官或北門起跑路線暫時不可用，請確認城門與路面。'; return false
+      this.error = '北門那邊暫時跑不了，晚點再來。'; return false
     }
     const sessionId = crypto.randomUUID(), origin = position(mount.group.position, mount.group.rotation.y)
     const makeRider = (actorId: string, mountId: RaceMountId, point: RacePosition, hp: number, mountHp: number): RaceRider => ({
@@ -157,7 +157,7 @@ export class CareerRaceController {
       mounted: true, dead: false, checkpoint: 0,
     })
     const spawn = commander.npc.combatPosition
-    if (!this.legalSegment(spawn, spawn)) { this.error = '指揮官所在位置沒有足夠坐騎空間。'; return false }
+    if (!this.legalSegment(spawn, spawn)) { this.error = '指揮官身邊太擠，換個空曠點的地方。'; return false }
     const opponentMount = pickRaceOpponentMount(definition)
     const session: CareerRaceSession = { version: 1, scheduleVersion: RACE_SCHEDULE_VERSION, ...(options.story ? { story: RACE_STORY_ID } : {}), deployed: false, id: sessionId, raceId: id, phase: 'guiding', countdownSeconds: 10,
       elapsedSeconds: 0, gameSeconds: 0, phaseSeconds: 0, waypoint: 0,
@@ -169,7 +169,7 @@ export class CareerRaceController {
     const next = cloneCareerProfile(fresh); next.activeRace = session
     // The accepted invitation and the session it may settle are saved together, or not at all.
     if (options.story && !activateCareerStoryEvent(next, RACE_STORY_ID, sessionId)) { this.error = '指揮官的邀請已不可用。'; return false }
-    if (!this.commit(next)) { this.error = '參賽狀態保存失敗，比賽尚未部署。請重試。'; return false }
+    if (!this.commit(next)) { this.error = '報名沒存好，比賽還沒開始。請再試一次。'; return false }
     this.session = structuredClone(session); this.captain = captain; this.captainHp = captain.npc.hp
     this.lastPlayerMount = p.currentMount
     this.deploy(true)
@@ -235,7 +235,7 @@ export class CareerRaceController {
       }).catch(() => {
         this.preloadInFlight = false
         if (this.session?.id !== s.id) return
-        this.error = '賽手坐騎資源載入失敗，正在重試；賽事與對手已保留。'
+        this.error = '賽馬還沒牽來，正在重試。比賽不會取消。'
         this.deployRetry = { initial, restoring, sessionId: s.id, at: Date.now() + RACE_DEPLOY_RETRY_MS }
       })
       return
@@ -254,7 +254,7 @@ export class CareerRaceController {
   private enqueueDeployment(s: CareerRaceSession, initial: boolean, restoring: boolean): void {
     this.batch = gameplayNpcSpawns.batch(() => {
       this.disposeRacer()
-      this.error = s.story ? '賽手部署失敗；可取消本次賽馬（不計勝負），或重新載入重試同場賽事。' : '賽手部署失敗；重新載入可重試同場賽事。'
+      this.error = s.story ? '賽手沒能就位。可以取消（不算勝負），或重新載入再跑同一場。' : '賽手沒能就位。重新載入可以再跑同一場。'
     })
     this.batch.enqueue(s.opponent.actorId, () => {
       this.borrowedCommander = this.residents.find(r => r.spec.id === TOWN_COMMANDER_ID)
@@ -607,7 +607,7 @@ export class CareerRaceController {
           return findMountParkingPoint(point, options)
         },
       })
-      if (plan.status === 'blocked') { this.error = '鎮內沒有合法返回位置（含停馬位），請稍後重試。'; return false }
+      if (plan.status === 'blocked') { this.error = '城裡暫時找不到停馬的地方，請稍後再試。'; return false }
       const standing = player.mounted && !player.dead && !plan.dismount
       target = { x: plan.point.x, z: plan.point.z, y: standing ? plan.point.y : standingPlayerY(plan.point.y), yaw: plan.point.yaw }
       if (plan.mountPark) mountTarget = { x: plan.mountPark.x, z: plan.mountPark.z, y: groundAt(plan.mountPark.x, plan.mountPark.z), yaw: plan.point.yaw }
@@ -616,7 +616,7 @@ export class CareerRaceController {
     const next = raceReturnProfile(current, player, target, this.player().maxHp, { dismount, mountDestination: mountTarget, cancelStoryRace })
     if (!next) return false
     if (!this.commit(next)) {
-      if (cancelStoryRace) this.error = '取消賽馬的存檔失敗，請重試。'
+      if (cancelStoryRace) this.error = '取消沒存好，請再試一次。'
       return false
     }
     this.error = ''

@@ -114,7 +114,7 @@ const CAPTAIN_STEPS: Record<string, TutorialStepSpec> = {
       { label: '查看左側小隊欄' },
       { label: '30 名演練 AI' },
     ],
-    note: '演練傷亡不影響城防與私兵',
+    note: '演練中倒下的人不會真的死',
   },
   selected: {
     icon: 'flag',
@@ -253,7 +253,7 @@ export class CareerTutorialScene {
     const loaded = this.store.loadChecked()
     if (!loaded.profile || loaded.error || loaded.profile.tutorial?.careerId !== launch.careerId
       || loaded.profile.tutorial.session?.id !== launch.sessionId || loaded.profile.tutorial.session.stage !== launch.stage) {
-      throw new Error('教學與目前生涯角色不符，請返回城鎮後重試。')
+      throw new Error('這段訓練跟你目前的角色對不上，請回城鎮再試。')
     }
     this.profile = loaded.profile
     this.root.id = 'career-tutorial-scene'
@@ -366,7 +366,7 @@ export class CareerTutorialScene {
       return
     }
     if (result.reason === 'rejected') return
-    this.setStatus('尚未保存；完成與獎勵尚未提交，請重試。', 'error')
+    this.setStatus('還沒存好，獎勵也還沒發，請再試一次。', 'error')
     this.pending = () => this.operation(event)
     this.retry.hidden = false
     this.syncCardClass()
@@ -409,7 +409,7 @@ export class CareerTutorialScene {
       this.guide.hide(); return
     }
     if (frame.dead) {
-      this.setStatus('演練中倒下不扣生涯軍功；可安全重置或返回城鎮。', 'warn')
+      this.setStatus('演練中倒下不扣軍功，可以重來或回城。', 'warn')
       this.guide.hide(); return
     }
     if (this.launch.stage === 'captain') {
@@ -420,7 +420,7 @@ export class CareerTutorialScene {
       this.guide.hide(); return
     }
     if (!frame.inputLocked && !this.complete) {
-      this.setStatus('點擊遊戲畫面取得滑鼠控制；Esc 可釋放游標。', 'warn')
+      this.setStatus('點一下畫面開始操作，Esc 放開滑鼠。', 'warn')
       this.guide.hide(); return
     }
     if (this.statusTone === 'warn' && !this.pending) {
@@ -511,7 +511,7 @@ export class CareerTutorialScene {
     const result = commitCareerTutorial(this.store, this.launch.careerId,
       next => deferCareerTutorial(next, this.launch.stage), this.launch.sessionId)
     if (!result.ok) {
-      this.setStatus('返回狀態尚未保存，仍留在本場。請重試。', 'error')
+      this.setStatus('還沒存好，你還在這裡。請再試一次。', 'error')
       this.pending = () => this.returnToTown()
       this.retry.hidden = false
       this.syncCardClass()
@@ -614,12 +614,12 @@ export class CareerTutorialScene {
       this.title.textContent = state.replay
         ? '重播完成 · 正在返回城鎮'
         : this.launch.stage === 'recruit'
-          ? '訓練完成 · 100 軍功已入帳'
+          ? '訓練完成 · 軍功 +100'
           : '指揮訓練完成 · 正在返回城鎮'
       this.renderFlow([])
       this.renderChecks([])
       this.note.textContent = state.replay
-        ? '不重複發放軍功，也不計入正式任務'
+        ? '重播不發軍功'
         : this.launch.stage === 'recruit'
           ? '回城後前往武器店購買第一把武器'
           : '回城後可到人力資源中心招募私兵'

@@ -165,7 +165,7 @@ describe('Town load failure recovery', () => {
     const first = store.loadChecked().profile!
     expect(first).toMatchObject({ faction: 'viking', rank: 'recruit', ownedWeapons: [], equipment: {}, inventory: { quantities: {} } })
     expect(first.starterWeaponId).toBeUndefined()
-    expect(view.showError).toHaveBeenCalledWith(expect.stringContaining('角色與教學已保存'))
+    expect(view.showError).toHaveBeenCalledWith(expect.stringContaining('角色存好了'))
     expect(view.showError).not.toHaveBeenCalledWith(expect.stringContaining('asset unavailable'))
     expect(view.setVisible).toHaveBeenLastCalledWith(true)
     expect(view.dispose).not.toHaveBeenCalled()
@@ -210,7 +210,7 @@ describe('Town load failure recovery', () => {
     expect(start).toHaveBeenCalledOnce()
     expect(savedAtCreation).toHaveLength(1)
     expect(local.getItem(CAREER_STORAGE_KEY)).toBe(serialized)
-    const retry = body.children.flatMap(child => child.children).find(child => child.textContent === '重試轉場')
+    const retry = body.children.flatMap(child => child.children).find(child => child.textContent === '再試一次')
     expect(retry).toBeDefined()
     local.failWrites = false
     retry!.onclick!()

@@ -68,19 +68,19 @@ export class MissionGuide {
     this.root.hidden = false
     if (context === 'travel-encounter' && target) {
       this.pointAt(playerPosition, cameraYaw, target)
-      this.setPill(`途中遇敵 · 協助隊伍 · 剩餘 ${remainingEnemies} 人`)
+      this.setPill(`途中遇襲 · 擊退敵人 · 還剩 ${remainingEnemies}`)
       return
     }
     if (context === 'captain-sweep' && target && (phase === 'ASSEMBLING' || phase === 'MARCHING' || phase === 'ENGAGING')) {
       const distance = this.pointAt(playerPosition, cameraYaw, target)
-      if (phase === 'ENGAGING') this.setPill(`消滅盜匪 · 剩餘 ${remainingEnemies} 人`)
+      if (phase === 'ENGAGING') this.setPill(`消滅盜匪 · 還剩 ${remainingEnemies}`)
       else this.setPill('前往盜匪營地', distance)
       return
     }
     if (phase === 'ENGAGING') {
       this.arrow.style.opacity = '.18'
       this.arrow.style.transform = 'rotate(-90deg) scale(.7)'
-      this.setPill(context === 'mounted-field' ? `消滅敵軍 · 剩餘 ${remainingEnemies} 人` : fieldMissionEngagementLabel('bandit', remainingEnemies))
+      this.setPill(context === 'mounted-field' ? `擊退敵軍 · 還剩 ${remainingEnemies}` : fieldMissionEngagementLabel('bandit', remainingEnemies))
       return
     }
     if (!target || phase === 'RESULT') { this.hide(); return }
@@ -114,7 +114,7 @@ export class MissionGuide {
     this.root.hidden = false
     const distance = this.pointAt(playerPosition, cameraYaw, target)
     if (phase === 'RETURNING') this.setPill('返回城鎮', distance)
-    else if (distance < 12) this.setPill('已抵達巡邏隊 · 按 Q 下達命令')
+    else if (distance < 12) this.setPill('巡邏隊就位 · Q 下令')
     else this.setPill('前往巡邏隊長', distance)
   }
 
@@ -136,17 +136,17 @@ export class MissionGuide {
       if (distance > 8) {
         this.arrow.style.opacity = '.78'
         this.arrow.style.transform = `rotate(${missionGuideArrowAngle(dx, dz, cameraYaw)}rad)`
-        this.setPill(`敵軍來襲倒數 ${Math.ceil(preparationRemaining)} 秒 · 前往${gateLabel ?? '防守位置'}`, distance)
+        this.setPill(`敵軍 ${Math.ceil(preparationRemaining)} 秒後來襲 · 趕往${gateLabel ?? '防守位置'}`, distance)
       } else {
         this.arrow.style.opacity = '.18'
         this.arrow.style.transform = 'rotate(-90deg) scale(.7)'
-        this.setPill(`敵軍來襲倒數 ${Math.ceil(preparationRemaining)} 秒 · ${gateLabel ? `${gateLabel} · ` : ''}原地準備迎戰`)
+        this.setPill(`敵軍 ${Math.ceil(preparationRemaining)} 秒後來襲 · ${gateLabel ? `${gateLabel} · ` : ''}就地備戰`)
       }
       return
     }
     this.arrow.style.opacity = '.18'
     this.arrow.style.transform = 'rotate(-90deg) scale(.7)'
-    this.setPill(`守住${gateLabel ?? '城鎮'} · 敵軍剩餘 ${remainingEnemies} 人 · 平民死亡 ${civilianDeaths}/10`)
+    this.setPill(`守住${gateLabel ?? '城鎮'} · 敵軍還剩 ${remainingEnemies} · 居民遇害 ${civilianDeaths}/10`)
   }
 
   /** Reuses the mission arrow for Career battles at the real Campaign Outpost. */

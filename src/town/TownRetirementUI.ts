@@ -10,7 +10,7 @@ import './retirement-ending.css'
 
 const RETIREMENT_DETAIL = '完成十場指揮官任務，並至少一次守住敵軍全線進攻後，即可申請退休。'
 const RETIREMENT_DIALOGUE = '十場勝利。連敵軍的全線進攻，也沒能從你手中奪走這座城。\n\n你替這裡流的血已經夠多了。軍隊會記得你，城鎮也會記得你。\n\n交回軍令吧。帶上真正屬於你的士兵，到城外完成最後一次點名。\n\n謝謝你所做的一切。願你往後，不必再為任何人的命令拔劍。'
-const RETIREMENT_CONFIRMATION = '退休將永久結束你的 Commander 生涯。\n\n你將失去城鎮部隊指揮權，私人部隊會隨你離開。\n\n此選擇將進入 Career 結局，無法撤回。'
+const RETIREMENT_CONFIRMATION = '退休，就是放下指揮官的軍令。\n\n城鎮的軍隊不再聽你號令，只有你的私兵會跟你走。\n\n這是你生涯的最後一章，選了就不能回頭。'
 
 function button(parent: HTMLElement, label: string, action: () => void): HTMLButtonElement {
   const button = document.createElement('button')
@@ -216,7 +216,7 @@ export function showCommanderRetirementEnding(profile: CareerProfile, actions: {
   confirmation.setAttribute('aria-describedby', 'retirement-confirm-warning')
   const card = make('div', 'retirement-confirm-card')
   const warningTitle = make('h2', '', '開啟新生涯？'); warningTitle.id = 'retirement-confirm-title'
-  const warning = make('p', '', '開啟新生涯將取代目前的 Career 存檔。確認後選擇陣營，成功保存時才會取代；取消將保留這段生涯。')
+  const warning = make('p', '', '開始新生涯，會取代目前這段。選好陣營、存檔成功後才會換掉；取消的話，這段生涯原封不動。')
   warning.id = 'retirement-confirm-warning'
   card.append(warningTitle, warning)
   const confirm = addButton(card, '確認，選擇陣營', () => { dispose(); actions.newCareer() }, 'retirement-primary')

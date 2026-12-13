@@ -257,7 +257,7 @@ describe('Commander invitation race', () => {
       return { accepted: controller.accept('race-1', profile()), error: controller.error }
     }
     expect(accept({ box, isBarricade: false, physicalPassable: true, projectilePassable: true }).accepted).toBe(true)
-    expect(accept({ box, isBarricade: false })).toEqual({ accepted: false, error: '指揮官所在位置沒有足夠坐騎空間。' })
+    expect(accept({ box, isBarricade: false })).toEqual({ accepted: false, error: '指揮官身邊太擠，換個空曠點的地方。' })
   })
 
   it('does not pay before the result is saved, and pays once after a retry and a reload', () => {

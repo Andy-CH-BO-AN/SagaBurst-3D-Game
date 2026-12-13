@@ -64,13 +64,19 @@ export function showCoopLobby(onBack: () => void, onEnterCareer: () => void, onG
   const desktop = Boolean((window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop)
   card.append(
     el('h1', { textContent: '區網合作 CO-OP' }),
-    el('p', { className: 'coop-muted', textContent: '最多四台電腦（主機加 3 位隊友）連同一個 WiFi／區網。所有隊友都會跟著主機進入同一個城鎮、戰場或競技場：城鎮裡可以一起走動、各自借馬；競技場單挑最多變成 4v1；賽馬所有玩家與指揮官同場，最快的人才有獎勵。主機照自己的階級指揮任務部隊與私兵；隊友只能指揮自己的 HR 私兵（隊友會帶自己存檔裡的私兵參戰）。賽馬獎勵、任務軍功、戰鬥技能經驗，以及你在和平城鎮自行使用的商店／馬廄／HR／晉升服務會存入你自己的存檔；主機的任務進度與城鎮敵對／叛變結果不會改寫你的存檔。' }),
+    el('p', { className: 'coop-muted', textContent: '最多 4 人（主機＋3 位隊友）連同一個 WiFi，一起進城、上戰場、闖競技場。' }),
+    el('details', { className: 'coop-muted' },
+      el('summary', { textContent: '合作規則' }),
+      ...['主機指揮任務部隊；隊友只指揮自己帶來的私兵。',
+        '你拿到的軍功、熟練度，和你自己在城裡買的東西，都存進你自己的存檔。',
+        '主機的任務進度和城鎮戰況，不會改到你的存檔。',
+        '競技場單挑最多 4 打 1；賽馬只有第一名拿獎勵。'].map(line => el('p', { textContent: `・${line}` }))),
     el('div', { className: 'coop-row' }, hostButton),
     el('div', { className: 'coop-row' }, address, joinButton),
     status, error,
     el('div', { className: 'coop-row' }, careerButton, leaveButton, backButton),
     el('p', { className: 'coop-muted', textContent: desktop
-      ? `桌面版會自動在連接埠 ${DEFAULT_COOP_PORT} 開房；第一次建立房間時，作業系統可能詢問是否允許區網連線，請選允許。`
+      ? `開房用連接埠 ${DEFAULT_COOP_PORT}。第一次開房時，系統若詢問是否允許區網連線，請選允許。`
       : `網頁版需要主機先在專案目錄執行 npm run coop:hub，並用 npm run dev -- --host 讓隊友開啟主機的網址。` }),
   )
   panel.append(card)
