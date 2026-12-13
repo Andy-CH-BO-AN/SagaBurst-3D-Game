@@ -12,6 +12,7 @@ import { PLAYER_RADIUS } from '../movement/MovementBalance'
 import { PLAYER_FOOT_OFFSET } from '../player/PlayerFootBody'
 import { Mount, MountState } from '../world/Mount'
 import { Faction, type NPC } from '../world/NPC'
+import { factionAttitude } from './CombatFaction'
 import type { Player } from '../player/Player'
 import { COMBAT_BALANCE, calculateMountImpactDamage } from './CombatBalance'
 import { damageNpc, damageReceiver, type DamageResult } from './DamageRouter'
@@ -218,7 +219,8 @@ export function resolveMountImpacts(
 
     for (const targetNpc of candidates) {
       if (targetNpc.dead) continue
-      if (targetNpc.faction === riderFaction) continue // Friendly fire strictly prevented
+      // Faction table only: the rider is known by faction, so the owned-party ↔ Town override does not apply here.
+      if (factionAttitude(riderFaction, targetNpc.faction) !== 'hostile') continue
       if (targetNpc.isMounted && targetNpc.mount === mount) continue // Do not damage own rider
 
       if (checkMountImpact(mount, targetNpc.combatPosition, 0.5)) {

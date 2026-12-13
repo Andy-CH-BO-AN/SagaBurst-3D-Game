@@ -90,6 +90,7 @@ function shieldDamage(target: NPC | Player, damage: number, context?: CombatDama
   const parried = isPerfectParry(target, context, result.blockedImpact)
   emitHitBlocked(context, player ? createPlayerCombatTargetRef(player) : createNpcCombatTargetRef(target as NPC), result.blockedImpact, parried)
   target.shieldCollider?.refreshVisibility()
+  // combat-faction: kept as before, without hostileToTarget only ENEMY sources give the Player block feedback (bandits do not). Open question.
   const hostile = context.hostileToTarget ?? context.source.allegiance === 'ENEMY'
   if (player && !player.spectatorOnly && hostile && context.source.actorType !== 'player' && result.blockedImpact > 0) {
     player.onShieldBlock?.(result.blockedImpact)

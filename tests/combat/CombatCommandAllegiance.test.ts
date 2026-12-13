@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { combatAllegiancesHostile, Faction } from '../../src/combat/CombatFaction'
+import { combatAllegiancesHostile, combatAttitudeTowardPlayer, Faction, PLAYER_COMBATANT } from '../../src/combat/CombatFaction'
 
 describe('Combat allegiance', () => {
   it('checks hostility against Town based on player hostility in either direction and keeps unowned player troops hostile', () => {
@@ -23,5 +23,20 @@ describe('Combat allegiance', () => {
     // Unowned player troops default to hostile against Town residents (#495 merged)
     expect(combatAllegiancesHostile({ faction: Faction.PLAYER }, { faction: Faction.TOWN })).toBe(true)
     expect(combatAllegiancesHostile({ faction: Faction.TOWN }, { faction: Faction.PLAYER })).toBe(true)
+  })
+
+  it('judges the Player like a player-owned party, so bandits and hostile residents attack it and peaceful residents do not', () => {
+    const cases = [
+      { actor: { faction: Faction.ENEMY }, foe: true },
+      { actor: { faction: Faction.BANDIT }, foe: true },
+      { actor: { faction: Faction.TOWN, hostileToPlayer: true }, foe: true },
+      { actor: { faction: Faction.TOWN, hostileToPlayer: false }, foe: false },
+      { actor: { faction: Faction.PLAYER }, foe: false },
+    ]
+    for (const { actor, foe } of cases) {
+      const label = `${actor.faction} hostileToPlayer=${actor.hostileToPlayer === true}`
+      expect(combatAttitudeTowardPlayer(actor.faction, actor.hostileToPlayer === true), label).toBe(foe ? 'hostile' : 'friendly')
+      expect(combatAllegiancesHostile(actor, PLAYER_COMBATANT), label).toBe(foe)
+    }
   })
 })

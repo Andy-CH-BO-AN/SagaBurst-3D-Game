@@ -71,6 +71,7 @@ import { prepareByzantineEquipment, preloadHighTierEquipment } from '../world/Hi
 import { preloadMakiRangerBow } from '../world/MakiRangerEquipment'
 import { Mount } from '../world/Mount'
 import { Faction, NPC } from '../world/NPC'
+import { factionAttitude } from '../combat/CombatFaction'
 import { OpeningBattleFormations } from '../battle/OpeningBattleFormation'
 import { battleFormationTraitsOf } from '../battle/FormationController'
 import { preloadPaladinEquipment } from '../world/PaladinEquipment'
@@ -802,7 +803,7 @@ export class CareerArenaCombatScene {
 
   /** NPC → NPC: only across teams (allegiance), only in live combat. */
   private damageBodyFrom(source: NPC, target: NPC, amount: number, method: CombatDamageMethod, contact?: CombatContact): void {
-    if (this.phase !== 'fight' || source === target || source.faction === target.faction || target.dead || source.dead || amount <= 0) return
+    if (this.phase !== 'fight' || source === target || factionAttitude(source.faction, target.faction) !== 'hostile' || target.dead || source.dead || amount <= 0) return
     damageNpc(target, amount, {
       contact: contact ?? source.unarmedContact ?? (method === 'melee' ? source.weaponSweep?.contact : undefined),
       source: createNpcCombatActorRef(source), method,
