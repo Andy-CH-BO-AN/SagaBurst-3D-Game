@@ -30,6 +30,7 @@ interface CivilianCommandOptions {
   townFaction: CareerProfile['faction']
   refitSceneKey?: string
   hasMountedCivilianClearance?(point: { x: number; z: number }, actorId: string): boolean
+  hasFootCivilianClearance?(point: { x: number; z: number }, actorId: string): boolean
   canPlaceMountedCivilian?(point: { x: number; z: number }, actorId: string): boolean
   canRefit?(actors: readonly NPC[], orders: readonly TacticalOrder[]): boolean
   onClaim?(npc: NPC): void
@@ -186,7 +187,7 @@ export class CivilianCommandSquadController {
       let restored = saved
       const profile = this.read()
       if (!isTownCommandRevokedByRetirement(profile) && !profile.activeMission && !profile.activeOutpostMission && profile.townEvent?.state !== 'hostile') {
-        const migrated = restoreCivilianMountClearance(saved, [...this.residentsById.values()].map(r => r.spec), this.options.canPlaceMountedCivilian, this.options.hasMountedCivilianClearance)
+        const migrated = restoreCivilianMountClearance(saved, [...this.residentsById.values()].map(r => r.spec), this.options.canPlaceMountedCivilian, this.options.hasMountedCivilianClearance, this.options.hasFootCivilianClearance)
         if (migrated !== saved) {
           const next = cloneCareerProfile(profile); next.civilianCommandSquad = migrated
           // A denied save falls back to the original checkpoint, including its deaths.
