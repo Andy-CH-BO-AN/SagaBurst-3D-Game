@@ -79,7 +79,7 @@ import { PLAYER_FOOT_OFFSET } from '../player/PlayerFootBody'
 import { MOUNT_BODY_HEIGHT, MOUNT_MOVEMENT_RADIUS } from '../world/MountGroundBody'
 import { resolveEntityCollision, type ObstacleData } from '../world/Terrain'
 import { coopSession, type CoopSession } from '../coop/CoopLink'
-import { announceCoopScene, coopGuestCharacterAssets, coopGuestPlayerSource, isCoopGuestLaunch, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
+import { announceCoopScene, coopGuestCharacterAssets, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from '../coop/CoopMission'
 
 const RESUME_GRACE_SECONDS = 3
@@ -454,7 +454,7 @@ export class CareerArenaCombatScene {
       if (released && !location.search.includes('nolock')) this.openPauseMenu()
     }, { signal })
     window.addEventListener('keydown', e => {
-      if (this.disposed || this.coopGuest || !this.started || this.settlementPending || this.phase === 'result' || this.pickupRetry) return
+      if (this.disposed || !this.started || !this.coopGuest && (this.settlementPending || this.phase === 'result' || this.pickupRetry)) return
       if (this.pauseMenuOpen) {
         if (!e.repeat && e.code === 'KeyS') { e.preventDefault(); this.saveMissionManually(); return }
         if (!e.repeat && e.code === 'Escape') { e.preventDefault(); this.closePauseMenu(); return }
@@ -1119,8 +1119,19 @@ export class CareerArenaCombatScene {
   }
 
   private openPauseMenu(message?: string): void {
-    if (this.disposed || this.coopGuest || !this.started || this.settlementPending || this.phase === 'result' || this.pickupRetry || this.equipment?.visible) return
+    if (this.disposed || !this.started || this.equipment?.visible) return
+    if (!this.coopGuest && (this.settlementPending || this.phase === 'result' || this.pickupRetry)) return
     if (this.panelOpen && !this.pauseMenuOpen) return
+    if (this.coopGuest) {
+      // The trial / prison break is the host's: a guest neither saves nor reloads it, it leaves the room.
+      this.openPanel('合作模式 · 暫停', message ?? '你正在主機的競技場裡，勝負與存檔由主機處理。')
+      this.pauseMenuOpen = true
+      this.input.clear()
+      if (document.pointerLockElement) document.exitPointerLock?.()
+      this.button('繼續', () => this.closePauseMenu())
+      this.button('離開房間', () => { this.closePauseMenu(); void leaveCoopGuestRoom() })
+      return
+    }
     const body = message ?? '按 S 手動存檔目前任務進度；直接返回主選單不會自動存檔，下次進入將從任務開頭重新開始。'
     this.openPanel('生涯模式 · 暫停', body)
     this.pauseMenuOpen = true

@@ -13,7 +13,9 @@
 - `electron/coop-hub.cjs` 是只轉送訊息的中繼：一 host（座位 0）與最多 3 個 guest（座位 1–3），滿員以 4001、版本（`v`，`COOP_HUB_VERSION`）不符以 4002 拒絕。每個 frame 開頭一個 route byte（文字為座位數字或 `*`，binary 為座位或 0xff）：host 送出時指定目標座位或全體客機；客機只能送給主機；hub 轉送前改寫成發送者座位，hub 通知以 `h` 開頭。客機以 `key` 重連時，若原座位仍空就拿回原座位。桌面版主程序同時記住自己的座位與在線座位（`CoopLinkState.seat`／`peers`），頁面重載後 `CoopSession.init` 沿用；任何來自某座位的訊息也視為該座位在線。桌面版由主程序在 `coop-net.cjs` 持有 `ws`，經 `preload.cjs` 的 `window.sagaburstCoop` IPC 提供給頁面，所以整頁重載不斷線；網頁版用 `npm run coop:hub` 直接連 WebSocket，重載後依 sessionStorage 重連。
 - `CoopSession`（`CoopLink.ts`）管理連線狀態、在線座位（`peers`／`isPeer`）與訊息分派；`send(message, to?)` 預設送全體客機（客機一律送主機），listener 收到發送者座位。控制訊息用 JSON，世界快照用 `CoopProtocol` binary 格式。
 - `CoopLaunch`：主機的 `launchCareerCombat` 每次啟動都廣播設定與 Career／RPG／Campaign 存檔位元組及 `sagaburst*` session；客機暫存後整頁重載，`main.ts` 在所有恢復路由**之前**處理。任務中客機的 `gameStorage()`（`src/save/GameStorage.ts`）換成主機存檔的記憶體副本，客機自己的 session 先備份、離開後還原，因此客機 localStorage **不被讀寫**。同一 launch id 不重複重載。
-- 場景切換：主機切換 Game／Town／競技場／試煉／越獄時宣告新場景，房間內所有客機跟著重載（`hello` 的客機單獨收到目前場景）；`end` 或斷線時客機顯示返回畫面。主機從戰場返城不送 `end`，而在寫入返城存檔後以 `announceCoopTownReturn` 宣告 Town，並在 Town 就緒時以同一 launch id 再宣告；客機不再重載，只重送 `ready` 與私兵。
+- 場景切換：主機切換 Game／Town／競技場／試煉／越獄時宣告新場景，房間內所有客機跟著重載（`hello` 的客機單獨收到目前場景）；`end` 或斷線時客機顯示返回畫面。戰場在 `launchCareerCombat` 開始載入時就宣告；Town、競技場、試煉、越獄由 `CareerTownEntry` 在建場景**之前**以 `announceCoopSceneEarly` 宣告（戰場返城為 `announceCoopTownReturn`），id 暫存於 sessionStorage，場景就緒時以同一 launch id 再宣告，所以客機與主機並行載入、不再重載，只重送 `ready` 與私兵；暫存 id 只給同種場景沿用。主機從戰場返回主選單送 `end`。
+- 主機離席：新手教學與練習場是單人場景，不建 `CoopHostMission`；`launchCareerTutorial` 以 `announceCoopHostAway` 通知客機（之後 `hello`／`ready` 的客機也會收到 `hostAway`），客機留在主機最後的 Town，直到主機宣告下一個場景。
+- 客機離開：各場景客機的暫停選單（Esc 或釋放指標鎖）只有「繼續」與「離開房間」（`leaveCoopGuestRoom`），不提供存檔或「上一頁／返回主選單」——那些會拆掉主機鏡像或重載回同一任務。
 
 ## 角色與模擬
 
@@ -39,7 +41,7 @@
 - 客機在城鎮不能接任務、使用 Tab／Q 或指揮。可騎自己或本頁的馬（`keepCoopBorrowedMount`）；借馬廄馬時以 `stable:<index>` 回報，主機 `syncCoopLentHorse` 把每位客機借走的馬移出場景，歸還後放回；`townState.lent` 告知各客機哪些馬已被其他隊友借走，那些馬不能再借（同一匹以低座位優先）。
 - 主機開選單時，隊友在線且無結果、賽馬或退休終局，`coopWorldKeepsRunning` 讓城鎮照常模擬、只暫停主機操作；結算與返城仍等選單關閉。
 - 城鎮敵對（同進退）：客機命中由 `coopGuestHitsTown` 依主機出手的同一分流處理——敵方 NPC／坐騎走 `hitFieldNpc`／`hitBattlefieldMount`，居民與城鎮動物走 `prepareDamage` → 傷害 → `activateHostility` → `persistCasualties`，所以任一方打居民都觸發全鎮追擊。`combatAllegiancesHostile` 把傀儡視為玩家方；`TownMissionCombat` 把所有活傀儡（`coopPartners`）加入名冊、grid 與敵方對手清單，命中經 `damageCoopPartner`（帶被打的傀儡）。`coopTeamDown`：所有玩家都倒下才 `player_defeated`。主機結算後送 `townResult`，客機僅以 `formatCoopTownResultNotice` 顯示結果通知，不寫入或強制叛變客機自己的單人存檔。
-- 客機服務：`TownScene` 的 `store`／`profile` 換成客機自己的，商店、坐騎、HR、晉升、Tab 裝備照原規則，但改走 `commitCoopGuestProfile`——**只寫角色與技能，不寫城鎮世界**（指揮隊、巡邏、巨鷹駐軍、私兵部署、任務）。接任務、教學、劇情與退役對客機關閉；敵對時服務暫停（`townState`）；找服務 NPC 用主機鏡像位置（`servicePoint`）。沒有生涯存檔的客機不開放服務。
+- 客機服務：`TownScene` 的 `store`／`profile` 換成客機自己的，商店、坐騎、HR、晉升、Tab 裝備照原規則，但改走 `commitCoopGuestProfile`——**只寫角色與技能，不寫城鎮世界**（指揮隊、巡邏、巨鷹駐軍、私兵部署、任務）。接任務、教學、劇情與退役對客機關閉；敵對時服務暫停（`townState`）；找服務 NPC 用主機鏡像位置（`servicePoint`），服務問號也移到對應的鏡像 NPC 上、依客機的 `serviceAvailable` 顯示。主機離席（`hostAway`）時城鎮視為和平、服務全開；主機沒鏡像過的服務居民由客機本頁的居民原地待命代替。沒有生涯存檔的客機不開放服務。
 
 ## 客機軍功（各算各的）
 
