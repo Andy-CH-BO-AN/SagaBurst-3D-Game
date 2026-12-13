@@ -17,7 +17,7 @@ import { CAVALRY_SWEEP_BANDITS } from '../career/CavalrySweep'
 import { COMMANDER_DECAPITATION_ID,COMMANDER_MISSION_CATALOG,getCommanderMissionAvailability } from '../career/CommanderMissionCatalog'
 import { HEAVY_FIELD_MISSION_CATALOG,getHeavyFieldMissionAvailability } from '../career/HeavyFieldMission'
 import { VETERAN_MISSION_CATALOG,getVeteranMissionAvailability } from '../career/VeteranMission'
-import { missionBoardCopy } from './MissionBoardCopy'
+import { ARENA_TRIAL_INTRO,RECRUIT_BOARD_OUTRO,missionBoardCopy } from './MissionBoardCopy'
 import type { TownTutorialController } from './TownTutorialController'
 
 /** A mission the player chose on the board; the scene runs the matching accept transaction. */
@@ -56,11 +56,11 @@ function button(parent: HTMLElement, label: string, action: () => void): HTMLBut
  * One mission card, read the way a player scans a quest board: the Sergeant's line on what the job means for the town,
  * then goal and forces in one row; exact counts, timings and command rules stay one click away under 「作戰細節」.
  */
-function missionCard(name: string, copyId: string, facts: string, intel: string): HTMLElement {
+function missionCard(faction: CareerProfile['faction'], name: string, copyId: string, facts: string, intel: string): HTMLElement {
   const row = document.createElement('article'); row.className = 'town-product'
   const title = document.createElement('strong'); title.textContent = name
   row.append(title)
-  const copy = missionBoardCopy(copyId)
+  const copy = missionBoardCopy(copyId, faction)
   if (copy) {
     const hook = document.createElement('p'); hook.className = 'town-mission-hook'; hook.textContent = `「${copy.hook}」`
     row.append(hook)
@@ -134,7 +134,7 @@ export class TownMissionBoard {
           const stage = getDefenseCampaignStage(stageId)
           const unlocked = isCareerOutpostUnlocked(this.host.profile, stageId)
           const completed = this.host.profile.completedOutpostStages?.includes(stageId)
-          const row = missionCard('前哨防守 ' + ['I', 'II', 'III'][stageId - 1], `outpost-${stageId}`,
+          const row = missionCard(this.host.profile.faction, '前哨防守 ' + ['I', 'II', 'III'][stageId - 1], `outpost-${stageId}`,
             `守軍 ${stage.defenderDeployment.maxUnits} 人＋你｜敵軍 ${stage.attackerArmy.totalUnits} 人｜${completed ? '已完成，可重複挑戰' : unlocked ? '可接取' : '需要晉升為士兵'}`,
             '你是守軍中的一名士兵，聽從隊長命令；戰死後可繼續觀戰。')
           if (unlocked) button(row, '接受防守任務', () => this.host.accept({ kind: 'outpost', stageId }))
@@ -143,7 +143,7 @@ export class TownMissionBoard {
       }
       const reliefUnlocked = isCareerOutpostReliefUnlocked(this.host.profile)
       const reliefMountReady = Boolean(resolveCareerReliefMount(this.host.profile))
-      const relief = missionCard('騎兵救援', 'outpost-relief',
+      const relief = missionCard(this.host.profile.faction, '騎兵救援', 'outpost-relief',
         `我方 50 騎（含你）｜敵軍 60 人${!reliefUnlocked ? '｜需要晉升為士兵' : !reliefMountReady ? '｜需要一匹可使用的自有坐騎' : ''}`,
         '殲滅全部敵軍。你戰死後可繼續觀戰。')
       if (reliefUnlocked && reliefMountReady) button(relief, '接受騎兵救援', () => this.host.accept({ kind: 'outpost-relief' }))
@@ -151,7 +151,7 @@ export class TownMissionBoard {
     }
     const missions = availableCareerMissionsForPage(this.host.profile, selectedPage)
     if (selectedPage === 'recruit' && !resolveCareerReliefMount(this.host.profile)) {
-      const row = missionCard('騎兵清剿', 'career-cavalry-sweep', '需要一匹自有坐騎（可到馬店購買）',
+      const row = missionCard(this.host.profile.faction, '騎兵清剿', 'career-cavalry-sweep', '需要一匹自有坐騎（可到馬店購買）',
         getRecruitMissionTemplate('career-cavalry-sweep')?.briefing ?? '')
       const locked = document.createElement('button'); locked.textContent = '需要坐騎'; locked.disabled = true; row.append(locked)
       panel.append(row)
@@ -160,7 +160,7 @@ export class TownMissionBoard {
     for (const template of missions) {
       if (!('risk' in template)) continue
       const enemy = template.kind === 'cavalry-sweep' ? CAVALRY_SWEEP_BANDITS : template.kind === 'bandit' ? template.banditCount : null
-      const row = missionCard(template.name, template.id,
+      const row = missionCard(this.host.profile.faction, template.name, template.id,
         enemy === null ? '' : `我方 ${template.friendlyCombatants} 人（含你）｜盜匪 ${enemy} 人｜風險 ${template.risk}`,
         template.kind === 'cavalry-sweep' ? `${template.briefing}\n你只能跟隨騎兵隊行動，無指揮權。` : template.briefing)
       button(row, '接受任務', () => this.host.accept({ kind: 'mission', templateId: template.id }))
@@ -168,13 +168,13 @@ export class TownMissionBoard {
     }
     if (selectedPage === 'recruit') {
       const summary = document.createElement('p'); summary.className = 'town-summary'
-      summary.textContent = '「城外不太平，先從剿匪練起。等你升了軍階，我會交給你更要緊的差事。」'
+      summary.textContent = RECRUIT_BOARD_OUTRO[this.host.profile.faction]
       panel.append(summary)
     }
   }
   private renderVeteranPage(panel: HTMLElement): void {
     for (const definition of VETERAN_MISSION_CATALOG) {
-      const row = missionCard(definition.name, definition.id, `我方 ${definition.friendlyCombatants} 人（含你）｜敵軍 ${definition.enemyCombatants} 人`,
+      const row = missionCard(this.host.profile.faction, definition.name, definition.id, `我方 ${definition.friendlyCombatants} 人（含你）｜敵軍 ${definition.enemyCombatants} 人`,
         `${definition.briefing}\n你無指揮權；戰死後可觀戰。`)
       const availability = getVeteranMissionAvailability(this.host.profile, definition.id)
       const accept = document.createElement('button'); accept.className = 'town-button'
@@ -200,7 +200,7 @@ export class TownMissionBoard {
         : definition.id === CAPTAIN_EAGLE_BATTLE_ID ? `你的 ${this.host.profile.personalSquad?.members.length ?? 0} 名私兵會一同參戰`
         : `我方 ${definition.friendlyCombatants} 人（含你）｜敵軍 ${definition.enemyCombatants} 人`
       const rules = definition.id === CAPTAIN_EAGLE_BATTLE_ID ? '私兵依原本裝備參加空戰或地面作戰。' : '正式部隊與私兵可分別下令；兩者的有效戰績都會計入軍功。'
-      const row = missionCard(definition.name, definition.id, facts, `${definition.briefing}\n${rules}`)
+      const row = missionCard(this.host.profile.faction, definition.name, definition.id, facts, `${definition.briefing}\n${rules}`)
       const accept = document.createElement('button'); accept.className = 'town-button'
       accept.disabled = !availability.unlocked || definition.id === CAPTAIN_PATROL_COMMAND_ID && !patrol
       accept.textContent = availability.unlocked ? accept.disabled ? '巡邏隊暫時不可用' : '接受任務' : availability.reason ?? '目前無法接取'
@@ -215,7 +215,7 @@ export class TownMissionBoard {
       const availability = getCommanderMissionAvailability(this.host.profile, definition.id)
       const survival = '你戰死後可繼續觀戰，只要仍有友軍存活，戰鬥就會繼續。'
       const enemy = definition.id === COMMANDER_DECAPITATION_ID ? '全城守軍' : `${definition.enemyCombatants} 人`
-      const row = missionCard(definition.name, definition.id, `我方 ${definition.friendlyCombatants} 人（含你）｜敵軍 ${enemy}`,
+      const row = missionCard(this.host.profile.faction, definition.name, definition.id, `我方 ${definition.friendlyCombatants} 人（含你）｜敵軍 ${enemy}`,
         `${definition.briefing}\n${survival}`)
       const accept = document.createElement('button'); accept.className = 'town-button'
       accept.disabled = !availability.unlocked
@@ -227,7 +227,7 @@ export class TownMissionBoard {
   private appendHeavyFieldRows(panel: HTMLElement, minRank: 'soldier' | 'veteran' | 'captain'): void {
     for (const definition of HEAVY_FIELD_MISSION_CATALOG.filter(entry => entry.minRank === minRank)) {
       const availability = getHeavyFieldMissionAvailability(this.host.profile, definition.id)
-      const row = missionCard(definition.name, definition.id, `我方 ${definition.friendlyCombatants} 人（含你）｜敵軍 ${definition.enemyCombatants} 人｜風險 ${definition.risk}`,
+      const row = missionCard(this.host.profile.faction, definition.name, definition.id, `我方 ${definition.friendlyCombatants} 人（含你）｜敵軍 ${definition.enemyCombatants} 人｜風險 ${definition.risk}`,
         `${definition.briefing}\n${CAREER_RANKS.indexOf(this.host.profile.rank) >= CAREER_RANKS.indexOf('captain') ? '你可以帶私兵並下令。' : '你無指揮權。'}`)
       const accept = document.createElement('button'); accept.className = 'town-button'
       accept.textContent = availability.unlocked ? '接受任務' : availability.reason ?? '目前無法接取'
@@ -384,7 +384,7 @@ export class TownMissionBoard {
       const arena = this.trialArenaChoice ?? defaultDuelArenaForFaction(this.host.profile.faction)
       content.replaceChildren()
       const intro = document.createElement('p'); intro.className = 'town-summary'
-      intro.textContent = '「會打仗，不等於會一起打仗。上競技場跟自己人過過招，倒下只是下場休息，不會真的傷亡。」可重複挑戰並取得軍功。'
+      intro.textContent = `${ARENA_TRIAL_INTRO[this.host.profile.faction]}可重複挑戰並取得軍功。`
       const arenas = document.createElement('div'); arenas.setAttribute('role', 'group'); arenas.setAttribute('aria-label', '試煉場地')
       for (const id of DUEL_ARENA_IDS) {
         const choice = document.createElement('button'); choice.className = 'town-button'; choice.textContent = DUEL_ARENA_LABELS[id]
