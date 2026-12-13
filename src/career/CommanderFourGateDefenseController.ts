@@ -41,7 +41,7 @@ import { townSiegeFrame, townSiegeRampId, TOWN_SIEGE_DOCK_INWARD } from './TownF
 import { SIEGE_RAMP, type TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import type { MobileSiegeRampState } from '../campaign/MobileSiegeRampController'
 import { advanceCommanderFourGateDefenseCombat, advanceCommanderFourGateDefensePreparation, skipCommanderFourGateDefensePreparation, COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS, fourGateRemainingTargets, fourGateTargetsAccounted, recordNativeTownGuardCombat, resolveCommanderFourGateDefenseOutcome } from './CommanderFourGateDefenseState'
-import { FOUR_GATE_DEFENDER_CHARGE, fourGateHalfDown, fourGateHallShouldCharge, fourGateNorthReserveShouldCharge, fourGateHeavyCavalryShouldCharge, fourGateSiegeVehicleDisabled } from './CommanderFourGateDefenderCharge'
+import { FOUR_GATE_DEFENDER_CHARGE, fourGateHalfDown, fourGateHallShouldCharge, fourGateNorthReserveShouldCharge, fourGateReserveArcherOutOfArrows, fourGateHeavyCavalryShouldCharge, fourGateSiegeVehicleDisabled } from './CommanderFourGateDefenderCharge'
 import { advanceCommanderInfantryEscort, COMMANDER_INFANTRY_ESCORT, commanderInfantryEscortAssignments, commanderInfantryEscortTarget, createCommanderInfantryEscort, isCommanderInfantryEscorting, moveCommanderInfantryEscort, type CommanderInfantryEscortRampFrame } from './CommanderInfantryEscort'
 import type { CommanderTownResident } from './CommanderTownMissionController'
 import { TownFourGateSiege, type TownFourGateSiegeOptions, type TownSiegeNavigation, type TownSiegeWorld } from './TownFourGateSiege'
@@ -880,7 +880,8 @@ export class CommanderFourGateDefenseController {
    * Defenders leave their formations once holding no longer pays (`CommanderFourGateDefenderCharge`):
    * the whole wall once half the climbers (crews and ramp testudos) are down; the barricade testudo and
    * the ranged arc once half the gate testudos are down; the cavalry once half the barricade testudo is
-   * down, once anyone reaches them, or once the enemy heavy cavalry charge. Every trigger only ever
+   * down, once anyone reaches them, or once the enemy heavy cavalry charge; each town reserve archer
+   * once his own arrows run out. Every trigger only ever
    * becomes true, so after a reload the same charges are re-derived here.
    */
   private updateDefenderCharges(grid: SpatialGrid<NPC>, dt: number): void {
@@ -903,8 +904,14 @@ export class CommanderFourGateDefenseController {
         [...deployment.wallTestudos.keys()].map(rampId => `wall:${rampId}`))
     }
     if (fourGateHalfDown(gate, gateDown)) this.chargeDefenders('gate', sector.cavalryActorIds, ['ground:south'])
-    // The town reserve archers go after the last attackers.
+    // The town reserve archers go after the last attackers; one whose arrows run out charges before then.
     if (fourGateNorthReserveShouldCharge(this.remainingEnemies)) this.chargeDefenders('north', deployment.northReserveArcherIds, [])
+    else {
+      for (const id of deployment.northReserveArcherIds) {
+        const npc = this.actorsById.get(id)
+        if (npc && !npc.dead && !this.chargedDefenders.has(id) && fourGateReserveArcherOutOfArrows(npc)) this.chargeDefenders(`north:${id}`, [id], [])
+      }
+    }
     if (fourGateHallShouldCharge(this.remainingEnemies)) {
       // The whole company goes out: heavy infantry, and the armed civilians and merchant with them.
       this.chargeDefenders('hall', deployment.hall.actorIds)
@@ -929,7 +936,8 @@ export class CommanderFourGateDefenseController {
     for (const formation of formationKeys) this.openingFormations?.dissolve(formation)
     for (const id of ids) {
       const npc = this.actorsById.get(id)
-      if (!npc || npc.dead) continue
+      // A reserve archer who already charged on an empty quiver keeps the fight he is in.
+      if (!npc || npc.dead || this.chargedDefenders.has(id)) continue
       this.chargedDefenders.add(id)
       // Under the player's command he keeps the player's orders; released, he joins the charge.
       if (!this.isPlayerCommanded(npc) && !this.playerIssuedCommands.has(id)) this.applyDefenderCharge(npc)
