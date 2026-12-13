@@ -3750,10 +3750,20 @@ export class TownScene {
       this.button(panel, `返回 ${townName(this.profile.faction)}`, () => this.returnToTown('direct'))
       return
     }
-    const failureText = complete ? '' : '\n\n未能達成任務目標。'
+    const failureText = complete || result.objective ? '' : '\n\n未能達成任務目標。'
+    const objectiveMerit = result.objective ? result.objective.merit : 0
+    const battleMeritTotal = merit.total - objectiveMerit
+    const objectiveText = result.objective
+      ? `\n\n【任務目標 · ${result.objective.achieved ? '已達成' : '未達成'}】\n${result.objective.summary}\n目標達成軍功：${objectiveMerit}`
+      : ''
+    const meritSection = result.objective
+      ? `\n\n【守城戰果 · ${complete ? '成功' : '失敗'}】\n傷害軍功：${merit.damage}\n擊殺軍功：${merit.kills}\n守城勝敗／存活貢獻：${merit.contribution}\n守城軍功小計：${battleMeritTotal}${objectiveText}\n\n本次總軍功：${merit.total}`
+      : `\n\n軍功獎勵（每 ${RECRUIT_MISSION_MERIT_RULES.damagePerPoint} 點有效傷害 = 1 軍功）\n傷害軍功：${merit.damage}\n擊殺軍功：${merit.kills}\n任務貢獻：${merit.contribution}\n本次總軍功：${merit.total}`
     playStinger(complete ? 'victory' : 'defeat')
-    const panel = this.openPanel(result.defense ? `守城戰 · ${complete ? '成功' : '失敗'}` : complete ? '任務成功' : '任務失敗',
-      `戰鬥表現（你）\n擊殺敵人：${result.stats.kills}\n造成傷害：${Math.round(result.stats.damageDealt)}\n是否存活：${result.stats.survived ? '存活' : '陣亡'}${defenseText}${combined}\n\n軍功獎勵（每 ${RECRUIT_MISSION_MERIT_RULES.damagePerPoint} 點有效傷害 = 1 軍功）\n傷害軍功：${merit.damage}\n擊殺軍功：${merit.kills}\n任務貢獻：${merit.contribution}\n本次總軍功：${merit.total}${zeroMeritReason}${illegalText}${failureText}`)
+    const panel = this.openPanel(
+      result.objective ? `守城戰 · ${complete ? '成功' : '失敗'}｜任務目標 · ${result.objective.achieved ? '已達成' : '未達成'}`
+        : result.defense ? `守城戰 · ${complete ? '成功' : '失敗'}` : complete ? '任務成功' : '任務失敗',
+      `戰鬥表現（你）\n擊殺敵人：${result.stats.kills}\n造成傷害：${Math.round(result.stats.damageDealt)}\n是否存活：${result.stats.survived ? '存活' : '陣亡'}${defenseText}${combined}${meritSection}${zeroMeritReason}${illegalText}${failureText}`)
     this.button(panel, this.profile?.activeMission?.kind === 'captain-patrol-command' ? '直接返回城鎮' : `返回 ${townName(this.profile.faction)}`, () => this.returnToTown('direct'))
     if (this.profile?.activeMission?.kind === 'captain-patrol-command') {
       if (complete && result.stats.survived) this.button(panel, '跟隊伍走回去', () => {

@@ -16,14 +16,27 @@ import {
 } from './CommanderFourGateDefenseRoster'
 import { COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS, createCommanderFourGateDefenseState } from './CommanderFourGateDefenseState'
 
-export const SOLDIER_FOUR_GATE_DEFENSE_ID = 'soldier-four-gate-defense'
-export const VETERAN_FOUR_GATE_DEFENSE_ID = 'veteran-four-gate-defense'
-export const CAPTAIN_FOUR_GATE_DEFENSE_ID = 'captain-four-gate-defense'
-
-export type TieredFourGateDefenseId =
-  | typeof SOLDIER_FOUR_GATE_DEFENSE_ID
-  | typeof VETERAN_FOUR_GATE_DEFENSE_ID
-  | typeof CAPTAIN_FOUR_GATE_DEFENSE_ID
+import {
+  CAPTAIN_FOUR_GATE_DEFENSE_ID,
+  SOLDIER_FOUR_GATE_DEFENSE_ID,
+  TIERED_FOUR_GATE_OBJECTIVES,
+  VETERAN_FOUR_GATE_DEFENSE_ID,
+  isTieredFourGateDefenseId,
+  type TieredFourGateDefenseId,
+} from './FourGateSiegeObjectives'
+export {
+  CAPTAIN_FOUR_GATE_DEFENSE_ID,
+  SOLDIER_FOUR_GATE_DEFENSE_ID,
+  TIERED_FOUR_GATE_OBJECTIVES,
+  VETERAN_FOUR_GATE_DEFENSE_ID,
+  evaluateFourGateObjective,
+  isTieredFourGateDefenseId,
+  type FourGateObjectiveEvaluation,
+  type FourGateObjectiveItem,
+  type FourGateObjectiveProgress,
+  type FourGateObjectiveRule,
+  type TieredFourGateDefenseId,
+} from './FourGateSiegeObjectives'
 
 export type FourGateDefenseSquadId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | typeof FOUR_GATE_RESERVE_SQUAD
 
@@ -81,7 +94,7 @@ export const TIERED_FOUR_GATE_DEFENSE_CATALOG: readonly TieredFourGateDefenseDef
     id: SOLDIER_FOUR_GATE_DEFENSE_ID,
     kind: 'commander-four-gate-defense',
     name: '守城支援 · 後方遠程防線',
-    briefing: `目標：加入後方遠程守軍（可選城牆弓兵、門後前排遠程或門後後排弓兵），與全城守軍一同抵禦 ${COMMANDER_FOUR_GATE_DEFENSE_ENEMIES} 名敵軍強攻南門。備戰 ${SOLDIER_FOUR_GATE_PREPARATION_SECONDS} 秒，撐過 ${COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS / 60} 分鐘或提前殲滅敵軍即獲勝。`,
+    briefing: `任務目標（任一達成即獲額外 ${TIERED_FOUR_GATE_OBJECTIVES[SOLDIER_FOUR_GATE_DEFENSE_ID].bonusMerit} 軍功）：命中敵軍 10 箭、造成 500 傷害，或擊殺 2 人。整場仍須打完守城戰（撐過 ${COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS / 60} 分鐘或全殲 ${COMMANDER_FOUR_GATE_DEFENSE_ENEMIES} 名敵軍），守城勝敗與任務目標分開結算。`,
     friendlyCombatants: FOUR_GATE_FRIENDLY_TOTAL,
     enemyCombatants: COMMANDER_FOUR_GATE_DEFENSE_ENEMIES,
     risk: '中',
@@ -97,7 +110,7 @@ export const TIERED_FOUR_GATE_DEFENSE_CATALOG: readonly TieredFourGateDefenseDef
     id: VETERAN_FOUR_GATE_DEFENSE_ID,
     kind: 'commander-four-gate-defense',
     name: '守城精銳 · 前線決戰部隊',
-    briefing: `目標：加入前線或機動精銳部隊（可選城牆左右龜甲陣、城樓與城牆弓兵、拒馬左右龜甲陣或中央機動騎兵隊），迎戰 ${COMMANDER_FOUR_GATE_DEFENSE_ENEMIES} 名攻城敵軍與 ${COMMANDER_FOUR_GATE_HEAVY_CAVALRY} 名重騎兵。備戰 ${VETERAN_FOUR_GATE_PREPARATION_SECONDS} 秒，撐過 ${COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS / 60} 分鐘或提前殲滅敵軍即獲勝。`,
+    briefing: `任務目標（任一達成即獲額外 ${TIERED_FOUR_GATE_OBJECTIVES[VETERAN_FOUR_GATE_DEFENSE_ID].bonusMerit} 軍功）：命中敵軍 20 箭、造成 1,500 傷害，或擊殺 5 人。整場仍須打完守城戰（抵禦 ${COMMANDER_FOUR_GATE_DEFENSE_ENEMIES} 名攻城敵軍與 ${COMMANDER_FOUR_GATE_HEAVY_CAVALRY} 名重騎兵），守城勝敗與任務目標分開結算。`,
     friendlyCombatants: FOUR_GATE_FRIENDLY_TOTAL,
     enemyCombatants: COMMANDER_FOUR_GATE_DEFENSE_ENEMIES,
     risk: '高',
@@ -113,7 +126,7 @@ export const TIERED_FOUR_GATE_DEFENSE_CATALOG: readonly TieredFourGateDefenseDef
     id: CAPTAIN_FOUR_GATE_DEFENSE_ID,
     kind: 'commander-four-gate-defense',
     name: '守城分隊指揮 · 率領守軍部隊',
-    briefing: `目標：從全部 9 支守城部隊中擇一親自率領，並可同時指揮自己的 HR 私兵；其餘 8 支部隊由守城 AI 自主迎戰 ${COMMANDER_FOUR_GATE_DEFENSE_ENEMIES} 名攻城敵軍。備戰 ${CAPTAIN_FOUR_GATE_PREPARATION_SECONDS} 秒，撐過 ${COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS / 60} 分鐘或提前殲滅敵軍即獲勝。`,
+    briefing: `任務目標（你＋所指揮部隊＋私兵合計，任一達成即獲額外 ${TIERED_FOUR_GATE_OBJECTIVES[CAPTAIN_FOUR_GATE_DEFENSE_ID].bonusMerit} 軍功）：擊殺 50 人、擊殺 20 名騎兵，或造成 30,000 傷害。整場仍須打完守城戰（迎戰 ${COMMANDER_FOUR_GATE_DEFENSE_ENEMIES} 名敵軍），守城勝敗與任務目標分開結算。`,
     friendlyCombatants: FOUR_GATE_FRIENDLY_TOTAL,
     enemyCombatants: COMMANDER_FOUR_GATE_DEFENSE_ENEMIES,
     risk: '極高',
@@ -126,10 +139,6 @@ export const TIERED_FOUR_GATE_DEFENSE_CATALOG: readonly TieredFourGateDefenseDef
     storyOnce: false,
   },
 ]
-
-export function isTieredFourGateDefenseId(id: string): id is TieredFourGateDefenseId {
-  return id === SOLDIER_FOUR_GATE_DEFENSE_ID || id === VETERAN_FOUR_GATE_DEFENSE_ID || id === CAPTAIN_FOUR_GATE_DEFENSE_ID
-}
 
 export function isAnyFourGateDefenseId(id: string): boolean {
   return id === COMMANDER_FOUR_GATE_DEFENSE_ID || isTieredFourGateDefenseId(id)

@@ -22,6 +22,8 @@ export interface CommanderFourGateDefenseState {
   enemyRosterVersion: CommanderEnemyRosterVersion
   /** Soldier / Veteran / Captain assigned squad; omitted for Commander V. */
   assignedSquadId?: number
+  /** Tiered four-gate objective counters that BattleStatsTracker does not store separately. */
+  objectiveProgress?: { arrowHits: number; cavalryKills: number }
   /** Accepted native defenders outside official command; casualties live in actors. */
   autonomousActorIds?: string[]
   nativeCombatStats?: NativeTownGuardCombatStats
@@ -214,6 +216,14 @@ export function parseCommanderFourGateDefenseState(value: unknown,
   if (context.allowedAssignedSquadIds) {
     if (typeof assignedSquadId !== 'number' || !Number.isInteger(assignedSquadId) || !context.allowedAssignedSquadIds.includes(assignedSquadId)) return undefined
   } else if (assignedSquadId !== undefined) return undefined
+  let objectiveProgress: CommanderFourGateDefenseState['objectiveProgress']
+  if (raw.objectiveProgress !== undefined) {
+    if (assignedSquadId === undefined || !raw.objectiveProgress || typeof raw.objectiveProgress !== 'object' || Array.isArray(raw.objectiveProgress)) return undefined
+    const prog = raw.objectiveProgress as { arrowHits?: unknown; cavalryKills?: unknown }
+    if (!Number.isSafeInteger(prog.arrowHits) || (prog.arrowHits as number) < 0 || (prog.arrowHits as number) > 100000
+      || !Number.isSafeInteger(prog.cavalryKills) || (prog.cavalryKills as number) < 0 || (prog.cavalryKills as number) > 100) return undefined
+    objectiveProgress = { arrowHits: prog.arrowHits as number, cavalryKills: prog.cavalryKills as number }
+  }
   const slots = commanderFourGateDefenseSlots(context.missionId, enemyVersion), targets = new Set(slots.map(slot => slot.actorId))
   if (context.targetActorIds.length !== targets.size || new Set(context.targetActorIds).size !== targets.size
     || context.targetActorIds.some(id => !targets.has(id))
@@ -314,6 +324,7 @@ export function parseCommanderFourGateDefenseState(value: unknown,
   }
   return { version: 1, rosterVersion, enemyRosterVersion: enemyVersion,
     ...(assignedSquadId !== undefined ? { assignedSquadId } : {}),
+    ...(objectiveProgress ? { objectiveProgress } : {}),
     autonomousActorIds: [...autonomousActorIds], phase: raw.phase, preparationRemainingSeconds: raw.preparationRemainingSeconds,
     ...(nativeCombatStats ? { nativeCombatStats: { ...nativeCombatStats } } : {}),
     combatElapsedSeconds, ...(raw.victoryReason ? { victoryReason: raw.victoryReason } : {}),
