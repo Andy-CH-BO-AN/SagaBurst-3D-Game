@@ -4,7 +4,7 @@ import { getUnitPresetsForFaction,type UnitPresetId } from '../battle/UnitPreset
 import { getDefenseCampaignStage } from '../campaign/CampaignConfig'
 import { CAPTAIN_EAGLE_BATTLE_ID,CAPTAIN_MISSION_CATALOG,CAPTAIN_PATROL_COMMAND_ID,getCaptainMissionAvailability } from '../career/CaptainMissionCatalog'
 import type { CaptainPatrolCommandController } from '../career/CaptainPatrolCommandController'
-import { ARENA_TRIAL_DEFINITIONS,ARENA_TRIAL_TIERS,arenaTrialGroupsLabel,arenaTrialTeamSizes,isArenaTrialUnlocked,type ArenaTrialTier } from '../career/CareerArenaTrials'
+import { ARENA_TRIAL_DEFINITIONS,ARENA_TRIAL_TIME_LIMIT_SECONDS,ARENA_TRIAL_TIERS,arenaTrialGroupsLabel,arenaTrialTeamSizes,isArenaTrialUnlocked,type ArenaTrialTier } from '../career/CareerArenaTrials'
 import { careerDuelProgressLabel,careerDuelSubjectRules,careerDuelTierEntries,type CareerDuelSubject } from '../career/CareerDuelSelection'
 import type { CareerDuelTier } from '../career/CareerDuelState'
 import { HERO_CLASS_NAMES } from '../career/CareerHeroClasses'
@@ -462,15 +462,11 @@ export class TownMissionBoard {
       content.append(intro, arenas)
       for (const tier of ARENA_TRIAL_TIERS) {
         const definition = ARENA_TRIAL_DEFINITIONS[tier], sizes = arenaTrialTeamSizes(tier)
-        const row = document.createElement('article'); row.className = 'duel-tier'; row.dataset.trialTier = String(tier)
-        const head = document.createElement('div'); head.className = 'duel-tier-head'
-        const title = document.createElement('strong'); title.textContent = `T${tier} ${definition.label}`
         const unlocked = isArenaTrialUnlocked(this.host.profile, tier)
-        const state = document.createElement('span'); state.className = 'duel-tier-state'; state.textContent = unlocked ? '可挑戰' : `🔒 需晉升為${CAREER_RANK_LABELS[definition.requiredRank]}`
-        head.append(title, state)
-        const details = document.createElement('small'); details.style.whiteSpace = 'pre-line'
-        details.textContent = `我方 ${sizes.friendly} 人（含你）：${arenaTrialGroupsLabel(definition.friendly)}\n對手 ${sizes.enemy} 人：${arenaTrialGroupsLabel(definition.enemy)}`
-        row.append(head, details)
+        const row = missionCard(this.host.profile.faction, `T${tier} ${definition.label}`, `arena-trial-${tier}`,
+          `我方 ${sizes.friendly} 人（含你）｜對手 ${sizes.enemy} 人${unlocked ? '' : `｜🔒 需晉升為${CAREER_RANK_LABELS[definition.requiredRank]}`}`,
+          `我方：${arenaTrialGroupsLabel(definition.friendly)}\n對手：${arenaTrialGroupsLabel(definition.enemy)}${definition.friendlyTestudo ? '\n我方開場以龜甲陣前進，你在陣後。' : ''}\n你倒下後可觀戰，我方全員倒下才算輸；時限 ${ARENA_TRIAL_TIME_LIMIT_SECONDS / 60} 分鐘。`)
+        row.dataset.trialTier = String(tier)
         if (unlocked) button(row, '接受試煉', () => this.host.accept({ kind: 'arena-trial', tier, arena }))
         content.append(row)
       }
