@@ -14,6 +14,7 @@ LOD 門檻與普通士兵 HP 以程式常數為準（`src/world/HumanoidAssetReg
 - 選定 T5 的三個 LOD 驗證相同骨架 bind 與動畫樣本後共用單一骨架與 mixer；來源 raw clips 保留。
 - 實例銷毀與 render warmup 結束時只釋放各自的 skeleton bone texture，**保留共享 geometry、material 與 texture**。
 - `CombatRenderWarmup` 除 compile／offscreen render 外，以 `uploadMaterialTextures` 上傳 warmup 場景、所有已載入人物模板（faction 與 asset ID）及遊戲場景（含隱藏 LOD 層與 LOD0-only 裝備）的材質貼圖；`renderer.compile` 不上傳貼圖，漏掉會在敵人首次進入 LOD0 的那幀才上傳而卡頓。
+- 敵我邊緣光（`rendering/AllegianceRimLight`）：NPC 的 LOD0／LOD1 蒙皮身體依對玩家的態度換成共用材質變體（友軍藍、敵對橘、中立與死者不發光），在片段著色器依相機距離 26–30 m 淡出；變體每個來源材質與態度只有一份、隨來源材質銷毀，友軍與敵對共用同一 program，不增加繪製次數。態度只在該 NPC 的 `THREE.LOD.update`（被繪製且在 30 m 內）改變時才換材質；LOD2 與裝備不換。
 
 ## 身分與職業
 
