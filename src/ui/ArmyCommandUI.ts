@@ -146,9 +146,10 @@ export class ArmyCommandUI {
     /** Greys out [2] 衝鋒 with this reason (a wedge charges on its own from Attack). */
     chargeUnavailableReason: string | null = null,
   ): void {
+    this.root.dataset.mode = (submenuOpen || wheelMode === 'command') ? 'active' : 'compact'
     this.wheelHint.textContent = wheelMode === 'command'
-      ? `滾輪：選擇命令　[Q] ${submenuOpen ? '上一頁' : '返回武器切換'}`
-      : `滾輪：切換武器／盾牌${selectedWeaponName ? `（${selectedWeaponName}）` : ''}　[Q] ${submenuOpen ? '上一頁' : '滾輪選擇命令'}`
+      ? `滾輪選令 · [Q] ${submenuOpen ? '返回' : '切回武器'}`
+      : `[Q] ${submenuOpen ? '返回' : '指揮'}${selectedWeaponName ? ` · ${selectedWeaponName}` : ''}`
     this.targets.classList.toggle('hidden', submenuOpen)
     this.targetsLeft?.classList.toggle('hidden', submenuOpen)
     this.commands.classList.toggle('visible', submenuOpen)
@@ -242,6 +243,7 @@ export class ArmyCommandUI {
   renderFormationMenu(target: ArmyCommandTarget,
     options: { infantry?: boolean; battle: { enabled: boolean; label: string; reason?: string }; dissolve: boolean },
     highlightedIndex = 0): void {
+    this.root.dataset.mode = 'active'
     this.targets.classList.add('hidden')
     this.targetsLeft?.classList.add('hidden')
     this.commands.classList.add('visible')
@@ -285,6 +287,7 @@ export class ArmyCommandUI {
   }
 
   renderPlacement(target: ArmyCommandTarget, kind: 'gather' | 'battle' | 'circle' = 'gather'): void {
+    this.root.dataset.mode = 'active'
     this.targets.classList.add('hidden')
     this.targetsLeft?.classList.add('hidden')
     this.commands.classList.add('visible')

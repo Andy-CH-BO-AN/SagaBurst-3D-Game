@@ -1,7 +1,13 @@
 import * as THREE from 'three'
 import type { CareerProfile } from '../career/CareerProfile'
 import { CareerProfileStore } from '../career/CareerProfileStore'
-import { commitCareerTutorial, deferCareerTutorial, recordCareerTutorialOperation } from '../career/CareerTutorial'
+import {
+  careerTutorialRemainingRewardMerit,
+  commitCareerTutorial,
+  deferCareerTutorial,
+  hardSkipCareerTutorial,
+  recordCareerTutorialOperation,
+} from '../career/CareerTutorial'
 import { CAREER_TUTORIAL_OPERATIONS } from '../career/CareerTutorialState'
 import type { CareerTutorialLaunch } from '../career/CareerTutorialLaunch'
 import { MissionGuide } from '../career/MissionGuide'
@@ -225,6 +231,7 @@ export class CareerTutorialScene {
   private readonly status = document.createElement('small')
   private readonly retry = document.createElement('button')
   private readonly leave = document.createElement('button')
+  private readonly skip = document.createElement('button')
   private readonly reset = document.createElement('button')
   private readonly guide = new MissionGuide('career-tutorial-scene-guide')
   private pending?: () => void
@@ -298,6 +305,8 @@ export class CareerTutorialScene {
     this.leave.className = 'cts-btn'
     this.leave.textContent = '稍後繼續 · 返回城鎮'
     this.leave.onclick = () => this.returnToTown()
+    this.skip.className = 'cts-btn cts-btn-skip'
+    this.skip.onclick = () => this.hardSkip()
     this.reset.className = 'cts-btn'
     this.reset.textContent = '安全重置演練'
     this.reset.onclick = () => { actions.clearInput(); actions.reset() }
@@ -312,7 +321,7 @@ export class CareerTutorialScene {
       this.syncCardClass()
       next?.()
     }
-    actionWrap.append(this.reset, this.leave, this.retry)
+    actionWrap.append(this.reset, this.leave, this.skip, this.retry)
     footer.append(escHint, actionWrap)
 
     this.root.append(head, body, this.status, footer)
@@ -511,6 +520,22 @@ export class CareerTutorialScene {
     this.actions.returnToTown()
   }
 
+  hardSkip(): void {
+    if (this.disposed) return
+    this.actions.clearInput()
+    const result = commitCareerTutorial(this.store, this.launch.careerId,
+      next => hardSkipCareerTutorial(next, this.launch.stage).skipped, this.launch.sessionId)
+    if (!result.ok) {
+      this.setStatus('跳過與軍功尚未保存，仍留在本場。請重試。', 'error')
+      this.pending = () => this.hardSkip()
+      this.retry.hidden = false
+      this.syncCardClass()
+      return
+    }
+    this.profile = result.profile
+    this.actions.returnToTown()
+  }
+
   private renderFlow(steps: readonly { key?: string; label: string }[]): void {
     this.flow.textContent = ''
     if (!steps.length) {
@@ -602,6 +627,7 @@ export class CareerTutorialScene {
       this.contextEl.hidden = true
       this.contextEl.textContent = ''
       this.leave.textContent = '前往城鎮'
+      this.skip.hidden = true
       return
     }
 
@@ -636,6 +662,13 @@ export class CareerTutorialScene {
     }
 
     this.leave.textContent = '稍後繼續 · 返回城鎮'
+    this.skip.hidden = false
+    const remainingMerit = careerTutorialRemainingRewardMerit(this.profile, this.launch.stage)
+    this.skip.textContent = state.replay
+      ? '直接結束重播'
+      : remainingMerit > 0
+        ? `不用教學 · 領 ${remainingMerit} 軍功跳過`
+        : '不用教學 · 直接跳過'
     if (state.replay && !this.status.textContent) {
       this.setStatus('重播：不重複領獎', 'saved')
     }

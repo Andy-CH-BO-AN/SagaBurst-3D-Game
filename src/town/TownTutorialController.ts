@@ -5,7 +5,15 @@ import type { TacticalOrder } from '../battle/TacticalOrder'
 import type { CareerProfile } from '../career/CareerProfile'
 import { cloneCareerProfile } from '../career/CareerProfile'
 import { careerShopProduct } from '../career/CareerShopCatalog'
-import { claimCareerTutorialReward, deferCareerTutorial, hasCareerTutorialHorse, recordCareerTutorialOperation, startCareerTutorial } from '../career/CareerTutorial'
+import {
+  careerTutorialRemainingRewardMerit,
+  claimCareerTutorialReward,
+  deferCareerTutorial,
+  hardSkipCareerTutorial,
+  hasCareerTutorialHorse,
+  recordCareerTutorialOperation,
+  startCareerTutorial,
+} from '../career/CareerTutorial'
 import { CAREER_TUTORIAL_OPERATIONS, CAREER_TUTORIAL_STAGES, type CareerTutorialStageId } from '../career/CareerTutorialState'
 import { MissionGuide } from '../career/MissionGuide'
 import type { CommandWatchtowerLayout } from './TownCommandWatchtowerLayout'
@@ -453,6 +461,33 @@ export class TownTutorialController {
     return b
   }
 
+  private hardSkipButton(panel: HTMLElement, stage: CareerTutorialStageId): HTMLButtonElement | null {
+    const profile = this.host.profile()
+    const part = profile.tutorial?.[stage]
+    if (!part || part.status === 'locked' || part.status === 'completed') return null
+    const merit = careerTutorialRemainingRewardMerit(profile, stage)
+    const label = part.replay
+      ? '直接結束本次教學重播'
+      : merit > 0
+        ? `老手略過：不用教學（直領 ${merit} 軍功跳過）`
+        : '老手略過：不用教學（直接跳過）'
+    let awarded = 0
+    const btn = this.button(panel, label, () => {
+      this.saveAndClose(btn, panel, p => {
+        const result = hardSkipCareerTutorial(p, stage)
+        awarded = result.meritAwarded
+        return result.skipped
+      }, () => {
+        if (stage === 'commander') this.towerRouteIndex = null
+        this.notification = awarded > 0
+          ? `已跳過教學，直接領取 ${awarded} 軍功！`
+          : '已跳過教學。'
+        this.notificationUntil = performance.now() + 3500
+      })
+    })
+    return btn
+  }
+
   private showError(panel: HTMLElement, text: string): void {
     let err = panel.querySelector<HTMLElement>('.town-save-error')
     if (!err) {
@@ -489,6 +524,7 @@ export class TownTutorialController {
           const unarmed = this.button(panel, '先空手接任務，稍後買武器', () => {
             this.saveAndClose(unarmed, panel, p => { deferCareerTutorial(p, 'town') }, () => this.host.openServices?.('deployment'))
           })
+          this.hardSkipButton(panel, 'town')
           this.servicesButton(panel, 'deployment')
           return true
         }
@@ -500,6 +536,7 @@ export class TownTutorialController {
             this.saveAndClose(accept, panel, p => recordCareerTutorialOperation(p, 'town', 'duel-intro'))
           })
           this.button(panel, '稍後再挑戰', () => this.host.closePanel())
+          this.hardSkipButton(panel, 'town')
           this.servicesButton(panel, 'deployment')
           return true
         }
@@ -511,6 +548,7 @@ export class TownTutorialController {
             this.saveAndClose(accept, panel, p => recordCareerTutorialOperation(p, 'town', 'missions'))
           })
           this.button(panel, '稍後再說', () => this.host.closePanel())
+          this.hardSkipButton(panel, 'town')
           this.servicesButton(panel, 'deployment')
           return true
         }
@@ -527,6 +565,7 @@ export class TownTutorialController {
               this.saveAndClose(accept, panel, p => recordCareerTutorialOperation(p, 'town', 'horse-intro'))
             })
             this.button(panel, '稍後再去', () => this.host.closePanel())
+            this.hardSkipButton(panel, 'town')
             this.servicesButton(panel, 'deployment')
             return true
           }
@@ -553,6 +592,7 @@ export class TownTutorialController {
           this.change(p => { deferCareerTutorial(p, 'captain') })
           this.host.closePanel()
         })
+        this.hardSkipButton(panel, 'captain')
         this.servicesButton(panel, 'deployment')
         return true
       }
@@ -570,6 +610,7 @@ export class TownTutorialController {
           this.change(p => { deferCareerTutorial(p, 'commander') })
           this.host.closePanel()
         })
+        this.hardSkipButton(panel, 'commander')
         this.servicesButton(panel, 'deployment')
         return true
       }
@@ -586,6 +627,7 @@ export class TownTutorialController {
       }
       this.button(panel, '開始切磋', () => h.duel())
       this.button(panel, '還沒準備好', () => this.host.closePanel())
+      this.hardSkipButton(panel, 'town')
       this.servicesButton(panel, 'captain')
       return true
     }
@@ -602,6 +644,7 @@ export class TownTutorialController {
         }, () => this.host.openRecruitmentPanel?.())
       })
       this.button(panel, '稍後再招募', () => this.host.closePanel())
+      this.hardSkipButton(panel, 'hr')
       this.servicesButton(panel, 'hr-officer')
       return true
     }
@@ -621,6 +664,7 @@ export class TownTutorialController {
         this.change(p => { deferCareerTutorial(p, 'commander') })
         this.host.closePanel()
       })
+      this.hardSkipButton(panel, 'commander')
       this.servicesButton(panel, 'commander')
       return true
     }
@@ -637,6 +681,7 @@ export class TownTutorialController {
       : '「新兵訓練還沒完成，進度我替你留著。要從上次的地方繼續嗎？」'
     const go = this.button(panel, '繼續上次教學', () => stage === 'recruit' ? this.launchRecruit(go, panel)
       : this.saveAndClose(go, panel, p => { startCareerTutorial(p, 'town'); return p.tutorial?.town.status === 'active' }))
+    this.hardSkipButton(panel, stage)
     this.button(panel, '稍後再說', () => this.host.closePanel())
     this.servicesButton(panel, 'deployment')
   }
@@ -731,6 +776,8 @@ export class TownTutorialController {
       }
       if (t.captain.status === 'deferred') resume('繼續 30 人指揮演練', 'captain')
       if (t.commander.status === 'deferred') resume('繼續指揮塔訓練', 'commander')
+      const skipStage = this.activeStage() ?? this.guidedDeferred()
+      if (skipStage) this.hardSkipButton(panel, skipStage)
     }
   }
 

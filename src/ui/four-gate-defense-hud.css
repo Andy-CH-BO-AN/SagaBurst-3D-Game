@@ -1,4 +1,4 @@
-/* 四門守城戰比分板：置中、低高度，不攔截輸入；版面為固定格，數字變化不改變尺寸。 */
+/* 四門守城戰比分板：置中、緊湊低高度，不攔截輸入；版面為固定格，數字變化不改變尺寸。 */
 #four-gate-defense-hud {
   --fg-blue: #5fb0ff;
   --fg-red: #ff5d4f;
@@ -9,16 +9,16 @@
   transform: translateX(-50%);
   z-index: 90;
   box-sizing: border-box;
-  width: clamp(400px, calc(100vw - 560px), 540px);
+  width: clamp(320px, calc(100vw - 640px), 420px);
   max-width: calc(100vw - 16px);
-  height: 232px;
-  padding: 6px 10px 8px;
+  height: 158px;
+  padding: 5px 9px 6px;
   background: rgba(24, 21, 17, 0.82);
-  border: 1px solid rgba(170, 146, 112, 0.7);
-  border-radius: 4px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(170, 146, 112, 0.65);
+  border-radius: 5px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
   color: #efe1c3;
-  font: 12px/1.2 'Segoe UI', system-ui, sans-serif;
+  font: 11px/1.15 'Segoe UI', system-ui, sans-serif;
   text-shadow: 0 1px 2px #000;
   pointer-events: none;
   user-select: none;
@@ -27,47 +27,47 @@
 }
 #four-gate-defense-hud .fg-score {
   display: grid;
-  grid-template-columns: 1fr minmax(120px, auto) 1fr;
+  grid-template-columns: 1fr minmax(100px, auto) 1fr;
   align-items: center;
-  height: 52px;
+  height: 36px;
 }
 #four-gate-defense-hud .fg-side { display: flex; flex-direction: column; min-width: 0; }
-#four-gate-defense-hud .fg-side strong { font-size: 34px; line-height: 1.05; font-weight: 800; letter-spacing: 0.02em; }
-#four-gate-defense-hud .fg-caption { font-size: 11px; opacity: 0.8; letter-spacing: 0.12em; }
+#four-gate-defense-hud .fg-side strong { font-size: 22px; line-height: 1.05; font-weight: 800; letter-spacing: 0.02em; }
+#four-gate-defense-hud .fg-caption { font-size: 9.5px; opacity: 0.78; letter-spacing: 0.1em; }
 #four-gate-defense-hud .fg-friendly { align-items: flex-start; color: var(--fg-blue); }
 #four-gate-defense-hud .fg-enemy { align-items: flex-end; color: var(--fg-red); }
 #four-gate-defense-hud .fg-center { display: flex; justify-content: center; height: 100%; flex-direction: column; align-items: center; min-width: 0; }
-#four-gate-defense-hud .fg-clock { font-size: 32px; line-height: 1.05; font-weight: 800; letter-spacing: 0.04em; color: #fff4d0; }
-#four-gate-defense-hud .fg-phase { font-size: 12px; font-weight: 700; color: #e8c96a; white-space: nowrap; }
-#four-gate-defense-hud .fg-phase em { font-style: normal; font-weight: 400; color: #cdbf9f; margin-left: 6px; }
+#four-gate-defense-hud .fg-clock { font-size: 21px; line-height: 1.05; font-weight: 800; letter-spacing: 0.04em; color: #fff4d0; }
+#four-gate-defense-hud .fg-phase { font-size: 10.5px; font-weight: 700; color: #e8c96a; white-space: nowrap; }
+#four-gate-defense-hud .fg-phase em { font-style: normal; font-weight: 400; color: #cdbf9f; margin-left: 4px; }
 #four-gate-defense-hud .fg-phase em:empty { display: none; }
 #four-gate-defense-hud .fg-balance {
-  height: 6px; margin: 3px 0 6px; background: var(--fg-red); border-radius: 3px; overflow: hidden;
+  height: 4px; margin: 2px 0 4px; background: var(--fg-red); border-radius: 2px; overflow: hidden;
 }
 #four-gate-defense-hud .fg-balance i { display: block; height: 100%; width: 50%; background: var(--fg-blue); }
-#four-gate-defense-hud .fg-gates { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+#four-gate-defense-hud .fg-gates { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
 #four-gate-defense-hud .fg-gate {
-  box-sizing: border-box; height: 52px; padding: 4px 6px; min-width: 0;
+  box-sizing: border-box; height: 38px; padding: 3px 6px; min-width: 0;
   background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(170, 146, 112, 0.28); border-radius: 3px;
 }
 #four-gate-defense-hud .fg-gate-head { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
-#four-gate-defense-hud .fg-gate-name { font-weight: 700; font-size: 13px; }
-#four-gate-defense-hud .fg-gate-caption { font-size: 11px; color: #bfb194; white-space: nowrap; }
-#four-gate-defense-hud .fg-gate-bar { height: 4px; margin: 3px 0 4px; background: rgba(0, 0, 0, 0.55); border-radius: 2px; overflow: hidden; }
+#four-gate-defense-hud .fg-gate-name { font-weight: 700; font-size: 11.5px; }
+#four-gate-defense-hud .fg-gate-caption { font-size: 10px; color: #bfb194; white-space: nowrap; }
+#four-gate-defense-hud .fg-gate-bar { height: 3px; margin: 2px 0; background: rgba(0, 0, 0, 0.55); border-radius: 2px; overflow: hidden; }
 #four-gate-defense-hud .fg-gate-bar i { display: block; height: 100%; width: 100%; background: #c9a35a; }
-#four-gate-defense-hud .fg-groups { display: grid; gap: 2px; margin-top: 5px; }
+#four-gate-defense-hud .fg-groups { display: grid; gap: 1px; margin-top: 3px; }
 #four-gate-defense-hud .fg-group {
-  display: grid; grid-template-columns: 70px 54px minmax(60px, 1fr) minmax(0, 1.6fr); align-items: center; gap: 6px; height: 16px;
+  display: grid; grid-template-columns: 58px 46px minmax(48px, 1fr) minmax(0, 1.4fr); align-items: center; gap: 5px; height: 13px;
 }
 #four-gate-defense-hud .fg-group-name { font-weight: 700; color: #ffb3a8; white-space: nowrap; }
 #four-gate-defense-hud .fg-group-count { text-align: right; color: #d9ccae; white-space: nowrap; }
-#four-gate-defense-hud .fg-group-bar { position: relative; height: 4px; background: rgba(0, 0, 0, 0.55); border-radius: 2px; }
+#four-gate-defense-hud .fg-group-bar { position: relative; height: 3px; background: rgba(0, 0, 0, 0.55); border-radius: 2px; }
 #four-gate-defense-hud .fg-group-bar i { display: block; height: 100%; width: 100%; background: var(--fg-red); border-radius: 2px; }
-#four-gate-defense-hud .fg-group-bar s { position: absolute; top: -3px; width: 2px; height: 10px; margin-left: -1px; background: #fff4d0; }
-#four-gate-defense-hud .fg-group-note { font-size: 11px; color: #cdbf9f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#four-gate-defense-hud .fg-group-bar s { position: absolute; top: -2px; width: 2px; height: 7px; margin-left: -1px; background: #fff4d0; }
+#four-gate-defense-hud .fg-group-note { font-size: 10px; color: #cdbf9f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #four-gate-defense-hud .fg-group[data-triggered="true"] .fg-group-note { color: #ffd37a; font-weight: 700; }
-#four-gate-defense-hud .fg-gate-foot { display: flex; justify-content: space-between; align-items: center; height: 15px; }
-#four-gate-defense-hud .fg-gate-status { font-size: 12px; font-weight: 700; white-space: nowrap; color: #c9d8c0; }
+#four-gate-defense-hud .fg-gate-foot { display: flex; justify-content: space-between; align-items: center; height: 13px; }
+#four-gate-defense-hud .fg-gate-status { font-size: 10.5px; font-weight: 700; white-space: nowrap; color: #c9d8c0; }
 #four-gate-defense-hud .fg-gate[data-status="damaged"] .fg-gate-status { color: #f0c05a; }
 #four-gate-defense-hud .fg-gate[data-status="open"] { border-color: rgba(240, 192, 90, 0.7); }
 #four-gate-defense-hud .fg-gate[data-status="open"] .fg-gate-status { color: #ffd37a; }
@@ -77,10 +77,10 @@
 #four-gate-defense-hud .fg-gate[data-status="breached"] { border: 2px solid var(--fg-red); padding: 3px 5px; background: rgba(150, 25, 20, 0.5); }
 #four-gate-defense-hud .fg-gate[data-status="breached"] .fg-gate-status { color: #fff; background: var(--fg-red); padding: 0 4px; border-radius: 2px; text-shadow: none; }
 #four-gate-defense-hud .fg-gate[data-status="breached"] .fg-gate-name::before { content: '✕ '; color: var(--fg-red); }
-#four-gate-defense-hud .fg-ramps { display: inline-flex; gap: 6px; }
+#four-gate-defense-hud .fg-ramps { display: inline-flex; gap: 4px; }
 #four-gate-defense-hud .fg-ramp { position: relative; display: inline-flex; align-items: center; gap: 1px; color: #d8d4cc; }
-#four-gate-defense-hud .fg-ramp svg { width: 22px; height: 13px; overflow: visible; }
-#four-gate-defense-hud .fg-ramp b { width: 8px; font-size: 10px; line-height: 1; font-weight: 800; text-align: center; }
+#four-gate-defense-hud .fg-ramp svg { width: 16px; height: 10px; overflow: visible; }
+#four-gate-defense-hud .fg-ramp b { width: 7px; font-size: 9px; line-height: 1; font-weight: 800; text-align: center; }
 #four-gate-defense-hud .fg-ramp .fg-ramp-body { fill: currentColor; stroke: #1a1611; stroke-width: 0.8; }
 #four-gate-defense-hud .fg-ramp .fg-ramp-beam { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 #four-gate-defense-hud .fg-ramp .fg-ramp-wheel { fill: #1a1611; stroke: currentColor; stroke-width: 1.2; }
@@ -94,9 +94,8 @@
 #four-gate-defense-hud .fg-ramp[data-ramp-status="docked"] b { color: #ff5d4f; }
 #four-gate-defense-hud .fg-ramp[data-ramp-status="destroyed"] b { color: #ff5d4f; }
 
-/* 羅盤在比分板下方（約 158–186px）；敵方目標（≤約 48px 高）與坐騎（約 58px 高）依序往下堆疊，不互相重疊。 */
-body.four-gate-hud-active #enemy-hud { top: 290px; }
-body.four-gate-hud-active #mount-hud { top: 346px; }
+/* 敵方目標條排在比分板與羅盤下方；坐騎條固定在左下角，不再佔用上方空間。 */
+body.four-gate-hud-active #enemy-hud { top: 204px; }
 
 #four-gate-defense-hud .fg-objective {
   display: flex; align-items: baseline; justify-content: space-between; gap: 10px;

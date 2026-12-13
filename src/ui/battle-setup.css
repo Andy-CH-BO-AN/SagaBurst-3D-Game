@@ -3051,13 +3051,13 @@ body:has(#bridgehead-battle-hud) #enemy-hud { top: 148px; }
 #defense-campaign-hud,
 .campaign-status-hud {
   position: fixed;
-  top: 18px;
+  top: 10px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 920;
   box-sizing: border-box;
-  width: min(460px, calc(100vw - 32px));
-  padding: 14px 24px 15px;
+  width: min(348px, calc(100vw - 24px));
+  padding: 7px 13px 8px;
   display: grid;
   grid-template-columns: auto 1fr;
   grid-template-areas:
@@ -3066,37 +3066,37 @@ body:has(#bridgehead-battle-hud) #enemy-hud { top: 148px; }
     "squads squads"
     "gate gate"
     "timer timer";
-  gap: 8px 22px;
+  gap: 3px 12px;
   align-items: center;
   color: #ded2be;
-  background: rgba(14, 11, 9, .9);
-  border: 1px solid rgba(212,175,55,.45);
-  border-radius: 7px;
-  box-shadow: 0 7px 22px rgba(0,0,0,.7);
+  background: rgba(14, 11, 9, .86);
+  border: 1px solid rgba(212,175,55,.4);
+  border-radius: 6px;
+  box-shadow: 0 5px 16px rgba(0,0,0,.62);
   font-family: 'Cinzel', Georgia, serif;
   pointer-events: none;
 }
 .campaign-hud-stage {
   grid-area: stage;
   color: #e5c386;
-  font-size: clamp(13px, .8vw, 17px);
-  letter-spacing: .12em;
+  font-size: 11px;
+  letter-spacing: .08em;
 }
 .campaign-hud-phase {
   grid-area: phase;
-  text-align: center;
-  font-size: clamp(15px, .9vw, 19px);
+  text-align: right;
+  font-size: 12.5px;
   font-weight: 800;
-  letter-spacing: .08em;
+  letter-spacing: .06em;
 }
 .campaign-hud-counts {
   grid-area: counts;
   display: flex;
   justify-content: center;
-  gap: 26px;
-  padding-top: 8px;
+  gap: 16px;
+  padding-top: 4px;
   border-top: 1px solid rgba(255,255,255,.08);
-  font-size: clamp(14px, .85vw, 18px);
+  font-size: 13px;
   font-weight: 800;
 }
 .campaign-hud-counts .roman { color: #e96b5c; }
@@ -3106,53 +3106,53 @@ body:has(#bridgehead-battle-hud) #enemy-hud { top: 148px; }
   grid-area: squads;
   color: #b9ad9d;
   text-align: center;
-  font: 600 12px/1.5 'Segoe UI', sans-serif;
+  font: 600 11px/1.35 'Segoe UI', sans-serif;
 }
 
 .campaign-hud-gate {
   grid-area: gate;
   color: #e5c386;
   text-align: center;
-  font: 600 13px/1.4 'Segoe UI', sans-serif;
+  font: 600 11.5px/1.3 'Segoe UI', sans-serif;
 }
 
 #defense-campaign-countdown {
   grid-area: timer;
   color: #ff8070;
-  font: 700 clamp(17px, 1.15vw, 23px)/1.3 'Segoe UI', sans-serif;
+  font: 700 15px/1.25 'Segoe UI', sans-serif;
   text-align: center;
   overflow-wrap: anywhere;
 }
 
 /* Mounted circuits use the campaign frame, with a clear clock, objective and two progress rows. */
 #career-race-hud {
-  grid-template-columns: minmax(120px, .8fr) minmax(0, 1.2fr);
+  grid-template-columns: minmax(100px, .75fr) minmax(0, 1.25fr);
   grid-template-areas: "stage phase" "clock objective" "counts counts" "squads squads" "warning warning";
-  gap: 8px 18px;
+  gap: 4px 12px;
   font-family: 'Segoe UI', system-ui, sans-serif;
 }
 #career-race-hud[hidden], #career-race-hud [hidden] { display: none; }
 #career-race-hud .campaign-hud-stage { font-weight: 800; letter-spacing: .03em; }
-#career-race-hud .campaign-hud-phase { text-align: right; font-size: 16px; }
+#career-race-hud .campaign-hud-phase { text-align: right; font-size: 13px; }
 .race-hud-clock { grid-area: clock; font-variant-numeric: tabular-nums; }
-.race-hud-clock > span, .race-hud-objective > span { display: block; color: #b9ad9d; font-size: 12px; margin-bottom: 2px; }
-.race-hud-clock > strong { display: block; color: #f3d59c; font-size: 30px; line-height: 1.1; }
-#career-race-hud[data-phase="countdown"] .race-hud-clock > strong { color: #ffb17b; font-size: 48px; }
+.race-hud-clock > span, .race-hud-objective > span { display: block; color: #b9ad9d; font-size: 10.5px; margin-bottom: 1px; }
+.race-hud-clock > strong { display: block; color: #f3d59c; font-size: 22px; line-height: 1.05; }
+#career-race-hud[data-phase="countdown"] .race-hud-clock > strong { color: #ffb17b; font-size: 34px; }
 .race-hud-objective { grid-area: objective; }
-.race-hud-objective > strong { display: block; font-size: 17px; line-height: 1.4; color: #fff0ce; }
-#career-race-hud .race-hud-racers { gap: 20px; padding-top: 9px; font-size: 14px; }
+.race-hud-objective > strong { display: block; font-size: 13.5px; line-height: 1.3; color: #fff0ce; }
+#career-race-hud .race-hud-racers { gap: 14px; padding-top: 5px; font-size: 12px; }
 .race-hud-rider { flex: 1; min-width: 0; }
-.race-hud-rider > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
-.race-hud-rider strong { font-size: 13px; }
+.race-hud-rider > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 6px; }
+.race-hud-rider strong { font-size: 11.5px; }
 .race-hud-player { color: #8bc7ff; }
 .race-hud-opponent { color: #f0bd7e; }
-.race-hud-rider progress { display: block; width: 100%; height: 7px; margin-top: 6px; border: 0; border-radius: 4px; overflow: hidden; appearance: none; accent-color: currentColor; }
+.race-hud-rider progress { display: block; width: 100%; height: 5px; margin-top: 4px; border: 0; border-radius: 3px; overflow: hidden; appearance: none; accent-color: currentColor; }
 .race-hud-rider progress::-webkit-progress-bar { background: #fff2; }
 .race-hud-rider progress::-webkit-progress-value { background: currentColor; }
 .race-hud-rider progress::-moz-progress-bar { background: currentColor; }
-.race-hud-warning { grid-area: warning; border-left: 3px solid #ffb17b; padding: 5px 8px; background: #ed8b2922; color: #ffd5a7; font: 700 14px/1.45 'Segoe UI', sans-serif; }
+.race-hud-warning { grid-area: warning; border-left: 2.5px solid #ffb17b; padding: 3px 6px; background: #ed8b2922; color: #ffd5a7; font: 700 12px/1.35 'Segoe UI', sans-serif; }
 body:has(#career-race-hud:not([hidden])) #town-hud { display: none; }
-body:has(#career-race-hud:not([hidden])) #enemy-hud { top: calc(var(--career-race-hud-bottom, 190px) + 48px); }
+body:has(#career-race-hud:not([hidden])) #enemy-hud { top: calc(var(--career-race-hud-bottom, 140px) + 34px); }
 @media (max-width: 1360px) {
   body:has(#career-race-hud:not([hidden])) #army-command-hud[data-layout="town"] .army-command-targets,
   body:has(#career-race-hud:not([hidden])) #army-command-hud[data-layout="town"] .army-command-commands {
@@ -3168,50 +3168,27 @@ body:has(#career-race-hud:not([hidden])) #enemy-hud { top: calc(var(--career-rac
 }
 
 /* Campaign status owns the top center. Actor bars and notices use separate zones. */
-body:has(#defense-campaign-hud) #mount-hud,
-body:has(#career-race-hud:not([hidden])) #mount-hud,
-body:has(#bridgehead-battle-hud) #mount-hud {
-  top: auto;
-  bottom: 138px;
-  left: 24px;
-  transform: none;
-  box-sizing: border-box;
-  width: 240px;
-}
-@media (max-width: 900px) {
-  body:has(#bridgehead-battle-hud) #mount-hud {
-    top: 196px;
-    bottom: auto;
-    left: auto;
-    right: 16px;
-    width: 200px;
-  }
-  body:has(#bridgehead-battle-hud):has(.army-command-commands.visible) #mount-hud {
-    left: 16px;
-    right: auto;
-  }
-}
 body:has(#defense-campaign-hud) #enemy-hud {
-  top: 208px;
+  top: 138px;
 }
 body:has(#defense-campaign-hud) #save-notify,
 body:has(#career-race-hud:not([hidden])) #save-notify,
 body:has(#bridgehead-battle-hud) #save-notify {
   top: auto;
-  bottom: 220px;
+  bottom: 180px;
   box-sizing: border-box;
-  width: min(420px, calc(100vw - 32px));
+  width: min(360px, calc(100vw - 28px));
 }
 body:has(#defense-campaign-hud) .army-command-feedback,
 body:has(#career-race-hud:not([hidden])) .army-command-feedback,
 body:has(#bridgehead-battle-hud) .army-command-feedback {
   top: auto;
-  bottom: 280px;
-  max-width: calc(100vw - 48px);
+  bottom: 224px;
+  max-width: calc(100vw - 40px);
   white-space: normal;
 }
 @media (max-width: 960px) {
-  body:has(#defense-campaign-hud) #enemy-hud { top: 180px; width: 240px; }
+  body:has(#defense-campaign-hud) #enemy-hud { top: 132px; width: 200px; }
 }
 
 #campaign-result-modal {
