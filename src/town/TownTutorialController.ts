@@ -75,7 +75,7 @@ export class TownTutorialController {
     const next = cloneCareerProfile(profile)
     if (mutate(next) === false) return false
     const saved = this.host.commit(next)
-    this.saveError = saved ? '' : '教學進度保存失敗，尚未完成。購買／導航會自動重試；對話按「重試」，軍令請再次下達。'
+    this.saveError = saved ? '' : '教學進度沒存好。買東西和指路會自動再試；對話請按「重試」，軍令請再下一次。'
     this.retryAfter = saved ? 0 : performance.now() + 1500
     if (!saved) this.hud.render('', '', this.saveError, this.host.blocked())
     return saved
@@ -448,7 +448,7 @@ export class TownTutorialController {
       this.busy = false
       button.disabled = false
       button.textContent = retryLabel
-      this.showError(panel, this.saveError || '進度保存失敗，請點擊重試。')
+      this.showError(panel, this.saveError || '進度沒存好，請點一下重試。')
     }
   }
 
@@ -596,7 +596,7 @@ export class TownTutorialController {
           this.busy = false
           if (!ok) {
             launchBtn.disabled = false
-            this.showError(panel, '演練轉場失敗，請稍後重試。')
+            this.showError(panel, '演練場沒能開啟，請稍後再試。')
           }
         })
         this.button(panel, '稍後再訓練', () => {
@@ -706,7 +706,7 @@ export class TownTutorialController {
     this.busy = false
     if (!ok) {
       button.disabled = false
-      this.showError(panel, '練習場轉場失敗，進度仍保留，請稍後重試。')
+      this.showError(panel, '練習場沒能開啟，進度還在，請稍後再試。')
     }
   }
 

@@ -30,25 +30,25 @@ export function createTownCareerEquipmentUI(read: () => CareerProfile, context: 
   }
   const personal = squadEquipmentUI(read, () => context().personalState, (id, slot, item) => {
     const result = changeTownEquipment(read, context(), id, slot, item, save)
-    return result.changed ? '裝備已保存，下次部署使用新配置。' : result.reason === 'save-failed' ? '保存失敗，所有裝備保持不變。' : '無法換裝：請確認權限、已回營與可用份數。'
+    return result.changed ? '裝備存好了，下次出發就會換上。' : result.reason === 'save-failed' ? '沒存好，裝備都沒變。' : '換不了：可能還沒回營，或背包裡不夠。'
   }, { change: category => bulk('personal', category) }, () => {
     const gate = canManageCareerEquipment(read(), context(), 'personal')
-    return { allowed: !gate, reason: gate === 'enemy-town' ? '返回家鄉城鎮後才能整補換裝。'
-      : gate === 'rank-locked' ? '升任 Captain 後才能管理 HR 私兵。' : gate === 'not-safe' ? '目前正在交戰，和平整補時才能換裝。'
-      : gate === 'mission-active' ? '任務尚未結算，返回本城後才能整補換裝。' : '全隊回到 HR、進入 RESERVE 後才能換裝。' }
+    return { allowed: !gate, reason: gate === 'enemy-town' ? '回到自己的城鎮才能整補換裝。'
+      : gate === 'rank-locked' ? '升任 Captain 後才能管理 HR 私兵。' : gate === 'not-safe' ? '正在打仗，打完才能換裝。'
+      : gate === 'mission-active' ? '任務還沒結束，回城後才能整補換裝。' : '全隊回到 HR、進入 RESERVE 後才能換裝。' }
   })
   const bindings: TownEquipmentUIBindings = {
     personal,
     access() {
       const profile = read(), state = context()
       return { allowed: profile.rank === 'commander' && state.townFaction === profile.faction,
-        reason: profile.rank !== 'commander' ? '正式升任 Commander 後可管理全城裝備。' : state.townFaction !== profile.faction ? '只能管理家鄉城鎮的裝備。' : '' }
+        reason: profile.rank !== 'commander' ? '升任指揮官後，才能替全城守軍換裝。' : state.townFaction !== profile.faction ? '只能管理家鄉城鎮的裝備。' : '' }
     },
     read() {
       const profile = read(), state = context(), live = new Map(residents().map(resident => [resident.spec.id, resident]))
       const allowed = profile.rank === 'commander' && state.townFaction === profile.faction
-      const reason = profile.rank !== 'commander' ? '正式升任 Commander 後可管理全城裝備。' : state.townFaction !== profile.faction ? '只能管理家鄉城鎮的裝備。' : ''
-      const unavailable = profile.activeMission || profile.activeOutpostMission ? '任務尚未結算，返回本城後才能整補換裝。' : !state.peaceful || profile.townEvent?.state === 'hostile' ? '目前正在交戰，和平整補時才能換裝。' : ''
+      const reason = profile.rank !== 'commander' ? '升任指揮官後，才能替全城守軍換裝。' : state.townFaction !== profile.faction ? '只能管理家鄉城鎮的裝備。' : ''
+      const unavailable = profile.activeMission || profile.activeOutpostMission ? '任務還沒結束，回城後才能整補換裝。' : !state.peaceful || profile.townEvent?.state === 'hostile' ? '正在打仗，打完才能換裝。' : ''
       const roster = townEquipmentSquads(profile)
       const resolvedActors = new Map(roster.filter(squad => squad.id !== 'personal').flatMap(squad =>
         squad.actorIds.map(id => [id, resolveTownActorEquipment(profile, profile.faction, id)] as const)))
@@ -68,8 +68,8 @@ export function createTownCareerEquipmentUI(read: () => CareerProfile, context: 
           return { id, name: names.get(id)!,
             tier: townUnitDisplayTier(resolved.spec, profile.faction, resolved.tier), equipment, readOnly: resolved.readOnly,
             lockedSlots: resolved.fixedWeapons ? ['melee', 'ranged', 'shield'] : resolved.spec.eagle ? ['mount'] : undefined,
-            reason: !resident ? '不在目前場景，保存配置唯讀。' : resident.npc.dead ? '已陣亡，整補後才能換裝。'
-              : !state.safeActorIds.has(id) ? '正在交戰、返回或飛行，整補完成後才能換裝。' : undefined,
+            reason: !resident ? '這支部隊不在這裡，只能查看配置。' : resident.npc.dead ? '已陣亡，整補後才能換裝。'
+              : !state.safeActorIds.has(id) ? '部隊還在打仗或在路上，回營後才能換裝。' : undefined,
             fixedEquipment: merchant ? [itemName(resolved.loadout.meleeWeaponId) + ' · T5', itemName(resolved.loadout.secondaryMeleeWeaponId) + ' · T5', itemName(resolved.loadout.shieldId) + ` · T${ARMORS[resolved.loadout.shieldId ?? '']?.tier ?? 5}`] : undefined }
         })
         return { ...squad, total: squad.actorIds.length,
@@ -99,8 +99,8 @@ export function createTownCareerEquipmentUI(read: () => CareerProfile, context: 
     change(_target, actorId, slot: PersonalEquipmentSlot, id) {
       const previous = read(), result = changeTownEquipment(read, context(), actorId, slot, id, save)
       const pending = result.changed ? apply(previous, read(), [actorId]) : 0
-      return result.changed ? pending ? '配置已保存，待下次回城套用。' : '裝備已保存並套用。'
-        : result.reason === 'save-failed' ? '保存失敗，所有裝備保持不變。' : result.reason === 'no-op' ? '保持原裝備。' : '目前無法換裝，請確認整補狀態與可用份數。'
+      return result.changed ? pending ? '配置存好了，下次回城就換上。' : '裝備已保存並套用。'
+        : result.reason === 'save-failed' ? '沒存好，裝備都沒變。' : result.reason === 'no-op' ? '保持原裝備。' : '現在換不了：可能還沒回營，或背包裡不夠。'
     },
     bulk,
   }

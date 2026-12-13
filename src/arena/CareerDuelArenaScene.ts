@@ -248,7 +248,7 @@ export class CareerDuelArenaScene {
         ...[...heroAssets].map(id => HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[id].descriptor))]),
       prepareByzantineEquipment([selected.meleeWeaponId, selected.shieldId, this.profile.equipment?.melee, this.profile.equipment?.shield, ...(coopCharacter?.equipmentIds ?? [])]),
     ])
-    if (equipment !== 'ready') throw new Error('單挑裝備資源載入失敗')
+    if (equipment !== 'ready') throw new Error('對手的裝備沒準備好')
     if (this.disposed) return
     this.container.appendChild(this.renderer.domElement)
     // The arena installs ground, bounds and fall rules before any actor reads them.
@@ -282,7 +282,7 @@ export class CareerDuelArenaScene {
       (scene, mountId, x, z) => this.trackMount(new Mount(scene, mountTypeFromId(mountId), x, z)),
       request => this.createClassBody(request),
       { area: new THREE.Vector3(0, 0, 0), player: spawn, opponent: this.arena.spawns.opponent, referee: venueReferee }, false)
-    if (!active.result && !this.duel.startActiveMission()) throw new Error('單挑對手部署失敗')
+    if (!active.result && !this.duel.startActiveMission()) throw new Error('對手沒能上場')
     this.presentation = new ArenaCombatPresentation({
       scene: this.scene, camera: this.camera, damageNumbers: this.damageNumbers, sound: this.sound,
       player: () => this.player, cameraYaw: () => this.orbit.cameraYaw, addTrauma: amount => this.orbit.addTrauma(amount),
@@ -865,7 +865,7 @@ export class CareerDuelArenaScene {
   private saveMissionManually(): void {
     if (!this.pauseMenuOpen || this.coopGuest || this.pendingSettlement || this.profile.activeMission?.result) return
     const saved = this.persistNow()
-    this.openPauseMenu(saved ? '已保存目前任務進度。' : '任務存檔失敗，請確認儲存空間後再按 S 重試。')
+    this.openPauseMenu(saved ? '存好了。' : '存檔失敗。檢查一下瀏覽器空間，再按 S 試一次。')
   }
 
   private returnToMainMenuWithoutSave(): void {

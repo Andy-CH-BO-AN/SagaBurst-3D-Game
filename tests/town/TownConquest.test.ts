@@ -112,7 +112,7 @@ describe('TownScene hostile result caller', () => {
     const otherBytes = JSON.stringify(store.load())
     town.finish('player_defeated')
     expect(town.profile.townEvent?.state).toBe('hostile'); expect(JSON.stringify(store.load())).toBe(otherBytes)
-    expect(town.notice).not.toBe(''); expect(panels).toEqual(['結算尚未保存']); expect(restarts).toEqual([])
+    expect(town.notice).not.toBe(''); expect(panels).toEqual(['戰果還沒存好']); expect(restarts).toEqual([])
 
     expect(store.save(profile)).toBe(true) // the stored event is ours again; the write itself now fails once
     storage.failWrites = true

@@ -68,5 +68,5 @@ export async function loadArenaCombatAssets(plan: ArenaCombatPreloadPlan, loader
       ...plan.heroAssets.map(id => loaders.heroAsset(id))]),
     loaders.equipment(plan.equipmentIds),
   ])
-  if (equipment !== 'ready') throw new Error('試煉裝備資源載入失敗')
+  if (equipment !== 'ready') throw new Error('試煉裝備沒準備好')
 }

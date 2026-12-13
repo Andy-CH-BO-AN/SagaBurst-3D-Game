@@ -45,7 +45,7 @@ export class CaptainEagleHUD {
   }
 
   showSaveRetry(onRetry: () => void): void {
-    this.showModal('結算尚未保存', '請重試保存軍功後返回小鎮。', '重試保存軍功', onRetry)
+    this.showModal('戰果還沒存好', '再存一次軍功，就能回城。', '重試保存軍功', onRetry)
   }
 
   private showModal(title: string, message: string, action: string, onAction: () => void, stats?: BattleStatsSnapshot): void {

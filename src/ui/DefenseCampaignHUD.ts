@@ -56,11 +56,11 @@ export function getDefenseCampaignDefeatMessage(
 ): string {
   if (allowObserve) {
     if (options.veteranMission && options.playerIsAttacker) {
-      return '玩家與攻方全滅，失敗已鎖定；戰場仍會繼續模擬。'
+      return '我們的人都倒下了，這一戰輸了。你可以繼續觀戰。'
     }
     return options.veteranMission
-      ? '玩家與初始守軍全滅，失敗已鎖定；援軍與戰場仍會繼續模擬。'
-      : '玩家與原始守軍全滅。戰場仍會繼續模擬。'
+      ? '守軍全數倒下，這一戰輸了。援軍還在拚，你可以繼續觀戰。'
+      : '守軍全數倒下。戰鬥還在繼續，你可以觀戰。'
   }
   return options.veteranMission && options.playerIsAttacker
     ? '我軍已全滅，攻勢失敗。'
@@ -120,7 +120,7 @@ export class DefenseCampaignHUD {
       : !canOperate
         ? `營門${state === 'open' ? '已開啟' : '已關閉'}`
         : !unlocked
-          ? '營門鎖定 · 敵軍開始進場後可開門'
+          ? '營門緊閉 · 敵軍進場後才能開'
           : state === 'open' ? '[G] 關門' : '[G] 開門'
   }
 
@@ -196,7 +196,7 @@ export class DefenseCampaignHUD {
     const victory = result === 'victory'
     playStinger(victory ? 'victory' : 'defeat')
     const statsHtml = renderBattleStats(stats, showSquadStats)
-    const victoryMessage = this.options.veteranMission ? `${this.options.missionTitle ?? 'Veteran 任務'}完成，敵軍已全數殲滅。` : this.options.relief ? 'Outpost 救援完成，剩餘敵軍已全數殲滅。' : this.options.returnToTown
+    const victoryMessage = this.options.veteranMission ? `${this.options.missionTitle ?? 'Veteran 任務'}完成，敵軍已全數殲滅。` : this.options.relief ? '前哨解圍了，敵軍全數殲滅。' : this.options.returnToTown
       ? (this.stageId < 3 ? `Outpost ${['I', 'II', 'III'][this.stageId - 1]} 完成，下一個 Outpost 已解鎖。` : 'Outpost Duty 三關全部完成。')
       : this.stageId < 9
       ? `敵軍已全數殲滅，STAGE ${this.stageId + 1} 已解鎖。`

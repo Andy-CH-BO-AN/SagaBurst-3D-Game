@@ -119,7 +119,7 @@ describe('Town squad equipment availability and mission guidance', () => {
     expect(h.render().notice).toBe('裝備已更新。')
     expect(h.store.load()!.personalSquad!.members[0].equipment).toMatchObject({ melee: 'paladin_mace_t4', ranged: 'recurve_longbow', shield: null })
     h.set(acceptCareerOutpost(h.read(), 1, 'next-outpost')!)
-    expect(h.render().notice).toContain('任務尚未結算')
+    expect(h.render().notice).toContain('任務還沒結束')
   })
 })
 

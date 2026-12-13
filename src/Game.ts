@@ -1115,7 +1115,7 @@ export class Game {
         || session.stage !== tutorialLaunch.stage || isTrainingGround !== (session.stage === 'recruit')
         || profile?.activeMission || profile?.activeOutpostMission || profile?.activeRace || profile?.careerRetirement
         || profile?.townEvent?.state === 'hostile' || campaignConfig || bridgeLaunch || battleConfig?.careerEagleMissionId || battleConfig?.careerFelineMissionId) {
-        throw new Error('教學場景與保存的生涯 session 不符。')
+        throw new Error('這段訓練跟你目前的角色對不上，請回城鎮重新開始。')
       }
       this.tutorialFaction = profile.faction
     }
@@ -1830,7 +1830,7 @@ export class Game {
           startingHorse.group.position.set(playerSpawn.x, 35, playerSpawn.z)
         } else {
           const landing = findEagleLandingPosition({ ...playerSpawn, yaw: mountHeading }, this.obstacles, [], 300, 140)
-          if (!landing) { startingHorse.dispose(); throw new Error('找不到 xongkoro 可安全起降的出生位置') }
+          if (!landing) { startingHorse.dispose(); throw new Error('找不到讓巨鷹降落的空地') }
           startingHorse.group.position.copy(landing)
         }
       }
@@ -1883,7 +1883,7 @@ export class Game {
       this._setInventoryManager(inventory)
       this.player.setMaxHp(resolveCareerPlayerMaxHp(source?.read() ?? this.careerProfile, this.basePlayerMaxHp))
       this.player.setHp(this.player.maxHp)
-      this.controlsHint.textContent = 'WASD 移動 ｜ Shift 衝刺 ｜ 左鍵攻擊 ｜ 右鍵／F 舉盾瞄準 ｜ V 盾擊 ｜ Tab 裝備 ｜ 滾輪切換武器'
+      this.controlsHint.textContent = '左鍵 攻擊 · 右鍵 舉盾／瞄準 · V 盾擊 · Shift 衝刺 · 滾輪 換武器'
     }
     this.combatEvents.subscribe(event => this._awardPlayerSkillXpFromEvent(event))
     if (this.felineMissionId && this.careerFieldDeployment) {
@@ -2006,7 +2006,7 @@ export class Game {
         if (this.bridgeLaunch) this._declareFieldBattleRoster(battlePlan)
         this._queueFieldBattleRoster(battlePlan)
         await gameplayNpcSpawns.wait(this.fieldRosterBatch!,
-          (done, total) => progress(`${this.bridgeLaunch ? '部署橋頭部隊' : this.felineMissionId ? (this.careerFieldDeployment ? `部署${this.careerFieldDeployment.title}部隊` : isCareerHeavyFieldBattle(this.careerProfile?.activeMission) ? '部署鐵騎戰場部隊' : '部署六貓騎兵團') : '部署巨鷹部隊'} ${done} / ${total}…`))
+          (done, total) => progress(`${this.bridgeLaunch ? '部署橋頭部隊' : this.felineMissionId ? (this.careerFieldDeployment ? `部署${this.careerFieldDeployment.title}部隊` : isCareerHeavyFieldBattle(this.careerProfile?.activeMission) ? '鐵騎正在列陣' : '六貓騎兵團正在集結') : '巨鷹正在集結'} ${done} / ${total}…`))
         if (this.bridgeLaunch || this.felineMissionId) this._restoreFieldBattlePlayer()
         if (this.felineMissionId) this._formOpeningRiderWedges()
         if (!this._persistCareerBattle(true, 0, { commit: true })) throw new Error('Career field initial deployment could not be saved')
@@ -2191,7 +2191,7 @@ export class Game {
     for (const dummy of this.trainingGround.dummies) dummy.group.traverse(node => {
       if (node instanceof THREE.Mesh) this._aimTargetRegistry.addStaticTarget(node)
     })
-    this.controlsHint.textContent = 'WASD 移動 · Shift 加速 · Space 跳躍 · E 上下坐騎 · 左鍵近戰 · 右鍵／F 瞄準舉盾 · V 盾擊 · Tab 裝備 · Esc 訓練選單'
+    this.controlsHint.textContent = '左鍵 攻擊 · 右鍵 舉盾／瞄準 · V 盾擊 · E 上下馬 · Esc 訓練選單'
     this.trainingUI = new TrainingGroundUI({
       onEquipment: () => this._toggleEquipment(),
       onRefill: () => this._refillTraining(), onReset: () => this._resetTraining(), onExit: () => this._exitTraining(),
@@ -2229,7 +2229,7 @@ export class Game {
       this.trainingGround.addTutorialMarker(this.tutorialScene.movementPoint.x, this.tutorialScene.movementPoint.z)
       for (const element of document.querySelectorAll<HTMLElement>('[data-training="exit"], [data-training="pause-exit"]')) element.textContent = '稍後繼續 · 返回城鎮'
       const title = document.querySelector('#training-ground-ui .training-title small')
-      if (title) title.textContent = '本次 Career 操作訓練 · 免費借用資源 · 不累積戰鬥 XP'
+      if (title) title.textContent = '操作訓練 · 裝備和坐騎隨便用 · 不累積熟練度'
       const character = document.querySelector<HTMLSelectElement>('#training-ground-ui select')
       if (character) character.disabled = true
     }
@@ -2339,7 +2339,7 @@ export class Game {
     this.player.group.visible = true
     this.thirdPersonCamera = new ThirdPersonCamera(this.camera, this.player)
     this.thirdPersonCamera.setYaw(0)
-    if (this.controlsHint) this.controlsHint.textContent = 'WASD 移動 · 滑鼠轉向 · 左鍵近戰 · 右鍵或 F 瞄準＋左鍵射擊 · V 盾擊 · E 騎乘／下馬 · Tab 裝備 · Esc 訓練選單'
+    if (this.controlsHint) this.controlsHint.textContent = '左鍵 攻擊 · 右鍵 瞄準＋左鍵 射擊 · V 盾擊 · E 上下馬 · Esc 訓練選單'
     this.thirdPersonCamera.update(this.input, 0, this.obstacles)
     this.trainingUI?.setDamage(null)
     this.trainingUI?.updateLabels(this.camera)
@@ -2776,13 +2776,13 @@ export class Game {
     if (deployment.kind === 'veteran-field') {
       const squadId = deployment.enemySquadIdsByActorId[targetId]
       if (squadId !== undefined && this._activateMigratedVeteranSquad(mission, squadId)) {
-        this._persistHeavyState('伏兵已驚動；狀態將隨下次戰場存檔重試。')
+        this._persistHeavyState('伏兵已驚動。')
       }
       return
     }
     if (!mission.sweepAlerted) {
       this._activateMigratedFieldBanditCamp(mission)
-      this._persistHeavyState('盜匪已被驚動；狀態將隨下次戰場存檔重試。')
+      this._persistHeavyState('盜匪已被驚動。')
     }
   }
 
@@ -2811,7 +2811,7 @@ export class Game {
       if (triggered.length) {
         let changed = false
         for (const squadId of triggered) changed = this._activateMigratedVeteranSquad(mission, squadId) || changed
-        if (changed) this._persistHeavyState('敵軍部隊已投入戰鬥；狀態將隨下次戰場存檔重試。')
+        if (changed) this._persistHeavyState('敵軍投入戰鬥。')
       }
       return
     }
@@ -2820,7 +2820,7 @@ export class Game {
       if (alerted) {
         const wasAlerted = Boolean(mission.sweepAlerted)
         this._activateMigratedFieldBanditCamp(mission)
-        if (!wasAlerted) this._persistHeavyState('盜匪營地已警戒；狀態將隨下次戰場存檔重試。')
+        if (!wasAlerted) this._persistHeavyState('盜匪營地有了戒備。')
       }
       // Alert (80m) only wakes the camp; the friendly charge keeps its own 60m threshold.
       const closeEnough = observers.some(p =>
@@ -2836,7 +2836,7 @@ export class Game {
     if (banditAlerted) {
       const wasAlerted = Boolean(mission.sweepAlerted)
       this._activateMigratedFieldBanditCamp(mission)
-      if (!wasAlerted) this._persistHeavyState('營地盜匪已發現我方；狀態將隨下次戰場存檔重試。')
+      if (!wasAlerted) this._persistHeavyState('營地盜匪發現我們了。')
       return
     }
     const captain = deployment.captainActorId ? this.npcs.find(n => n.combatantId === deployment.captainActorId && !n.dead) : undefined
@@ -2857,7 +2857,7 @@ export class Game {
       if (officialPlayerOwnsActor(mission.officialSquad, npc.combatantId)) continue
       npc.setTacticalOrder('charge')
     }
-    this._persistHeavyState('友軍已發動衝鋒；狀態將隨下次戰場存檔重試。')
+    this._persistHeavyState('友軍衝鋒！')
   }
 
   /** The mission-wide order of one heavy-cavalry actor; formation holds use real formation targets. */
@@ -2908,7 +2908,7 @@ export class Game {
     this._commandHeavyEnemyWedges('charge')
     for (const npc of this.npcs) if (!npc.dead && targets.has(npc.combatantId) && !this.openingFormations?.owns(npc)) npc.setTacticalOrder('charge')
     this.soundManager.playCommanderCommand(this.careerProfile!.faction === 'roman' ? 'viking' : 'roman', 'charge')
-    this._persistHeavyState('敵軍已衝鋒；狀態將隨下次戰場存檔重試。')
+    this._persistHeavyState('敵軍衝鋒！')
   }
 
   /** Throttled march / formation / 20m counter-charge checks (4 Hz). */
@@ -2934,7 +2934,7 @@ export class Game {
         this.heavyGuide?.dispose(); this.heavyGuide = null
         for (const npc of this.npcs) if (!npc.dead && friendlyIds.has(npc.combatantId)) this._applyHeavyFieldOrder(npc, mission)
         this.soundManager.playCommanderCommand(this.careerProfile!.faction, 'formation')
-        this._persistHeavyState('隊形已完成；狀態將隨下次戰場存檔重試。')
+        this._persistHeavyState('隊形列好了。')
       }
       return
     }
@@ -2946,7 +2946,7 @@ export class Game {
       if (isHeavyFormationComplete(distances, this.heavyFormationElapsed)) {
         state.enemyReleased = true
         for (const npc of this.npcs) if (!npc.dead && enemyIds.has(npc.combatantId)) this._applyHeavyFieldOrder(npc, mission)
-        this._persistHeavyState('敵軍已進攻；狀態將隨下次戰場存檔重試。')
+        this._persistHeavyState('敵軍進攻！')
       }
     }
     if (state.counterChargeTriggered) return
@@ -2965,7 +2965,7 @@ export class Game {
     for (const npc of this.npcs) if (!npc.dead && chargers.has(npc.combatantId) && !this.openingFormations?.owns(npc)) npc.setTacticalOrder('charge')
     const side = spec.counterCharge === 'friendly' ? this.careerProfile!.faction : this.careerProfile!.faction === 'roman' ? 'viking' : 'roman'
     this.soundManager.playCommanderCommand(side, 'charge')
-    this._persistHeavyState('反衝鋒已觸發；狀態將隨下次戰場存檔重試。')
+    this._persistHeavyState('反衝鋒！')
   }
 
   private _handleFelineVanguardDamage(event: CombatEvent): void {
@@ -2986,7 +2986,7 @@ export class Game {
       const enemyFaction = next.faction === 'roman' ? 'viking' : 'roman'
       this.soundManager.playCommanderCommand(enemyFaction, 'charge')
     })) return
-    if (!this.careerStore.save(next)) this._showNotify('敵軍已衝鋒；狀態將隨下次戰場存檔重試。')
+    if (!this.careerStore.save(next)) this._showNotify('敵軍衝鋒！')
   }
 
   private _persistCareerReliefCharge(): void {
@@ -2996,7 +2996,7 @@ export class Game {
       || mission.id !== this.defenseCampaignConfig?.careerMissionId || mission.reliefPhase === 'charge') return
     const next = { ...fresh, activeOutpostMission: { ...mission, reliefPhase: 'charge' as const } }
     if (this.careerStore.save(next)) this.careerProfile = next
-    else this._showNotify('無法保存衝鋒進度；重新載入可能重播命令。')
+    else this._showNotify('衝鋒進度沒存到；重新載入後可能要再下一次令。')
   }
 
   private _personalOutpostMission() {
@@ -3075,7 +3075,7 @@ export class Game {
     const next = this.careerProfile && stageOfficialCommandOrder(this.careerProfile, participants, order, assignments,
       npc => snapshotCommandActor(npc, this.careerVeteranActorMounts.get(npc.combatantId) ?? undefined))
     if (!next) return true
-    if (!this.careerStore.save(next)) { this._showNotify('命令尚未保存，部隊維持原指揮權。'); return false }
+    if (!this.careerStore.save(next)) { this._showNotify('命令沒存到，部隊照舊聽原本的指揮。'); return false }
     this.careerProfile = next
     return true
   }
@@ -3457,12 +3457,12 @@ export class Game {
             this._queueFieldBattleRoster(createCareerBridgeSpawnPlan(this.careerProfile!, 'attackers'), false)
           } else {
             this.bridgeDeploymentRetrySeconds = 1
-            this._showNotify('準備完成，等待存檔成功後敵軍才會出現', 1500)
+            this._showNotify('準備完成，存好檔後敵軍就會出現', 1500)
           }
         } else if (runtime.deployment.phase === 'spawning' && this.fieldRosterBatch?.ready) {
           if (!runtime.completeEnemyDeployment(this.fieldRosterBatch.ready, state => this._saveBridgeDeployment(state, false))) {
             this.bridgeDeploymentRetrySeconds = 1
-            this._showNotify('敵軍部署完成，正在重試儲存戰場', 1500)
+            this._showNotify('敵軍已到，正在存檔', 1500)
           }
         }
       }
@@ -4355,18 +4355,18 @@ export class Game {
     if (document.pointerLockElement) document.exitPointerLock()
     const modal = document.createElement('div'); modal.id = 'campaign-result-modal'
     const card = document.createElement('div'); card.className = 'campaign-result-card'
-    const message = document.createElement('p'); message.textContent = 'Career 結算尚未保存，請重試。'
+    const message = document.createElement('p'); message.textContent = '戰果還沒存好，請再試一次。'
     const retry = document.createElement('button'); retry.textContent = '重試保存軍功'
     retry.onclick = () => { modal.remove(); this._showDefenseCampaignResult(result) }
     card.append(message, retry); modal.append(card); document.body.append(modal)
   }
 
   private _returnToCareerTown(): void {
-    if (!this._flushCareerSkillProgression()) { this._showNotify('無法保存技能進度，請重試'); return }
+    if (!this._flushCareerSkillProgression()) { this._showNotify('熟練度沒存好，請再試一次'); return }
     const profile = this.careerStore.loadChecked().profile
     if (profile?.activeMission?.prisonBreak?.stage === 'captured') {
       const captured = beginPrisonBreak(profile, this.fieldMissionId ?? undefined)
-      if (!captured || !this.careerStore.save(captured)) { this._showNotify('無法保存被俘狀態，請重試'); return }
+      if (!captured || !this.careerStore.save(captured)) { this._showNotify('被俘的狀態沒存好，請再試一次'); return }
       // Do not run ordinary mission-return cleanup over the capture capability or its troop snapshots.
       this.careerProfile = captured
       this._disposeCareerOutpostBattleActors()
@@ -4393,7 +4393,7 @@ export class Game {
     const returned = next && refitTownCommandForSceneChange(next)
     const recovered = returned && completed ? stageMissionReturnRebuild(returned, townRoster().map(spec => ({ spec })),
       profile.activeMission?.personalSquad ?? profile.activeOutpostMission?.personalSquad ?? returned.personalSquadRuntime) : returned
-    if (!recovered || !this.careerStore.save(recovered)) { this._showNotify('無法保存返回狀態，請重試'); return }
+    if (!recovered || !this.careerStore.save(recovered)) { this._showNotify('回城狀態沒存好，請再試一次'); return }
     this.careerProfile = recovered
     this.personalSquad?.endMission(true)
     this._disposeCareerOutpostBattleActors()
@@ -4665,10 +4665,10 @@ export class Game {
             ? '點擊繼續觀戰 ｜ CLICK TO RESUME SPECTATING'
             : '點擊進入觀戰 ｜ CLICK TO START SPECTATING'
         } else {
-          promptEl.textContent = '💀 你已陣亡 — 點擊繼續觀戰 ｜ CLICK TO RESUME SPECTATING'
+          promptEl.textContent = '💀 你倒下了 — 點一下繼續觀戰'
         }
         if (subEl) {
-          subEl.textContent = '(按 ESC 暫停 / 釋放游標 ｜ 自由觀戰模式)'
+          subEl.textContent = '（Esc 暫停 ｜ 自由觀戰）'
         }
       } else {
         promptEl.textContent = isResume ? '點擊繼續戰鬥 ｜ CLICK TO RESUME' : '點擊進入戰鬥 ｜ CLICK TO ENTER BATTLE'
@@ -4681,7 +4681,7 @@ export class Game {
 
   private _showDeathBanner(): void {
     if (!this.deathBanner) return
-    this.deathBanner.textContent = '💀 你已陣亡 — 自由觀戰模式'
+    this.deathBanner.textContent = '💀 你倒下了 — 觀戰中'
     this.deathBanner.classList.add('visible')
     if (this.deathBannerTimer !== null) clearTimeout(this.deathBannerTimer)
     this.deathBannerTimer = window.setTimeout(() => {
@@ -4783,7 +4783,7 @@ export class Game {
     if (!gate || this.player.dead || this.controlMode === 'spectator'
       || this.equipmentUI.visible) return
     if (this.defenseCampaignConfig && !this.campaignAttackersStarted) {
-      this._showNotify('🚪 部署中：敵軍開始進場後可按 G 開門')
+      this._showNotify('🚪 敵軍進場後，才能按 G 開門')
       return
     }
     if (gate.state === 'destroyed') {
@@ -4881,7 +4881,7 @@ export class Game {
     addButton('繼續遊戲', () => this._closeCareerPauseMenu())
     if (this.coopGuest) {
       // The mission is the host's: a guest neither saves it nor reloads into it, it leaves the room.
-      body.textContent = message ?? '你正在主機的任務中，任務進度由主機保存。'
+      body.textContent = message ?? '你在主機的任務裡，進度由主機存。'
       addButton('離開房間', () => { this._closeCareerPauseMenu(false); void leaveCoopGuestRoom() })
     } else {
       addButton('存檔 (S)', () => this._saveCareerMissionManually())
@@ -4917,7 +4917,7 @@ export class Game {
     } else if (this.defenseCampaignConfig?.careerMissionId) {
       missionOk = this._persistPersonalOutpost(true, 0, true)
     }
-    this._openCareerPauseMenu(skillsOk && missionOk ? '已保存目前任務進度。' : '任務存檔失敗，請確認儲存空間後再按 S 重試。')
+    this._openCareerPauseMenu(skillsOk && missionOk ? '存好了。' : '存檔失敗。檢查一下瀏覽器空間，再按 S 試一次。')
   }
 
   private _returnToMainMenuWithoutSave(): void {
@@ -5142,7 +5142,7 @@ export class Game {
       return
     }
     const data = this.saveManager.load()
-    if (!data) { this._showNotify('存檔損壞或版本不支援；原資料已保留。'); return }
+    if (!data) { this._showNotify('這份存檔讀不了，但原檔沒有動過。'); return }
     if (this.player.isMounted) this.player.dismountFromMount()
 
     let newMountToLoad: Mount | null = null
@@ -5211,7 +5211,7 @@ export class Game {
     if (!this.player.isMounted || this.player.currentMount !== mount) return
     if (this.isTrainingGround) mount.visualHold = false
     this._aimTargetRegistry.unregisterMount(mount)
-    if (mount.isFlyingMount && this.controlsHint) this.controlsHint.textContent = 'xongkoro · 滑鼠轉向 · W 起飛 · S 減速／低空降落 · A/D 側傾轉彎 · Shift 衝刺 · 左鍵鷹擊 · 右鍵遠程瞄準 · E 卸乘'
+    if (mount.isFlyingMount && this.controlsHint) this.controlsHint.textContent = '巨鷹 · W 起飛 · S 減速降落 · 滑鼠 轉向 · 左鍵 鷹擊 · 右鍵 瞄準 · E 下鷹'
 
     this.mountNameEl.textContent = `坐騎：${mount.displayName}${mount.armorImpactMax > 0 ? ` · 護甲 ${Math.ceil(mount.armorImpactRemaining)}/${mount.armorImpactMax}` : ''}`
     this.mountHpFill.style.width = `${Math.max(0, (mount.currentHp / mount.maxHp) * 100)}%`
@@ -5304,7 +5304,7 @@ export class Game {
 
     // 3. Replace bottom gameplay controls hint with spectator controls, keep visible
     if (this.controlsHint) {
-      this.controlsHint.innerHTML = 'WASD 移動 ｜ Space 上升 ｜ Ctrl 下降 ｜ Shift 加速 ｜ 滑鼠控制視角'
+      this.controlsHint.innerHTML = '觀戰 · WASD 移動 · Space／Ctrl 升降 · Shift 加速'
       this.controlsHint.classList.remove('hidden')
       if (this.hintTimer !== null) {
         clearTimeout(this.hintTimer)

@@ -16,7 +16,7 @@ export function personalRecruitmentPresentation(profile: CareerProfile, choice: 
   const product = resolvePersonalRecruitment(profile.faction, choice)
   const count = profile.personalSquad?.members.length ?? 0
   const total = (product?.price ?? 0) * quantity
-  const reason = !serviceAvailable ? '人資官目前無法服務。' : !product ? '這個組合無法招募，請重新選擇。'
+  const reason = !serviceAvailable ? '人資官目前無法服務。' : !product ? '這個組合招不到人，換一個吧。'
     : !canRecruitPersonalSquad(profile, product.type) ? product.type === 'commander' ? '需要正式任命為 Commander（指揮官）。' : '需要正式任命為隊長。'
     : count >= PERSONAL_SQUAD_LIMIT ? '私兵已達 30 人上限。'
     : count + quantity > PERSONAL_SQUAD_LIMIT ? `只剩 ${PERSONAL_SQUAD_LIMIT - count} 個空位，請減少人數。`

@@ -98,7 +98,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
       const action = (label: string, run: () => void) => { const b = document.createElement('button'); b.className = 'town-button'; b.textContent = label; b.style.cssText = 'max-width:100%;margin:0;white-space:normal'; b.onclick = () => { if (current()) run() }; overlay.append(b); return b }
       const returnAfterLoadFailure = () => {
         const latest = store.loadChecked().profile
-        if (!latest || latest.activeMission?.id !== prison.missionId) { text.textContent = '任務存檔已更新，請重新載入。'; return }
+        if (!latest || latest.activeMission?.id !== prison.missionId) { text.textContent = '存檔在別處更新過了，請重新載入。'; return }
         const next = commitPrisonBreakReturn(latest, prison.missionId, townRoster().map(spec => ({ spec })), next => store.save(next))
         if (!next) { text.textContent = '返回尚未保存，請重試。'; return }
         markCareerMissionReturnToSergeant()
@@ -130,7 +130,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
       } catch (error) {
         if (!current()) { overlay.remove(); return false }
         console.error('[Career entry] Prison scene load failed', error)
-        text.textContent = '關押場景載入失敗；逃脫尚未結算。可以重試，或沿原戰役敗北返回小鎮。'
+        text.textContent = '牢房沒能載入。可以再試一次，或直接認輸回城鎮。'
         action('重試載入', () => { overlay.remove(); void start(store.loadChecked().profile ?? profile) })
         action('依原敗北返回小鎮', returnAfterLoadFailure)
         return false
@@ -141,7 +141,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
       if (!profile.tutorial.session && profile.tutorial.recruit.status === 'available') {
         const started = commitCareerTutorial(store, profile.tutorial.careerId, next => Boolean(startCareerTutorial(next, 'recruit')))
         if (!started.ok) {
-          status.textContent = '無法保存新兵教學，尚未離開角色建立畫面。請重試。'
+          status.textContent = '新兵訓練沒存好，還在建立角色畫面。請再試一次。'
           if (!selection) { document.body.append(form); button('重試進入新兵教學', () => { void start(profile) }) }
           return false
         }
@@ -156,7 +156,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
         } catch (error) {
           if (!current()) return false
           console.error('[Career entry] Tutorial launch failed', error)
-          status.textContent = '角色與教學已保存，但暫時無法載入練習場。請重試；你會繼續同一位角色。'
+          status.textContent = '角色存好了，但練習場暫時開不了。再試一次，還是同一位角色。'
           if (!selection) { document.body.append(form); button('重試進入新兵教學', () => { void start(profile) }) }
           return false
         }
@@ -197,7 +197,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
         const cancel = document.createElement('button'); cancel.className = 'town-button'; cancel.textContent = '取消本次試煉（不計勝負）'
         cancel.onclick = () => {
           const latest = store.loadChecked().profile ?? profile
-          if (latest.activeMission?.id !== failedMissionId) { text.textContent = '任務存檔已更新，請重新載入。'; return }
+          if (latest.activeMission?.id !== failedMissionId) { text.textContent = '存檔在別處更新過了，請重新載入。'; return }
           const mission = latest.activeMission
           const next = mission ? clearCareerMission(latest, mission.id) : latest
           if (mission && !store.save(next)) { text.textContent = '取消尚未保存，請重試。'; return }
@@ -241,7 +241,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
         const cancel = document.createElement('button'); cancel.className = 'town-button'; cancel.textContent = '取消本次單挑（不計勝負）'
         cancel.onclick = () => {
           const latest = store.loadChecked().profile ?? profile
-          if (latest.activeMission?.id !== failedMissionId) { text.textContent = '任務存檔已更新，請重新載入。'; return }
+          if (latest.activeMission?.id !== failedMissionId) { text.textContent = '存檔在別處更新過了，請重新載入。'; return }
           const mission = latest.activeMission
           const next = mission ? clearCareerMission(latest, mission.id) : latest
           if (mission && !store.save(next)) { text.textContent = '取消尚未保存，請重試。'; return }
@@ -271,7 +271,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
           { setTownEntry: false },
         )
         if (!recovered) {
-          status.textContent = '無法保存正式任務返回狀態，請重試。'
+          status.textContent = '回城狀態沒存好，請再試一次。'
           button('重試返回小鎮', () => { void start(profile) })
           return false
         }
@@ -286,7 +286,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
           if (onMissionLaunchError) onMissionLaunchError(active.id, error)
           else {
             console.error('[Career entry] Mission launch failed', error)
-            form.append(status); status.textContent = '任務暫時無法載入。存檔已保留，請返回主選單後再試。'; document.body.append(form)
+            form.append(status); status.textContent = '任務暫時開不了，存檔還在。請回主選單再試。'; document.body.append(form)
           }
           return false
         }
@@ -297,7 +297,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
       try { container.requestPointerLock?.()?.catch(() => {}) } catch { /* Canvas click retries pointer lock after loading. */ }
     }
     form.remove()
-    const loading = document.createElement('div'); loading.id = 'career-town-loading'; loading.textContent = profile.activeMission?.kind === 'commander-four-gate-defense' ? '正在部署攻守部隊與城防…' : '正在載入陣營小鎮、駐軍與居民…'; loading.style.cssText = 'position:fixed;inset:0;z-index:999;background:#191b1c;color:#eee;display:grid;place-items:center'; document.body.append(loading)
+    const loading = document.createElement('div'); loading.id = 'career-town-loading'; loading.textContent = profile.activeMission?.kind === 'commander-four-gate-defense' ? '正在部署攻守部隊與城防…' : '正在回城…'; loading.style.cssText = 'position:fixed;inset:0;z-index:999;background:#191b1c;color:#eee;display:grid;place-items:center'; document.body.append(loading)
     const transition = (value: CareerProfile, proceed: (next: CareerProfile) => void, deathReturn = false): void => {
       if (!current()) return
       const next = refitTownCommandForSceneChange(value)
@@ -307,9 +307,9 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
         delete next.racePlayerState
       }
       if (store.save(next)) { proceed(next); return }
-      loading.textContent = '無法保存城防整補，尚未轉場。'
+      loading.textContent = '城防整補沒存好，還留在原地。'
       document.body.append(loading)
-      const retry = document.createElement('button'); retry.textContent = '重試轉場'
+      const retry = document.createElement('button'); retry.textContent = '再試一次'
       retry.onclick = () => transition(value, proceed, deathReturn); loading.append(retry)
     }
     try {
@@ -378,7 +378,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
       }
       sessionStorage.removeItem(TOWN_ENTRY_KEY)
       console.error('[Career entry] Town load failed', error)
-      status.textContent = error instanceof HorseAssetLoadError ? `${error.message} 角色與存檔已保留。` : '暫時無法進入城鎮。角色與存檔已保留，請重試。'
+      status.textContent = error instanceof HorseAssetLoadError ? `${error.message} 角色與存檔已保留。` : '暫時進不了城，角色和存檔都還在，請再試一次。'
       if (selection) { loading.remove(); return false }
       loading.textContent = status.textContent
       const retry = document.createElement('button'); retry.textContent = '重試載入城鎮'
@@ -394,7 +394,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
   if (loaded.error) {
     status.textContent = loaded.error
     if (store.rejectedFourGateCareer()) {
-      status.textContent = '這場守城任務與目前版本不合，原生涯資料已保留。離開任務會結束這一戰，角色與軍功仍在。'
+      status.textContent = '這場守城戰是舊版本留下的，沒辦法接著打。離開就會結束這一戰，你的角色和軍功都還在。'
       button('離開任務', () => {
         const next = store.abandonRejectedFourGateMission()
         if (!next) { status.textContent = '離開任務尚未保存，請重試。'; return }
@@ -434,18 +434,18 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
               && fresh.profile?.careerRetirement?.outcome === replacement.careerRetirement?.outcome
             profile = sameEnding ? createAndSaveCareer(fresh.profile, faction, Boolean(replacement), next => store.save(next)) : null
           }
-          if (!profile) { view.showError('保存失敗或原存檔已更新。角色尚未轉場，原存檔保留，請重試。'); return }
+          if (!profile) { view.showError('沒存好，或存檔在別處更新過了。原本的存檔還在，請再試一次。'); return }
           savedCareerId = profile.tutorial!.careerId
           view.setCommittedFaction(profile.faction)
           view.setVisible(false)
           const started = await start(profile)
           if (!current()) return
           if (started) closeSelection()
-          else { view.setVisible(true); view.showError(status.textContent || '角色已保存，尚未進入場景。請重試。') }
+          else { view.setVisible(true); view.showError(status.textContent || '角色存好了，但還沒進場。請再試一次。') }
         } catch (error) {
           if (current()) {
             console.error('[Career entry] Could not prepare new Career', error)
-            view.setVisible(true); view.showError('暫時無法準備新兵訓練。角色與存檔已保留，請重試。')
+            view.setVisible(true); view.showError('新兵訓練暫時開不了，角色和存檔都還在，請再試一次。')
           }
         } finally {
           starting = false

@@ -86,7 +86,7 @@ describe('Game routes Campaign and Career separately', () => {
     game._showDefenseCampaignResult('victory')
     expect(shown).toEqual([])
     expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(before)
-    expect(created.map(el => el.textContent)).toContain('Career 結算尚未保存，請重試。')
+    expect(created.map(el => el.textContent)).toContain('戰果還沒存好，請再試一次。')
     storage.failWrites = false
     created.find(el => el.textContent === '重試保存軍功')!.onclick!()
     expect(removed).toEqual(['campaign-result-modal'])
