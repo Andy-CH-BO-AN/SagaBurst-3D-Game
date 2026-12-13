@@ -134,7 +134,8 @@ export class TownWorld {
     this.batch(this.fortifications.wallRoot)
     for (const child of this.fortifications.wallRoot.children) if (child instanceof THREE.Group) this.batch(child)
     this.dressFortifications()
-    if (options.fourGateSiege) createCaltropBarrier(this.root, townFourGateBarricadeRects(), this.obstacles)
+    // Gate barricades belong to the defending town; one piece per short segment, broken only by attackers.
+    if (options.fourGateSiege) createCaltropBarrier(this.root, townFourGateBarricadeRects(), this.obstacles, { ownerFaction: faction, pieces: 1 })
     const rockGeo = this.geo(new THREE.IcosahedronGeometry(1, 0))
     for (let i = 0; i < 36; i++) {
       const { x, z } = townSceneryPoint(i, 110, 7), y = getTerrainHeight(x, z)
