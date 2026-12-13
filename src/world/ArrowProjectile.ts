@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three'
 import { NPC, Faction } from './NPC'
+import { combatAttitudeTowardPlayer, factionAttitude } from '../combat/CombatFaction'
 import type { Player } from '../player/Player'
 import { getScenePlayableWorldBound, type ObstacleData } from './Terrain'
 import { PROJECTILE_GRAVITY, createProjectileFlightBudget, type ProjectileFlightBudget } from '../combat/ProjectileBallistics'
@@ -31,24 +32,29 @@ let activeArrow: ArrowProjectile | null = null
 let activePlayer: Player | null = null
 function acceptsActiveTarget(target: ProjectileTarget): boolean {
   const arrow = activeArrow!, player = activePlayer!
-  if (target === player) return arrow.shooterFaction === Faction.ENEMY && player.targetable
-  if (target instanceof NPC) return !target.dead && target.faction !== arrow.shooterFaction
+  // Every shooter hostile to the Player hits it; teammates and peaceful residents do not.
+  if (target === player) return player.targetable
+    && combatAttitudeTowardPlayer(arrow.shooterFaction, arrow.attribution?.hostileToPlayer === true) === 'hostile'
+  // Faction table only: the shooter is known by faction, so the owned-party ↔ Town override does not apply to arrows.
+  if (target instanceof NPC) return !target.dead && factionAttitude(arrow.shooterFaction, target.faction) === 'hostile'
   if (target instanceof Mount) return !target.dead && !target.disposed && projectileCanHitMount(target, arrow.shooterFaction)
     && !(arrow.isPlayerFired && target === player.currentMount)
     && !(target.riderNpc && target.riderNpc.combatantId === arrow.attribution?.source.actorId)
   return true
 }
 
-/** Released mounts keep their allegiance; only truly unowned mounts block every faction. */
+/** Released mounts keep their allegiance; a mount with no rider and no owner can be hit by every faction. */
 function projectileCanHitMount(mount: Mount, shooterFaction: Faction): boolean {
   const allegiance = mount.combatOwner?.allegiance
     ?? mount.riderNpc?.faction
     ?? (mount.riderPlayer ? Faction.PLAYER : undefined)
-  return allegiance !== shooterFaction
+  return allegiance === undefined || factionAttitude(shooterFaction, allegiance) === 'hostile'
 }
 
 export interface ProjectileAttribution {
   source: CombatActorRef
+  /** The shooter's own turn against the Player at release (Town retaliation, duel); see combatAttitudeTowardPlayer. */
+  hostileToPlayer?: boolean
   weaponId?: string
   emit?: CombatEventSink
 }

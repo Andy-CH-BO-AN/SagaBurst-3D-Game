@@ -1005,6 +1005,7 @@ export class Game {
       visualKind,
       {
         source: createNpcCombatActorRef(npc),
+        hostileToPlayer: npc.hostileToPlayer,
         weaponId: npc.rangedWeaponId,
         emit: this.combatEvents.emit,
       },
@@ -5481,7 +5482,8 @@ export class Game {
     const eagle = this.player.currentMount
     if (eagle?.isFlyingMount && !this.player.dead) {
       if (!eagle.eagleAttack?.active) return
-      const targets = [...this.npcs.filter(npc => !npc.dead && npc.faction !== this.player.faction), ...this.trainingGround?.dummies ?? []]
+      // Same rule as Player melee and mount impact: teammates and peaceful Town residents are spared.
+      const targets = [...this.npcs.filter(npc => !npc.dead && isPlayerHostileNpc(npc)), ...this.trainingGround?.dummies ?? []]
       for (const contact of eagle.traceEagleAttack(targets, this.mounts, this.obstacles)) {
         const target = contact.target as NPC | Mount | import('./combat/DamageReceiver').DamageReceiver
         const context = { source: createPlayerCombatActorRef(this.player), method: 'melee' as const,
