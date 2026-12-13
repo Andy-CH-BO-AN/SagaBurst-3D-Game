@@ -121,6 +121,11 @@
 .town-product > strong { padding-right: 40px; font-size: 15px; line-height: 1.35; color: var(--qm-vellum); }
 .town-product small { margin-top: 6px; color: var(--qm-ash); font-size: 12.5px; line-height: 1.6; }
 .town-product > .town-button { margin: 10px 0 0; }
+.town-product > .town-mission-hook { margin: 8px 0 0; color: var(--qm-vellum); font-size: 13.5px; line-height: 1.65; }
+.town-product > .town-mission-facts { color: var(--qm-brass); }
+.town-mission-intel { margin-top: 6px; }
+.town-mission-intel > summary { cursor: pointer; color: var(--qm-ash); font-size: 12px; letter-spacing: 0.08em; }
+.town-mission-intel > summary:hover { color: var(--qm-vellum); }
 .town-purchase-quantity { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--qm-ash); }
 .town-purchase-total { font-family: var(--qm-font-num); font-size: 12px !important; color: var(--qm-vellum) !important; }
 .town-purchase-select {
