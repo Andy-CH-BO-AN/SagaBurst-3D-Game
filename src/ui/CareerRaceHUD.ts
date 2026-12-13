@@ -106,7 +106,7 @@ export class CareerRaceHUD {
       : finishing ? session.player.finishSeconds !== undefined ? '你衝線了！等對手跑完' : `對手已完賽；下一站：${RACE_LINES[session.player.checkpoint]?.label ?? '完成'}`
       : session.result ? announced ? session.reason || '比賽結束' : '成績已定，正在記錄'
       : observing ? '等對手衝線'
-      : session.phase === 'guiding' ? session.guideFallback ? '自行前往北門起跑區' : '跟隨 Captain 前往北門'
+      : session.phase === 'guiding' ? session.guideFallback ? '自行前往北門起跑區' : '跟隊長去北門'
       : countdown ? '留在北門內側起跑區' : `下一站：${RACE_LINES[session.player.checkpoint]?.label ?? '完成'}`
     const distance = (!session.result || finishing) && !observing && options.distance !== null ? ` · ${Math.round(options.distance)} m` : ''
     setText(this.objective, target + distance)
@@ -128,7 +128,7 @@ export class CareerRaceHUD {
   private updateRider(rider: RaceRider, index: number): void {
     const row = this.racers[index]
     setText(row.status, rider.finishSeconds !== undefined ? `完賽 ${raceTime(rider.finishSeconds)}`
-      : rider.dead ? '已陣亡' : rider.dnf ? 'DNF · 無法完賽' : `${rider.checkpoint} / 5 檢查點`)
+      : rider.dead ? '已陣亡' : rider.dnf ? '未能完賽' : `${rider.checkpoint} / 5 檢查點`)
     if (row.progress.value !== rider.checkpoint) row.progress.value = rider.checkpoint
   }
 

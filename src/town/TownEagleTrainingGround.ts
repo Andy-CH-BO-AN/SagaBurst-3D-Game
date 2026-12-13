@@ -8,7 +8,7 @@ import type { TownActorSpec } from './TownRules'
 import type { TownHRLayout } from './TownHRLayout'
 import { eagleLandingFootprint, isEagleLandingClear } from '../world/EagleLanding'
 
-export const EAGLE_TRAINING_GROUND_NAME = 'xongkoro Eagle Training Ground · 老鷹訓練場'
+export const EAGLE_TRAINING_GROUND_NAME = 'Eagle Training Ground · 巨鷹訓練場'
 export interface TownEagleTrainingGround {
   site: { x: number; z: number; yaw: number }
   trainer: { x: number; z: number; yaw: number }

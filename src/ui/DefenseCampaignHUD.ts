@@ -196,8 +196,8 @@ export class DefenseCampaignHUD {
     const victory = result === 'victory'
     playStinger(victory ? 'victory' : 'defeat')
     const statsHtml = renderBattleStats(stats, showSquadStats)
-    const victoryMessage = this.options.veteranMission ? `${this.options.missionTitle ?? 'Veteran 任務'}完成，敵軍已全數殲滅。` : this.options.relief ? '前哨解圍了，敵軍全數殲滅。' : this.options.returnToTown
-      ? (this.stageId < 3 ? `Outpost ${['I', 'II', 'III'][this.stageId - 1]} 完成，下一個 Outpost 已解鎖。` : 'Outpost Duty 三關全部完成。')
+    const victoryMessage = this.options.veteranMission ? `${this.options.missionTitle ?? '任務'}完成，敵軍已全數殲滅。` : this.options.relief ? '前哨解圍了，敵軍全數殲滅。' : this.options.returnToTown
+      ? (this.stageId < 3 ? `前哨防守 ${['I', 'II', 'III'][this.stageId - 1]} 完成，下一座前哨等著你。` : '三座前哨全部守住了。')
       : this.stageId < 9
       ? `敵軍已全數殲滅，STAGE ${this.stageId + 1} 已解鎖。`
       : '敵軍已全數殲滅，Defense Campaign 全部通關。'
@@ -209,7 +209,7 @@ export class DefenseCampaignHUD {
             ? victoryMessage
             : getDefenseCampaignDefeatMessage(this.options, allowObserve)
         }</p>
-        ${this.options.returnToTown ? `<p>Career 軍功 +${this.options.meritAwarded?.() ?? 0}（已保存）</p>` : ''}
+        ${this.options.returnToTown ? `<p>軍功 +${this.options.meritAwarded?.() ?? 0}</p>` : ''}
         ${statsHtml}
         <div class="campaign-result-actions">
           ${!victory && allowObserve ? '<button type="button" id="campaign-result-observe">繼續觀戰</button>' : ''}

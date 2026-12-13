@@ -34,7 +34,7 @@ export function createTownCareerEquipmentUI(read: () => CareerProfile, context: 
   }, { change: category => bulk('personal', category) }, () => {
     const gate = canManageCareerEquipment(read(), context(), 'personal')
     return { allowed: !gate, reason: gate === 'enemy-town' ? '回到自己的城鎮才能整補換裝。'
-      : gate === 'rank-locked' ? '升任 Captain 後才能管理 HR 私兵。' : gate === 'not-safe' ? '正在打仗，打完才能換裝。'
+      : gate === 'rank-locked' ? '升上隊長後，才有私兵可以管。' : gate === 'not-safe' ? '正在打仗，打完才能換裝。'
       : gate === 'mission-active' ? '任務還沒結束，回城後才能整補換裝。' : '全隊回到 HR、進入 RESERVE 後才能換裝。' }
   })
   const bindings: TownEquipmentUIBindings = {

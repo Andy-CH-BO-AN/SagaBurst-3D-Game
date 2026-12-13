@@ -31,7 +31,7 @@ export interface StoryGuidanceContext {
 }
 
 const NPC_NAMES: Readonly<Record<StoryGuidanceNpc, string>> = {
-  commander: '指揮官', deployment: '士官長', captain: '騎兵隊長', 'eagle-trainer': 'xongkoro 遊俠場主',
+  commander: '指揮官', deployment: '士官長', captain: '騎兵隊長', 'eagle-trainer': '巨鷹馴養師',
 }
 
 /** Activities and ending states own the HUD; the guidance never speaks over them. */
@@ -97,7 +97,7 @@ export function selectStoryGuidance(profile: CareerProfile, context: StoryGuidan
     title: `可以晉升為${appointment.next}`, detail: `前往${NPC_NAMES[appointment.npc]}，按 E 開啟任命選項。` })
   if (firstEagleReady(profile)) candidates.push({
     key: 'eagle', npc: 'eagle-trainer', npcName: NPC_NAMES['eagle-trainer'],
-    title: '可以購買第一隻巨鷹', detail: `前往 xongkoro 遊俠場主，按 E 開啟商店（${XONGKORO_PRODUCT.price.toLocaleString()} 軍功）。`,
+    title: '可以購買第一隻巨鷹', detail: `去找巨鷹馴養師，按 E 看看（${XONGKORO_PRODUCT.price.toLocaleString()} 軍功）。`,
     ...(profile.careerStory?.eagleIntroSeen ? {} : { opening: `${NPC_NAMES['eagle-trainer']}：「你的軍功足以馴養一隻巨鷹了。想飛的話，來訓練場找我。」` }) })
   const next = candidates.find(candidate => !context.deferred.has(candidate.key))
   return next && context.available(next.npc) ? next : null

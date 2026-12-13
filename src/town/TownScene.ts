@@ -57,7 +57,7 @@ import { townDeploymentReady } from './TownDeploymentReady'
 import { MobileSiegeRamp } from '../campaign/MobileSiegeRamp'
 import { raceReturnAction } from '../career/CareerRaceReturn'
 import { RACE_LINES } from '../career/CareerRaceRoute'
-import { RACE_STORY_RACE_ID, raceDefinitionForSchedule, type RaceId } from '../career/CareerRaceState'
+import { RACE_STORY_RACE_ID, raceDefinitionForSchedule, raceReasonLabel, type RaceId } from '../career/CareerRaceState'
 import { resolvePersonalRecruitment, type PersonalRecruitmentChoice } from '../career/CareerRecruitmentCatalog'
 import { areOrdinaryTownServicesPeaceful, canStartOrdinaryTownHostility, startCommanderRetirement } from '../career/CareerRetirement'
 import { isTownCommandRevokedByRetirement } from '../career/CareerRetirementCommand'
@@ -226,7 +226,7 @@ import { retainCorpsesWhile } from '../world/DeathFade'
 let sound: SoundManager
 const COOP_GUEST_SERVICE_IDS = ['merchant', 'hr-officer', 'captain', 'commander', 'ranger', 'cat', 'eagle-trainer'] as const
 interface Shot { arrow: ArrowProjectile; readonly training: boolean; readonly player: boolean; readonly source?: NPC; readonly sourceRef?: CombatActorRef; age: number; maxLifetimeSeconds?: number }
-const NAMES: Record<string, string> = { captain: '騎兵隊長', commander: '指揮官', deployment: '士官長', merchant: '武器店主', ranger: '遊俠 Shadow Warden', cat: '黑貓店主', civilian: '平民 Civilian', 'hr-officer': '人力資源官 HR Officer', 'eagle-trainer': 'xongkoro 遊俠場主' }
+const NAMES: Record<string, string> = { captain: '騎兵隊長', commander: '指揮官', deployment: '士官長', merchant: '武器店主', ranger: '遊俠 Shadow Warden', cat: '黑貓店主', civilian: '平民 Civilian', 'hr-officer': '人力資源官 HR Officer', 'eagle-trainer': '巨鷹馴養師' }
 
 /** The stable horse index in a co-op borrowed-mount key (`stable:<index>`), or -1. */
 function stableIndex(key: string | null | undefined): number {
@@ -1263,7 +1263,7 @@ export class TownScene {
     this.coopGuestRaceText = phase === 'guiding' ? '主機報名了賽馬 · 騎上坐騎前往北門起跑線'
       : phase === 'countdown' ? `賽馬即將開始 · ${Math.ceil(Number(message.countdown) || 0)}`
       : phase === 'racing' || phase === 'finishing'
-        ? typeof message.dnf === 'string' ? `賽馬：${message.dnf}` : next ? `賽馬 · 下一站：${next}` : '已完賽，等待其他騎手'
+        ? typeof message.dnf === 'string' ? `賽馬：${raceReasonLabel(message.dnf) || message.dnf}` : next ? `賽馬 · 下一站：${next}` : '已完賽，等待其他騎手'
       : phase === 'result' ? `賽馬結束 · ${typeof message.winner === 'number'
         ? message.winner === coopSession().seat ? '你最先完賽！' : `隊友 ${message.winner} 最先完賽`
         : message.result === 'win' ? '主機獲勝' : '指揮官獲勝或無人完賽'}`
@@ -1587,7 +1587,7 @@ export class TownScene {
 
   private openCoopGuestMenu(): void {
     if (this.disposed || this.panel || this.equipment.visible) return
-    const panel = this.openPanel('合作模式', '你正在主機的城鎮裡。任務接取與部隊指揮由主機操作；城鎮和平時你可以使用自己的商店、馬廄、HR 與晉升服務。')
+    const panel = this.openPanel('合作模式', '你在主機的城鎮裡。接任務、指揮部隊由主機負責；城裡沒在打仗時，商店、馬廄、人資中心和晉升都能自己用。')
     const resume = panel.querySelector('button')
     if (resume) resume.textContent = '繼續'
     this.button(panel, '離開房間', () => { void leaveCoopGuestRoom() })
@@ -2105,7 +2105,7 @@ export class TownScene {
     const classAppointable = id === 'captain' && p.rank === 'veteran' && T4_CLASSES_BY_FACTION[p.faction].some(target => t4ClassOffer(p, target).kind === 'appoint')
       || id === 'commander' && p.rank === 'captain' && CAREER_CLASSES_BY_FACTION[p.faction].some(target => careerClassOffer(p, target).kind === 'appoint')
     const context: DialogueContext = { townFaction: p.faction, npcRole: role, playerRank: p.rank, firstMeet, promotionEligible: canAppointCareerRank(p, id) || classAppointable }
-    const greeting = response ?? (id === 'eagle-trainer' ? `巨鷹訓練場\n隊長與指揮官可用 ${XONGKORO_PRODUCT.price.toLocaleString()} 軍功購買 xongkoro 巨鷹（最多持有 ${MAX_PLAYER_OWNED_XONGKORO} 隻）。請在開闊的起降區召喚；按 W 起飛，滑鼠轉向，按 S 減速降落。` : selectTownDialogue(context))
+    const greeting = response ?? (id === 'eagle-trainer' ? `巨鷹訓練場\n隊長以上可以花 ${XONGKORO_PRODUCT.price.toLocaleString()} 軍功馴養一隻巨鷹（最多 ${MAX_PLAYER_OWNED_XONGKORO} 隻）。到空曠處召喚牠：W 起飛、滑鼠轉向、S 減速降落。` : selectTownDialogue(context))
     if (id === 'captain' || id === 'commander') {
       if (!this.tutorialBypass && !this.coopGuest && this.story?.hasDialogue(id)) {
         const panel = this.openPanel(NAMES[id], '')
@@ -2966,12 +2966,12 @@ export class TownScene {
     else if (templateId === CAPTAIN_FRONTLINE_COMMAND_ID) next = acceptCaptainFrontline(fresh)
     else if (templateId === CAPTAIN_EAGLE_BATTLE_ID) {
       if (!this.careerMounts.list().find(mount => mount.id === 'xongkoro')?.available) {
-        this.openPanel('巨鷹目前不可用', '需要玩家可使用且仍存活的自有 xongkoro；請檢查分配與本次出城的傷亡。'); return
+        this.openPanel('巨鷹目前不可用', '你需要一隻還活著的巨鷹。看看牠是不是分給別人了，或這趟已經倒下。'); return
       }
       next = acceptCaptainEagle(fresh)
       if (next?.activeMission) next.activeMission.mountState = this.careerMounts.checkpoint()
     }
-    if (!next) { this.openPanel('無法接受任務', templateId === CAPTAIN_EAGLE_BATTLE_ID ? '需要一隻玩家可以使用的已購買 xongkoro；請檢查私兵分配與坐騎狀態。' : '部隊或坐騎目前不可用。'); return }
+    if (!next) { this.openPanel('無法接受任務', templateId === CAPTAIN_EAGLE_BATTLE_ID ? '你需要一隻自己的巨鷹。看看牠是不是分給私兵了。' : '部隊或坐騎目前不可用。'); return }
     if (!this.commit(next)) return
     if (templateId === CAPTAIN_FRONTLINE_COMMAND_ID || templateId === CAPTAIN_EAGLE_BATTLE_ID || templateId === CAPTAIN_CAVALRY_COMMAND_ID) {
       const launch = templateId === CAPTAIN_FRONTLINE_COMMAND_ID ? createCaptainFrontlineLaunch(this.profile)
@@ -3163,8 +3163,11 @@ export class TownScene {
     }
     const name = raceDefinitionForSchedule(session.raceId, session.scheduleVersion)!.name
     const merit = this.profile.raceRecords?.find(record => record.sessionId === session.id)?.merit ?? 0
-    const panel = this.openPanel(`${name} · ${session.result === 'win' ? 'Victory' : session.result === 'loss' ? 'Defeat' : 'Draw'}`,
-      `${session.reason ?? ''}\n玩家：${session.player.finishSeconds !== undefined ? `${session.player.finishSeconds.toFixed(2)} 秒` : 'DNF'} · ${session.opponent.actorId === 'commander' ? '指揮官' : 'NPC'}：${session.opponent.finishSeconds !== undefined ? `${session.opponent.finishSeconds.toFixed(2)} 秒` : 'DNF'}\n本場軍功：+${merit}${this.profile.raceRecords?.find(record => record.sessionId === session.id)?.story ? '（指揮官邀請賽固定獎勵）' : ''}\n結果已保存。城鎮敵對與戰損維持實際狀態。`)
+    const time = (seconds: number | undefined): string => seconds !== undefined ? `${seconds.toFixed(2)} 秒` : '沒跑完'
+    const verdict = session.result === 'win' ? '「好馬，好騎手。這圈是你的。」' : session.result === 'loss' ? '「還差一點。多跟你的馬培養感情吧。」' : '「平手？那就改天再分高下。」'
+    const reason = raceReasonLabel(session.reason)
+    const panel = this.openPanel(`${name} · ${session.result === 'win' ? '勝利' : session.result === 'loss' ? '落敗' : '平手'}`,
+      `${verdict}${reason ? `\n${reason}` : ''}\n\n你：${time(session.player.finishSeconds)} · ${session.opponent.actorId === 'commander' ? '指揮官' : '對手'}：${time(session.opponent.finishSeconds)}\n\n軍功 +${merit}${this.profile.raceRecords?.find(record => record.sessionId === session.id)?.story ? '（指揮官邀請賽獎勵）' : ''}`)
     this.button(panel, '直接返回小鎮', () => this.leaveRace())
     if (race.canWalkBack) this.button(panel, '跟隊長走回去', () => {
       if (!race.startReturning()) { this.notice = '還沒存好，請再試一次。'; return }
@@ -3276,7 +3279,7 @@ export class TownScene {
   private acceptArenaTrial(tier: ArenaTrialTier, arena: DuelArenaId, story = false): void {
     if (this.player.dead || !this.serviceAvailable('deployment')) return
     const fresh = this.store.load()
-    const blocker = fresh ? arenaTrialBlocker(fresh, tier) : '無法讀取 Career 存檔。'
+    const blocker = fresh ? arenaTrialBlocker(fresh, tier) : '讀不到你的生涯存檔。'
     const accepted = fresh && !blocker ? story ? acceptArenaStoryTrial(fresh, arena) : (() => {
       const mission = createArenaTrialMission(fresh, tier, arena)
       if (!mission) return null
@@ -3327,7 +3330,7 @@ export class TownScene {
   private acceptOutpost(stageId: CareerOutpostStageId): void {
     if (this.player.dead || !this.serviceAvailable('deployment')) return
     const fresh = this.store.loadChecked().profile
-    if (!fresh) { this.openPanel('無法接受任務', '無法讀取 Career profile。'); return }
+    if (!fresh) { this.openPanel('無法接受任務', '讀不到你的生涯存檔。'); return }
     const next = acceptCareerOutpost(fresh, stageId)
     if (!next) { this.openPanel('無法接受任務', '這個任務還沒解鎖，或你手上還有任務。'); return }
     if (!this.commit(next)) return
@@ -4863,7 +4866,7 @@ export class TownScene {
     this.result = result
     const next = this.profile
     this.temporaryMounts.cleanup()
-    const panel = this.openPanel(result === 'player_defeated' ? '弱者必須服從法律' : '小鎮已擊敗', result === 'player_defeated' ? '實際扣除 ' + next.townEvent!.penalty + ' 可用軍功，餘額 ' + next.availableMerit : '轉投 ' + next.faction + '，軍階 Recruit。本次入伍軍功歸零；歷史軍功與收藏保留。')
+    const panel = this.openPanel(result === 'player_defeated' ? '弱者必須服從法律' : '小鎮已擊敗', result === 'player_defeated' ? '實際扣除 ' + next.townEvent!.penalty + ' 可用軍功，餘額 ' + next.availableMerit : '轉投 ' + next.faction + '，從新兵重新開始。這趟的軍功歸零，過去的戰績和收藏都還在。')
     this.button(panel, (result === 'player_defeated' ? '返回 ' : '前往 ') + (next.faction === 'viking' ? 'økse 村' : 'vinum 村'), () => this.townResult.leave(result))
   }
   private showAmbientDefeat(): void {
