@@ -29,6 +29,7 @@ import { XongkoroVisual } from './XongkoroVisual'
 import { deployBattleEagle, EagleFlightController, type EagleFlightIntent } from '../movement/EagleFlightController'
 import { XONGKORO } from '../movement/XongkoroConfig'
 import { FallingRider } from '../movement/FallingRider'
+import { CorpseSupportWatch } from '../movement/CorpseSupport'
 import { EagleAttack } from '../combat/EagleAttack'
 import type { CombatContact, PhysicalCombatTarget } from '../combat/ShieldBlocking'
 import type { CombatDamageContext } from '../combat/CombatAttribution'
@@ -148,6 +149,9 @@ export class Mount {
   readonly eagleAttack: EagleAttack | null = null
   knockdownContext: CombatDamageContext | undefined
   private readonly eagleCorpseFall = new FallingRider({ radius: XONGKORO.bodyRadius, height: XONGKORO.bodyHeight })
+  /** A ground corpse whose support (a siege ramp, a walkway) was removed under it. */
+  private readonly groundCorpseFall = new FallingRider({ radius: MOUNT_MOVEMENT_RADIUS, height: 1 })
+  private readonly corpseSupport = new CorpseSupportWatch()
   private readonly eagleAttackSockets: THREE.Object3D[] = []
   private collisionObstacles: readonly ObstacleData[] = []
   get isFlyingMount(): boolean { return this.type === MountType.XONGKORO }
@@ -557,11 +561,12 @@ export class Mount {
     this.eagleVisual?.dispose()
     this.eagleAttack?.cancel()
     this.eagleCorpseFall.clear()
+    this.groundCorpseFall.clear()
     this.group.removeFromParent()
   }
 
   /** The existing dead update, rather than visibility or a new retirement timer, owns completion. */
-  get deathPresentationComplete(): boolean { return this.dead && this.deathTimer <= 0 && !this.eagleCorpseFall.active }
+  get deathPresentationComplete(): boolean { return this.dead && this.deathTimer <= 0 && !this.eagleCorpseFall.active && !this.groundCorpseFall.active }
 
   /**
    * DEV-only diagnostic hook to replace mount visual materials with simple diagnostic materials.
@@ -657,6 +662,8 @@ export class Mount {
     this.horseVisual?.setLocomotion(0)
     this.proceduralVisual?.setLocomotion(0)
     this.eagleCorpseFall.clear()
+    this.groundCorpseFall.clear()
+    this.corpseSupport.reset()
     this.knockdownContext = undefined
     this.eagleAttack?.cancel()
     this.flight?.restore({ phase: 'grounded', yaw, pitch: 0, bank: 0, speed: 0, velocity: { x: 0, y: 0, z: 0 } })
@@ -842,6 +849,8 @@ export class Mount {
     if (this.disposed) return
     this.collisionObstacles = obstacles
     if (this.state === MountState.DEAD) {
+      this.corpseSupport.check(this.group.position, obstacles, this.flight ? this.eagleCorpseFall : this.groundCorpseFall)
+      if (this.groundCorpseFall.active) this.groundCorpseFall.update(this.group.position, dt, obstacles, this.playableWorldBound)
       if (this.deathPresentationComplete) {
         // A settled corpse is frozen in its last pose; it only vanishes once the scene stops retaining corpses.
         if (this.group.visible && !corpsesRetained()) hideMountCorpse(this)

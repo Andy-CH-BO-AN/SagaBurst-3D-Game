@@ -1,6 +1,7 @@
 import { Vector3 } from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { MountArmor } from '../../src/combat/MountArmor'
+import { CorpseSupportWatch } from '../../src/movement/CorpseSupport'
 import { FallingRider } from '../../src/movement/FallingRider'
 import { Mount, MountState, MountType } from '../../src/world/Mount'
 import { getTerrainHeight } from '../../src/world/Terrain'
@@ -29,6 +30,8 @@ interface PresentationPort {
   }
   eagleVisual: { root: { readonly parent: object | null; removeFromParent(): void }; update(dt: number, state: { dead: boolean }): void }
   eagleCorpseFall: FallingRider
+  groundCorpseFall: FallingRider
+  corpseSupport: CorpseSupportWatch
   flight: { phase: string; speed: number; velocity: Vector3; restore(saved: { phase: string; yaw: number; velocity: { x: number; y: number; z: number } }): void }
   horseVisual: null
   proceduralVisual: null
@@ -68,6 +71,7 @@ function presentation() {
       update(_dt, state) { events.push(state.dead ? 'dead-pose' : attached ? 'live-pose-attached' : 'live-pose-detached') },
     },
     eagleCorpseFall: new FallingRider(),
+    groundCorpseFall: new FallingRider(), corpseSupport: new CorpseSupportWatch(),
     flight: {
       phase: 'cruise', speed: 10, velocity: new Vector3(0, -1, 0),
       restore(saved) { this.phase = saved.phase; this.speed = 0; this.velocity.copy(saved.velocity); events.push('flight-reset') },
