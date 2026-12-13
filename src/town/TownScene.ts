@@ -188,7 +188,7 @@ import { restoreTownCasualties, TownResultSettlement } from './TownResultSettlem
 import { openDeploymentVisit } from './TownDeploymentVisit'
 import { routeTownCombatEvent } from './TownCombatEventRouter'
 import { applyTownSkillXp } from './TownSkillProgression'
-import { isAutonomousTownGuard } from './TownNativeGuardIdentity'
+import { isAutonomousTownGuard, isCommanderFourGateHallTrooper } from './TownNativeGuardIdentity'
 import { TownOutskirtsWarfareController } from './TownOutskirtsWarfareController'
 import { personalMemberLoadout, TownPersonalSquadController } from './TownPersonalSquadController'
 import { commitTownProfile, type TownProfileChange } from './TownProfileCommit'
@@ -2373,7 +2373,8 @@ export class TownScene {
   }
   private commandsEnabled(): boolean { return this.personalCommandsEnabled() || Boolean(!this.player?.dead && !isTownCommandRevokedByRetirement(this.profile) && (this.civilianCommand?.commandsEnabled || this.townCommand?.commandsEnabled || this.profile.activeMission?.officialSquad && !this.profile.activeMission.result)) }
   private isAuthorizedCommandActor(npc: NPC): boolean {
-    if (isAutonomousTownGuard(npc.combatantId)) return false
+    if (isAutonomousTownGuard(npc.combatantId)
+      && !(isCommanderFourGateHallTrooper(npc.combatantId) && this.profile.activeMission?.officialSquad?.actorIds.includes(npc.combatantId))) return false
     // HR standby answers only Follow, except soldiers already standing in the four-gate defense.
     if (this.personalSquad?.owns(npc)) return this.personalCommandsEnabled() && this.personalSquad.acceptsCommand(npc)
     if (isTownCommandRevokedByRetirement(this.profile)) return false

@@ -8,6 +8,7 @@ import {
   type SquadIdentity,
 } from '../battle/CommandTarget'
 import { FOUR_GATE_RESERVE_SQUAD } from './CommanderFourGateDefenseRoster'
+import { FOUR_GATE_HALL_SQUAD } from './FourGateSiegeAssignment'
 import type { OfficialCommandAuthority } from './CareerCommandAuthority'
 
 /** Accepted authority, including legacy Captain grants, owns display semantics. */
@@ -31,6 +32,7 @@ export function officialCommandHudLabel(
 }
 
 export function commanderFourGateSquadLabel(id: number): string | undefined {
+  if (id === FOUR_GATE_HALL_SQUAD) return '城鎮中心守軍'
   if (id === FOUR_GATE_RESERVE_SQUAD) return '中央機動騎兵隊'
   if (id >= 1 && id <= 8) return COMMANDER_FOUR_GATE_SQUAD_LABELS[id - 1]
   return undefined

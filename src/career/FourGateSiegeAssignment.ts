@@ -13,6 +13,7 @@ import {
   commanderFourGateDefenseActorIds,
   commanderFourGateMissionSquads,
   fourGateAutonomousActorIds,
+  fourGateHallDefenderIds,
 } from './CommanderFourGateDefenseRoster'
 import { COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS, createCommanderFourGateDefenseState } from './CommanderFourGateDefenseState'
 
@@ -38,7 +39,8 @@ export {
   type TieredFourGateDefenseId,
 } from './FourGateSiegeObjectives'
 
-export type FourGateDefenseSquadId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | typeof FOUR_GATE_RESERVE_SQUAD
+export const FOUR_GATE_HALL_SQUAD = 11 as const
+export type FourGateDefenseSquadId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | typeof FOUR_GATE_RESERVE_SQUAD | typeof FOUR_GATE_HALL_SQUAD
 
 export const SOLDIER_FOUR_GATE_PREPARATION_SECONDS = 30
 export const VETERAN_FOUR_GATE_PREPARATION_SECONDS = 30
@@ -63,11 +65,12 @@ export const FOUR_GATE_SQUAD_OPTIONS: readonly FourGateSquadOption[] = [
   { squadId: 7, label: '門後前排遠程', difficulty: '簡單', positionSummary: '南門門後 50m 弧線前排 · 50 名遠程部隊', wallPost: false, requiresMount: false },
   { squadId: 8, label: '門後後排弓兵', difficulty: '簡單', positionSummary: '南門門後弧線後排 · 50 名弓兵', wallPost: false, requiresMount: false },
   { squadId: FOUR_GATE_RESERVE_SQUAD, label: '中央機動騎兵隊', difficulty: '困難', positionSummary: '城鎮中心北側集結 · 50 名機動騎兵（支援破口與反擊）', wallPost: false, requiresMount: true },
+  { squadId: FOUR_GATE_HALL_SQUAD, label: '城鎮中心守軍', difficulty: '簡單', positionSummary: '城鎮中心大門內側 · 29 名重裝步兵與武裝平民（最後防線）', wallPost: false, requiresMount: false },
 ]
 
-export const SOLDIER_FOUR_GATE_SQUAD_IDS: readonly FourGateDefenseSquadId[] = [4, 7, 8]
-export const VETERAN_FOUR_GATE_SQUAD_IDS: readonly FourGateDefenseSquadId[] = [1, 2, 3, 5, 6, FOUR_GATE_RESERVE_SQUAD]
-export const CAPTAIN_FOUR_GATE_SQUAD_IDS: readonly FourGateDefenseSquadId[] = [1, 2, 3, 4, 5, 6, 7, 8, FOUR_GATE_RESERVE_SQUAD]
+export const SOLDIER_FOUR_GATE_SQUAD_IDS: readonly FourGateDefenseSquadId[] = [4, 7, 8, FOUR_GATE_HALL_SQUAD]
+export const VETERAN_FOUR_GATE_SQUAD_IDS: readonly FourGateDefenseSquadId[] = [1, 2, 3, 5, 6, FOUR_GATE_RESERVE_SQUAD, FOUR_GATE_HALL_SQUAD]
+export const CAPTAIN_FOUR_GATE_SQUAD_IDS: readonly FourGateDefenseSquadId[] = [1, 2, 3, 4, 5, 6, 7, 8, FOUR_GATE_RESERVE_SQUAD, FOUR_GATE_HALL_SQUAD]
 
 export interface TieredFourGateDefenseDefinition {
   id: TieredFourGateDefenseId
@@ -198,6 +201,11 @@ export function getFourGateSquadOptionAvailability(
   return { unlocked: true }
 }
 
+export function fourGateAssignedSquadActorIds(missionId: string, squadId: FourGateDefenseSquadId): string[] | undefined {
+  if (squadId === FOUR_GATE_HALL_SQUAD) return fourGateHallDefenderIds(missionId)
+  return commanderFourGateMissionSquads(missionId).find(squad => squad.squadId === squadId)?.actorIds
+}
+
 export function createTieredFourGateDefenseMission(
   profile: CareerProfile,
   templateId: TieredFourGateDefenseId,
@@ -207,12 +215,12 @@ export function createTieredFourGateDefenseMission(
   const definition = getTieredFourGateDefenseDefinition(templateId)
   if (!definition || !getFourGateSquadOptionAvailability(profile, templateId, squadId).unlocked) return null
   const squads = commanderFourGateMissionSquads(id)
-  const selectedSquad = squads.find(squad => squad.squadId === squadId)
-  if (!selectedSquad) return null
+  const selectedActorIds = fourGateAssignedSquadActorIds(id, squadId)
+  if (!selectedActorIds?.length) return null
   const friendlyActorIds = squads.flatMap(squad => squad.actorIds)
   const targetActorIds = commanderFourGateDefenseActorIds(id)
   const officialSquad = definition.leadsAssignedSquad
-    ? { ...createMissionCommandAuthority(id, profile.faction, 'captain', selectedSquad.actorIds, []), commandedSquadIds: [] }
+    ? { ...createMissionCommandAuthority(id, profile.faction, 'captain', selectedActorIds, []), commandedSquadIds: [] }
     : undefined
   return {
     id,

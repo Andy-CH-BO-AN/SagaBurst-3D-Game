@@ -267,7 +267,7 @@ export class TownMissionBoard {
     panel.append(heading)
     const summary = document.createElement('p'); summary.className = 'town-summary'
     summary.textContent = definition.leadsAssignedSquad
-      ? `開局將直接部署在你所選部隊旁（備戰 ${definition.preparationSeconds} 秒，可按 H 跳過）。按 Q 只能指揮所選部隊與你的 HR 私兵，其餘 8 隊交由守城 AI 作戰。`
+      ? `開局將直接部署在你所選部隊旁（備戰 ${definition.preparationSeconds} 秒，可按 H 跳過）。按 Q 只能指揮所選部隊與你的 HR 私兵，其餘部隊交由守城 AI 作戰。`
       : `開局將直接部署在你所選部隊旁（備戰 ${definition.preparationSeconds} 秒，可按 H 跳過）。此身分無指揮權，戰死後可繼續觀戰。`
     panel.append(summary)
     const list = document.createElement('div'); list.className = 'town-products'; panel.append(list)
