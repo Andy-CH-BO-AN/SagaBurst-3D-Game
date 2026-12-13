@@ -64,10 +64,10 @@ export const ARENA_TRIAL_DEFINITIONS: Readonly<Record<ArenaTrialTier, ArenaTrial
     enemy: [{ role: 'melee', tier: 4, heavy: true, count: 4 }, { role: 'melee', tier: 4, count: 6 }, { role: 'spear', tier: 4, count: 6 }, { role: 'archer', tier: 4, count: 4 }] },
 })
 
-const ROLE_LABELS: Record<ArenaTrialRole, string> = { melee: '近戰', spear: '長矛', archer: '弓手' }
-/** One line per team for the Sergeant's trial board, e.g. `T1 近戰 ×10、T1 長矛 ×5`. */
+const ROLE_LABELS: Record<ArenaTrialRole, string> = { melee: '近戰兵', spear: '長矛兵', archer: '弓手' }
+/** One line per team for the Sergeant's trial board, e.g. `10 名 T1 近戰兵、5 名 T1 長矛兵`. */
 export function arenaTrialGroupsLabel(groups: readonly ArenaTrialGroup[]): string {
-  return groups.map(group => `T${group.tier}${group.heavy ? ' 重甲' : ''}${ROLE_LABELS[group.role]} ×${group.count}`).join('、')
+  return groups.map(group => `${group.count} 名 T${group.tier}${group.heavy ? ' 重甲' : ' '}${ROLE_LABELS[group.role]}`).join('、')
 }
 
 /** Team sizes as the player sees them: the friendly side includes the player. */

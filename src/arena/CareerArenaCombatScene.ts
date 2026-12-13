@@ -1,3 +1,4 @@
+import { arenaTrialVerdict } from '../career/ArenaTrialCopy'
 import { ArenaPanel, CareerArenaSession, type ArenaSettlement } from './CareerArenaSession'
 import { playStinger } from '../audio/UiSounds'
 import { bindWindowResize, createSceneRenderer, GAMEPLAY_SCENE_MAX_PIXEL_RATIO } from '../rendering/SceneRenderer'
@@ -1063,12 +1064,13 @@ export class CareerArenaCombatScene {
     playStinger(complete ? 'victory' : 'defeat')
     const saved = this.session!.profile
     const story = careerStorySettlement(saved, 'veteran-squad-spar', saved.activeMission?.id ?? '')
+    const verdict = arenaTrialVerdict(saved.faction, complete ? 'victory' : trial.endReason === 'timeout' ? 'timeout' : 'defeat')
     this.session!.panel.show(complete ? '試煉勝利' : '試煉失敗',
-      `${DUEL_ARENA_LABELS[this.arenaId]} · ${ARENA_TRIAL_DEFINITIONS[trial.tier].label}\n\n`
-      + `戰鬥表現（你）\n擊倒敵人：${result.stats.kills}\n造成傷害：${Math.round(result.stats.damageDealt)}\n結束時狀態：${result.stats.survived ? '仍站立' : '被擊倒'}\n\n`
-      + (story ? `軍功獎勵（老兵邀請的小隊切磋：首場固定獎勵，取代傷害與擊倒軍功）\n本次總軍功：${merit.total}`
-        : `軍功獎勵（每 ${RECRUIT_MISSION_MERIT_RULES.damagePerPoint} 點有效傷害 = 1 軍功）\n傷害軍功：${merit.damage}\n擊倒軍功：${merit.kills}\n任務貢獻：${merit.contribution}\n本次總軍功：${merit.total}`)
-      + `${complete ? '' : trial.endReason === 'timeout' ? '\n\n試煉逾時：時限內未分出勝負，本場計為失敗；不造成永久傷亡或裝備損失。' : '\n\n我方全員被擊倒；試煉不造成永久傷亡或裝備損失。'}`)
+      `${DUEL_ARENA_LABELS[this.arenaId]} · ${ARENA_TRIAL_DEFINITIONS[trial.tier].label}\n\n${verdict}\n\n`
+      + `你的表現\n擊倒 ${result.stats.kills} 人｜造成 ${Math.round(result.stats.damageDealt)} 傷害｜${result.stats.survived ? '撐到最後' : '中途倒下'}\n\n`
+      + (story ? `軍功 +${merit.total}（老兵邀請賽首場固定獎勵）`
+        : `軍功 +${merit.total}\n（傷害 ${merit.damage}・擊倒 ${merit.kills}・貢獻 ${merit.contribution}；每 ${RECRUIT_MISSION_MERIT_RULES.damagePerPoint} 點有效傷害計 1 軍功）`)
+      + `${complete ? '' : trial.endReason === 'timeout' ? '\n\n時限內未分出勝負，本場算輸。' : ''}\n\n競技場切磋沒有人真的傷亡，裝備也不會損失。`)
     this.session!.addReturnButton()
   }
 
