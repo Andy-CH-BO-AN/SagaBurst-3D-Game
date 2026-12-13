@@ -2,7 +2,16 @@ import { careerRankFixture } from '../helpers/careerRankFixture'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Vector3 } from 'three'
 import { createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
-import { createCareerTutorialState, recordCareerTutorialOperation, recordCareerTutorialPurchase, CAREER_TUTORIAL_OPERATIONS } from '../../src/career/CareerTutorialState'
+import {
+  CAREER_TUTORIAL_OPERATIONS,
+  CAREER_TUTORIAL_REWARD_AMOUNTS,
+  careerTutorialRemainingRewardMerit,
+  createCareerTutorialState,
+  hardSkipCareerTutorial,
+  parseCareerTutorialState,
+  recordCareerTutorialOperation,
+  recordCareerTutorialPurchase,
+} from '../../src/career/CareerTutorialState'
 import { createCareerCaptainTutorialConfig } from '../../src/career/CareerTutorialLaunch'
 import { getUnitPreset } from '../../src/battle/UnitPresetCatalog'
 import { startCareerTutorial } from '../../src/career/CareerTutorial'
@@ -392,6 +401,81 @@ describe('TownTutorialUX', () => {
     expect(profile.tutorial.captain.step).toBe('circle')
     expect(recordCareerTutorialOperation(profile, 'captain', 'circle')).toBe(true)
     expect(profile.tutorial.captain.step).toBe('defend')
+  })
+
+  it('hard-skips tutorial stages with unclaimed merit payout, unlock progression, and valid save round-trip', () => {
+    const profile = createCareerProfile('roman')
+    profile.tutorial = createCareerTutorialState('recruit')
+    const startMerit = profile.availableMerit
+
+    // Recruit stage grants recruit reward, unlocks town, and clears active session.
+    startCareerTutorial(profile, 'recruit')
+    const recruitSkip = hardSkipCareerTutorial(profile, 'recruit')
+    expect(recruitSkip).toEqual({ skipped: true, meritAwarded: CAREER_TUTORIAL_REWARD_AMOUNTS.recruit })
+    expect(profile.tutorial.recruit.status).toBe('completed')
+    expect(profile.tutorial.town.status).toBe('available')
+    expect(profile.tutorial.session).toBeUndefined()
+    expect(profile.availableMerit).toBe(startMerit + CAREER_TUTORIAL_REWARD_AMOUNTS.recruit)
+    expect(profile.totalMerit).toBe(startMerit + CAREER_TUTORIAL_REWARD_AMOUNTS.recruit)
+
+    // Repeat hard skip is a no-op and does not double-grant merit.
+    expect(hardSkipCareerTutorial(profile, 'recruit')).toEqual({ skipped: false, meritAwarded: 0 })
+
+    // Partial claim before town hard skip only pays remaining unclaimed rewards.
+    recordCareerTutorialPurchase(profile, 'weapon', 'roman_sword_t1')
+    profile.tutorial.rewards.weapon = CAREER_TUTORIAL_REWARD_AMOUNTS.weapon
+    const expectedTownRemaining = CAREER_TUTORIAL_REWARD_AMOUNTS.duelVictory + CAREER_TUTORIAL_REWARD_AMOUNTS.horse
+    expect(careerTutorialRemainingRewardMerit(profile, 'town')).toBe(expectedTownRemaining)
+    const townSkip = hardSkipCareerTutorial(profile, 'town')
+    expect(townSkip).toEqual({ skipped: true, meritAwarded: expectedTownRemaining })
+    expect(profile.tutorial.town.status).toBe('completed')
+
+    // Rewardless stage (captain) skips without granting merit and unlocks hr.
+    profile.tutorial.captain.status = 'available'
+    expect(careerTutorialRemainingRewardMerit(profile, 'captain')).toBe(0)
+    const captainSkip = hardSkipCareerTutorial(profile, 'captain')
+    expect(captainSkip).toEqual({ skipped: true, meritAwarded: 0 })
+    expect(profile.tutorial.captain.status).toBe('completed')
+    expect(profile.tutorial.hr.status).toBe('available')
+
+    // Replay hard skip grants zero merit.
+    startCareerTutorial(profile, 'town', true)
+    expect(hardSkipCareerTutorial(profile, 'town')).toEqual({ skipped: true, meritAwarded: 0 })
+
+    expect(parseCareerTutorialState(JSON.parse(JSON.stringify(profile.tutorial)))).toEqual(profile.tutorial)
+  })
+
+  it('offers hard-skip in TownTutorialController dialogue with merit payout for town and zero-merit skip for hr', () => {
+    const harness = createHostHarness()
+    const ctrl = new TownTutorialController(harness.host)
+
+    const panel = harness.host.openPanel!('士官長', '')
+    expect(ctrl.renderDialogue(panel, 'deployment')).toBe(true)
+    const townSkipBtn = (panel as unknown as MockElement).querySelectorAll('button')
+      .find(b => b.textContent.includes('老手略過'))
+    expect(townSkipBtn).toBeDefined()
+    expect(townSkipBtn!.textContent).toContain('軍功')
+    const meritBefore = harness.getProfile().availableMerit
+    townSkipBtn!.onclick?.()
+    expect(harness.getProfile().tutorial!.town.status).toBe('completed')
+    expect(harness.getProfile().availableMerit).toBe(
+      meritBefore + CAREER_TUTORIAL_REWARD_AMOUNTS.weapon + CAREER_TUTORIAL_REWARD_AMOUNTS.duelVictory + CAREER_TUTORIAL_REWARD_AMOUNTS.horse,
+    )
+
+    // Rewardless stage (HR) shows skip without merit payout.
+    harness.getProfile().tutorial!.hr.status = 'available'
+    const hrPanel = harness.host.openPanel!('HR', '')
+    expect(ctrl.renderDialogue(hrPanel, 'hr-officer')).toBe(true)
+    const hrSkipBtn = (hrPanel as unknown as MockElement).querySelectorAll('button')
+      .find(b => b.textContent.includes('老手略過'))
+    expect(hrSkipBtn).toBeDefined()
+    expect(hrSkipBtn!.textContent).not.toContain('軍功')
+    const meritBeforeHr = harness.getProfile().availableMerit
+    hrSkipBtn!.onclick?.()
+    expect(harness.getProfile().tutorial!.hr.status).toBe('completed')
+    expect(harness.getProfile().availableMerit).toBe(meritBeforeHr)
+
+    ctrl.dispose()
   })
 
 })

@@ -11,7 +11,7 @@ export class CaptainEagleHUD {
 
   constructor(private readonly variant: 'eagle' | 'bridgehead' | 'feline' = 'eagle', private readonly feline: { title: string; force: string } = { title: 'COMMANDER VI · 六貓騎兵團', force: '正式六貓騎兵' }) {
     this.root.id = variant === 'bridgehead' ? 'bridgehead-battle-hud' : variant === 'feline' ? 'feline-cavalry-hud' : 'captain-eagle-hud'
-    if (variant !== 'bridgehead') this.root.style.cssText = 'position:fixed;top:18px;left:50%;transform:translateX(-50%);padding:10px 20px;background:rgba(14,12,10,.85);border:1px solid #8e7b65;color:#e5d8c3;z-index:100;pointer-events:none;text-align:center'
+    if (variant !== 'bridgehead') this.root.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);padding:5px 12px;background:rgba(14,12,10,.84);border:1px solid rgba(142,123,101,.75);border-radius:6px;color:#e5d8c3;font:600 12px/1.3 system-ui,sans-serif;z-index:100;pointer-events:none;text-align:center;white-space:nowrap'
     document.body.append(this.root)
   }
 

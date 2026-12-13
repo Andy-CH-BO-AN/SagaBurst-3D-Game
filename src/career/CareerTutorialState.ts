@@ -156,3 +156,65 @@ export function recordCareerTutorialOperation(profile: CareerProfile, stage: Car
   if (stage === 'captain' && t.hr.status === 'locked') t.hr.status = 'available'
   return true
 }
+
+/** Unclaimed one-time merit rewards remaining in a tutorial stage (0 for replays or rewardless stages). */
+export function careerTutorialRemainingRewardMerit(profile: CareerProfile, stage: CareerTutorialStageId): number {
+  const t = profile.tutorial
+  if (!t) return 0
+  const part = t[stage]
+  if (part.replay || part.status === 'locked' || part.status === 'completed') return 0
+  if (stage === 'recruit') {
+    return t.rewards.recruit === undefined ? CAREER_TUTORIAL_REWARD_AMOUNTS.recruit : 0
+  }
+  if (stage === 'town') {
+    let total = 0
+    if (t.rewards.weapon === undefined) total += CAREER_TUTORIAL_REWARD_AMOUNTS.weapon
+    if (t.rewards.duel === undefined) {
+      total += t.duelOutcome === 'defeat' ? CAREER_TUTORIAL_REWARD_AMOUNTS.duelDefeat : CAREER_TUTORIAL_REWARD_AMOUNTS.duelVictory
+    }
+    if (t.rewards.horse === undefined) total += CAREER_TUTORIAL_REWARD_AMOUNTS.horse
+    return total
+  }
+  return 0
+}
+
+/** Permanently skips a tutorial stage, granting any unclaimed one-time merit rewards for that stage. */
+export function hardSkipCareerTutorial(
+  profile: CareerProfile,
+  stage: CareerTutorialStageId,
+): { skipped: boolean; meritAwarded: number } {
+  const t = profile.tutorial
+  if (!t) return { skipped: false, meritAwarded: 0 }
+  const part = t[stage]
+  if (part.status === 'locked' || part.status === 'completed') return { skipped: false, meritAwarded: 0 }
+
+  let meritAwarded = 0
+  const grant = (reward: CareerTutorialRewardId, amount: number): void => {
+    if (t.rewards[reward] !== undefined) return
+    t.rewards[reward] = amount
+    profile.totalMerit += amount
+    profile.availableMerit += amount
+    meritAwarded += amount
+  }
+
+  if (!part.replay) {
+    if (stage === 'recruit') {
+      grant('recruit', CAREER_TUTORIAL_REWARD_AMOUNTS.recruit)
+    } else if (stage === 'town') {
+      grant('weapon', CAREER_TUTORIAL_REWARD_AMOUNTS.weapon)
+      if (t.rewards.duel === undefined) {
+        if (!t.duelOutcome) t.duelOutcome = 'victory'
+        grant('duel', t.duelOutcome === 'defeat' ? CAREER_TUTORIAL_REWARD_AMOUNTS.duelDefeat : CAREER_TUTORIAL_REWARD_AMOUNTS.duelVictory)
+      }
+      grant('horse', CAREER_TUTORIAL_REWARD_AMOUNTS.horse)
+    }
+  }
+
+  part.operations = CAREER_TUTORIAL_OPERATIONS[stage].flat()
+  part.step = 'complete'
+  part.status = 'completed'
+  if (t.session?.stage === stage) delete t.session
+  if (stage === 'recruit' && t.town.status === 'locked') t.town.status = 'available'
+  if (stage === 'captain' && t.hr.status === 'locked') t.hr.status = 'available'
+  return { skipped: true, meritAwarded }
+}
