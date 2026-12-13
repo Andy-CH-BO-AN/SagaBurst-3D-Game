@@ -13,11 +13,15 @@ import type { OfficialCommandAuthority } from './CareerCommandAuthority'
 /** Accepted authority, including legacy Captain grants, owns display semantics. */
 export function officialCommandHudLabel(
   authority?: OfficialCommandAuthority,
+  assignedFourGateSquadId?: number,
 ): string | typeof resolveCommanderTownTargetLabel | typeof resolveCommanderFourGateTargetLabel | undefined {
   if (!authority) return undefined
   if (authority.type === 'mission-official') {
     if (authority.squads?.some(squad => squad.squadId === FOUR_GATE_RESERVE_SQUAD && squad.actorIds.some(id => id.includes(':reserve:lancer:')))) {
       return resolveCommanderFourGateTargetLabel
+    }
+    if (assignedFourGateSquadId !== undefined) {
+      return commanderFourGateSquadLabel(assignedFourGateSquadId) ?? 'Mission Squad · 任務部隊'
     }
     const gates = authority.squads?.find(squad => squad.squadId === 8)?.actorIds.includes('hr-officer')
       && authority.squads?.find(squad => squad.squadId === 6)?.actorIds.includes('captain')
@@ -26,11 +30,16 @@ export function officialCommandHudLabel(
   return authority.commandRank === 'commander' ? resolveCommanderTownTargetLabel : 'Town Command Squad · 城防指揮隊'
 }
 
+export function commanderFourGateSquadLabel(id: number): string | undefined {
+  if (id === FOUR_GATE_RESERVE_SQUAD) return '中央機動騎兵隊'
+  if (id >= 1 && id <= 8) return COMMANDER_FOUR_GATE_SQUAD_LABELS[id - 1]
+  return undefined
+}
+
 export function resolveCommanderFourGateTargetLabel(target: ArmyCommandTarget | null | undefined): string | undefined {
   if (!target || !isSquadCommandTarget(target)) return undefined
   const id = squadIdFromCommandTarget(target)
-  if (id === FOUR_GATE_RESERVE_SQUAD) return '中央機動騎兵隊'
-  if (typeof id === 'number' && id >= 1 && id <= 8) return COMMANDER_FOUR_GATE_SQUAD_LABELS[id - 1]
+  if (typeof id === 'number') return commanderFourGateSquadLabel(id) ?? commanderTownSquadLabel(id)
   return commanderTownSquadLabel(id)
 }
 

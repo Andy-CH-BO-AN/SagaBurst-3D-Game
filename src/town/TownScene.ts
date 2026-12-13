@@ -43,7 +43,7 @@ import { type CareerMissionOutcome, type CareerMissionResult } from '../career/C
 import { CAREER_MOUNT_INTERACTION_DISTANCE, CareerMountController, careerMountType } from '../career/CareerMountController'
 import { stageOfficialCommandOrder } from '../career/CareerOfficialCommandOrder'
 import { createCareerOutpostLaunch } from '../career/CareerOutpostLaunch'
-import { acceptCareerOutpost, acceptCareerOutpostRelief, type CareerOutpostStageId } from '../career/CareerOutpostMission'
+import { acceptCareerOutpost, acceptCareerOutpostRelief, resolveCareerReliefMount, type CareerOutpostStageId } from '../career/CareerOutpostMission'
 import { canRecruitPersonalSquad, PERSONAL_RECRUIT_DIALOGUE, personalMemberRefund, personalSquadGreeting, recruitPersonalSquadMembers, sellPersonalSquadMembers } from '../career/CareerPersonalSquad'
 import type { PersonalSquadMission } from '../career/CareerPersonalSquadMission'
 import { snapshotPersonalMission } from '../career/CareerPersonalSquadMission'
@@ -71,7 +71,8 @@ import { sellTownNativeProducts, townNativeSaleGate, townNativeSaleStock, type T
 import { canStartCareerTutorial } from '../career/CareerTutorial'
 import { createCareerVeteranOutpostLaunch } from '../career/CareerVeteranOutpost'
 import { acceptCaptainCavalryCommand, acceptCavalrySweep, CAVALRY_SWEEP_BANDITS, SWEEP_YAW, sweepPlayerSpawn } from '../career/CavalrySweep'
-import { commanderFourGateGroundResidents, commanderFourGateHeroAssetIds, fourGateFootLoadout, fourGateHallCivilianLoadout, fourGateReserveOfficerShield, fourGateReserveTrooperLoadout, FOUR_GATE_RESERVE_SQUAD } from '../career/CommanderFourGateDefenseRoster'
+import { commanderFourGateGroundResidents, commanderFourGateHeroAssetIds, commanderFourGateMissionSquads, fourGateFootLoadout, fourGateHallCivilianLoadout, fourGateReserveOfficerShield, fourGateReserveTrooperLoadout, FOUR_GATE_RESERVE_SQUAD } from '../career/CommanderFourGateDefenseRoster'
+import { acceptTieredFourGateDefenseMission, getFourGateSquadOptionAvailability, type FourGateDefenseSquadId, type TieredFourGateDefenseId } from '../career/FourGateSiegeAssignment'
 import { fourGateScenePopulation } from './FourGateScenePopulation'
 import { CommanderFourGateDefenseController } from '../career/CommanderFourGateDefenseController'
 import { TOWN_PERSONAL_CRITICAL_MIN_SECONDS, townPersonalCheckpointDue } from './TownPersonalCheckpointCadence'
@@ -1055,7 +1056,7 @@ export class TownScene {
     context: ReturnType<typeof resolveCareerTownSceneContext>, progress: (text: string) => void, additionalPopulation = false): Promise<void> {
     const created: Resident[] = []
     const fourGate = this.profile.activeMission?.kind === 'commander-four-gate-defense' ? this.profile.activeMission : undefined
-    const reserve = new Set(fourGate?.officialSquad?.squads?.find(squad => squad.squadId === FOUR_GATE_RESERVE_SQUAD)?.actorIds)
+    const reserve = new Set(fourGate ? commanderFourGateMissionSquads(fourGate.id).find(squad => squad.squadId === FOUR_GATE_RESERVE_SQUAD)?.actorIds : undefined)
     const ground = fourGate ? commanderFourGateGroundResidents() : new Map()
     const equipmentActorIds = new Set(townEquipmentSquads(this.profile).filter(squad => squad.id !== 'personal').flatMap(squad => squad.actorIds))
     const residentBatch = gameplayNpcSpawns.batch(() => {
@@ -2432,7 +2433,7 @@ export class TownScene {
     const authority = mission?.officialSquad?.type === 'mission-official' && mission.officialSquad.missionId === mission.id
       ? mission.officialSquad : !mission && !this.profile?.activeOutpostMission && this.townCommand?.commandsEnabled
         ? this.profile.townCommandSquad : undefined
-    this.personalCommandUI?.setOfficialSquadLabel?.(officialCommandHudLabel(authority))
+    this.personalCommandUI?.setOfficialSquadLabel?.(officialCommandHudLabel(authority, mission?.fourGateDefense?.assignedSquadId))
     if (!this.commandActors) return
     this.commandActors.length = 0
     const seen = this.commandActorsSeen
@@ -2889,6 +2890,7 @@ export class TownScene {
       case 'veteran': this.acceptVeteranCareerMission(request.templateId); return
       case 'captain': this.acceptCaptainMission(request.templateId); return
       case 'commander': this.acceptCommanderMission(request.templateId); return
+      case 'four-gate-tier': this.acceptTieredFourGateMission(request.templateId, request.squadId); return
       case 'heavy-field': this.acceptHeavyFieldCareerMission(request.templateId); return
       case 'outpost': this.acceptOutpost(request.stageId); return
       case 'outpost-relief': this.acceptOutpostRelief(); return
@@ -2921,6 +2923,16 @@ export class TownScene {
       const launch = createCareerCommanderOutpostLaunch(this.profile)
       this.dispose(true); this.onCampaign(launch); return
     }
+    this.dispose(); this.onRestart(this.profile)
+  }
+  private acceptTieredFourGateMission(templateId: TieredFourGateDefenseId, squadId: FourGateDefenseSquadId): void {
+    if (this.player.dead || !this.serviceAvailable('deployment')) return
+    const fresh = this.store.loadChecked().profile
+    if (!fresh || this.player.dead || this.event.hostile) return
+    const availability = getFourGateSquadOptionAvailability(fresh, templateId, squadId)
+    if (!availability.unlocked) { this.openPanel('無法接受任務', availability.reason ?? '目前無法接受。'); return }
+    const next = acceptTieredFourGateDefenseMission(fresh, templateId, squadId)
+    if (!next || !this.commit(next)) { this.openPanel('任務保存失敗', '任務尚未開始，請重試。'); return }
     this.dispose(); this.onRestart(this.profile)
   }
   /** Soldier / Veteran / Captain heavy-cavalry battles launch straight into the shared open-field runtime. */
@@ -3486,6 +3498,11 @@ export class TownScene {
         || active.kind === 'commander-decapitation') {
         if (!active.result && !active.playerDead && !active.mountState && profile.selectedMountId) this.careerMounts.activate(profile.selectedMountId)
       }
+      if (active.kind === 'commander-four-gate-defense' && !active.result && !active.playerDead
+        && !active.fourGateDefense?.player && active.fourGateDefense?.assignedSquadId === FOUR_GATE_RESERVE_SQUAD && !this.player.currentMount) {
+        const reliefMount = resolveCareerReliefMount(profile)
+        if (reliefMount) this.careerMounts.activate(reliefMount)
+      }
       if (this.defense instanceof CommanderTownMissionController || this.defense instanceof CommanderFourGateDefenseController) this.defense.preparePlayerDeployment()
       if (siegeAnchor && this.player.currentMount && !this.player.currentMount.isFlyingMount) {
         const mount = this.player.currentMount
@@ -3544,7 +3561,7 @@ export class TownScene {
         TOWN_NAVIGATION_BOUNDS, this.world.obstacles, this.navigation))
     }
     this.personalSquad.restoreMission(saved)
-    if (this.profile.activeMission?.kind === 'commander-four-gate-defense') this.personalSquad.materializeStandby()
+    if (this.profile.activeMission?.kind === 'commander-four-gate-defense' && this.profile.activeMission.personalSquad) this.personalSquad.materializeStandby()
   }
   private playMissionVoice(cue: CareerMissionVoiceCue): void {
     sound ??= new SoundManager()

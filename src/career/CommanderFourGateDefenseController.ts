@@ -36,7 +36,8 @@ import { acceptsCareerMissionStat, careerMissionCommandMeritPolicy, type ActiveC
 import type { PersonalActorCheckpoint } from './CareerPersonalSquadMission'
 import type { CareerProfile } from './CareerProfile'
 import { FOUR_GATE_SIEGE_ESCORT_CLEARANCE, planCommanderFourGateDefenseDeployment } from './CommanderFourGateDefenseDeployment'
-import { COMMANDER_FOUR_GATE_ATTACKED_GATE, COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_SIEGE_LANES, FOUR_GATE_RESERVE_SQUAD, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, createCommanderFourGateCurtainArchers, createCommanderFourGateNorthReserveArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, createCommanderFourGateHallTroops, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_ATTACKED_GATE, COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_SIEGE_LANES, FOUR_GATE_RESERVE_SQUAD, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, createCommanderFourGateCurtainArchers, createCommanderFourGateNorthReserveArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, createCommanderFourGateHallTroops, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
+import { fourGatePreparationSeconds } from './FourGateSiegeAssignment'
 import { townSiegeFrame, townSiegeRampId, TOWN_SIEGE_DOCK_INWARD } from './TownFourGateSiegePolicy'
 import { SIEGE_RAMP, type TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import type { MobileSiegeRampState } from '../campaign/MobileSiegeRampController'
@@ -188,7 +189,7 @@ export class CommanderFourGateDefenseController {
     return this.attackersReady && this.state?.attackStarted === true && this.phase === 'ATTACKING' && !this.active?.result
   }
   get spawnBatches(): readonly NpcSpawnBatch[] { return this.spawnBatch ? [this.spawnBatch] : [] }
-  get preparationRemaining(): number { return this.state?.preparationRemainingSeconds ?? 180 }
+  get preparationRemaining(): number { return this.state?.preparationRemainingSeconds ?? fourGatePreparationSeconds(this.active?.templateId ?? '') }
   get survivalRemaining(): number { return Math.max(0, COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS - (this.state?.combatElapsedSeconds ?? 0)) }
   get military(): NPC[] {
     const ids = new Set([...(this.active?.friendlyActorIds ?? []), ...(this.active?.fourGateDefense?.autonomousActorIds ?? [])])
@@ -1265,7 +1266,7 @@ export class CommanderFourGateDefenseController {
     const index = authority?.actorIds.indexOf(actorId) ?? -1
     if (index < 0) return
     const mounted = npc.isMounted, hasPersonal = Boolean(this.readProfile().personalSquad?.members.length)
-    const reserve = authority?.squads?.find(squad => squad.squadId === FOUR_GATE_RESERVE_SQUAD)
+    const reserve = this.active ? commanderFourGateMissionSquads(this.active.id).find(squad => squad.squadId === FOUR_GATE_RESERVE_SQUAD) : undefined
     const localIndex = reserve?.actorIds.indexOf(actorId) ?? -1
     const offset = localIndex >= 0 ? returnFollowLocalOffset(localIndex, reserve!.actorIds.length, mounted)
       : officialFollowLocalOffset(index, mounted, hasPersonal)
@@ -1338,8 +1339,28 @@ export class CommanderFourGateDefenseController {
   }
   preparePlayerDeployment(): void {
     const saved = this.state?.player
-    if (!saved) return
     const player = this.player()
+    if (!saved) {
+      const assignedSquadId = this.state?.assignedSquadId
+      const active = this.active
+      if (assignedSquadId === undefined || !active || !this.deployment) return
+      const squad = commanderFourGateMissionSquads(active.id).find(entry => entry.squadId === assignedSquadId)
+      const stations = squad?.actorIds.map(id => this.deployment!.stations.get(id)).filter((station): station is NonNullable<typeof station> => Boolean(station)) ?? []
+      const station = stations[Math.floor(stations.length / 2)]
+      if (!station) return
+      if (station.kind === 'wall' && player.currentMount) player.dismountFromMount()
+      if (station.kind !== 'wall' && player.currentMount && !player.currentMount.isFlyingMount) {
+        const mount = player.currentMount
+        mount.group.position.set(station.x, getTerrainHeight(station.x, station.z), station.z)
+        mount.group.rotation.y = station.yaw
+        player.faceDirection(Math.sin(station.yaw), Math.cos(station.yaw))
+        player.syncMountTransform()
+      } else {
+        player.standOn(station.x, station.y, station.z)
+        player.faceDirection(Math.sin(station.yaw), Math.cos(station.yaw))
+      }
+      return
+    }
     if (!saved.dead) player.setHp(saved.hp)
     player.setStamina(saved.stamina); player.setArrowCount(saved.ammo)
     player.shield.shieldImpactRemaining = Math.min(player.shield.shieldImpactMax, saved.shieldImpact)
