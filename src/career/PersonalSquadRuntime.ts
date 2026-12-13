@@ -155,8 +155,8 @@ export class PersonalSquadRuntime {
   /** HR standby (the whole RESERVE squad, or a later hire beside a deployed squad) only answers Follow, unless it is already standing in a four-gate defense. */
   isStandby(id: string): boolean { return this.hasHR && this.state === 'RESERVE' || this.standbyIds.has(id) }
   /**
-   * Personal soldiers already standing at HR during the four-gate defense take field orders in place.
-   * Follow stays the order that deploys a squad which has not appeared.
+   * Personal soldiers already standing at HR during the four-gate defense take every field order,
+   * Follow included: any order but Dismiss leaves standby.
    */
   private get appearedFieldOrders(): boolean {
     return this.read().activeMission?.kind === 'commander-four-gate-defense'
@@ -320,8 +320,6 @@ export class PersonalSquadRuntime {
     const profile = this.read()
     if (profile.activeMission?.kind === 'duel') return false
     if ((profile.activeMission || profile.activeOutpostMission) && !this.mission) return false
-    // Soldiers already standing in the four-gate defense are commanded in place.
-    if (this.appearedFieldOrders) return false
     this.mission ??= snapshotPersonalMission(profile, this.sceneKey)
     // Follow is the one order that deploys HR standby, including later hires.
     this.deployStandby()
@@ -399,7 +397,8 @@ export class PersonalSquadRuntime {
 
   resumeCommand(order?: TacticalOrder): void {
     // An undeployed HR squad has no recipients for a tactical order (ALL may still command others).
-    // Soldiers already standing in the four-gate defense leave standby on Attack, Charge, Defend or Formation.
+    // Soldiers already standing in the four-gate defense leave standby on Attack, Charge, Defend or Formation;
+    // Follow releases them through follow().
     const releaseAppeared = Boolean(order && order !== 'follow' && this.appearedFieldOrders)
     if (this.hasHR && this.state === 'RESERVE' && order !== 'follow') {
       if (!releaseAppeared) return
