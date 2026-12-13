@@ -96,12 +96,14 @@
 
 /* 敵方目標條排在比分板與羅盤下方；坐騎條固定在左下角，不再佔用上方空間。 */
 body.four-gate-hud-active #enemy-hud { top: 204px; }
+body.four-gate-hud-active.four-gate-hud-has-objective #enemy-hud { top: 230px; }
 
+#four-gate-defense-hud[data-has-objective="true"] { height: auto; }
 #four-gate-defense-hud .fg-objective {
-  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
-  margin-top: 6px; padding: 5px 8px; border-radius: 5px;
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  margin-top: 4px; padding: 3px 7px; border-radius: 4px;
   background: rgba(16, 18, 22, 0.72); border: 1px solid rgba(255, 255, 255, 0.14);
-  font-size: 12px; color: #e8e3d6;
+  font-size: 10.5px; line-height: 1.2; color: #e8e3d6;
 }
 #four-gate-defense-hud .fg-objective[hidden] { display: none; }
 #four-gate-defense-hud .fg-objective[data-achieved="true"] {
