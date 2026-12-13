@@ -39,6 +39,7 @@ export class TrainingGroundUI {
           <button type="button" data-training="feel" aria-pressed="true"></button>
           <button type="button" data-training="blood" aria-pressed="true"></button>
           <button type="button" data-training="music" aria-pressed="true"></button>
+          <button type="button" data-training="iff" aria-pressed="true"></button>
           <button type="button" data-training="pause-refill">Refill · 補給</button>
           <button type="button" data-training="pause-reset">Reset Training · 重置</button>
           <button type="button" data-training="pause-exit">返回主選單</button>

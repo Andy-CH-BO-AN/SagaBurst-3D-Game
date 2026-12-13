@@ -145,6 +145,7 @@ export enum AIState {
 
 export { Faction } from '../combat/CombatFaction'
 import { Faction } from '../combat/CombatFaction'
+import { allegianceRimAttitude, bindAllegianceRimLight } from '../rendering/AllegianceRimLight'
 import { ReactiveGuard, guardChance, guardThreatFrom } from '../combat/ReactiveGuard'
 import { selectShieldBashTargets, shieldBashOutcome, shieldBashPushAt, SHIELD_BASH_DAMAGE, SHIELD_BASH_GUARD_BREAK_SECONDS, SHIELD_BASH_PUSH_SECONDS, SHIELD_BASH_RECOVERY_SECONDS } from '../combat/ShieldBash'
 
@@ -1260,7 +1261,10 @@ export class NPC {
     // Equipment proxies are siblings of this LOD, so its render-time selection
     // reaches the detail children before the renderer submits those proxies.
     const humanoidLOD = this.bodyMesh.children.find((child): child is THREE.LOD => child instanceof THREE.LOD)
-    if (humanoidLOD) this.equipmentVisualLOD.followHumanoid(humanoidLOD)
+    if (humanoidLOD) {
+      this.equipmentVisualLOD.followHumanoid(humanoidLOD)
+      bindAllegianceRimLight(humanoidLOD, () => allegianceRimAttitude(this))
+    }
     this.alertSprite = this._createAlertSprite()
     // Shown only while alerted; hidden sprites keep no world matrix work.
     if (SKIP_HIDDEN_MATRIX_SUBTREES) skipMatrixWorldWhenHidden(this.alertSprite)
@@ -1982,7 +1986,10 @@ export class NPC {
     this._rebuildActiveRangedVisual()
     this._rebuildActiveMeleeVisual()
     const lod = this.bodyMesh.children.find((child): child is THREE.LOD => child instanceof THREE.LOD)
-    if (lod) this.equipmentVisualLOD.followHumanoid(lod)
+    if (lod) {
+      this.equipmentVisualLOD.followHumanoid(lod)
+      bindAllegianceRimLight(lod, () => allegianceRimAttitude(this))
+    }
     this.animator.setEquipment(this.isUsingLance, this.hasActiveShield, this.mount?.type as MountedPoseKind)
     this._alignExternalVisualToMount(Boolean(this.mount))
     this.rig.animation?.update(0)

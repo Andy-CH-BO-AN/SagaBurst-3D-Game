@@ -23,6 +23,7 @@ import { prepareEquipmentHandShape } from './EquipmentHandShape'
 import * as THREE from 'three'
 import type { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { createRuntimeGltfLoader } from './RuntimeGltfLoader'
+import { allegianceRimWarmupLevel, applyAllegianceRimWarmup } from '../rendering/AllegianceRimLight'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { createEquipmentSocketProxies } from './HumanoidEquipmentSockets'
@@ -1525,6 +1526,14 @@ export class HumanoidAssetRegistry {
           consolidateGenericLod2(levelClone, template.genericLod2Consolidation, faction)
         }
         warmupGroup.add(levelClone)
+        if (allegianceRimWarmupLevel(index)) {
+          // Friend-or-foe rim variants: one extra program per body material, compiled up front.
+          const rimClone = cloneSkeleton(gltf.scene) as THREE.Group
+          configureMultiInfluenceSkinning(rimClone)
+          rimClone.name = `${faction}-warmup-lod${index}-iff-rim`
+          applyAllegianceRimWarmup(rimClone)
+          warmupGroup.add(rimClone)
+        }
       })
     }
     return warmupGroup

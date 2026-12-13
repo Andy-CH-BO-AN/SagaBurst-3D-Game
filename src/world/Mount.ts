@@ -34,6 +34,7 @@ import type { CombatContact, PhysicalCombatTarget } from '../combat/ShieldBlocki
 import type { CombatDamageContext } from '../combat/CombatAttribution'
 import { corpsesRetained, freezeSettledSkeletons, skipHiddenCorpseMatrices, skipMatrixWorldWhenHidden } from './DeathFade'
 import { OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE } from './CharacterLODPolicy'
+import { allegianceRimAttitude, type AllegianceRimAttitude } from '../rendering/AllegianceRimLight'
 
 let mountAimGeometry: THREE.BoxGeometry | undefined
 let mountAimMaterial: THREE.MeshBasicMaterial | undefined
@@ -236,6 +237,7 @@ export class Mount {
     if (type === MountType.XONGKORO) {
       this.horseVisual = null
       this.eagleVisual = new XongkoroVisual()
+      this.eagleVisual.bindAllegianceRim(() => this.eagleRimAttitude())
       this.group.add(this.eagleVisual.root)
       this.flight = new EagleFlightController()
       this.eagleAttack = new EagleAttack()
@@ -578,6 +580,12 @@ export class Mount {
         }
       }
     })
+  }
+
+  /** A giant eagle shows its NPC rider's side; riderless, the Player's own and dead eagles stay plain. */
+  private eagleRimAttitude(): AllegianceRimAttitude {
+    if (this.dead || !this.riderNpc) return 'neutral'
+    return allegianceRimAttitude(this.riderNpc)
   }
 
   setNpcRider(npc: NPC, faction: Faction): void {
