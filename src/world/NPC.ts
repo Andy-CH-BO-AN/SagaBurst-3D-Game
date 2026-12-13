@@ -7,7 +7,7 @@ import { resolveCharacterIdentity, type CharacterIdentity, type CharacterTier, t
 import { FriendlyMovementBypass } from '../navigation/FriendlyMovementBypass'
 import { INFANTRY_MOVE_SPEED } from '../movement/MovementBalance'
 import { activeWeather } from './Weather'
-import { combatAllegiancesHostile } from '../combat/CombatFaction'
+import { combatAllegiancesHostile, combatAttitudeTowardPlayer } from '../combat/CombatFaction'
 import { RANGED_ATTACK_MIN, chooseReversibleWeaponMode, needsWeaponModeDecision, withinRangedMeleeThreatReach } from '../combat/ReversibleWeaponMode'
 import { CIVILIAN_PROFILE } from '../town/TownRules'
 import { townMerchantLoadout, isTownMerchantLoadout, isTownMerchantMountId, chooseMerchantMelee } from '../town/TownMerchantEquipment'
@@ -1369,7 +1369,8 @@ export class NPC {
     this.bowPivot.visible = false
     this.shieldPivot.visible = false
   }
-  private get targetsPlayer(): boolean { return this.duelHostile || this.faction === Faction.ENEMY || this.faction === Faction.BANDIT || this.faction === Faction.TOWN && this.townHostile }
+  /** Town retaliation and a duel both turn this actor on the Player; the shared attitude rule decides. */
+  private get targetsPlayer(): boolean { return combatAttitudeTowardPlayer(this.faction, this.townHostile || this.duelHostile) === 'hostile' }
   get hostileToPlayer(): boolean { return this.targetsPlayer }
   /** Only town resident command handoffs change allegiance; appearance and identity stay intact. */
   setCommandAllegiance(faction: Faction.PLAYER | Faction.TOWN): void {
