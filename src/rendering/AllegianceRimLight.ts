@@ -87,7 +87,8 @@ function createVariant(source: LitMaterial, attitude: 'ally' | 'hostile'): THREE
   // Ally and hostile differ only by uniform value, so they share one program.
   variant.customProgramCacheKey = () => `${sourceKey}|iff-rim-v1`
   // Variants are shared asset resources: they live exactly as long as their source material.
-  source.addEventListener('dispose', () => variant.dispose())
+  const owner: THREE.Material = source
+  owner.addEventListener('dispose', () => variant.dispose())
   sourceOfVariant.set(variant, source)
   return variant
 }
