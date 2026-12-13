@@ -1,6 +1,6 @@
 import { Box3, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
-import { NavigationGrid } from '../../src/navigation/NavigationGrid'
+import { NavigationWorld } from '../../src/navigation/NavigationWorld'
 import {
   architectureSpec,
   CIVIC_BUILDING_KINDS,
@@ -13,7 +13,7 @@ import { standingPlayerY, stepPlayerFootBody } from '../../src/player/PlayerFoot
 import { TOWN_NAVIGATION_BOUNDS } from '../../src/town/TownBounds'
 import { TOWN_CENTER } from '../../src/town/TownLayout'
 import { rampNavigationSides } from '../../src/town/TownRamparts'
-import { WALK_SURFACE_STEP_UP, type ObstacleData, type WalkRampSurface } from '../../src/world/Terrain'
+import { type ObstacleData, type WalkRampSurface } from '../../src/world/Terrain'
 
 const FACTIONS: readonly ArchitectureFaction[] = ['roman', 'viking']
 const SPECS: readonly BuildingSpec[] = FACTIONS.flatMap(faction => CIVIC_BUILDING_KINDS.map(kind => architectureSpec(faction, kind)))
@@ -111,45 +111,56 @@ it('walks from the Roman Town Center door through each wing arch to the back of 
   }
 })
 
-/** Town nav origin, cropped around the town center so the 2m cells match the live grid. */
-function townCenterGrid(spec: BuildingSpec): NavigationGrid {
+/** Town nav origin, cropped around the town center so the 2m cells match the live grid. Walls are
+ * solid bodies; the floor bands and ramp sides are nav-only, as in the built hall. */
+function townCenterNavigation(spec: BuildingSpec): NavigationWorld {
   const cell = 2
   const minX = TOWN_NAVIGATION_BOUNDS.minX + Math.floor((TOWN_CENTER.x - 34 - TOWN_NAVIGATION_BOUNDS.minX) / cell) * cell
   const minZ = TOWN_NAVIGATION_BOUNDS.minZ + Math.floor((TOWN_CENTER.z - 36 - TOWN_NAVIGATION_BOUNDS.minZ) / cell) * cell
-  const grid = new NavigationGrid({ minX, maxX: minX + 72, minZ, maxZ: minZ + 72, cellSize: cell })
-  const shift = (box: Box3) => box.translate(new Vector3(TOWN_CENTER.x, 0, TOWN_CENTER.z))
+  const navigation = new NavigationWorld({ minX, maxX: minX + 72, minZ, maxZ: minZ + 72, cellSize: cell })
+  const local = (x0: number, z0: number, x1: number, z1: number) =>
+    new Box3(new Vector3(x0 + TOWN_CENTER.x, -100, z0 + TOWN_CENTER.z), new Vector3(x1 + TOWN_CENTER.x, 100, z1 + TOWN_CENTER.z))
+  const obstacles: ObstacleData[] = []
   for (const collider of spec.colliders) {
     if (collider.role === 'roof' || collider.role === 'overhead' || collider.role === 'post') continue
     const [x0, , z0, x1, , z1] = collider.box
-    grid.setBlockedBox(shift(new Box3(new Vector3(x0, 0, z0), new Vector3(x1, 1, z1))), true)
+    obstacles.push({ box: local(x0, z0, x1, z1), isBarricade: false })
   }
   for (const edge of townCenterFloorNavigationEdges(spec)) {
-    grid.setBlockedBox(shift(new Box3(
-      new Vector3(edge.minX - .02, 0, edge.minZ - .02),
-      new Vector3(edge.maxX + .02, spec.floorY + WALK_SURFACE_STEP_UP, edge.maxZ + .02),
-    )), true)
+    obstacles.push({ box: local(edge.minX - .02, edge.minZ - .02, edge.maxX + .02, edge.maxZ + .02), isBarricade: false, physicalPassable: true })
   }
   const entrance = spec.entrance
   const ramp: WalkRampSurface = {
     startX: TOWN_CENTER.x + entrance.x, startZ: TOWN_CENTER.z + entrance.z + entrance.approach, startY: 0, topY: spec.floorY,
     dirX: 0, dirZ: -1, halfWidth: entrance.width / 2, length: entrance.approach, landing: 0, mounted: true,
   }
-  for (const side of rampNavigationSides(ramp)) grid.setBlockedBox(side.box, true)
-  return grid
+  obstacles.push(...rampNavigationSides(ramp))
+  navigation.rebuild(obstacles)
+  return navigation
 }
 
 it('keeps town-center ground routes on the front ramp, sealed only in a band beside the floor', () => {
   for (const faction of FACTIONS) {
     const spec = architectureSpec(faction, 'town-center')
-    const grid = townCenterGrid(spec)
+    const navigation = townCenterNavigation(spec), grid = navigation.grid
     const env = spec.envelope, entrance = spec.entrance, inside = spec.interior!
     const world = (x: number, z: number) => ({ x: x + TOWN_CENTER.x, z: z + TOWN_CENTER.z })
     const floorGap = (x: number, z: number) => Math.min(...spec.floor.map(r =>
       Math.hypot(Math.max(r.minX - x, 0, x - r.maxX), Math.max(r.minZ - z, 0, z - r.maxZ))))
     const onRamp = (x: number, z: number) => Math.abs(x - entrance.x) <= entrance.width / 2 && z >= entrance.z && z <= env.maxZ
+    const route = (from: { x: number; z: number }, to: { x: number; z: number }) => {
+      navigation.beginFrame()
+      const result = navigation.queryPath(from, to)
+      return result.status === 'path' ? result.path : null
+    }
     const goal = world((inside.minX + inside.maxX) / 2, (inside.minZ + inside.maxZ) / 2)
-    expect(grid.findPath(world(entrance.x, entrance.z + entrance.approach + 2), goal), `${faction} front ramp`).not.toBeNull()
-    const around = grid.findPath(world(0, env.minZ - 4), goal)
+    expect(route(world(entrance.x, entrance.z + entrance.approach + 2), goal), `${faction} front ramp`).not.toBeNull()
+    // Every floor (Roman wing rooms through their arches included) is reachable from the street.
+    for (const floor of spec.floor) {
+      const room = world((floor.minX + floor.maxX) / 2, (floor.minZ + floor.maxZ) / 2)
+      expect(route(world(entrance.x, entrance.z + entrance.approach + 2), room), `${faction} floor ${floor.minX},${floor.minZ}`).not.toBeNull()
+    }
+    const around = route(world(0, env.minZ - 4), goal)
     expect(around, `${faction} rear approach`).not.toBeNull()
     for (const cell of around!) {
       const at = grid.cellToWorld(cell)
@@ -158,8 +169,6 @@ it('keeps town-center ground routes on the front ramp, sealed only in a band bes
       const sealed = gap > 0 && gap <= TOWN_CENTER_NAV_SEAL_BAND && !onRamp(x, z)
       expect(sealed, `${faction} cuts through ${x.toFixed(1)},${z.toFixed(1)}`).toBe(false)
     }
-    const hall = grid.worldToCell(world(0, inside.minZ + 6))
-    expect(hall && !grid.isBlocked(hall), `${faction} hall`).toBe(true)
     const solid = blocking(spec).filter(c => c.role !== 'post')
     for (let x = env.minX + 1; x < env.maxX; x += 2) for (let z = env.minZ + 1; z < env.maxZ; z += 2) {
       const onFloor = spec.floor.some(r => x > r.minX + .3 && x < r.maxX - .3 && z > r.minZ + .3 && z < r.maxZ - .3)
@@ -176,10 +185,12 @@ it('keeps town-center ground routes on the front ramp, sealed only in a band bes
         continue
       }
       if (gap > TOWN_CENTER_NAV_SEAL_BAND || z >= env.minZ + 12) continue
+      if (solid.some(collider => overlaps(collider, { minX: x, maxX: x, minZ: z, maxZ: z }, .5))) continue // no body stands in a wall
       expect(grid.isBlocked(cell), `${faction} rear ${x},${z}`).toBe(true)
-      const near = grid.findNearestWalkableCell(sample, 3)
-      if (!near) continue
-      const at = grid.cellToWorld(near)
+      // A body on the rear band routes from outside the hall, never from a floor behind the wall.
+      const path = route(sample, world(0, env.minZ - 6))
+      expect(path, `${faction} rear ${x},${z} routes out`).not.toBeNull()
+      const at = grid.cellToWorld(path![0])
       const nx = at.x - TOWN_CENTER.x, nz = at.z - TOWN_CENTER.z
       const insideFloor = spec.floor.some(r => nx > r.minX && nx < r.maxX && nz > r.minZ && nz < r.maxZ)
       expect(insideFloor, `${faction} snap ${x},${z} -> ${nx.toFixed(1)},${nz.toFixed(1)}`).toBe(false)
