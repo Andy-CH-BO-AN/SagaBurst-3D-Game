@@ -24,6 +24,14 @@ export const NAV_PATH_REQUESTS_PER_FRAME = 10
 export const NAV_PATH_GROUP_CELLS = 2
 export const NAV_SHARED_PATH_CACHE_LIMIT = 2048
 
+/**
+ * A position whose own cell is sealed looks this far for open ground it can walk to in a
+ * straight line. Wide enough to leave any nav-only seal band; walls still bound the search.
+ */
+export const NAV_ESCAPE_RADIUS_CELLS = 6
+/** Solids lower than this above the ground at the walker stand in its way. */
+const NAV_ESCAPE_BODY_HEIGHT = 1.8
+
 /** A watchtower floor this far above the ground counts as a firing post; its ground floor does not. */
 const WATCHTOWER_FIRE_POST_HEIGHT = 3
 
@@ -44,6 +52,9 @@ export class NavigationWorld {
   private readonly pathRequestsPerFrame: number
   private readonly sharedPathCache = new Map<number | string, NavigationCell[] | null>()
   private readonly pendingPathOwners = new Map<object, { start: { x: number; z: number }; goal: { x: number; z: number } }>()
+  /** Physically solid ground footprints (walls, posts, props), for the sealed-cell escape. */
+  private solidFootprints: readonly THREE.Box3[] = []
+  private readonly escapeCandidates: { x: number; z: number; distSq: number }[] = []
   townNav: TownLayeredNavigation | null = null
   setTownRamparts(layout: TownRampartLayout): void { this.townNav = new TownLayeredNavigation(layout, (a, b) => this.areConnected(a, b)) }
 
@@ -147,6 +158,8 @@ export class NavigationWorld {
   rebuild(obstacles: readonly ObstacleData[], preserveWaitingOwners = false): void {
     this.grid.clear()
     this.dynamicFootprints.clear()
+    this.solidFootprints = obstacles.flatMap(obstacle =>
+      obstacle.navigationPassable || obstacle.physicalPassable || obstacle.walkSurface ? [] : [obstacle.box])
     for (const obstacle of obstacles) {
       if (obstacle.navigationPassable) continue
       const box = obstacle.navigationBox ?? obstacle.box
@@ -183,8 +196,8 @@ export class NavigationWorld {
   }
 
   private computePath(startPosition: { x: number; z: number }, goalPosition: { x: number; z: number }): NavigationPathQueryResult {
-    const startCell = this.grid.findNearestWalkableCell(startPosition, 2)
-    const goalCell = this.grid.findNearestWalkableCell(goalPosition, 3)
+    const startCell = this.snapCell(startPosition, 2)
+    const goalCell = this.snapCell(goalPosition, 3)
     if (!startCell || !goalCell) return { status: 'unreachable' }
 
     const startComponent = this._componentId(startCell)
@@ -232,8 +245,8 @@ export class NavigationWorld {
     startPosition: { x: number; z: number },
     goalPosition: { x: number; z: number },
   ): boolean {
-    const startCell = this.grid.findNearestWalkableCell(startPosition, 2)
-    const goalCell = this.grid.findNearestWalkableCell(goalPosition, 3)
+    const startCell = this.snapCell(startPosition, 2)
+    const goalCell = this.snapCell(goalPosition, 3)
     if (!startCell || !goalCell) return false
 
     const startComponent = this._componentId(startCell)
@@ -243,8 +256,52 @@ export class NavigationWorld {
 
   /** Component of a walkable position; blocked NPC spawn points may snap nearby. */
   componentAt(position: { x: number; z: number }): number {
-    const cell = this.grid.findNearestWalkableCell(position, 2)
+    const cell = this.snapCell(position, 2)
     return cell ? this._componentId(cell) : -1
+  }
+
+  /**
+   * The cell a position routes from or to. A position on a sealed cell (a nav-only band, or a
+   * coarse cell a wall overlaps) takes the nearest walkable cell it can reach in a straight line
+   * without crossing a solid, so it neither freezes on open ground nor snaps through a wall.
+   * Only when no such cell is near does it fall back to the plain nearest walkable cell.
+   */
+  private snapCell(position: { x: number; z: number }, radiusCells: number): NavigationCell | null {
+    const grid = this.grid
+    const origin = grid.worldToCell(position)
+    if (!origin) return null
+    if (!grid.isBlocked(origin)) return origin
+    return this.openGroundCell(position, origin) ?? grid.findNearestWalkableCell(position, radiusCells)
+  }
+
+  private openGroundCell(position: { x: number; z: number }, origin: NavigationCell): NavigationCell | null {
+    const grid = this.grid, candidates = this.escapeCandidates, reach = NAV_ESCAPE_RADIUS_CELLS
+    candidates.length = 0
+    for (let z = Math.max(0, origin.z - reach); z <= Math.min(grid.height - 1, origin.z + reach); z++) {
+      for (let x = Math.max(0, origin.x - reach); x <= Math.min(grid.width - 1, origin.x + reach); x++) {
+        if (grid.isBlockedXZ(x, z)) continue
+        const dx = grid.minX + (x + .5) * grid.cellSize - position.x, dz = grid.minZ + (z + .5) * grid.cellSize - position.z
+        candidates.push({ x, z, distSq: dx * dx + dz * dz })
+      }
+    }
+    if (!candidates.length) return null
+    candidates.sort((a, b) => a.distSq - b.distSq || a.z - b.z || a.x - b.x)
+    const ground = getTerrainHeight(position.x, position.z)
+    for (const candidate of candidates) {
+      const toX = grid.minX + (candidate.x + .5) * grid.cellSize, toZ = grid.minZ + (candidate.z + .5) * grid.cellSize
+      if (!this.solidBetween(position.x, position.z, toX, toZ, ground)) return { x: candidate.x, z: candidate.z }
+    }
+    return null
+  }
+
+  private solidBetween(ax: number, az: number, bx: number, bz: number, ground: number): boolean {
+    const minX = Math.min(ax, bx), maxX = Math.max(ax, bx), minZ = Math.min(az, bz), maxZ = Math.max(az, bz)
+    for (const box of this.solidFootprints) {
+      if (box.max.x < minX || box.min.x > maxX || box.max.z < minZ || box.min.z > maxZ) continue
+      if (box.min.y >= ground + NAV_ESCAPE_BODY_HEIGHT || box.max.y <= ground + .2) continue
+      if (segmentCrossesRect(ax, az, bx, bz, box.min.x, box.min.z, box.max.x, box.max.z)) return true
+    }
+    return false
   }
 
   private _componentId(cell: NavigationCell): number {
@@ -275,4 +332,22 @@ export class NavigationWorld {
   private _rebuildComponents(): void {
     this.grid.labelComponents(this.componentIds, this.componentQueue)
   }
+}
+
+/** Slab test of segment a→b against an X/Z rectangle. */
+function segmentCrossesRect(ax: number, az: number, bx: number, bz: number,
+  minX: number, minZ: number, maxX: number, maxZ: number): boolean {
+  let t0 = 0, t1 = 1
+  const dx = bx - ax, dz = bz - az
+  for (const [origin, delta, min, max] of [[ax, dx, minX, maxX], [az, dz, minZ, maxZ]] as const) {
+    if (Math.abs(delta) < 1e-9) {
+      if (origin <= min || origin >= max) return false
+      continue
+    }
+    let near = (min - origin) / delta, far = (max - origin) / delta
+    if (near > far) [near, far] = [far, near]
+    t0 = Math.max(t0, near); t1 = Math.min(t1, far)
+    if (t0 >= t1) return false
+  }
+  return true
 }

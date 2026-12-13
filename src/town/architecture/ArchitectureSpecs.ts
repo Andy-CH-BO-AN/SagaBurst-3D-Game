@@ -666,9 +666,13 @@ const TOWN_CENTER_REAR_NAV_LIP_Z = 9
 /** Seals further forward than this stay out of the lip, so the door is not sealed. */
 const TOWN_CENTER_REAR_BAND = 12
 
-/** Ground inside the town-center footprint that is neither floor nor the front ramp,
- * plus a lip where a side pocket meets the floor. Nav-only: those pockets and the
- * back wall are not an entrance, and a coarse snap cannot jump the wall. */
+/** Seals reach this far off the floor: past one 2m cell beyond the walls, short of open ground. */
+export const TOWN_CENTER_NAV_SEAL_BAND = 3
+
+/** Ground inside the town-center footprint that is neither floor nor the front ramp and lies
+ * within `TOWN_CENTER_NAV_SEAL_BAND` of the floor, plus a lip where a side pocket meets the floor.
+ * Nav-only: the band and the back wall are not an entrance, and a coarse snap cannot jump the
+ * wall. Open ground farther out stays walkable, so a soldier pushed there can still route out. */
 export function townCenterFloorNavigationEdges(spec: BuildingSpec): LocalRect[] {
   const entrance = spec.entrance
   const half = entrance.width / 2
@@ -676,7 +680,13 @@ export function townCenterFloorNavigationEdges(spec: BuildingSpec): LocalRect[] 
   for (const floor of spec.floor) regions = carveRect(regions, floor)
   regions = carveRect(regions, rect(entrance.x - half, entrance.x + half, Math.min(entrance.z, spec.envelope.maxZ), spec.envelope.maxZ))
   regions = regions.filter(region => region.maxX - region.minX > 1e-3 && region.maxZ - region.minZ > 1e-3)
-  return [...regions, ...sidePocketLips(spec, regions)]
+  const band = TOWN_CENTER_NAV_SEAL_BAND
+  const seals = regions.flatMap(region => spec.floor.flatMap(floor => {
+    const minX = Math.max(region.minX, floor.minX - band), maxX = Math.min(region.maxX, floor.maxX + band)
+    const minZ = Math.max(region.minZ, floor.minZ - band), maxZ = Math.min(region.maxZ, floor.maxZ + band)
+    return maxX - minX > 1e-3 && maxZ - minZ > 1e-3 ? [rect(minX, maxX, minZ, maxZ)] : []
+  }))
+  return [...seals, ...sidePocketLips(spec, regions)]
 }
 
 function sidePocketLips(spec: BuildingSpec, seals: readonly LocalRect[]): LocalRect[] {

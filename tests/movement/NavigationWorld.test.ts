@@ -102,6 +102,23 @@ describe('NavigationWorld', () => {
     }
   })
 
+  it('routes a body on a sealed band out over open ground, never through the wall beside it', () => {
+    const world = new NavigationWorld({ minX: -20, maxX: 20, minZ: -20, maxZ: 20, cellSize: 2 })
+    const tall = (minX: number, maxX: number) => new THREE.Box3(new THREE.Vector3(minX, -100, -10), new THREE.Vector3(maxX, 100, 10))
+    world.rebuild([
+      // A solid wall with the nearest walkable cell just behind it.
+      { box: tall(-.6, 0), isBarricade: false },
+      // Nav-only seal: open ground for the body, sealed for routing, wider than the plain snap reach.
+      { box: tall(0, 10), isBarricade: false, physicalPassable: true },
+    ])
+    world.beginFrame()
+    const result = world.queryPath({ x: .5, z: 0 }, { x: -15, z: 0 })
+    expect(result.status).toBe('path')
+    const first = world.grid.cellToWorld((result as { path: { x: number; z: number }[] }).path[0])
+    // Out across the seal's open side, then around the wall's end.
+    expect(first.x).toBeGreaterThan(10)
+  })
+
   it('admits the configured number of uncached A star searches and queues the next', () => {
     const budget = 3
     const world = new NavigationWorld({ minX: -50, maxX: 50, minZ: -50, maxZ: 50, cellSize: 2 }, budget)
