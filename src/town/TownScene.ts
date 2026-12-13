@@ -44,7 +44,7 @@ import { CAREER_MOUNT_INTERACTION_DISTANCE, CareerMountController, careerMountTy
 import { stageOfficialCommandOrder } from '../career/CareerOfficialCommandOrder'
 import { createCareerOutpostLaunch } from '../career/CareerOutpostLaunch'
 import { acceptCareerOutpost, acceptCareerOutpostRelief, type CareerOutpostStageId } from '../career/CareerOutpostMission'
-import { canRecruitPersonalSquad, PERSONAL_RECRUIT_DIALOGUE, personalMemberRefund, personalSquadGreeting, recruitPersonalSquadMember, sellPersonalSquadMembers } from '../career/CareerPersonalSquad'
+import { canRecruitPersonalSquad, PERSONAL_RECRUIT_DIALOGUE, personalMemberRefund, personalSquadGreeting, recruitPersonalSquadMembers, sellPersonalSquadMembers } from '../career/CareerPersonalSquad'
 import type { PersonalSquadMission } from '../career/CareerPersonalSquadMission'
 import { snapshotPersonalMission } from '../career/CareerPersonalSquadMission'
 import { CAREER_CLASS_HERO, preserveHpRatio, resolveCareerCharacterTier, resolveCareerHeroAsset, resolveCareerOrdinaryTier, resolveCareerPlayerMaxHp, T4_CLASS_HERO } from '../career/CareerPlayerProfile'
@@ -193,6 +193,7 @@ import { personalMemberLoadout, TownPersonalSquadController } from './TownPerson
 import { commitTownProfile, type TownProfileChange } from './TownProfileCommit'
 import { TownProjectileObstacles } from './TownProjectileObstacles'
 import { appendPersonalRecruitmentConfigurator } from './TownRecruitmentPanel'
+import { createTierSeal } from '../ui/TierSeal'
 import { warmTownRenderResources } from './TownRenderWarmup'
 import { TownRetirementFinaleController } from './TownRetirementFinaleController'
 import { TownRetirementMobilizationController } from './TownRetirementMobilizationController'
@@ -506,6 +507,7 @@ export class TownScene {
     } catch (error) { renderer.dispose(); throw error }
   }
   private constructor(container: HTMLElement, renderer: THREE.WebGLRenderer, public profile: CareerProfile, private readonly onCampaign: (config?: CareerCombatLaunch) => void, private readonly onRestart: (p: CareerProfile, reason?: 'death-return') => void, private readonly onHome: () => void, private readonly onTutorialLaunch?: (stage: 'recruit' | 'captain', replay?: boolean) => boolean) {
+
     installTownStyles()
     sound ??= new SoundManager()
     sound.cancelCareerAudio()
@@ -2072,7 +2074,7 @@ export class TownScene {
     const eyebrow = document.createElement('small'); eyebrow.className = 'town-eyebrow'; eyebrow.textContent = this.profile.faction === 'roman' ? 'VINUM · LEGION RECORD' : 'ØKSE · HALL OF WARRIORS'; panel.append(eyebrow)
     const heading = document.createElement('h2'); heading.textContent = title; panel.append(heading)
     const body = document.createElement('p'); body.textContent = text; body.style.whiteSpace = 'pre-line'; panel.append(body)
-    if (!this.result && !this.missionResultOpen) this.button(panel, '關閉 · Q / Esc', () => this.closePanel())
+    if (!this.result && !this.missionResultOpen) this.button(panel, '關閉 · Q / Esc', () => this.closePanel()).classList.add('town-close')
     document.body.append(panel); this.panel = panel; return panel
   }
   private button(parent: HTMLElement, label: string, action: () => void): HTMLButtonElement { const b = document.createElement('button'); b.textContent = label; b.className = 'town-button'; b.onclick = action; parent.append(b); return b }
@@ -2225,7 +2227,8 @@ export class TownScene {
           }
           const row = document.createElement('article'); row.className = 'town-product'
           const unit = townProductUnit(item)
-          const title = document.createElement('strong'); title.textContent = !mount ? item.name : item.id === 'horse' ? `${item.name} · 隨軍階提升（最高 T4）` : `T${item.tier} ${item.name}`
+          const title = document.createElement('strong'); title.textContent = !mount ? item.name : item.id === 'horse' ? `${item.name} · 隨軍階提升（最高 T4）` : item.name
+          row.dataset.tier = String(item.tier); row.append(createTierSeal(item.tier))
           const shortfall = item.price - this.profile.availableMerit
           const meta = document.createElement('small'); meta.style.whiteSpace = 'pre-line'
           meta.textContent = `價格：${item.price.toLocaleString()} 軍功${shortfall > 0 ? `（還差 ${shortfall.toLocaleString()}）` : ''}\n${townHoldingText(this.profile, item)}`
@@ -2269,7 +2272,7 @@ export class TownScene {
             row.append(button); list.append(row); continue
           }
           const status = productStatus(this.profile, item)
-          const button = document.createElement('button'); button.className = 'town-button town-buy-button'
+          const button = document.createElement('button'); button.className = 'town-button town-buy-button town-button-primary'
           const eagleRemaining = item.id === 'xongkoro'
             ? Math.max(0, MAX_PLAYER_OWNED_XONGKORO - careerItemTotal(this.profile, item.id)) : Infinity
           const maxQuantity = Math.min(MAX_BULK_PURCHASE_QUANTITY, Math.floor(this.profile.availableMerit / item.price), eagleRemaining)
@@ -2720,19 +2723,19 @@ export class TownScene {
     appendPersonalRecruitmentConfigurator(list, {
       readProfile: () => this.profile, serviceAvailable: () => !this.player.dead && this.serviceAvailable('hr-officer'),
       choice: this.recruitmentChoice, onChoice: choice => { this.recruitmentChoice = choice },
-      recruit: choice => {
+      recruit: (choice, quantity) => {
         if (this.player.dead || !this.serviceAvailable('hr-officer')) return
         const type = choice.heroArchetype ?? 'soldier'
         const first = !this.profile.townDialogueSeen?.includes(`${this.profile.faction}:hr-recruit-${type}`)
-        const result = recruitPersonalSquadMember(this.profile, choice, next => this.commit(next))
+        const result = recruitPersonalSquadMembers(this.profile, choice, quantity, next => this.commit(next))
         // Only a saved hire materializes: the new member appears at its HR muster slot without a Follow order.
         // A co-op guest's hire joins its squad in its own save; the host's Town never spawns it.
         if (result.recruited) { this.inventory.syncOwnership(); this.careerMounts.syncOwnership(); if (!this.coopGuest) this.personalSquad?.materializeStandby() }
-        const price = resolvePersonalRecruitment(this.profile.faction, choice)?.price ?? 0
-        const message = result.recruited ? first ? PERSONAL_RECRUIT_DIALOGUE[type] : `招募成功！目前私兵 ${this.profile.personalSquad?.members.length ?? 0}/30 人。`
+        const price = (resolvePersonalRecruitment(this.profile.faction, choice)?.price ?? 0) * quantity
+        const message = result.recruited ? first ? PERSONAL_RECRUIT_DIALOGUE[type] : `招募 ${result.recruitedCount} 人成功！目前私兵 ${this.profile.personalSquad?.members.length ?? 0}/30 人。`
           : result.reason === 'rank-locked' ? choice.characterTier === 5 ? '招募 T5 需要正式任命為指揮官。' : '需要正式任命為隊長才能招募。'
             : result.reason === 'insufficient-merit' ? `軍功不足，還差 ${Math.max(0, price - this.profile.availableMerit).toLocaleString()} 軍功。` : result.reason === 'squad-full'
-            ? '你的隊伍已經滿了。三十人，是目前允許你的上限。' : result.reason === 'save-failed' ? this.notice : '目前無法招募。'
+            ? `空位不足：目前私兵 ${this.profile.personalSquad?.members.length ?? 0}/30 人，請減少招募人數。` : result.reason === 'save-failed' ? this.notice : '目前無法招募。'
         this.openRecruitmentPanel(message)
       },
     })

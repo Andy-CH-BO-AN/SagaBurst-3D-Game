@@ -44,11 +44,11 @@ export function squadEquipmentUI(read: () => CareerProfile, state: () => Persona
       container.append(empty)
     }
     for (const [index, member] of (profile.personalSquad?.members ?? []).entries()) {
-      const card = document.createElement('article'); card.className = 'inventory-card'; card.dataset.memberId = member.id
+      const card = document.createElement('article'); card.className = 'inventory-card squad-card'; card.dataset.memberId = member.id; card.dataset.tier = String(member.characterTier)
       const title = document.createElement('strong'); title.textContent = personalUnitDisplayName(member, profile.faction, index); card.append(title)
       const equipment = member.equipment!
       for (const slot of ['melee', 'ranged', 'shield', 'mount'] as PersonalEquipmentSlot[]) {
-        const label = document.createElement('label'); label.className = 'inv-item-desc squad-equipment-slot'; label.style.display = 'block'
+        const label = document.createElement('label'); label.className = 'inv-item-desc squad-equipment-slot'
         const current = equipment[slot], item = current ? WEAPONS[current] ?? ARMORS[current] : undefined
         label.textContent = SLOT_LABELS[slot] + (current ? ` · T${item?.tier ?? careerShopProduct(current)?.tier ?? '?'}` : '') + ': '
         const select = document.createElement('select'); select.className = 'town-button'; select.setAttribute('aria-label', `${title.textContent} ${slot}`); select.dataset.focusKey = `personal:${member.id}:${slot}`
@@ -82,7 +82,7 @@ export function squadEquipmentUI(read: () => CareerProfile, state: () => Persona
 const SLOT_LABELS: Record<PersonalEquipmentSlot, string> = { melee: '近戰', ranged: '遠程', shield: '盾牌', mount: '坐騎' }
 const BULK_ACTIONS: readonly { category: BulkEquipmentCategory; label: string }[] = [
   { category: 'bow', label: '一鍵換弓' }, { category: 'sword', label: '一鍵換刀' },
-  { category: 'axe', label: '一鍵換斧' }, { category: 'spear', label: '一鍵換槍' }, { category: 'mount', label: '一鍵換馬' },
+  { category: 'axe', label: '一鍵換斧' }, { category: 'spear', label: '一鍵換槍' }, { category: 'shield', label: '一鍵換盾' }, { category: 'mount', label: '一鍵換馬' },
 ]
 export interface EquipmentBulkAdapter {
   change(category: BulkEquipmentCategory): string
@@ -93,6 +93,8 @@ function appendBulkControls(container: HTMLElement, bulk: EquipmentBulkAdapter |
   lockReason: string, onMessage: (message: string) => void): void {
   const controls = document.createElement('div'); controls.className = 'squad-bulk-controls inventory-wide'
   controls.setAttribute('aria-label', '小隊一鍵換裝')
+  const caption = document.createElement('span'); caption.className = 'squad-bulk-caption'; caption.textContent = '全隊一鍵換裝'
+  controls.append(caption)
   const initiallyAllowed = canChange()
   for (const action of BULK_ACTIONS) {
     const availability = bulk?.availability?.(action.category)
@@ -202,7 +204,7 @@ export function townEquipmentUI(bindings: TownEquipmentUIBindings): EquipmentTow
       }, canChange, squad.reason || '此小隊目前沒有可整補成員。', value => { message = value; refresh() })
       const members = document.createElement('div'); members.className = 'inventory-grid town-equipment-members'; panel.append(members)
       for (const member of squad.members) {
-        const card = document.createElement('article'); card.className = 'inventory-card'; card.dataset.memberId = member.id
+        const card = document.createElement('article'); card.className = 'inventory-card squad-card'; card.dataset.memberId = member.id; card.dataset.tier = String(member.tier || 1)
         const title = document.createElement('strong'); title.textContent = member.id === 'merchant' ? '武器商人 · 固定 T5 武器／T5 盾牌' : `${member.name} · ${member.tier ? `T${member.tier}` : '未配武器'}`
         card.append(title)
         if (member.fixedEquipment?.length) {

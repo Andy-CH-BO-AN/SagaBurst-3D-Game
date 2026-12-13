@@ -1,5 +1,5 @@
 import { careerRankFixture } from '../helpers/careerRankFixture'
-import { changeTownEquipment, type TownEquipmentContext } from '../../src/career/CareerTownEquipment'
+import { bulkCareerEquipment, changeTownEquipment, type TownEquipmentContext } from '../../src/career/CareerTownEquipment'
 import { describe, expect, it, vi } from 'vitest'
 import { availableCareerItem, careerItemAllocated, careerItemTotal, careerItemTotals, type PersonalEquipmentSlot } from '../../src/career/CareerInventory'
 import { recruitPersonalSquadMember, sellPersonalSquadMember, sellPersonalSquadMembers, type PersonalSquadAuthority, type PersonalSquadMemberType } from '../../src/career/CareerPersonalSquad'
@@ -84,6 +84,16 @@ describe('Shared Career quantity inventory and personal equipment', () => {
     expect(availableCareerItem(assigned, shieldId)).toBe(0)
     expect(sellTownProduct(assigned, shieldId)).toMatchObject({ sold: false, reason: 'allocated' })
     balanced(assigned)
+  })
+  it('bulk-swaps shields for every safe member, archers included, without lowering a shield tier', () => {
+    const h = harness('captain'), soldier = h.hire('soldier'), ranger = h.hire('ranger')
+    h.buy('scutum_t3'); h.buy('scutum_t3')
+    const result = bulkCareerEquipment(h.read, { ...h.context, safeActorIds: h.context.safeActorIds }, 'personal', 'shield', h.save)
+    expect(result.changed).toBe(true); expect(new Set(result.changedActorIds)).toEqual(new Set([ranger, soldier]))
+    const members = h.read().personalSquad!.members
+    expect(members.map(member => member.equipment.shield)).toEqual(['scutum_t3', 'scutum_t3'])
+    expect(members.find(member => member.id === ranger)!.equipment.ranged).toBeTruthy()
+    expect(h.store.load()).toEqual(h.read()); balanced(h.read())
   })
   it('rejects forged/invalid shop receipts without changing inventory or merit', () => {
     const changes = [
