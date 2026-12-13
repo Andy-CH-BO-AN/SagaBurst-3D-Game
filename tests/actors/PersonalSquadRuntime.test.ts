@@ -91,22 +91,25 @@ it('spawns every living personal member at an HR muster slot when the four-gate 
   expect(other.actors).toHaveLength(0)
 })
 
-it('lets materialized four-gate personal soldiers take field orders and refuses follow', () => {
+it('lets materialized four-gate personal soldiers take field orders, including follow', () => {
   const h = standbyHarness([{ id: 'personal:a' }])
   h.profile.activeMission = { kind: 'commander-four-gate-defense' } as typeof h.profile.activeMission
   h.runtime.materializeStandby(); h.flush()
   const actor = h.actors[0]
   expect(h.runtime.acceptsCommand(actor as never)).toBe(true)
-  expect(h.runtime.follow()).toBe(false)
-  expect(actor.assignFollowTarget).not.toHaveBeenCalled()
-  expect(h.runtime.state).toBe('RESERVE')
   expect(h.runtime.dismiss()).toBe(true)
   expect(h.runtime.state).toBe('RESERVE')
-  h.runtime.resumeCommand('charge')
-  expect(h.runtime.state).toBe('ACTIVE')
-  expect(actor.tacticalOrder).toBe('charge')
+  expect(h.runtime.follow()).toBe(true)
+  expect(actor.assignFollowTarget).toHaveBeenCalled()
+  expect(h.runtime.state).not.toBe('RESERVE')
   expect(h.runtime.dismiss()).toBe(true)
   expect(h.runtime.state).toBe('RETURNING')
+  const charged = standbyHarness([{ id: 'personal:b' }])
+  charged.profile.activeMission = h.profile.activeMission
+  charged.runtime.materializeStandby(); charged.flush()
+  charged.runtime.resumeCommand('charge')
+  expect(charged.runtime.state).toBe('ACTIVE')
+  expect(charged.actors[0].tacticalOrder).toBe('charge')
 })
 
 it('materializes only saved hires at distinct HR muster slots as standby, parks eagles on their pads and never duplicates', () => {
