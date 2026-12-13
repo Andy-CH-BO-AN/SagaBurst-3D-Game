@@ -116,6 +116,7 @@ import {
 import { damageObstacle, damageNpc, damageMount } from '../combat/DamageRouter'
 import { CombatEventSinkStack, createNpcCombatActorRef, type CombatEventSink, type CombatDamageContext } from '../combat/CombatAttribution'
 import { FallingRider, riderFallDamage, type FallingRiderSnapshot } from '../movement/FallingRider'
+import { CorpseSupportWatch } from '../movement/CorpseSupport'
 import { EagleFlightAI, type EagleFlightCommand, type EagleTactic } from '../movement/EagleFlightAI'
 import type { EagleTraffic } from './EagleAirspace'
 import { collectBallisticPathObstacles, BallisticIntercept, createProjectileFlightBudget, type ProjectileFlightBudget } from '../combat/ProjectileBallistics'
@@ -341,6 +342,8 @@ export class NPC {
   private static readonly _cavalrySweepTargets: PhysicalCombatTarget[] = []
   private static readonly _cavalryHostileMounts: Mount[] = []
   readonly pendingFall = new FallingRider()
+  /** Drops a corpse whose support (a siege ramp, a walkway) was removed under it. */
+  private readonly corpseSupport = new CorpseSupportWatch()
   private fallContext: CombatDamageContext | undefined
   private readonly eaglePilot = new EagleFlightAI()
   private readonly eagleNeighbors: THREE.Vector3[] = []
@@ -1446,6 +1449,8 @@ export class NPC {
   updateTownPeace(dt: number, distance: number, training: boolean, startAttack: boolean, speed = 0, trainingPhase = 0, inFrustum = true): boolean {
     const probe = import.meta.env.DEV ? actorOtherProbe : null
     const peaceStarted = probe ? performance.now() : 0
+    // Peace never receives obstacles; an actor that never moved through a world has none to lose.
+    if (this.dead && this.fallObstacles.length > 0) this.corpseSupport.check(this.group.position, this.fallObstacles, this.pendingFall)
     if (this.pendingFall.active) {
       this.setOffFrustumVisualSleep?.(false)
       this._updateRiderFall(dt, this.fallObstacles)
@@ -1505,6 +1510,7 @@ export class NPC {
     const travelStarted = probe ? performance.now() : 0
     const peaceBefore = probe ? probe.townPeaceMs : 0
     this.fallObstacles = obstacles
+    if (this.dead) this.corpseSupport.check(this.group.position, obstacles, this.pendingFall)
     if (this.pendingFall.active) {
       this.setOffFrustumVisualSleep?.(false)
       this._updateRiderFall(dt, obstacles)
@@ -3981,6 +3987,7 @@ export class NPC {
     inFrustum: boolean = true,
   ): boolean {
     this.fallObstacles = obstacles
+    if (this.dead) this.corpseSupport.check(this.group.position, obstacles, this.pendingFall)
     if (this.pendingFall.active) {
       this.setOffFrustumVisualSleep?.(false)
       this._updateRiderFall(dt, obstacles)
@@ -6003,6 +6010,7 @@ export class NPC {
 
   respawn(destination?: { x: number; y?: number; z: number; yaw?: number }): void {
     this.setOffFrustumVisualSleep?.(false)
+    this.corpseSupport.reset()
     this.shield.reset()
     this.weaponSweep.reset()
     this.meleeApproachLimit = Infinity
@@ -6065,6 +6073,7 @@ export class NPC {
   restoreForTown(destination?: { x: number; y?: number; z: number; yaw?: number }): void {
     this.restoreOrdinaryTier()
     this.pendingFall.clear()
+    this.corpseSupport.reset()
     this.restoreCombatLoadout()
     this.respawn(destination)
     this._cancelEquipmentCombatState()
