@@ -177,7 +177,7 @@ export class TownTutorialController {
       const progress = stageProgress('town')
       if (step === 'weapon') {
         npc('merchant', '武器店主')
-        text = '前往武器店購買第一把武器\n可先找士官長空手接任務，獎勵保留'
+        text = '去武器店挑第一把武器\n也可以先空手接任務'
         meta = {
           eyebrow: '城鎮新兵引導', icon: 'shop', tone: 'tutorial', progress,
           flow: [{ key: '順指標', label: '武器店' }, { key: 'E', label: '購買' }, { key: 'Tab', label: '裝備' }],
@@ -212,7 +212,7 @@ export class TownTutorialController {
         const missionsDone = Math.min(2, t.settledMissionIds.length)
         if (t.settledMissionIds.length >= 2 && (affordable || hasHorse)) {
           npc('deployment', '士官長')
-          text = hasHorse ? '返回士官長\n了解戰馬與賽馬' : '返回士官長\n了解購買戰馬補助'
+          text = hasHorse ? '回去找士官長\n聊聊你的戰馬' : '回去找士官長\n該買戰馬了'
           meta = {
             eyebrow: '城鎮新兵引導', icon: 'talk', tone: 'tutorial', progress,
             flow: [{ label: '士官長' }, { key: 'E', label: '回報' }],
@@ -291,7 +291,7 @@ export class TownTutorialController {
         interact = false
         meta = {
           eyebrow: '私人小隊引導', icon: 'flag', tone: 'tutorial', progress,
-          flow: [{ key: 'Q', label: '指揮' }, { label: 'Personal Squad' }, { label: 'Follow me' }],
+          flow: [{ key: 'Q', label: '指揮' }, { label: '私兵' }, { label: '跟隨' }],
         }
       }
     } else if (deferred) {
@@ -452,6 +452,14 @@ export class TownTutorialController {
     }
   }
 
+  /** Rules and rewards sit in a strip under the NPC's line, so the line itself stays in character. */
+  private fact(panel: HTMLElement, text: string): void {
+    const note = document.createElement('p')
+    note.className = 'town-summary'
+    note.textContent = text
+    panel.append(note)
+  }
+
   private button(parent: HTMLElement, label: string, action: () => void): HTMLButtonElement {
     const b = document.createElement('button')
     b.className = 'town-button'
@@ -515,13 +523,14 @@ export class TownTutorialController {
         const step = t.town.step
         if (step === 'report') {
           if (bodyEl) {
-            bodyEl.textContent = '「新兵，歡迎加入軍團！空手也可以用左鍵拳擊並接取任務。\n\n建議去武器店挑一把趁手的武器，也可以稍後再買。首次購買獎勵會保留。」'
+            bodyEl.textContent = '「新兵，歡迎加入軍團。城外不太平，軍團需要每一雙手。\n\n先去武器店挑把趁手的傢伙。手頭緊也沒關係，拳頭一樣能上戰場。」'
           }
+          this.fact(panel, '第一次買武器有軍功獎勵，晚點再買也拿得到。')
           const accept = this.button(panel, '好，我這就去', () => {
             this.saveAndClose(accept, panel, p => recordCareerTutorialOperation(p, 'town', 'report'))
           })
           this.button(panel, '我晚點再去', () => this.host.closePanel())
-          const unarmed = this.button(panel, '先空手接任務，稍後買武器', () => {
+          const unarmed = this.button(panel, '先空手接任務', () => {
             this.saveAndClose(unarmed, panel, p => { deferCareerTutorial(p, 'town') }, () => this.host.openServices?.('deployment'))
           })
           this.hardSkipButton(panel, 'town')
@@ -530,8 +539,9 @@ export class TownTutorialController {
         }
         if (step === 'duel-intro') {
           if (bodyEl) {
-            bodyEl.textContent = '「武器買好了？很好！不過裝備再好，也得有本事使用。\n\n我替你安排了一場與騎兵隊長的切磋。別擔心，輸了也有 20 軍功，贏了可是有 500 軍功。\n\n敢不敢接受挑戰？」'
+            bodyEl.textContent = '「武器到手了？很好。但兵器再好，也得有本事用。\n\n騎兵隊長答應陪你練兩手。敢不敢？」'
           }
+          this.fact(panel, '切磋獎勵：贏了 +500 軍功，輸了也有 +20。')
           const accept = this.button(panel, '當然，帶路吧！', () => {
             this.saveAndClose(accept, panel, p => recordCareerTutorialOperation(p, 'town', 'duel-intro'))
           })
@@ -542,7 +552,7 @@ export class TownTutorialController {
         }
         if (step === 'missions') {
           if (bodyEl) {
-            bodyEl.textContent = '「不錯，至少你已經知道真正的戰鬥是怎麼回事了。\n\n接下來去接幾個正式任務，累積軍功。等你有能力買馬，再回來找我。\n\n另外，想繼續切磋，也可以隨時找我安排。」'
+            bodyEl.textContent = '「不錯，你總算見識過真正的戰鬥了。\n\n去接幾個正式任務，替城鎮出點力。攢夠軍功買得起馬，再回來找我。想再切磋，也隨時說。」'
           }
           const accept = this.button(panel, '明白，我去接任務', () => {
             this.saveAndClose(accept, panel, p => recordCareerTutorialOperation(p, 'town', 'missions'))
@@ -558,9 +568,10 @@ export class TownTutorialController {
           if (t.settledMissionIds.length >= 2 && (affordable || hasHorse)) {
             if (bodyEl) {
               bodyEl.textContent = hasHorse
-                ? '「你已經完成兩次實戰，也已經擁有了戰馬！按 Tab 查看坐騎，召喚後即可騎乘。隨時可以找我參加繞城賽馬。」'
-                : '「你已經完成兩次實戰，累積了足夠的軍功。\n\n是時候給自己配備一匹真正的戰馬了！順著指標前往馬店挑選一匹普通馬，買下後我會額外發放 50 軍功作為裝備補助。」'
+                ? '「兩場實戰，還有了自己的戰馬，總算有點騎兵的樣子。\n\n想試試牠的腳力，隨時來找我，繞著城牆跑一圈。」'
+                : '「兩場實戰下來，你的軍功夠買一匹戰馬了。\n\n騎兵沒有馬，就只是走路的兵。去馬店挑一匹吧。」'
             }
+            this.fact(panel, hasHorse ? '按 Tab → 坐騎，召喚後就能騎乘。' : '買下第一匹普通馬，額外補助 50 軍功。')
             const accept = this.button(panel, hasHorse ? '明白了' : '好，我去挑選戰馬', () => {
               this.saveAndClose(accept, panel, p => recordCareerTutorialOperation(p, 'town', 'horse-intro'))
             })
@@ -575,7 +586,7 @@ export class TownTutorialController {
         if (bodyEl) {
           bodyEl.textContent = t.captain.status === 'deferred'
             ? '「上次的指揮演練還沒結束，進度我替你留著。要繼續嗎？」'
-            : '「恭喜你晉升為騎兵隊長！從現在開始，你將擁有指揮三十名士兵的權限。\n\n我為你準備了一場指揮演練，熟悉如何帶領部隊變換隊形與發動衝鋒。準備好了嗎？」'
+            : '「恭喜升任騎兵隊長！從今天起，三十名弟兄的命交到你手上。\n\n先來場演練，練練怎麼帶他們變陣、衝鋒。準備好了嗎？」'
         }
         const launchBtn = this.button(panel, t.captain.status === 'deferred' ? '繼續 30 人指揮演練' : '開始 30 人指揮演練', () => {
           if (this.busy) return
@@ -598,7 +609,7 @@ export class TownTutorialController {
       }
       if (lead === 'commander' && this.resumable(t.commander.status)) {
         if (bodyEl) {
-          bodyEl.textContent = '「指揮官，全軍現在聽候你的調遣！登上指揮塔頂，你將俯瞰整個城鎮的四門防線，號令所有城防小隊。\n\n準備好登上指揮塔號令全軍了嗎？」'
+          bodyEl.textContent = '「指揮官，全城守軍聽你號令。\n\n登上指揮塔，城牆與每一道城門都在你腳下。上去看看你的軍隊吧。」'
         }
         const accept = this.button(panel, '前往指揮塔', () => {
           this.saveAndClose(accept, panel, p => {
@@ -635,8 +646,9 @@ export class TownTutorialController {
     if (serviceId === 'hr-officer' && this.resumable(t.hr.status)) {
       if (titleEl) titleEl.textContent = 'HR Officer · 人力資源官'
       if (bodyEl) {
-        bodyEl.textContent = '「隊長，恭喜你組建自己的部隊！在 HR Center，你可以招募專屬於你的私人戰友，上限 30 人。\n\n挑選第一位戰友加入你的隊伍吧！」'
+        bodyEl.textContent = '「隊長，你有資格組建自己的部隊了。\n\n在這裡招募的人不歸城防軍管，只聽你一個人的命令。挑第一位戰友吧。」'
       }
+      this.fact(panel, '私兵最多 30 人。')
       const accept = this.button(panel, '開始招募戰友', () => {
         this.saveAndClose(accept, panel, p => {
           startCareerTutorial(p, 'hr')
@@ -652,7 +664,7 @@ export class TownTutorialController {
     if (serviceId === 'commander' && this.resumable(t.commander.status)) {
       if (titleEl) titleEl.textContent = h.profile().faction === 'roman' ? '羅馬指揮官' : '維京指揮官'
       if (bodyEl) {
-        bodyEl.textContent = '「指揮官，全軍現在聽候你的調遣！登上指揮塔頂，你將俯瞰整個城鎮的四門防線，號令所有城防小隊。\n\n準備好登上指揮塔號令全軍了嗎？」'
+        bodyEl.textContent = '「指揮官，全城守軍聽你號令。\n\n登上指揮塔，城牆與每一道城門都在你腳下。上去看看你的軍隊吧。」'
       }
       const accept = this.button(panel, '前往指揮塔', () => {
         this.saveAndClose(accept, panel, p => {
@@ -715,7 +727,7 @@ export class TownTutorialController {
     const desc = document.createElement('p'); desc.className = 'town-summary'
     desc.textContent = (!t || !this.hasReviewOptions())
       ? '目前尚無已完成的訓練課程可供重溫。'
-      : '重溫過去的訓練課程。重播不重複發放軍功獎勵；中途暫停的重播可從這裡繼續。'
+      : '想複習哪一堂課？重播不會再發軍功，沒練完的可以接著練。'
     panel.append(desc)
     if (!t || !this.hasReviewOptions()) return
 
@@ -755,7 +767,7 @@ export class TownTutorialController {
     const t = this.host.profile().tutorial
     if (t && this.host.peaceful()) {
       if (t.town.step === 'weapon' && t.town.status !== 'deferred') {
-        const skip = this.button(panel, '延後購買武器教學（保留首次購買獎勵）', () => this.saveAndClose(skip, panel, p => { deferCareerTutorial(p, 'town') }))
+        const skip = this.button(panel, '晚點再買武器', () => this.saveAndClose(skip, panel, p => { deferCareerTutorial(p, 'town') }))
       }
       const resume = (label: string, stage: 'town' | 'captain' | 'commander') => this.button(panel, label, () => {
         const next = this.host.openPanel?.('士官長', '')

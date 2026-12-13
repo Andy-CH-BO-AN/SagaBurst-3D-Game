@@ -142,8 +142,13 @@ export class TownStoryController {
     if (serviceId === 'commander') {
       if (title) title.textContent = h.profile().faction === 'roman' ? '羅馬指揮官' : '維京指揮官'
       const ready = h.raceHorseReady()
-      if (body) body.textContent = '「聽說你買了戰馬。光有馬不夠，我想看看你騎得怎樣。\n\n沿著城牆繞一圈：隊長會帶你到北門，倒數後起跑，我騎馬與你同場。我會衝刺，你也可以按 Shift 加速。首場邀請賽有特別獎勵：勝利 +500 軍功，就算輸了也有 +29。」'
-        + (ready ? '' : '\n\n（請先按 Tab → 坐騎，召喚並騎乘你的戰馬，再來找我。）')
+      if (body) body.textContent = h.profile().faction === 'roman'
+        ? '「聽說你買了戰馬。光有馬不夠，我想看看你騎得怎樣。\n\n繞著城牆跑一圈，我也會上場。別讓我在終點等太久。」'
+        : '「買了馬？很好。現在證明你不是只會坐在上面。\n\n繞城牆一圈，我也跑。輸給我不丟人，輸太多就丟人了。」'
+      const facts = document.createElement('p'); facts.className = 'town-summary'
+      facts.textContent = '隊長帶你到北門起跑，Shift 加速。首場獎勵：贏了 +500 軍功，輸了也有 +29。'
+        + (ready ? '' : '\n先按 Tab → 坐騎，騎上你的戰馬再來。')
+      panel.append(facts)
       const accept = this.button(panel, '接受繞城賽馬', () => {
         if (this.busy) return
         this.busy = true; accept.disabled = true

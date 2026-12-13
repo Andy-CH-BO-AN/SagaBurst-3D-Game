@@ -37,7 +37,7 @@ import { careerTownSceneRoster, isCareerEnemyTerritoryFieldMission, resolveCaree
 import { HERO_CLASS_NAMES } from '../career/CareerHeroClasses'
 import { availableCareerItem, careerItemTotal, MAX_PLAYER_OWNED_XONGKORO } from '../career/CareerInventory'
 import { availableRecruitMissions, getCareerMissionTemplate } from '../career/CareerMissionCatalog'
-import { RECRUIT_MISSION_MERIT_RULES } from '../career/CareerMissionMeritPolicy'
+import { meritLine, missionVerdict, playerPerformanceLine, UNARMED_FOUL_LINE } from '../career/MissionResultCopy'
 import { fieldMissionHud, missionPhaseLabel, personalSquadStateLabel, townCommandStateLabel } from '../career/CareerMissionPresentation'
 import { type CareerMissionOutcome, type CareerMissionResult } from '../career/CareerMissionState'
 import { CAREER_MOUNT_INTERACTION_DISTANCE, CareerMountController, careerMountType } from '../career/CareerMountController'
@@ -1993,8 +1993,8 @@ export class TownScene {
     if (this.disposed || this.retirementFinale?.frozen || this.panel || this.equipment.visible || this.result || this.missionResultOpen) return
     const activeMission = this.hasActiveCareerMission() && !this.coopGuest
     const body = message ?? (activeMission
-      ? '按 S 手動存檔目前任務進度；直接返回主選單不會自動存檔，下次進入將從任務開頭重新開始。'
-      : '返回主選單後，可再次進入 Career 繼續生涯。')
+      ? '按 S 存檔。不存就離開，下次會從任務開頭重來。'
+      : '你的生涯都記著，隨時可以回來。')
     const panel = this.openPanel('生涯模式 · 暫停', body)
     this.pauseMenuOpen = true
     const resume = panel.querySelector('button')
@@ -2701,7 +2701,7 @@ export class TownScene {
     const summary = document.createElement('p'); summary.className = 'town-summary'; summary.style.whiteSpace = 'pre-line'
     summary.textContent = `私兵：${members.length} / 30 人 · ${personalSquadStateLabel(this.personalSquad?.state ?? 'RESERVE')}\n可用軍功：${this.profile.availableMerit.toLocaleString()}`
       + (members.length === 30 ? '\n你的隊伍已經滿了。三十人，是目前允許你的上限。' : '')
-      + '\n出隊：按 Q 選擇私兵部隊（快捷鍵 9），下令「Follow me · 跟隨」。\n回營：回到城鎮後下令「Dismiss · 收隊」，才能整補與遣散。'
+      + '\n出隊：按 Q 選擇私兵部隊（快捷鍵 9），下令「跟隨」。\n回營：回到城鎮後下令「收隊」，才能整補與遣散。'
     panel.append(summary)
     const refit = this.button(panel, '整補全隊', () => {
       if (this.player.dead || !this.serviceAvailable('hr-officer')) return
@@ -2718,7 +2718,7 @@ export class TownScene {
     if (refit.disabled) {
       const why = document.createElement('p'); why.className = 'town-summary'
       why.textContent = !members.length ? '還沒有私兵可整補。' : this.profile.activeMission || this.profile.activeOutpostMission ? '任務進行中，結算後才能整補。'
-        : '現在不能整補：私兵必須回到人資中心、脫離戰鬥。請先下令「Dismiss · 收隊」，等待全員返回。'
+        : '現在不能整補：私兵必須回到人資中心、脫離戰鬥。請先下令「收隊」，等待全員返回。'
       panel.append(why)
     }
     const list = document.createElement('div'); list.className = 'town-products'; panel.append(list)
@@ -2745,7 +2745,7 @@ export class TownScene {
     const canRelease = (this.coopGuest || this.personalSquad?.state === 'RESERVE') && !this.profile.activeMission && !this.profile.activeOutpostMission
     if (members.length && !canRelease) {
       const why = document.createElement('p'); why.className = 'town-summary'
-      why.textContent = '私兵尚未全員回營，暫時不能遣散：請先下令「Dismiss · 收隊」，等全員回到人資中心。'
+      why.textContent = '私兵尚未全員回營，暫時不能遣散：請先下令「收隊」，等全員回到人資中心。'
       list.append(why)
     }
     appendTownSaleDropdown(list, members.map((member, index) => ({
@@ -3739,32 +3739,29 @@ export class TownScene {
     this.missionResultOpen = true
     const complete = result.outcome === 'victory'
     const merit = result.merit
-    const defenseText = result.defense ? `\n\n平民\n存活：${result.defense.civilianSurvived} 人\n死亡：${result.defense.civilianDeaths} 人` : ''
-    const combined = result.meritStats ? `\n\n全隊貢獻（你與受你指揮的部隊）\n擊殺敵人：${result.meritStats.kills}\n造成傷害：${Math.round(result.meritStats.damageDealt)}\n破壞建築傷害：${Math.round(result.meritStats.structureDamage)}\n攻破城門：${result.meritStats.gateBreaches} 次` : ''
-    const illegalText = this.profile.activeMission?.duelFailureReason === 'illegal_attack' ? '\n\n失敗原因：空手對決中使用了拳擊以外的攻擊' : ''
-    const zeroMeritReason = merit.total !== 0 ? '' : (result.meritStats ?? result.stats).damageDealt > 0
-      ? `\n\n軍功為 0：有效傷害不足 ${RECRUIT_MISSION_MERIT_RULES.damagePerPoint} 點，還換不到 1 軍功。`
-      : '\n\n軍功為 0：本次沒有對任務目標造成有效貢獻。'
-    if (this.profile.activeMission?.duelTutorialCareerId) {
-      const panel = this.openPanel(complete ? '新兵切磋 · 勝利' : '新兵切磋 · 練習結束',
-        `本次已保存獎勵 ${merit.total} 軍功。教學獎勵每個角色只領一次。\n之後可找士官長 → 1v1，選擇兵種並依序挑戰 T1–T5。\n接下來向士官長了解目前軍階的正式戰鬥任務。`)
+    const active = this.profile.activeMission
+    const verdict = missionVerdict(this.profile.faction, active?.kind, complete, Boolean(result.defense))
+    const defenseText = result.defense ? `\n居民：平安 ${result.defense.civilianSurvived} 人・遇害 ${result.defense.civilianDeaths} 人` : ''
+    const combined = result.meritStats ? `\n全隊戰果：擊倒 ${result.meritStats.kills} 人｜造成 ${Math.round(result.meritStats.damageDealt)} 傷害${result.meritStats.structureDamage > 0 ? `｜破壞工事 ${Math.round(result.meritStats.structureDamage)}` : ''}${result.meritStats.gateBreaches > 0 ? `｜攻破城門 ${result.meritStats.gateBreaches} 次` : ''}` : ''
+    const illegalText = active?.duelFailureReason === 'illegal_attack' ? `\n\n${UNARMED_FOUL_LINE}` : ''
+    const dealtDamage = (result.meritStats ?? result.stats).damageDealt > 0
+    if (active?.duelTutorialCareerId) {
+      const panel = this.openPanel(complete ? '新兵切磋 · 勝利' : '新兵切磋 · 結束',
+        `${verdict}\n\n軍功 +${merit.total}\n\n想再切磋，隨時找士官長安排 1v1。現在先回去找士官長，接你的第一個正式任務。`)
       this.button(panel, `返回 ${townName(this.profile.faction)}`, () => this.returnToTown('direct'))
       return
     }
-    const failureText = complete || result.objective ? '' : '\n\n未能達成任務目標。'
     const objectiveMerit = result.objective ? result.objective.merit : 0
-    const battleMeritTotal = merit.total - objectiveMerit
     const objectiveText = result.objective
-      ? `\n\n【任務目標 · ${result.objective.achieved ? '已達成' : '未達成'}】\n${result.objective.summary}\n目標達成軍功：${objectiveMerit}`
+      ? `\n\n${result.objective.achieved ? '✔' : '✘'} ${result.objective.summary}${objectiveMerit ? `（+${objectiveMerit} 軍功）` : ''}`
       : ''
     const meritSection = result.objective
-      ? `\n\n【守城戰果 · ${complete ? '成功' : '失敗'}】\n傷害軍功：${merit.damage}\n擊殺軍功：${merit.kills}\n守城勝敗／存活貢獻：${merit.contribution}\n守城軍功小計：${battleMeritTotal}${objectiveText}\n\n本次總軍功：${merit.total}`
-      : `\n\n軍功獎勵（每 ${RECRUIT_MISSION_MERIT_RULES.damagePerPoint} 點有效傷害 = 1 軍功）\n傷害軍功：${merit.damage}\n擊殺軍功：${merit.kills}\n任務貢獻：${merit.contribution}\n本次總軍功：${merit.total}`
+      ? `\n\n軍功 +${merit.total}\n（守城 ${merit.total - objectiveMerit}・目標 ${objectiveMerit}）`
+      : `\n\n${meritLine(merit, dealtDamage)}`
     playStinger(complete ? 'victory' : 'defeat')
     const panel = this.openPanel(
-      result.objective ? `守城戰 · ${complete ? '成功' : '失敗'}｜任務目標 · ${result.objective.achieved ? '已達成' : '未達成'}`
-        : result.defense ? `守城戰 · ${complete ? '成功' : '失敗'}` : complete ? '任務成功' : '任務失敗',
-      `戰鬥表現（你）\n擊殺敵人：${result.stats.kills}\n造成傷害：${Math.round(result.stats.damageDealt)}\n是否存活：${result.stats.survived ? '存活' : '陣亡'}${defenseText}${combined}${meritSection}${zeroMeritReason}${illegalText}${failureText}`)
+      result.defense || result.objective ? `守城戰 · ${complete ? '勝利' : '失利'}` : complete ? '任務成功' : '任務失敗',
+      `${verdict}\n\n你的表現\n${playerPerformanceLine(result.stats)}${combined}${defenseText}${objectiveText}${meritSection}${illegalText}`)
     this.button(panel, this.profile?.activeMission?.kind === 'captain-patrol-command' ? '直接返回城鎮' : `返回 ${townName(this.profile.faction)}`, () => this.returnToTown('direct'))
     if (this.profile?.activeMission?.kind === 'captain-patrol-command') {
       if (complete && result.stats.survived) this.button(panel, '跟隊伍走回去', () => {
@@ -4907,8 +4904,8 @@ export class TownScene {
       const remaining = Math.max(0, Math.ceil(120 - (this.mission?.survivalElapsedSeconds ?? active.survivalElapsed ?? 0)))
       return `\n${definition.name}\n撐住 ${String(Math.floor(remaining / 60)).padStart(2, '0')}:${String(remaining % 60).padStart(2, '0')}`
     }
-    const orders = active.phase === 'ASSEMBLING' ? '前往兵營集合' : active.phase === 'MARCHING' ? '跟隨隊長行軍' : active.phase === 'ENGAGING' ? '衝鋒' : missionPhaseLabel(active.phase)
-    return `\n${definition.name} · 剩餘敵軍 ${this.mission.remainingEnemies}\n${orders}`
+    const orders = active.phase === 'ASSEMBLING' ? '前往兵營集合' : active.phase === 'MARCHING' ? '跟隨隊長行軍' : active.phase === 'ENGAGING' ? '衝鋒！' : missionPhaseLabel(active.phase)
+    return `\n${definition.name} · 敵軍還剩 ${this.mission.remainingEnemies}\n${orders}`
   }
   private updatePlayerCommands(): void {
     this.civilianCommand?.synchronize()
@@ -5186,19 +5183,19 @@ export class TownScene {
     if (devProf) devProf.add('presentationMs', tHud - presentationStart)
     const missionHud = this.profile.activeMission && !this.coopGuest
       ? this.mission?.travelEncounter?.active
-        ? '\n途中遇敵 · 協助全隊擊退敵人，之後繼續前進'
+        ? '\n途中遇襲\n先跟弟兄們擊退敵人，再繼續趕路'
         : this.profile.activeMission.kind === 'captain-patrol-command'
-        ? `\n指揮巡邏隊 · 有效擊殺 ${this.captainPatrol?.killCount ?? this.profile.activeMission.patrolKilledActorIds?.length ?? 0}/30\n巡邏隊 ${this.captainPatrol?.aliveCombatants ?? 0}/20 人 · 按 Q 下令`
+        ? `\n肅清巡邏路線 · 擊退敵人 ${this.captainPatrol?.killCount ?? this.profile.activeMission.patrolKilledActorIds?.length ?? 0}/30\n巡邏隊 ${this.captainPatrol?.aliveCombatants ?? 0}/20 人 · Q 下令`
         : this.profile.activeMission.kind === 'duel'
-        ? `\n單挑 · ${careerDuelMissionLabel(this.profile.activeMission, id => UNIT_PRESETS[id as UnitPresetId].nameZh)}${this.profile.activeMission.duelClassId ? ` · ${HERO_CLASS_NAMES[this.profile.activeMission.duelClassId].zh}` : ''}\n${this.duel.phase === 'PREPARING' ? '單挑倒數 ' + Math.ceil(this.duel.countdownRemaining) + ' 秒' : this.duel.phase === 'ENGAGING' ? (duelFightBannerVisible(this.duel.combatElapsedSeconds) ? '開打！\n' : '') + '剩餘時間 ' + this.duel.combatRemaining.toFixed(1) + ' 秒\n對手生命值 ' + Math.round(this.duel.opponent?.hp ?? 0) : this.duel.phase === 'RETURNING' ? '跟隨隊長返回市政廳服務點' : this.duel.phase === 'ASSEMBLING' || this.duel.phase === 'MARCHING' ? '前往單挑場地 · 等待隊長與對手就位' : missionPhaseLabel(this.duel.phase ?? 'RESULT')}`
+        ? `\n單挑 · ${careerDuelMissionLabel(this.profile.activeMission, id => UNIT_PRESETS[id as UnitPresetId].nameZh)}${this.profile.activeMission.duelClassId ? ` · ${HERO_CLASS_NAMES[this.profile.activeMission.duelClassId].zh}` : ''}\n${this.duel.phase === 'PREPARING' ? '單挑倒數 ' + Math.ceil(this.duel.countdownRemaining) + ' 秒' : this.duel.phase === 'ENGAGING' ? (duelFightBannerVisible(this.duel.combatElapsedSeconds) ? '開打！\n' : '') + '剩餘時間 ' + this.duel.combatRemaining.toFixed(1) + ' 秒\n對手生命值 ' + Math.round(this.duel.opponent?.hp ?? 0) : this.duel.phase === 'RETURNING' ? '跟隊長回市政廳' : this.duel.phase === 'ASSEMBLING' || this.duel.phase === 'MARCHING' ? '前往單挑場地' : missionPhaseLabel(this.duel.phase ?? 'RESULT')}`
         : this.profile.activeMission.kind === 'veteran-field'
         ? this.veteranMissionHud()
         : this.profile.activeMission.kind === 'cavalry-sweep'
-        ? `\n騎兵清剿 · 剩餘盜匪 ${this.mission.remainingEnemies}/${CAVALRY_SWEEP_BANDITS}\n${this.profile.activeMission.phase === 'RETURNING' ? '跟隨部隊返回軍營' : this.profile.activeMission.templateId === CAPTAIN_CAVALRY_COMMAND_ID ? '率領騎兵前往盜匪所在位置 · 接近後下令衝鋒' : this.profile.activeMission.phase === 'ASSEMBLING' ? '前往軍營集合 · 與騎兵一起出城' : this.profile.activeMission.phase === 'MARCHING' ? '跟隨隊長出城 · 接近敵軍後一起衝鋒' : '衝鋒 · 穿過敵陣後拉開距離，再次衝鋒'}`
+        ? `\n清剿盜匪 · 還剩 ${this.mission.remainingEnemies}/${CAVALRY_SWEEP_BANDITS}\n${this.profile.activeMission.phase === 'RETURNING' ? '跟部隊回營' : this.profile.activeMission.templateId === CAPTAIN_CAVALRY_COMMAND_ID ? '帶騎兵找到盜匪，靠近後下令衝鋒' : this.profile.activeMission.phase === 'ASSEMBLING' ? '到軍營集合，跟騎兵一起出城' : this.profile.activeMission.phase === 'MARCHING' ? '跟隊長出城，看到敵人一起衝' : '衝過敵陣，拉開距離再衝一次'}`
         : this.profile.activeMission.kind === 'commander-sky-raid'
-        ? `\n空襲敵城\n擊倒敵城人員：${this.profile.activeMission.deadTargetActorIds?.length ?? 0} / 100\n我方遊俠 ${this.defense.defenders.filter(npc => !npc.dead).length} / 50 · 巨鷹 ${this.defense.enemyMounts.filter(mount => !mount.dead).length} / 50`
+        ? `\n空襲敵城 · 擊倒守軍 ${this.profile.activeMission.deadTargetActorIds?.length ?? 0}/100\n遊俠 ${this.defense.defenders.filter(npc => !npc.dead).length}/50 · 巨鷹 ${this.defense.enemyMounts.filter(mount => !mount.dead).length}/50`
         : this.profile.activeMission.kind === 'commander-decapitation'
-        ? `\n斬首行動 · ${this.defense.remainingEnemies ? '敵方指揮官仍存活' : '敵方指揮官已倒下'}\n行動隊 ${this.defense.defenders.filter(npc => !npc.dead).length}/30 人`
+        ? `\n斬首行動 · ${this.defense.remainingEnemies ? '找到敵方指揮官，擊倒他' : '敵方指揮官倒下了！'}\n行動隊 ${this.defense.defenders.filter(npc => !npc.dead).length}/30 人`
         : this.profile.activeMission.kind === 'commander-four-gate-defense'
         ? ''
         : fieldMissionHud(

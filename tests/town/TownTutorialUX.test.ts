@@ -227,7 +227,7 @@ describe('TownTutorialUX', () => {
       const panel = new MockElement('div')
       panel.append(new MockElement('h2'), new MockElement('p'))
       ctrl.renderDialogue(panel as unknown as HTMLElement, 'deployment')
-      panel.querySelectorAll('button').find(button => button.textContent === '先空手接任務，稍後買武器')!.onclick!()
+      panel.querySelectorAll('button').find(button => button.textContent === '先空手接任務')!.onclick!()
       expect(harness.getProfile().tutorial?.town.status).toBe('deferred')
       expect(harness.getServicesOpened()).toEqual(['deployment'])
       expect(ctrl.hasDialogue('deployment')).toBe(true)

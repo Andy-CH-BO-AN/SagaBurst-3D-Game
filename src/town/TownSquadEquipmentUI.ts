@@ -33,7 +33,7 @@ export function squadEquipmentUI(read: () => CareerProfile, state: () => Persona
       ? profile.activeMission?.kind === 'duel' && profile.activeMission.phase === 'RETURNING'
         ? '單挑尚未結算。請先關閉面板，跟隨裁判回營完成結算後，再替小隊換裝。'
         : '任務尚未結算。請先關閉面板，完成任務並返回小鎮結算後，再替小隊換裝。'
-      : '私兵必須全員回到人資中心（待命中）才能換裝；請先下令「Dismiss · 收隊」。'
+      : '私兵必須全員回到人資中心（待命中）才能換裝；請先下令「收隊」。'
     const notice = document.createElement('p'); notice.className = 'inv-item-desc inventory-wide'; notice.setAttribute('role', 'status')
     notice.textContent = canChange ? message || '換裝只使用背包可用份數。裝備遠程會退回盾牌；裝備盾牌會退回遠程武器。' : lockNotice
     container.append(notice)

@@ -511,7 +511,7 @@ export class ArmyCommandController {
     if (this.commandAuthority && !this.commandAuthority.enabled()) { this.close(); return }
 
     if (order !== 'dismiss' && order !== 'follow' && this.canIssueOrder && !this.canIssueOrder(order)) {
-      this.ui.showFeedback(this.personalCommands ? '請先下令 Follow me，讓私人隊伍跟隨你。' : '部署階段：敵軍尚未進場')
+      this.ui.showFeedback(this.personalCommands ? '先下令「跟隨」，讓私兵跟上你。' : '部署階段：敵軍尚未進場')
       this._closeSubmenu()
       return
     }
@@ -547,7 +547,7 @@ export class ArmyCommandController {
       this._clearFormationDesiredOrders(target)
       this._setDesiredOrder(target, order === 'dismiss' ? 'defend' : order)
       if (participantCount) this.onAccepted?.({ order, target, participantCount })
-      this.ui.showFeedback(`${this._targetLabel(target)} → ${order === 'follow' ? 'Follow me' : 'Dismiss · 收隊'}`)
+      this.ui.showFeedback(`${this._targetLabel(target)} → ${order === 'follow' ? '跟隨' : '收隊'}`)
       this._closeSubmenu()
       return
     }
@@ -560,7 +560,7 @@ export class ArmyCommandController {
       this.onCampaignFollow?.(target, recipients)
       this.onCommandIssued?.('follow', target)
       if (recipients.length) this.onAccepted?.({ order, target, participantCount: recipients.length })
-      this.ui.showFeedback(`${this._targetLabel(target)} → Follow me · 跟隨`)
+      this.ui.showFeedback(`${this._targetLabel(target)} → 跟隨`)
       this._closeSubmenu()
       return
     }

@@ -4871,7 +4871,7 @@ export class Game {
     panel.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:10002;min-width:340px;max-width:540px;background:#1b1712f0;color:#f2eadb;border:1px solid #8a6f45;border-radius:10px;padding:20px 22px;font:15px/1.6 system-ui;white-space:pre-line'
     const heading = document.createElement('h2'); heading.textContent = '生涯模式 · 暫停'; heading.style.margin = '0 0 10px'
     const body = document.createElement('p')
-    body.textContent = message ?? '按 S 手動存檔目前任務進度；直接返回主選單不會自動存檔，下次進入將從任務開頭重新開始。'
+    body.textContent = message ?? '按 S 存檔。不存就離開，下次會從任務開頭重來。'
     const addButton = (label: string, action: () => void): void => {
       const btn = document.createElement('button')
       btn.className = 'town-button'; btn.textContent = label; btn.style.marginRight = '8px'; btn.onclick = action

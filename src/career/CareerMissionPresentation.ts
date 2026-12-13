@@ -16,7 +16,7 @@ export function missionPhaseLabel(phase: CareerMissionPhase): string {
 }
 
 export function fieldMissionEngagementLabel(_kind: 'bandit', remainingEnemies: number): string {
-  return `消滅盜匪 · 剩餘 ${remainingEnemies} 人`
+  return `消滅盜匪 · 還剩 ${remainingEnemies}`
 }
 
 export function fieldMissionHud(
@@ -26,7 +26,7 @@ export function fieldMissionHud(
 ): string {
   const objective = phase === 'ASSEMBLING' ? '前往集合點'
     : phase === 'MARCHING' ? '跟隨隊長前往盜匪營地'
-      : phase === 'ENGAGING' ? `消滅盜匪 · 剩餘 ${remainingEnemies} 人`
+      : phase === 'ENGAGING' ? `消滅盜匪 · 還剩 ${remainingEnemies}`
         : phase === 'RETURNING' ? '返回城鎮' : '剿匪任務結束'
   return `\n剿匪任務\n${objective}`
 }

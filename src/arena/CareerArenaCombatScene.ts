@@ -1134,7 +1134,7 @@ export class CareerArenaCombatScene {
       this.button('離開房間', () => { this.closePauseMenu(); void leaveCoopGuestRoom() })
       return
     }
-    const body = message ?? '按 S 手動存檔目前任務進度；直接返回主選單不會自動存檔，下次進入將從任務開頭重新開始。'
+    const body = message ?? '按 S 存檔。不存就離開，下次會從任務開頭重來。'
     this.openPanel('生涯模式 · 暫停', body)
     this.pauseMenuOpen = true
     if (this.phase === 'countdown') this.opening.pauseIfUnlocked()

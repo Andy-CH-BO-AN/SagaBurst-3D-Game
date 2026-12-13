@@ -15,7 +15,7 @@ import { HERO_CLASS_NAMES } from '../career/CareerHeroClasses'
 import { resolveCareerHeroAsset, resolveCareerOrdinaryTier, resolveCareerPlayerMaxHp } from '../career/CareerPlayerProfile'
 import { TOWN_ENTRY_KEY } from '../town/CareerTownEntry'
 import type { ActiveCareerMission, CareerMissionOutcome } from '../career/CareerMissionState'
-import { RECRUIT_MISSION_MERIT_RULES } from '../career/CareerMissionMeritPolicy'
+import { meritLine, missionVerdict, playerPerformanceLine, UNARMED_FOUL_LINE } from '../career/MissionResultCopy'
 import { HERO_COMBAT_PROFILE_BY_ASSET } from '../battle/HeroCombatProfile'
 import { UNIT_PRESETS, type UnitLoadout, type UnitPresetId } from '../battle/UnitPresetCatalog'
 import { ThirdPersonCamera } from '../camera/ThirdPersonCamera'
@@ -844,7 +844,7 @@ export class CareerDuelArenaScene {
       this.session.panel.button('離開房間', () => { this.closePauseMenu(); void leaveCoopGuestRoom() })
       return
     }
-    const body = message ?? '按 S 手動存檔目前任務進度；直接返回主選單不會自動存檔，下次進入將從任務開頭重新開始。'
+    const body = message ?? '按 S 存檔。不存就離開，下次會從任務開頭重來。'
     this.session.panel.show('生涯模式 · 暫停', body)
     this.session.panel.button('繼續遊戲', () => this.closePauseMenu())
     this.session.panel.button('存檔 (S)', () => this.saveMissionManually())
@@ -897,12 +897,12 @@ export class CareerDuelArenaScene {
     const complete = result.outcome === 'victory'
     playStinger(complete ? 'victory' : 'defeat')
     const merit = result.merit
-    const illegal = active.duelFailureReason === 'illegal_attack' ? '\n\n失敗原因：空手對決中使用了拳擊以外的攻擊' : ''
+    const illegal = active.duelFailureReason === 'illegal_attack' ? `\n\n${UNARMED_FOUL_LINE}` : ''
     const label = active.duelClassId ? ` · ${HERO_CLASS_NAMES[active.duelClassId].zh}` : ''
     this.session.panel.show(complete ? '單挑勝利' : '單挑失敗',
       `${DUEL_ARENA_LABELS[this.arenaId]} · ${active.duelMode === 'unarmed' ? '空手' : UNIT_PRESETS[active.duelPresetId!].nameZh} T${active.duelTier}${label}\n\n`
-      + `戰鬥表現（你）\n擊殺敵人：${result.stats.kills}\n造成傷害：${Math.round(result.stats.damageDealt)}\n是否存活：${result.stats.survived ? '存活' : '陣亡'}\n\n`
-      + `軍功獎勵（每 ${RECRUIT_MISSION_MERIT_RULES.damagePerPoint} 點有效傷害 = 1 軍功）\n傷害軍功：${merit.damage}\n擊殺軍功：${merit.kills}\n任務貢獻：${merit.contribution}\n本次總軍功：${merit.total}${illegal}${complete ? '' : '\n\n未能達成任務目標。'}`)
+      + `${missionVerdict(this.profile.faction, 'duel', complete)}\n\n你的表現\n${playerPerformanceLine(result.stats)}\n\n`
+      + `${meritLine(merit, result.stats.damageDealt > 0)}${illegal}`)
     this.session.addReturnButton()
   }
 
