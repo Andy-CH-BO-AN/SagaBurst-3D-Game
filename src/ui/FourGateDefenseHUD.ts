@@ -22,7 +22,7 @@ interface GateNodes {
   ramps: HTMLElement[]; rampMarks: HTMLElement[]
 }
 
-/** 南門守城戰比分板（雙方總數、城門耐久與 4 台攻城車、攻方四組與衝鋒門檻）：只依 view 更新文字／class／寬度，建立一次後不重建 DOM，不攔截輸入。 */
+/** 守城戰比分板（雙方總數、城門耐久與 4 台攻城車、攻方四組與衝鋒門檻）：只依 view 更新文字／class／寬度，建立一次後不重建 DOM，不攔截輸入。 */
 export class FourGateDefenseHUD {
   readonly element = document.createElement('div')
   private readonly friendly: HTMLElement
@@ -40,7 +40,7 @@ export class FourGateDefenseHUD {
     const root = this.element
     root.id = 'four-gate-defense-hud'
     root.setAttribute('role', 'status')
-    root.setAttribute('aria-label', '南門守城戰況')
+    root.setAttribute('aria-label', '守城戰況')
     root.innerHTML = `
       <div class="fg-score">
         <div class="fg-side fg-friendly"><span class="fg-caption">我方</span><strong data-friendly>0</strong></div>

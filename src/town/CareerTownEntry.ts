@@ -297,7 +297,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
       try { container.requestPointerLock?.()?.catch(() => {}) } catch { /* Canvas click retries pointer lock after loading. */ }
     }
     form.remove()
-    const loading = document.createElement('div'); loading.id = 'career-town-loading'; loading.textContent = profile.activeMission?.kind === 'commander-four-gate-defense' ? '正在部署攻守部隊與四門城防…' : '正在載入陣營小鎮、駐軍與居民…'; loading.style.cssText = 'position:fixed;inset:0;z-index:999;background:#191b1c;color:#eee;display:grid;place-items:center'; document.body.append(loading)
+    const loading = document.createElement('div'); loading.id = 'career-town-loading'; loading.textContent = profile.activeMission?.kind === 'commander-four-gate-defense' ? '正在部署攻守部隊與城防…' : '正在載入陣營小鎮、駐軍與居民…'; loading.style.cssText = 'position:fixed;inset:0;z-index:999;background:#191b1c;color:#eee;display:grid;place-items:center'; document.body.append(loading)
     const transition = (value: CareerProfile, proceed: (next: CareerProfile) => void, deathReturn = false): void => {
       if (!current()) return
       const next = refitTownCommandForSceneChange(value)
@@ -394,7 +394,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
   if (loaded.error) {
     status.textContent = loaded.error
     if (store.rejectedFourGateCareer()) {
-      status.textContent = '這場四門守城與目前版本不合，原生涯資料已保留。離開任務會結束這一戰，角色與軍功仍在。'
+      status.textContent = '這場守城任務與目前版本不合，原生涯資料已保留。離開任務會結束這一戰，角色與軍功仍在。'
       button('離開任務', () => {
         const next = store.abandonRejectedFourGateMission()
         if (!next) { status.textContent = '離開任務尚未保存，請重試。'; return }

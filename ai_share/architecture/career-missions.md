@@ -30,7 +30,7 @@
 | `CaptainBattleLaunch`、`CaptainEagleCheckpoint` | Stage IX／Custom Battle 空戰路由、正式與 HR 分離部署、完整 battlefield save／resume；不寫 free Campaign progress |
 | `BanditMissionController` | 背景營地盜匪與「斥候的悲劇」Town runtime、共用行軍及返程；已遷移的野外任務由 `Game` 擁有 |
 | `CavalrySweep`、`MountedMissionMarch` | Town mounted missions 的集合點與自動行軍；Captain 只控制第一隊，Commander 授權兩隊，未接管者走原生 AI，行軍遭遇不覆寫已保存的玩家命令；temporary 友軍結算後實際走到 edge 才移除 |
-| `CommanderFourGateDefense*`（Controller／Roster／State／Deployment／Entry） | Commander V 南門守城，見下節 |
+| `CommanderFourGateDefense*`（Controller／Roster／State／Deployment／Entry） | Commander V 守城決戰，見下節 |
 | `CareerDuelController` | Duel，見下節 |
 | `CareerOutpostMission`、`CareerOutpostLaunch`、`CareerOutpostRelief` | 跨 Town／Game 的啟動與同格式重整；`CareerOutpostRoster` 共用正式 army、wave IDs、Commander 分隊、Pending 與完整 checkpoint。剛接受尚無 checkpoint 是合法首次部署，不從歷史名冊重建 |
 
@@ -48,7 +48,7 @@
 - **斬首行動**（`CommanderDecapitationDeployment`）：只規劃尚無 Player 位置的首次部署；共用 Navigation connectivity、`PersonalSquadDeployment` 淨空與 `EagleLanding` 翼展檢查，威脅範圍讀實際 NPC 射程；原生巨鷹守軍開場仍在停機坪，以地面射程與 `TOWN_EAGLE_ALERT_RADIUS` 取大計，不計起飛後的巨鷹弓交戰距離（T4 500m 會覆蓋整個北緣）。無完整合法配置時明確失敗、不放寬。`CommanderTownMissionController`／`TownScene` 沿既有 scheduler 與 Loading barrier 套用同一配置；已有 `playerPosition` 或完成部署的 checkpoint 保留原狀態。
 - **Commander Last Stand**：準備完成後才由 Defense Campaign wave owner 排入攻方騎兵，騎手與坐騎同一 job 建立並立即收到命令；攻方 staging 經 `DefenseCampaignDeployment` 驗證 clearance 與導航連通。勝利按完整 stable target IDs 判定，**未生成的 ID 仍算未消滅**；重載只補尚未存在的 IDs，每個成功 job 保存 checkpoint，不重設 timeline 或重播結算。
 
-### Commander V 南門守城
+### Commander V 守城決戰
 
 模組與 Actor ID 沿用 `CommanderFourGate*` 名稱；任務只攻南門（`COMMANDER_FOUR_GATE_ATTACKED_GATE`），其他三門關閉、不受攻擊。
 
