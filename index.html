@@ -79,34 +79,87 @@
         backdrop-filter: blur(5px);
         transition: opacity 0.4s;
         white-space: nowrap;
-        max-width: calc(100vw - 380px);
+        max-width: calc(100vw - 440px);
         overflow: hidden;
         text-overflow: ellipsis;
       }
       #controls-hint.hidden { opacity: 0; }
 
-      /* ── Vital bars (bottom-left) ── */
+      /* ── Vital stack (bottom-left): mount, shield, stamina and HP share one
+         icon + label + bar row. --vital-hud-reserve is the tallest stack (all
+         four rows) so bottom-left panels such as the Town command list end above it. ── */
+      :root { --vital-hud-reserve: 142px; }
       #vital-bars {
         position: absolute;
-        bottom: 18px;
+        bottom: 16px;
         left: 16px;
         display: flex;
         flex-direction: column;
         gap: 5px;
-        width: 164px;
+        width: 180px;
+        box-sizing: border-box;
+        padding: 6px 8px;
+        background: rgba(0,0,0,0.38);
+        border: 1px solid rgba(255,255,255,0.1);
+        border-radius: 6px;
+        pointer-events: none;
       }
-      .bar-row {
+      .vital-row {
+        --vital-color: #e74c3c;
+        display: grid;
+        grid-template-columns: 20px minmax(0, 1fr);
+        align-items: center;
+        column-gap: 7px;
+      }
+      .vital-row[hidden],
+      #mount-hud:not(.visible) { display: none; }
+      .vital-hp      { --vital-color: #e74c3c; }
+      .vital-stamina { --vital-color: #f39c12; }
+      .vital-shield  { --vital-color: #c9d3dc; }
+      .vital-mount   { --vital-color: #88ccff; }
+      .vital-icon {
+        width: 20px;
+        height: 20px;
+        box-sizing: border-box;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        background: rgba(0,0,0,0.55);
+        border: 1px solid color-mix(in srgb, var(--vital-color) 60%, transparent);
+        color: var(--vital-color);
+      }
+      .vital-icon svg { width: 12px; height: 12px; fill: currentColor; }
+      .vital-body {
+        min-width: 0;
         display: flex;
         flex-direction: column;
         gap: 2px;
       }
-      .bar-label {
-        font-size: 9.5px;
+      .vital-head {
+        display: flex;
+        justify-content: space-between;
+        gap: 6px;
+        font-size: 10.5px;
+        line-height: 12px;
         font-weight: 600;
-        letter-spacing: 0.1em;
-        text-transform: uppercase;
-        color: rgba(255,255,255,0.62);
+        color: rgba(255,255,255,0.75);
+        text-shadow: 1px 1px 2px #000;
+        white-space: nowrap;
       }
+      .vital-label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        letter-spacing: 0.04em;
+      }
+      .vital-value {
+        flex: none;
+        color: rgba(255,255,255,0.62);
+        font-variant-numeric: tabular-nums;
+      }
+      .vital-value:empty { display: none; }
+      #shield-hud.broken .vital-value { color: #ff8a7a; }
+      #shield-hud.broken .vital-icon { color: #e74c3c; border-color: rgba(231,76,60,0.7); }
       .bar-track {
         width: 100%;
         height: 6px;
@@ -122,6 +175,8 @@
       }
       #hp-fill    { background: linear-gradient(90deg, #c0392b, #e74c3c); width: 100%; }
       #stam-fill  { background: linear-gradient(90deg, #d4870a, #f39c12); width: 100%; }
+      #shield-fill { background: linear-gradient(90deg, #7f8c97, #d5dde4); width: 100%; }
+      #mount-hp-fill { background: linear-gradient(90deg, #44aaff, #88ccff); width: 100%; }
 
       /* Save / load notification */
       #save-notify {
@@ -237,43 +292,6 @@
       #enemy-hp-fill {
         width: 100%; height: 100%;
         background: linear-gradient(90deg, #ff4444, #ff8888);
-        transition: width 0.2s ease;
-      }
-
-      /* Mount HUD (bottom-left, stacked cleanly above vital bars) */
-      #mount-hud {
-        position: absolute;
-        bottom: 78px; left: 16px;
-        width: 164px;
-        text-align: left;
-        background: rgba(0,0,0,0.45);
-        padding: 4px 8px 5px;
-        border-radius: 5px;
-        border-left: 2px solid #88ccff;
-        opacity: 0;
-        transition: opacity 0.25s;
-      }
-      #mount-hud.visible { opacity: 1; }
-      #mount-name {
-        margin-bottom: 3px;
-        text-shadow: 1px 1px 2px #000;
-        font-size: 11px;
-        font-weight: 600;
-        color: #aaddff;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      #mount-hp-bar {
-        width: 100%; height: 6px;
-        background: rgba(0,0,0,0.6);
-        border: 1px solid rgba(255,255,255,0.2);
-        border-radius: 3px;
-        overflow: hidden;
-      }
-      #mount-hp-fill {
-        width: 100%; height: 100%;
-        background: linear-gradient(90deg, #44aaff, #88ccff);
         transition: width 0.2s ease;
       }
 
@@ -515,7 +533,7 @@
         left: 14px;
         right: auto;
         top: var(--town-command-top, 140px);
-        max-height: max(140px, calc(100dvh - var(--town-command-top, 140px) - 108px));
+        max-height: max(140px, calc(100dvh - var(--town-command-top, 140px) - var(--vital-hud-reserve)));
       }
       #army-command-hud[data-layout="town"] .army-command-targets:not(.army-command-targets-left),
       #army-command-hud[data-layout="town"] .army-command-commands {
@@ -952,30 +970,28 @@
 
       /* 2K+ readability: scale persistent gameplay HUD without crowding 1080p. */
       @media (min-width: 2000px) {
+        :root { --vital-hud-reserve: 172px; }
         #vital-bars {
-          bottom: 24px;
+          bottom: 22px;
           left: 24px;
-          width: 204px;
+          width: 220px;
           gap: 7px;
+          padding: 8px 10px;
         }
-        .bar-label { font-size: 11px; }
+        .vital-row { grid-template-columns: 24px minmax(0, 1fr); column-gap: 8px; }
+        .vital-icon { width: 24px; height: 24px; }
+        .vital-icon svg { width: 14px; height: 14px; }
+        .vital-head { font-size: 12px; line-height: 14px; }
         .bar-track { height: 8px; }
         #controls-hint {
           bottom: 18px;
           padding: 6px 16px;
           font-size: 13px;
+          max-width: calc(100vw - 540px);
         }
         #enemy-hud { top: 44px; width: 260px; }
         #enemy-name { font-size: 14px; }
         #enemy-hp-bar { height: 10px; }
-        #mount-hud {
-          bottom: 98px;
-          left: 24px;
-          width: 204px;
-          padding: 6px 10px;
-          font-size: 13px;
-        }
-        #mount-hp-bar { height: 8px; }
         #quiver-hud {
           bottom: 24px;
           right: 24px;
@@ -1055,15 +1071,35 @@
         <div class="reticle-bracket right"></div>
       </div>
 
-      <!-- Vital bars -->
+      <!-- Vital stack (bottom-left): mount, shield, stamina, HP -->
       <div id="vital-bars">
-        <div class="bar-row">
-          <span class="bar-label">HP</span>
-          <div class="bar-track"><div id="hp-fill" class="bar-fill"></div></div>
+        <div id="mount-hud" class="vital-row vital-mount">
+          <span class="vital-icon"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 22c-.2-4.3 1-7.2 3.2-9.4L7.6 11 9.9 7l.8-4 2.1 2.6c3.7.5 6.7 3.2 7.8 6.8l.9 3-2.7 1.1-2.4-2.6c-.8 2.6-.4 5.1.7 8.1z"/></svg></span>
+          <div class="vital-body">
+            <div class="vital-head"><span id="mount-name" class="vital-label">坐騎</span><span id="mount-armor" class="vital-value"></span></div>
+            <div class="bar-track"><div id="mount-hp-fill" class="bar-fill"></div></div>
+          </div>
         </div>
-        <div class="bar-row">
-          <span class="bar-label">耐力 Stamina</span>
-          <div class="bar-track"><div id="stam-fill" class="bar-fill"></div></div>
+        <div id="shield-hud" class="vital-row vital-shield" hidden>
+          <span class="vital-icon"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/></svg></span>
+          <div class="vital-body">
+            <div class="vital-head"><span class="vital-label">盾牌 · 右鍵舉盾</span><span id="shield-value" class="vital-value"></span></div>
+            <div class="bar-track"><div id="shield-fill" class="bar-fill"></div></div>
+          </div>
+        </div>
+        <div class="vital-row vital-stamina">
+          <span class="vital-icon"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13.5 2 4.5 13.5h6l-1 8.5 9-11.5h-6z"/></svg></span>
+          <div class="vital-body">
+            <div class="vital-head"><span class="vital-label">耐力</span></div>
+            <div class="bar-track"><div id="stam-fill" class="bar-fill"></div></div>
+          </div>
+        </div>
+        <div class="vital-row vital-hp">
+          <span class="vital-icon"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21s-7.4-4.6-9.5-9.3C1 8.3 3.1 4.5 6.8 4.5c2.1 0 3.6 1.2 5.2 3.1 1.6-1.9 3.1-3.1 5.2-3.1 3.7 0 5.8 3.8 4.3 7.2C19.4 16.4 12 21 12 21z"/></svg></span>
+          <div class="vital-body">
+            <div class="vital-head"><span class="vital-label">血量</span></div>
+            <div class="bar-track"><div id="hp-fill" class="bar-fill"></div></div>
+          </div>
         </div>
       </div>
 
@@ -1088,14 +1124,6 @@
         <div id="enemy-name">Enemy</div>
         <div id="enemy-hp-bar">
           <div id="enemy-hp-fill"></div>
-        </div>
-      </div>
-
-      <!-- Mount HUD -->
-      <div id="mount-hud" class="hidden">
-        <div id="mount-name">Mount</div>
-        <div id="mount-hp-bar">
-          <div id="mount-hp-fill"></div>
         </div>
       </div>
 
@@ -1125,7 +1153,6 @@
       </div>
 
       <!-- Damage numbers overlay container -->
-      <div id="shield-hud" style="position:absolute;left:24px;bottom:145px;color:#eee;pointer-events:none" hidden></div>
       <div id="damage-container" style="position: absolute; top:0; left:0; width:100%; height:100%; pointer-events:none; overflow:hidden;"></div>
 
       <!-- Quiver HUD -->

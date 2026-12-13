@@ -40,7 +40,7 @@
 - 玩家馬甲耐久保存於 `CareerProfile.mountArmor`、任務 `mountState.armorImpact` 與 mounted RPG save；NPC 與借用角色在 mount resource checkpoint 保存 `armorImpactRemaining`。**已存為 0 的耐久必須保留**；只有 respawn、正式 refit 與 rest 重設。
 - `calculateMountImpactDamage` 先保留原四捨五入基礎公式，再套重甲馬與雪豹的倍率；Player 的 Mounted Impact skill 由原 caller 加成；`skipImpact` 與冷卻不改。Game 與 Town 成功撞擊步兵後共用擊退檢查，**不對騎士或坐騎重複結算**。
 - `CombatContact.mount` 指向真正命中的坐騎。body 與盾牌 overflow 只傷人物，mount 只傷坐騎；兩者死亡獨立，正常 release rider。`mount-impact` 是明確例外：目標騎乘存活坐騎時傷坐騎，否則傷人物，**不吃盾**。未帶 contact 的 scripted damage 傷指定人物。
-- 戰場坐騎 HP 傷害與 NPC HP 傷害皆沿用 CombatEvent offensive XP；傷害數字只顯示實際 `appliedDamage`。Player 的 mount HUD 由仍 mounted 且 `currentMount` 存活決定，**不由上一擊 `isMountHit` 決定**。
+- 戰場坐騎 HP 傷害與 NPC HP 傷害皆沿用 CombatEvent offensive XP；傷害數字只顯示實際 `appliedDamage`。Player 的 mount HUD 由仍 mounted 且 `currentMount` 存活決定，**不由上一擊 `isMountHit` 決定**。坐騎列與盾牌、耐力、血量共用左下 `#vital-bars` 的圖示＋條狀列，由 `src/ui/VitalHud.ts` 的 `MountVitalHud` 寫入。
 - Game 玩家武器、徒手近戰與騎乘衝撞（`resolveMountImpacts` 玩家坐騎分支）的 NPC 目標共用 `isPlayerHostileNpc`；友軍與死亡目標排除。
 - 近戰與投射物沿用 `WeaponSweep`／`traceCombatSegment`，比較盾、人物 body 與坐騎的 first contact。坐騎 collider 使用 aim proxy 的 local box，隨 world transform 旋轉與縮放。所有存活坐騎都是獨立 physical target；**NPC 不主動選無騎士坐騎為目標**。攻擊者自己的坐騎排除於自己的武器查詢。
 

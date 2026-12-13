@@ -143,6 +143,7 @@ import { HpBar } from './ui/HpBar'
 import { PickupPrompt } from './ui/PickupPrompt'
 import { QuiverUI } from './ui/QuiverUI'
 import { StaminaBar } from './ui/StaminaBar'
+import { MountVitalHud } from './ui/VitalHud'
 import { TrainingGroundUI } from './ui/TrainingGroundUI'
 import { WeaponWheelUI } from './ui/WeaponWheelUI'
 import { AIM_RAYCAST_LAYER, AimTargetRegistry } from './world/AimTargetRegistry'
@@ -859,9 +860,7 @@ export class Game {
   private enemyHpFill!: HTMLElement
   private enemyHudTimer: number | null = null
 
-  private mountHud!: HTMLElement
-  private mountNameEl!: HTMLElement
-  private mountHpFill!: HTMLElement
+  private mountVital!: MountVitalHud
 
   private pickupHud!: PickupPrompt
   private readonly interactions = this._createInteractionController()
@@ -935,10 +934,10 @@ export class Game {
     showEnemyHud: (name: string, ratio: number) => this._showEnemyHud(name, ratio),
     addArcheryXp: () => {},
     updateMountHp: (ratio: number) => {
-      this.mountHpFill.style.width = `${Math.max(0, ratio * 100)}%`
+      this.mountVital.setHp(ratio)
     },
     hideMountHud: () => {
-      this.mountHud.classList.remove('visible')
+      this.mountVital.hide()
     },
   }
   private readonly _onLoopNpcMeleeHit = (damage: number, isPlayer: boolean, targetNpc?: NPC, targetMount?: Mount): void => {
@@ -1606,9 +1605,7 @@ export class Game {
     this.enemyNameEl = document.getElementById('enemy-name')!
     this.enemyHpFill = document.getElementById('enemy-hp-fill')!
 
-    this.mountHud    = document.getElementById('mount-hud')!
-    this.mountNameEl = document.getElementById('mount-name')!
-    this.mountHpFill = document.getElementById('mount-hp-fill')!
+    this.mountVital  = new MountVitalHud()
 
     // ── Combat & Enemies ──
     if (campaignConfig && battlePlan && (campaignConfig.careerVeteranOutpost
@@ -2346,7 +2343,7 @@ export class Game {
     this.damageNumbers.clear()
     this.combatFeedback?.clear()
     this.enemyHud.classList.remove('visible')
-    this.mountHud.classList.remove('visible')
+    this.mountVital.hide()
     this.deathBanner?.classList.remove('visible')
     this.spectatorBadge?.classList.remove('visible')
     this.showDeathBannerOnNextSpectatorLock = false
@@ -2420,9 +2417,7 @@ export class Game {
       get player() { return game.player },
       mounts: this.mounts,
       showRiddenMountHud: mount => {
-        this.mountNameEl.textContent = `坐騎：${mount.displayName}${mount.armorImpactMax > 0 ? ` · 護甲 ${Math.ceil(mount.armorImpactRemaining)}/${mount.armorImpactMax}` : ''}`
-        this.mountHpFill.style.width = '100%'
-        this.mountHud.classList.add('visible')
+        this.mountVital.show(mount, 1)
       },
     })
   }
@@ -5198,7 +5193,7 @@ export class Game {
         this.player.syncMountTransform()
       }
     } else {
-      this.mountHud.classList.remove('visible')
+      this.mountVital.hide()
     }
     if (data.falling) this.player.restorePendingFall(data.falling)
 
@@ -5213,19 +5208,13 @@ export class Game {
     this._aimTargetRegistry.unregisterMount(mount)
     if (mount.isFlyingMount && this.controlsHint) this.controlsHint.textContent = 'xongkoro · 滑鼠轉向 · W 起飛 · S 減速／低空降落 · A/D 側傾轉彎 · Shift 衝刺 · 左鍵鷹擊 · 右鍵遠程瞄準 · E 卸乘'
 
-    this.mountNameEl.textContent = `坐騎：${mount.displayName}${mount.armorImpactMax > 0 ? ` · 護甲 ${Math.ceil(mount.armorImpactRemaining)}/${mount.armorImpactMax}` : ''}`
-    this.mountHpFill.style.width = `${Math.max(0, (mount.currentHp / mount.maxHp) * 100)}%`
-    this.mountHud.classList.add('visible')
+    this.mountVital.show(mount)
   }
 
   private _updateMountHud(): void {
     const mount = this.player.isMounted ? this.player.currentMount : null
     const visible = Boolean(mount && !mount.dead && !this.player.dead && this.controlMode === 'player')
-    this.mountHud.classList.toggle('visible', visible)
-    if (visible && mount) {
-      this.mountNameEl.textContent = `坐騎：${mount.displayName}${mount.armorImpactMax > 0 ? ` · 護甲 ${Math.ceil(mount.armorImpactRemaining)}/${mount.armorImpactMax}` : ''}`
-      this.mountHpFill.style.width = `${Math.max(0, mount.currentHp / mount.maxHp * 100)}%`
-    }
+    this.mountVital.sync(mount, visible)
   }
 
   private _showNotify(msg: string, durationMs = 2000): void {
@@ -5314,7 +5303,7 @@ export class Game {
 
     // 4. Hide player-only combat & interaction HUD
     this._clearPickupFocus()
-    this.mountHud?.classList.remove('visible')
+    this.mountVital?.hide()
     if (this.enemyHud) {
       this.enemyHud.classList.remove('visible')
       if (this.enemyHudTimer !== null) {
@@ -5654,7 +5643,7 @@ export class Game {
       onDismounted: prevMount => {
         if (!this.player.isMounted && prevMount.type === MountType.HORSE && this.trainingGround?.mounts.includes(prevMount)) this.tutorialScene?.operation('dismounted')
         this._aimTargetRegistry.registerMount(prevMount)
-        this.mountHud.classList.remove('visible')
+        this.mountVital.hide()
       },
       mountPlayer: mount => this._mountPlayer(mount),
     })
