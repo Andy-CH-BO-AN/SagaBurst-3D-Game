@@ -12,7 +12,7 @@ import { PLAYER_RADIUS } from '../movement/MovementBalance'
 import { PLAYER_FOOT_OFFSET } from '../player/PlayerFootBody'
 import { Mount, MountState } from '../world/Mount'
 import { Faction, type NPC } from '../world/NPC'
-import { factionAttitude } from './CombatFaction'
+import { combatAllegiancesHostile, factionAttitude } from './CombatFaction'
 import type { Player } from '../player/Player'
 import { COMBAT_BALANCE, calculateMountImpactDamage } from './CombatBalance'
 import { damageNpc, damageReceiver, type DamageResult } from './DamageRouter'
@@ -217,15 +217,15 @@ export function resolveMountImpacts(
       candidates = npcs
     }
 
+    const rider = mount.riderNpc
     for (const targetNpc of candidates) {
       if (targetNpc.dead) continue
-      // Faction table only: the rider is known by faction, so the owned-party ↔ Town override does not apply here.
-      if (factionAttitude(riderFaction, targetNpc.faction) !== 'hostile') continue
+      // The rider's full allegiance: an NPC rider spares its teammates, and peaceful Town residents and owned PLAYER parties spare each other.
+      if (rider ? !combatAllegiancesHostile(rider, targetNpc) : factionAttitude(riderFaction, targetNpc.faction) !== 'hostile') continue
       if (targetNpc.isMounted && targetNpc.mount === mount) continue // Do not damage own rider
 
       if (checkMountImpact(mount, targetNpc.combatPosition, 0.5)) {
         applyMountImpactDamage(mount, targetNpc, targetNpc.combatPosition, now, (damage) => {
-          const rider = mount.riderNpc
           const result = damageNpc(targetNpc, damage, rider ? {
             source: createNpcCombatActorRef(rider),
             method: 'mount-impact',

@@ -92,7 +92,6 @@ import { personalMemberLoadout, PersonalSquadRuntime } from './career/PersonalSq
 import { BattleStatsTracker, type BattleStatsSnapshot } from './combat/BattleStatsTracker'
 import { CombatEventStream, createNpcCombatActorRef, createPlayerCombatActorRef, type CombatDamageContext, type CombatEvent } from './combat/CombatAttribution'
 import { COMBAT_BALANCE, getAntiCavalryMultiplier } from './combat/CombatBalance'
-import { factionAttitude } from './combat/CombatFaction'
 import { isDamageReceiver, type DamageReceiver } from './combat/DamageReceiver'
 import { ProjectileTargetIndex } from './combat/ProjectileContactQuery'
 import { installShadowCasterCulling, setLod1ShadowProxyEnabled } from './rendering/ShadowCasterCulling'
@@ -5483,8 +5482,8 @@ export class Game {
     const eagle = this.player.currentMount
     if (eagle?.isFlyingMount && !this.player.dead) {
       if (!eagle.eagleAttack?.active) return
-      // Faction table only, unlike Player melee (isPlayerHostileNpc): peaceful Town residents stay eagle targets. Kept as before; open question.
-      const targets = [...this.npcs.filter(npc => !npc.dead && factionAttitude(this.player.faction, npc.faction) === 'hostile'), ...this.trainingGround?.dummies ?? []]
+      // Same rule as Player melee and mount impact: teammates and peaceful Town residents are spared.
+      const targets = [...this.npcs.filter(npc => !npc.dead && isPlayerHostileNpc(npc)), ...this.trainingGround?.dummies ?? []]
       for (const contact of eagle.traceEagleAttack(targets, this.mounts, this.obstacles)) {
         const target = contact.target as NPC | Mount | import('./combat/DamageReceiver').DamageReceiver
         const context = { source: createPlayerCombatActorRef(this.player), method: 'melee' as const,
