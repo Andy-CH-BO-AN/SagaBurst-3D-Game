@@ -150,7 +150,8 @@ export const CIVILIAN_HOME_LAYOUT_VERSION = 4
 export function restoreCivilianMountClearance(saved: CivilianCommandSquadState,
   homes: readonly { id: string; x: number; y?: number; z: number; yaw?: number }[],
   canPlaceMountedCivilian?: (point: Point, actorId: string) => boolean,
-  hasMountedCivilianClearance?: (point: Point, actorId: string) => boolean): CivilianCommandSquadState {
+  hasMountedCivilianClearance?: (point: Point, actorId: string) => boolean,
+  hasFootCivilianClearance?: (point: Point, actorId: string) => boolean): CivilianCommandSquadState {
   let next: CivilianCommandSquadState | undefined
   for (const home of homes) {
     const member = saved.members[home.id], owner = saved.owners[home.id]
@@ -160,7 +161,10 @@ export function restoreCivilianMountClearance(saved: CivilianCommandSquadState,
     const repairMount = member.mount && member.mount.hp > 0 && hasMountedCivilianClearance
       && (!hasMountedCivilianClearance(member.mount.position, home.id)
         || member.mount.mounted && member.position && !hasMountedCivilianClearance(member.position, home.id))
-    if (!repairMount) continue
+    // A layout change can leave a saved foot pose inside a building; send that resident home too.
+    const repairFoot = !member.mount?.mounted && member.position && hasFootCivilianClearance
+      && !hasFootCivilianClearance(member.position, home.id)
+    if (!repairMount && !repairFoot) continue
     // A temporary occupant must not permanently complete a partial upgrade. Retry on reload.
     // Stage all changes before saving/applying any pose, including foot-only daily residents.
     if (canPlaceMountedCivilian && !canPlaceMountedCivilian(home, home.id)) return saved

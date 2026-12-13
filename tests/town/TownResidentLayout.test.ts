@@ -19,6 +19,18 @@ describe('Town resident layout ownership', () => {
     expect(saved.members['civilian-0'].mount!.position.x).toBe(1)
   })
 
+  it('sends a daily resident whose saved foot pose is now inside a building home, leaving clear residents in place', () => {
+    const foot = (x: number) => ({ status: 'deployed' as const, hp: 9, position: { x, z: 1, yaw: 0 } })
+    const saved: CivilianCommandSquadState = { type: 'civilian-command', squadId: 'civilians', townFaction: 'viking',
+      sceneKey: 'town:viking', homeLayoutVersion: CIVILIAN_HOME_LAYOUT_VERSION, actorIds: ['civilian-0', 'civilian-1'],
+      owners: { 'civilian-0': 'daily', 'civilian-1': 'daily' }, members: { 'civilian-0': foot(1), 'civilian-1': foot(80) } }
+    const homes = [{ id: 'civilian-0', ...civilianHomeAnchor(0) }, { id: 'civilian-1', ...civilianHomeAnchor(1) }]
+    const next = restoreCivilianMountClearance(saved, homes, () => true, () => true, point => point.x > 50)
+    expect(next.members['civilian-0']).toMatchObject({ status: 'deployed', hp: 9, position: { x: homes[0].x, z: homes[0].z } })
+    expect(next.members['civilian-1'].position).toEqual(saved.members['civilian-1'].position)
+    expect(saved.members['civilian-0'].position!.x).toBe(1)
+  })
+
   it('validates civilian mount clearance for parked, dead, and nonresident mounts', () => {
     const point = { x: 100, z: 70 }
     const parked = { dead: false, disposed: false, riderNpc: null, riderPlayer: null,

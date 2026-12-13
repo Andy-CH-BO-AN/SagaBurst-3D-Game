@@ -806,6 +806,7 @@ export class TownScene {
       refitSceneKey: context.worldFaction === this.profile.faction ? 'town-home' : `town-enemy:${context.worldFaction}`,
       canRefit: (actors, orders) => this.canRefitCivilians(actors, orders),
       hasMountedCivilianClearance: point => civilianBodyClear(point, this.world.airspaceObstacles),
+      hasFootCivilianClearance: point => civilianBodyClear(point, this.world.airspaceObstacles, { radius: .42, height: 1.8 }),
       canPlaceMountedCivilian: (point, actorId) => this.canPlaceMountedCivilian(point, actorId),
       onClaim: npc => this.defense.claimCivilianCommand(npc),
       onRelease: npc => this.defense.returnCivilianCommand(npc),
