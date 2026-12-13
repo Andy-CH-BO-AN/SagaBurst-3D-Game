@@ -19,7 +19,7 @@
 - 資源所有權：`ArchitectureKit` 擁有陣營共用材質與合批 geometry，`dispose()` 一次釋放；裝飾 GLB 的 geometry／material／texture 是共享不可變資源，Kit 只釋放 instance buffer。雕像由 `loadArchitectureStatues` 另行擁有；使用方先 `preloadArchitectureStatues()`，失敗提供具名診斷並可重試。
 - 城門扇與指揮瞭望塔的開關／HP／碰撞仍由 `TownFortifications`／`TownCommandWatchtower` 擁有；外觀與上層實體共用 `TownGatehouse`。指揮瞭望塔保留屋頂以遮蔽高空巨鷹投射物並防止第三人稱攝影機穿入屋頂夾層（透過 `getTownCommandWatchtowerRoof`／`dressCommandWatchtower().obstacles` 加入 `navigationPassable: true` 碰撞體），其 `airspace` 須併入飛行空域。
 - 巨鷹補給站只以實際立地部件擋碰撞，整體外框只算空域；`TOWN_EAGLE_STATION_SITES` 是補給站、`eagle-trainer` 站位與 `townEagleSigns` 的唯一來源。
-- Town Center 兩陣營共用 `TOWN_CENTER_FRAME`／`TOWN_CENTER_ENVELOPE`；模型開口、牆體碰撞與樓板共用同一份尺寸資料（如 `ROMAN_TOWN_CENTER`）。`townCenterFloorNavigationEdges` 封住外框裡樓板與正門斜坡以外的地面，並把側翼後方空地的阻擋延伸到鄰接樓板上，避免地面 A* 從後牆外跳進廳內。`rampNavigationSides` 擋住坡道兩側。進出都走正門斜坡。Captain、士官長、Commander 站在 `service:*` 錨點並保留 `SERVICE_MOUNT_TURN_RADIUS`；`townPlayerEntryPoint()` 是和平入口，守城／攻城與空中續讀由各自 checkpoint 恢復。城鎮中心與人力中心 HP 都是 9000，數值在各自 spec。
+- Town Center 兩陣營共用 `TOWN_CENTER_FRAME`／`TOWN_CENTER_ENVELOPE`；模型開口、牆體碰撞與樓板共用同一份尺寸資料（如 `ROMAN_TOWN_CENTER`）。`townCenterFloorNavigationEdges` 只封住外框裡距樓板 `TOWN_CENTER_NAV_SEAL_BAND` 內、樓板與正門斜坡以外的地面，不再延伸到樓板上，羅馬側翼室與中殿兩側都可導航；從後牆外不會跳進廳內，是靠 `NavigationWorld` 的直線脫困吸附；羅馬側翼拱門寬 4m，正好對齊兩格 2m 導航格；更外側的門前兩側與側翼外空地維持可導航，被擠進去的士兵仍能尋路離開。`rampNavigationSides` 擋住坡道兩側。進出都走正門斜坡。Captain、士官長、Commander 站在 `service:*` 錨點並保留 `SERVICE_MOUNT_TURN_RADIUS`；`townPlayerEntryPoint()` 是和平入口，守城／攻城與空中續讀由各自 checkpoint 恢復。城鎮中心與人力中心 HP 都是 9000，數值在各自 spec。
 - HR 以 `expandedHrCenter` 包住原 muster；`hrFloorNavigationEdges` 與 `rampNavigationSides` 讓地面 A* 經坡腳出入，牆壁摧毀後仍保留。壁掛裝備種類由 WeaponDatabase 決定，重用正式預載與 LOD。
 - 馬廄坐騎由 `stableHorsePositions(faction)` 指定、以 `civicFloorY` 生成並持續求支撐；和平保護沿原 stableHorses 身分。
 
@@ -54,7 +54,7 @@
 
 ## 導航與接戰
 
-- `NavigationWorld` 統一管理每影格 A* 預算；`NavigationPathFollower` 以自身作為 pending owner，超額時保存最新起終點、下個 `beginFrame` 依 FIFO 優先處理，避免固定順序讓後段 actor 永遠拿不到路徑。拓樸重建清除 deferred 工作與 cache；移動 blocker 跨格只失效路徑並保留 FIFO。四門戰鬥在同一預算內先完成車輛移動再受理等待者，不另重置額度。
+- `NavigationWorld` 統一管理每影格 A* 預算；`NavigationPathFollower` 以自身作為 pending owner，超額時保存最新起終點、下個 `beginFrame` 依 FIFO 優先處理，避免固定順序讓後段 actor 永遠拿不到路徑。起終點落在被封格（純導航封鎖帶或牆壓到的 2m 格）時，先在 `NAV_ESCAPE_RADIUS_CELLS` 內找直線不穿過實體障礙的最近可走格，找不到才退回一般最近可走格，避免原地放棄或吸附到牆後。拓樸重建清除 deferred 工作與 cache；移動 blocker 跨格只失效路徑並保留 FIFO。四門戰鬥在同一預算內先完成車輛移動再受理等待者，不另重置額度。
 - `TownLayeredNavigation` 以小型環狀路徑銜接既有地面 A*，處理上下層、騎乘轉向與 Follow／Formation，**不建立第二套網格**。`LayeredNavigationRoute` 是 Town／Outpost 共用的高架與地面接續，沿用各 actor 原有 `NavigationPathFollower`；保留有效入口 ID，撤銷後重新選路；mounted 旗標、寬度、sector、支撐與地面連通都須有效。不可達快取觀察 live 入口版本。
 - Town hostile collision cache 保留完整 ObstacleData，只在拓樸變更時刷新。
 - `NPC.enableBattlefieldEngagement` 以場景邊界決定一般地面 `attack` 的接戰與追擊中止；不覆寫保存命令、目標授權、Follow／駐軍／Encounter 或巨鷹政策，武器距離與高差另行判斷。

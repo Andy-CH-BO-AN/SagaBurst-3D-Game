@@ -126,8 +126,9 @@ export const ROMAN_TOWN_CENTER = {
   truss: { z: [-17, -12, -7, -2, 2], bottom: 10.2, depth: .35 },
   /** Wing rooms: outer shell `wall` thick on the front, back and outer sides; the nave side wall is the inner wall. */
   wing: { inner: 9, outer: 18.5, back: -14, front: 3.6, top: 7.3, rise: 2.4, wall: .6 },
-  /** Inner arch through each nave side wall (|x| 8.2–9) into its wing, between the z = ±2 trusses. */
-  wingArch: { z: 0, half: 1.5, height: 4.2 },
+  /** Inner arch through each nave side wall (|x| 8.2–9) into its wing, between the z = ±2 trusses.
+   * 4m wide, on two whole 2m navigation cells, so a route through it keeps 1m off either jamb. */
+  wingArch: { z: 0, half: 2, height: 4.2 },
   /** Left wing war council: map table with benches on both long sides and a chair at the head (|x| values). */
   council: { x: 14.2, z: -6.5, halfX: 1.2, halfZ: 2, top: .95, bench: 1.9, head: 2.9, footprint: { minX: 12, maxX: 16.4, minZ: -9.8, maxZ: -4.3 } },
   /** Right wing trophy hall: weapon rack along the front wall, standards along the outer wall, statue at the centre. */
@@ -659,16 +660,13 @@ export function hrFloorNavigationEdges(hall: Pick<HRHallLayout, 'body' | 'portal
   return edges.filter(edge => edge.minX <= edge.maxX)
 }
 
-/** Onto the neighbouring floor. Lateral reach stops before the centre files.
- * Forward reach clears a 6m snap from the back of the pocket. */
-const TOWN_CENTER_REAR_NAV_LIP_X = 5
-const TOWN_CENTER_REAR_NAV_LIP_Z = 9
-/** Seals further forward than this stay out of the lip, so the door is not sealed. */
-const TOWN_CENTER_REAR_BAND = 12
+/** Seals reach this far off the floor: past one 2m cell beyond the walls, short of open ground. */
+export const TOWN_CENTER_NAV_SEAL_BAND = 3
 
-/** Ground inside the town-center footprint that is neither floor nor the front ramp,
- * plus a lip where a side pocket meets the floor. Nav-only: those pockets and the
- * back wall are not an entrance, and a coarse snap cannot jump the wall. */
+/** Ground inside the town-center footprint that is neither floor nor the front ramp and lies
+ * within `TOWN_CENTER_NAV_SEAL_BAND` of the floor. Nav-only: the band and the back wall are not an
+ * entrance. Open ground farther out stays walkable, so a soldier pushed there can still route out;
+ * `NavigationWorld` snaps a sealed position only along a clear line, never through the wall. */
 export function townCenterFloorNavigationEdges(spec: BuildingSpec): LocalRect[] {
   const entrance = spec.entrance
   const half = entrance.width / 2
@@ -676,23 +674,13 @@ export function townCenterFloorNavigationEdges(spec: BuildingSpec): LocalRect[] 
   for (const floor of spec.floor) regions = carveRect(regions, floor)
   regions = carveRect(regions, rect(entrance.x - half, entrance.x + half, Math.min(entrance.z, spec.envelope.maxZ), spec.envelope.maxZ))
   regions = regions.filter(region => region.maxX - region.minX > 1e-3 && region.maxZ - region.minZ > 1e-3)
-  return [...regions, ...sidePocketLips(spec, regions)]
-}
-
-function sidePocketLips(spec: BuildingSpec, seals: readonly LocalRect[]): LocalRect[] {
-  const lips: LocalRect[] = []
-  const rearLimit = spec.envelope.minZ + TOWN_CENTER_REAR_BAND
-  for (const seal of seals) {
-    if (seal.maxZ > rearLimit || (seal.minX < 1 && seal.maxX > -1)) continue
-    const grown = rect(seal.minX - TOWN_CENTER_REAR_NAV_LIP_X, seal.maxX + TOWN_CENTER_REAR_NAV_LIP_X,
-      seal.minZ - TOWN_CENTER_REAR_NAV_LIP_Z, seal.maxZ + TOWN_CENTER_REAR_NAV_LIP_Z)
-    for (const floor of spec.floor) {
-      const minX = Math.max(grown.minX, floor.minX), maxX = Math.min(grown.maxX, floor.maxX)
-      const minZ = Math.max(grown.minZ, floor.minZ), maxZ = Math.min(grown.maxZ, floor.maxZ)
-      if (maxX - minX > 1e-3 && maxZ - minZ > 1e-3) lips.push(rect(minX, maxX, minZ, maxZ))
-    }
-  }
-  return lips
+  const band = TOWN_CENTER_NAV_SEAL_BAND
+  const seals = regions.flatMap(region => spec.floor.flatMap(floor => {
+    const minX = Math.max(region.minX, floor.minX - band), maxX = Math.min(region.maxX, floor.maxX + band)
+    const minZ = Math.max(region.minZ, floor.minZ - band), maxZ = Math.min(region.maxZ, floor.maxZ + band)
+    return maxX - minX > 1e-3 && maxZ - minZ > 1e-3 ? [rect(minX, maxX, minZ, maxZ)] : []
+  }))
+  return seals
 }
 
 function carveRect(regions: readonly LocalRect[], hole: LocalRect): LocalRect[] {
