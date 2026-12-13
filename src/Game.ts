@@ -184,7 +184,7 @@ import type { PlayerFooting } from './combat/CombatFeedbackDirector'
 import { PLAYER_FOOT_OFFSET } from './player/PlayerFootBody'
 import { SIEGE_RAMP } from './campaign/MobileSiegeRampPolicy'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from './coop/CoopMission'
-import { announceCoopTownReturn, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, showCoopGuestEnd, type CoopPlayerSource } from './coop/CoopLaunch'
+import { announceCoopTownReturn, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from './coop/CoopLaunch'
 import { appendCombatPresentationToggles } from './ui/CombatPresentationToggles'
 import { retainCorpsesWhile } from './world/DeathFade'
 
@@ -351,7 +351,9 @@ export class Game {
   private _attachCoopMission(): void {
     const link = coopSession()
     const guest = isCoopGuestLaunch() && link.isGuest
-    const host = !guest && link.isHost && Boolean(this.careerProfile || this.defenseCampaignConfig?.careerMissionId || this.fieldMissionId)
+    // The Career tutorial and training ground are single-player: the guests wait in the host's Town meanwhile.
+    const host = !guest && link.isHost && !this.tutorialLaunch && !this.isTrainingGround
+      && Boolean(this.careerProfile || this.defenseCampaignConfig?.careerMissionId || this.fieldMissionId)
     if (!guest && !host) return
     // Each side picks its own sky; weather must not make one side's soldiers slower than the other's.
     setActiveWeather(null)
@@ -4752,7 +4754,7 @@ export class Game {
         this._consumePendingDeathBanner()
       } else {
         if (released && !this.equipmentUI?.visible && !this.careerPausePanel
-          && this._hasActiveCareerMission() && !this._isCareerCommandFinished()) {
+          && this._careerPauseMenuAvailable()) {
           this._openCareerPauseMenu()
         } else if (!this.equipmentUI?.visible && !this.careerPausePanel) {
           this._updateLockOverlayPrompt(true)
@@ -4846,8 +4848,13 @@ export class Game {
     }
   }
 
+  /** A co-op guest can always pause to leave the room, whatever the host's mission state. */
+  private _careerPauseMenuAvailable(): boolean {
+    return Boolean(this.coopGuest) || this._hasActiveCareerMission() && !this._isCareerCommandFinished()
+  }
+
   private _openCareerPauseMenu(message?: string): void {
-    if (!this._hasActiveCareerMission() || this._isCareerCommandFinished() || this.equipmentUI.visible) return
+    if (!this._careerPauseMenuAvailable() || this.equipmentUI.visible) return
     this.careerPausePanel?.remove()
     this.input.clear()
     this._clearPickupFocus()
@@ -4870,8 +4877,14 @@ export class Game {
     }
     panel.append(heading, body)
     addButton('繼續遊戲', () => this._closeCareerPauseMenu())
-    addButton('存檔 (S)', () => this._saveCareerMissionManually())
-    addButton('返回主選單（不存檔）', () => this._returnToMainMenuWithoutSave())
+    if (this.coopGuest) {
+      // The mission is the host's: a guest neither saves it nor reloads into it, it leaves the room.
+      body.textContent = message ?? '你正在主機的任務中，任務進度由主機保存。'
+      addButton('離開房間', () => { this._closeCareerPauseMenu(false); void leaveCoopGuestRoom() })
+    } else {
+      addButton('存檔 (S)', () => this._saveCareerMissionManually())
+      addButton('返回主選單（不存檔）', () => this._returnToMainMenuWithoutSave())
+    }
     appendCombatPresentationToggles(panel, 'town-button')
     document.body.append(panel)
     this.careerPausePanel = panel
@@ -4892,7 +4905,7 @@ export class Game {
   }
 
   private _saveCareerMissionManually(): void {
-    if (!this.careerPausePanel || !this._hasActiveCareerMission() || this._isCareerCommandFinished()) return
+    if (!this.careerPausePanel || this.coopGuest || !this._hasActiveCareerMission() || this._isCareerCommandFinished()) return
     const skillsOk = this._flushCareerSkillProgression()
     let missionOk = true
     if (this.careerBattleCheckpoint) {
@@ -4921,7 +4934,8 @@ export class Game {
     } catch (error) {
       console.warn('Failed to clear Career launch session state:', error)
     }
-    if (this.coopHost) { this.coopHost.dispose(false); this.coopHost = undefined }
+    // Co-op host leaving Career: every guest is told the mission ended instead of waiting in it.
+    if (this.coopHost) { this.coopHost.dispose(); this.coopHost = undefined }
     window.location.href = window.location.pathname
   }
 
@@ -4971,7 +4985,7 @@ export class Game {
           this.player.clearTownAction()
           this.equipmentUI.close()
           if (!window.location.search.includes('nolock') && !this.trainingUI?.paused) this.input.requestPointerLock()
-        } else if (this._hasActiveCareerMission() && !this._isCareerCommandFinished()) {
+        } else if (this._careerPauseMenuAvailable()) {
           e.preventDefault()
           if (!e.repeat) this._openCareerPauseMenu()
         }

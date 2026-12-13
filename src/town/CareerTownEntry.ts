@@ -31,6 +31,7 @@ import { FactionSelectionUI } from './FactionSelectionUI'
 import { markCareerMissionReturnToSergeant } from './SergeantReturn'
 import { showCommanderRetirementEnding } from './TownRetirementUI'
 import { townRoster } from './TownRules'
+import { announceCoopSceneEarly } from '../coop/CoopLaunch'
 import { TownScene } from './TownScene'
 import { installTownStyles } from './TownUI'
 export const TOWN_ENTRY_KEY = 'sagaburst_career_town'
@@ -116,6 +117,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
         return true
       }
       text.textContent = `正在前往${DUEL_ARENA_LABELS[prison.combat.arenaId]}…`
+      announceCoopSceneEarly('prison')
       try {
         const arena = await CareerPrisonBreakScene.create(container, { returnToTown: () => {
           if (!current()) return
@@ -171,6 +173,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
       overlay.setAttribute('role', 'status')
       const text = document.createElement('p'); text.textContent = `正在前往${DUEL_ARENA_LABELS[trial.arenaId]}…`; overlay.append(text)
       document.body.append(overlay)
+      announceCoopSceneEarly('trial')
       try {
         const arena = await CareerArenaTrialScene.create(container, {
           returnToTown: () => {
@@ -214,6 +217,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
       overlay.setAttribute('role', 'status')
       const text = document.createElement('p'); text.textContent = `正在前往${DUEL_ARENA_LABELS[arenaId]}…`; overlay.append(text)
       document.body.append(overlay)
+      announceCoopSceneEarly('arena')
       try {
         const arena = await CareerDuelArenaScene.create(container, {
           returnToTown: () => {
@@ -311,6 +315,8 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
     try {
       sessionStorage.setItem(TOWN_ENTRY_KEY, '1')
       sessionStorage.removeItem('sagaburst_battle_config_v2'); sessionStorage.removeItem('sagaburst_campaign_config_v2')
+      // Co-op guests load this Town alongside the host instead of after it is ready.
+      announceCoopSceneEarly('town')
       const town = await TownScene.create(container, profile, config => {
         if (!current() || !config?.careerMissionId) return
         // Keep the launch gesture on the persistent container across scene loading.

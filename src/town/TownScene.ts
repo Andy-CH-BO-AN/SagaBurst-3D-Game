@@ -307,6 +307,13 @@ export class TownScene {
   private readonly coopVisualArrows: ArrowProjectile[] = []
   /** Host-authoritative Town services currently available to connected guests. */
   private coopHostServices = new Set<string>()
+  /**
+   * Guest: the host is in a scene without co-op (Career tutorial). The Town is at peace and the guest's
+   * services run on its own save; service residents the host never mirrored stand in from this page.
+   */
+  private coopHostAway = false
+  /** Guest while the host is away: this page's own service residents put back on screen, standing idle. */
+  private readonly coopAwayStandIns = new Map<string, NPC | Mount>()
   private coopGuestRaceText = ''
   private readonly coopUnsubscribe: Array<() => void> = []
   private readonly stamina = new StaminaBar()
@@ -1295,6 +1302,7 @@ export class TownScene {
       // The guest bridge already wrote the award into this player's save; services keep building on it.
       link.on('missionMerit', () => this.reloadCoopGuestProfile()),
 
+      link.on('hostAway', () => this.enterCoopHostAway()),
       link.on('townState', message => {
         this.coopHostHostile = message.hostile === true
         this.coopHostServices = new Set(Array.isArray(message.services)
@@ -1321,6 +1329,51 @@ export class TownScene {
     this.start()
   }
 
+  /** Guest: the host went into the tutorial; services stay open on the guest's own save until it returns. */
+  private enterCoopHostAway(): void {
+    if (!this.coopGuest || this.coopHostAway) return
+    this.coopHostAway = true
+    this.coopHostHostile = false
+    for (const id of COOP_GUEST_SERVICE_IDS) {
+      if (this.coopServiceMirror(id)) continue
+      const local = id === 'cat' ? this.cat : this.residents.find(resident => resident.spec.id === id && !resident.npc.dead)?.npc
+      if (!local || local.dead) continue
+      if (!local.group.parent) this.scene.add(local.group)
+      this.coopAwayStandIns.set(id, local)
+    }
+  }
+
+  /** Guest while the host is away: stand-in service residents only idle in place. */
+  private updateCoopAwayStandIns(dt: number): void {
+    const camera = this.camera.position
+    for (const body of this.coopAwayStandIns.values()) {
+      const p = body.group.position, yaw = body.group.rotation.y
+      if (body instanceof NPC) body.updateCoopPuppet(dt, p.distanceTo(camera), { x: p.x, y: p.y, z: p.z, yaw, speed: 0, action: 'idle',
+        ranged: false, shieldRaised: false, sprinting: false, draw: 0, hp: body.hp, dead: false })
+      else body.updateCoopPuppet(dt, p.x, p.y, p.z, yaw, 0, 0, false, false)
+    }
+  }
+
+  /** Guest: the "?" over each service follows the resident this page shows for it (mirror or stand-in). */
+  private syncCoopServiceMarkers(): void {
+    for (const [id, marker] of this.serviceMarkers) {
+      const body = this.coopServiceBody(id)?.group
+      if (body && marker.parent !== body) body.add(marker)
+      marker.visible = Boolean(body?.parent && body.visible) && this.serviceAvailable(id)
+    }
+  }
+
+  /** Guest: the host's mirrored resident (or cat) offering this service. */
+  private coopServiceMirror(id: string): NPC | Mount | null {
+    return (id === 'cat' ? this.coopGuestMounts.find(mount => mount.type === MountType.BLACK_CAT && !mount.dead)
+      : this.coopGuestNpcs.find(npc => npc.combatantId === id && !npc.dead)) ?? null
+  }
+
+  /** Guest: whoever this page shows offering the service; the stand-in only while the host is away. */
+  private coopServiceBody(id: string): NPC | Mount | null {
+    return this.coopServiceMirror(id) ?? (this.coopHostAway ? this.coopAwayStandIns.get(id) ?? null : null)
+  }
+
   /** Guest frame: own walking/riding and the host's mirrored Town; no services, combat or mission rules. */
   private updateCoopGuestTown(dt: number): void {
     if (!this.panel && !this.equipment.visible) {
@@ -1334,6 +1387,8 @@ export class TownScene {
     this.keepCoopBorrowedMount()
     this.careerMounts.update(dt)
     this.coopGuest!.updateWorld(dt)
+    this.updateCoopAwayStandIns(dt)
+    this.syncCoopServiceMarkers()
     this.updateCoopGuestCombat(dt)
     this.updateCoopVisualArrows(dt)
     if (this.coopGuestRaceText) renderTownHint(this.hint, this.coopGuestRaceText)
@@ -1528,6 +1583,7 @@ export class TownScene {
   }
 
   private openCoopGuestMenu(): void {
+    if (this.disposed || this.panel || this.equipment.visible) return
     const panel = this.openPanel('合作模式', '你正在主機的城鎮裡。任務接取與部隊指揮由主機操作；城鎮和平時你可以使用自己的商店、馬廄、HR 與晉升服務。')
     const resume = panel.querySelector('button')
     if (resume) resume.textContent = '繼續'
@@ -1879,7 +1935,7 @@ export class TownScene {
     }
     if (e.code === 'Escape') {
       e.preventDefault(); e.stopImmediatePropagation()
-      if (!e.repeat) { if (this.coopGuest) this.openCoopGuestMenu(); else this.openPauseMenu() }
+      if (!e.repeat) this.openPauseMenu()
       return
     }
     // The co-op guest has no equipment, command or service access in the host's Town.
@@ -1929,6 +1985,8 @@ export class TownScene {
     }
   }
   private openPauseMenu(message?: string): void {
+    // A guest's way out is leaving the room: its "上一頁" would only tear down the host's Town mirror.
+    if (this.coopGuest) { this.openCoopGuestMenu(); return }
     if (this.disposed || this.retirementFinale?.frozen || this.panel || this.equipment.visible || this.result || this.missionResultOpen) return
     const activeMission = this.hasActiveCareerMission() && !this.coopGuest
     const body = message ?? (activeMission
@@ -3783,7 +3841,12 @@ export class TownScene {
   }
   private serviceAvailable(id: string): boolean {
     // Co-op guest: host owns Town peace and resident availability; guest owns its Career save for services.
-    if (this.coopGuest) return id !== 'deployment' && !this.coopHostHostile && this.coopOwnSave && this.coopHostServices.has(id)
+    if (this.coopGuest) {
+      if (id === 'deployment' || !this.coopOwnSave) return false
+      // With the host away nothing in the Town is happening: every service it shows is open.
+      if (this.coopHostAway) return (COOP_GUEST_SERVICE_IDS as readonly string[]).includes(id) && this.coopServiceBody(id) !== null
+      return !this.coopHostHostile && this.coopHostServices.has(id)
+    }
     if (this.sceneContext.missionOnlyResidents || !areOrdinaryTownServicesPeaceful(this.profile, this.event.hostile)) return false
     if (id === 'merchant' && this.civilianCommand?.returningActorIds.includes(id)) return false
     if (id === 'commander' && !this.residents.some(resident => resident.spec.id === id)) return false
@@ -4754,9 +4817,9 @@ export class TownScene {
   /** Where a service stands; a co-op guest talks to the host's mirrored resident. */
   private servicePoint(id: string): THREE.Vector3 | null {
     if (this.coopGuest) {
-      const mirror = id === 'cat' ? this.coopGuestMounts.find(mount => mount.type === MountType.BLACK_CAT) : this.coopGuestNpcs.find(npc => npc.combatantId === id)
-      if (!mirror) return null
-      return mirror instanceof NPC ? mirror.combatPosition : mirror.group.position
+      const body = this.coopServiceBody(id)
+      if (!body) return null
+      return body instanceof NPC ? body.combatPosition : body.group.position
     }
     return id === 'cat' ? this.cat.group.position : this.residents.find(r => r.spec.id === id)?.npc.combatPosition ?? null
   }

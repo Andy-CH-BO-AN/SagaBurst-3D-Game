@@ -30,7 +30,7 @@ import { createCareerVeteranOutpostLaunch } from './career/CareerVeteranOutpost'
 import { createCareerCommanderOutpostLaunch,isCareerCommanderOutpostMission } from './career/CommanderOutpost'
 import { Game } from './Game'
 import { coopSession } from './coop/CoopLink'
-import { announceCoopLaunch, consumeCoopGuestLaunch, isCoopGuestLaunch, listenForCoopLaunch, showCoopGuestEnd } from './coop/CoopLaunch'
+import { announceCoopHostAway, announceCoopLaunch, consumeCoopGuestLaunch, isCoopGuestLaunch, listenForCoopLaunch, showCoopGuestEnd } from './coop/CoopLaunch'
 import { mountCoopBadge, showCoopGuestWaiting, showCoopLobby } from './coop/CoopLobbyUI'
 import { enterCareerTown,recoverSettledStartupMissionReturn,TOWN_ENTRY_KEY } from './town/CareerTownEntry'
 import { markCareerMissionReturnToSergeant } from './town/SergeantReturn'
@@ -193,6 +193,8 @@ async function launchGame(
 }
 
 async function launchCareerTutorial(context: CareerTutorialLaunch): Promise<void> {
+  // The tutorial is single-player: co-op guests keep the host's Town and its services meanwhile.
+  announceCoopHostAway()
   const loaded = new CareerProfileStore().loadChecked(), profile = loaded.profile
   if (!profile || profile.tutorial?.careerId !== context.careerId || profile.tutorial.session?.id !== context.sessionId) {
     showCareerRecoveryError('教學所屬的角色或存檔已變更，請重新進入生涯。', () => window.location.reload(), '重新載入')

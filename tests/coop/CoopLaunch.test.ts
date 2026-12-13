@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { announceCoopScene, announceCoopTownReturn, type CoopLaunchPayload } from '../../src/coop/CoopLaunch'
+import { announceCoopHostAway, announceCoopScene, announceCoopSceneEarly, announceCoopTownReturn, type CoopLaunchPayload } from '../../src/coop/CoopLaunch'
 import type { CareerCombatLaunch } from '../../src/career/CaptainBattleLaunch'
 import { coopSession } from '../../src/coop/CoopLink'
 import { coopBridgeDouble } from '../helpers/coopBridgeDouble'
@@ -40,6 +40,44 @@ describe('Co-op host Town return', () => {
     // Used once: a later Town visit is a new scene the guest follows again.
     host.announceCoopScene('town')
     expect(host.launches()[2].payload.id).not.toBe(leaving.payload.id)
+  })
+})
+
+describe('Co-op early scene announce', () => {
+  it('lets the guests load an arena alongside the host, but a Town still pending never hands its id to another scene', async () => {
+    globals.localStorage = new MemoryStorage()
+    globals.sessionStorage = new MemoryStorage()
+    const host = await hostPage([1])
+    announceCoopSceneEarly('town')
+    const town = host.launches()[0].payload
+    // The host went on into a duel instead of finishing that Town: the guests must reload into the arena.
+    announceCoopSceneEarly('arena')
+    const arena = host.launches()[1].payload
+    expect(arena.scene).toBe('arena')
+    expect(arena.id).not.toBe(town.id)
+    // The arena, ready, re-announces under the id the guests already loaded.
+    announceCoopScene('arena')
+    expect(host.launches()[2].payload.id).toBe(arena.id)
+  })
+})
+
+describe('Co-op host away (tutorial)', () => {
+  it('tells guests in the Town, and a guest Town that comes up later, that the host is away until its next scene', async () => {
+    globals.localStorage = new MemoryStorage()
+    globals.sessionStorage = new MemoryStorage()
+    const host = await hostPage([1, 2])
+    announceCoopScene('town')
+    host.sent.length = 0
+    announceCoopHostAway()
+    // The guests stay in the Town they are in: no new launch, only the away notice.
+    expect(host.launches()).toEqual([])
+    expect(host.messages('hostAway').map(frame => frame.to)).toEqual(['all'])
+    host.receive(2, { t: 'ready' })
+    expect(host.messages('hostAway').map(frame => frame.to)).toEqual(['all', 2])
+    // Back from the tutorial: the next scene ends the away state.
+    announceCoopScene('town')
+    host.receive(1, { t: 'ready' })
+    expect(host.messages('hostAway')).toHaveLength(2)
   })
 })
 

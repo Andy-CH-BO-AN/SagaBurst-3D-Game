@@ -23,9 +23,13 @@ import { COOP_PROTOCOL_VERSION } from './CoopProtocol'
 const GUEST_LAUNCH_KEY = 'sagaburst_coop_guest_launch'
 const GUEST_SESSION_BACKUP_KEY = 'sagaburst_coop_session_backup'
 const GUEST_RESTORE_KEY = 'sagaburst_coop_session_restore'
-/** Host: the Town launch id announced as the host left its mission; the Town page re-announces under it. */
-const HOST_TOWN_RETURN_KEY = 'sagaburst_coop_town_return'
-const COOP_SESSION_KEYS = new Set([GUEST_LAUNCH_KEY, GUEST_SESSION_BACKUP_KEY, GUEST_RESTORE_KEY, HOST_TOWN_RETURN_KEY, 'sagaburst_coop_link'])
+/**
+ * Host: the scene announced as soon as the host started loading it (JSON `{ scene, id }`); the scene
+ * re-announces under that id once it is ready. Kept in sessionStorage so a battlefield's Town return
+ * survives the page reload.
+ */
+const HOST_PENDING_SCENE_KEY = 'sagaburst_coop_town_return'
+const COOP_SESSION_KEYS = new Set([GUEST_LAUNCH_KEY, GUEST_SESSION_BACKUP_KEY, GUEST_RESTORE_KEY, HOST_PENDING_SCENE_KEY, 'sagaburst_coop_link'])
 const SHARED_LOCAL_KEYS = [CAREER_STORAGE_KEY, SAVE_KEY, DEFENSE_CAMPAIGN_PROGRESS_STORAGE_KEY]
 
 /** The host scene the guests mirror: a Game battlefield, the Career Town, a duel arena, an Arena Squad Trial or a prison break. */
@@ -80,6 +84,19 @@ export function parseCoopLaunchPayload(value: unknown): CoopLaunchPayload | null
 
 let hostLaunch: CoopLaunchPayload | null = null
 let hostListening = false
+/** Host: in a scene without co-op (Career tutorial); the guests stay in the last announced Town on their own. */
+let hostAway = false
+
+function takePendingScene(): { scene: string; id: string } | null {
+  try {
+    const raw = sessionStorage.getItem(HOST_PENDING_SCENE_KEY)
+    sessionStorage.removeItem(HOST_PENDING_SCENE_KEY)
+    const parsed = raw ? JSON.parse(raw) as unknown : null
+    if (parsed && typeof parsed === 'object' && typeof (parsed as { scene?: unknown }).scene === 'string'
+      && typeof (parsed as { id?: unknown }).id === 'string') return parsed as { scene: string; id: string }
+  } catch { /* A corrupt marker only costs the guests one extra reload. */ }
+  return null
+}
 
 /** Host: record the mission the guests should join, and send it to every guest that is there. */
 export function announceCoopLaunch(config: CareerCombatLaunch): void { announceCoopScene('game', config) }
@@ -88,33 +105,55 @@ export function announceCoopLaunch(config: CareerCombatLaunch): void { announceC
 export function announceCoopScene(scene: CoopSceneKind, config?: CareerCombatLaunch): void {
   const link = coopSession()
   if (!link.isHost) return
-  let returnId: string | null = null
-  try { returnId = sessionStorage.getItem(HOST_TOWN_RETURN_KEY); sessionStorage.removeItem(HOST_TOWN_RETURN_KEY) } catch { returnId = null }
+  const pending = takePendingScene()
   const local: Record<string, string | null> = {}
   for (const key of SHARED_LOCAL_KEYS) local[key] = localStorage.getItem(key)
+  hostAway = false
   hostLaunch = {
-    // The Town the guest already joined when the host left its mission keeps that id: the guest stays put.
-    id: scene === 'town' && returnId ? returnId : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    // A scene the guests already started loading alongside the host keeps that id: they stay put.
+    id: pending?.scene === scene && scene !== 'game' ? pending.id : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     version: COOP_PROTOCOL_VERSION, scene, ...(config ? { config: structuredClone(config) } : {}), local, session: sessionEntries(sessionStorage),
   }
   if (!hostListening) {
     hostListening = true
     // A guest that (re)joins or reloads says hello; give it the running mission.
-    link.on('hello', (_message, from) => { if (hostLaunch) link.send({ t: 'launch', payload: hostLaunch }, from) })
+    link.on('hello', (_message, from) => {
+      if (hostLaunch) link.send({ t: 'launch', payload: hostLaunch }, from)
+      if (hostAway) link.send({ t: 'hostAway' }, from)
+    })
+    // A guest Town that finished loading while the host is away runs its services on its own.
+    link.on('ready', (_message, from) => { if (hostAway) link.send({ t: 'hostAway' }, from) })
   }
   // Every guest in the room follows.
   link.send({ t: 'launch', payload: hostLaunch })
 }
 
 /**
- * Host: leaving a mission for the Town. The guest follows now, in parallel with the host's own Town load,
- * from the return save just written; the host's Town re-announces under the same id when it is ready.
+ * Host: about to build this scene. The guests start loading it now, in parallel with the host, from the
+ * saves just written; the scene re-announces under the same id once it is ready, so they do not reload again.
  */
-export function announceCoopTownReturn(): void {
+export function announceCoopSceneEarly(scene: Exclude<CoopSceneKind, 'game'>): void {
   if (!coopSession().isHost) return
-  announceCoopScene('town')
-  try { if (hostLaunch) sessionStorage.setItem(HOST_TOWN_RETURN_KEY, hostLaunch.id) }
-  catch (error) { console.warn('[coop] could not keep the Town return id', error) }
+  announceCoopScene(scene)
+  try { if (hostLaunch) sessionStorage.setItem(HOST_PENDING_SCENE_KEY, JSON.stringify({ scene, id: hostLaunch.id })) }
+  catch (error) { console.warn('[coop] could not keep the pending scene id', error) }
+}
+
+/** Host: leaving a mission for the Town; the guests follow now, from the return save just written. */
+export function announceCoopTownReturn(): void { announceCoopSceneEarly('town') }
+
+/**
+ * Host: entering a scene without co-op (the Career tutorial). The guests stay in the Town they are in and
+ * keep its services on their own saves until the host announces its next scene.
+ */
+export function announceCoopHostAway(): void {
+  const link = coopSession()
+  if (!link.isHost) return
+  try { sessionStorage.removeItem(HOST_PENDING_SCENE_KEY) } catch { /* nothing pending */ }
+  // Guests elsewhere (or none yet) wait in the host's Town, built from the save the tutorial starts from.
+  if (hostLaunch?.scene !== 'town') announceCoopScene('town')
+  hostAway = true
+  link.send({ t: 'hostAway' })
 }
 
 // ── Guest ─────────────────────────────────────────────────────────────────

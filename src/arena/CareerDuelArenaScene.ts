@@ -66,7 +66,7 @@ import { SnowLeopardVisual } from '../world/SnowLeopardVisual'
 import { resolveEntityCollision, type ObstacleData } from '../world/Terrain'
 import { bindWindowResize, createSceneRenderer, GAMEPLAY_SCENE_MAX_PIXEL_RATIO } from '../rendering/SceneRenderer'
 import { coopSession } from '../coop/CoopLink'
-import { announceCoopScene, coopGuestCharacterAssets, coopGuestPlayerSource, isCoopGuestLaunch, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
+import { announceCoopScene, coopGuestCharacterAssets, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from '../coop/CoopMission'
 
 const PLAYER_HALF_HEIGHT = 0.95
@@ -379,7 +379,7 @@ export class CareerDuelArenaScene {
       if (released && !location.search.includes('nolock')) this.openPauseMenu()
     }, { signal })
     window.addEventListener('keydown', e => {
-      if (this.disposed || this.coopGuest || this.pendingSettlement || this.profile.activeMission?.result) return
+      if (this.disposed || !this.coopGuest && (this.pendingSettlement || this.profile.activeMission?.result)) return
       if (this.pauseMenuOpen) {
         if (!e.repeat && e.code === 'KeyS') { e.preventDefault(); this.saveMissionManually(); return }
         if (!e.repeat && e.code === 'Escape') { e.preventDefault(); this.closePauseMenu(); return }
@@ -831,12 +831,19 @@ export class CareerDuelArenaScene {
   }
 
   private openPauseMenu(message?: string): void {
-    if (this.disposed || this.coopGuest || this.pendingSettlement || this.profile.activeMission?.result || this.equipment?.visible) return
+    if (this.disposed || !this.coopGuest && (this.pendingSettlement || this.profile.activeMission?.result) || this.equipment?.visible) return
     if (this.panel && !this.pauseMenuOpen) return
     this.pauseMenuOpen = true
     this.input.clear()
     this.player.clearTownAction()
     if (document.pointerLockElement) document.exitPointerLock?.()
+    if (this.coopGuest) {
+      // The duel is the host's: a guest neither saves nor reloads it, it leaves the room.
+      this.session.panel.show('合作模式 · 暫停', message ?? '你正在主機的競技場裡，勝負與存檔由主機處理。')
+      this.session.panel.button('繼續', () => this.closePauseMenu())
+      this.session.panel.button('離開房間', () => { this.closePauseMenu(); void leaveCoopGuestRoom() })
+      return
+    }
     const body = message ?? '按 S 手動存檔目前任務進度；直接返回主選單不會自動存檔，下次進入將從任務開頭重新開始。'
     this.session.panel.show('生涯模式 · 暫停', body)
     this.session.panel.button('繼續遊戲', () => this.closePauseMenu())
