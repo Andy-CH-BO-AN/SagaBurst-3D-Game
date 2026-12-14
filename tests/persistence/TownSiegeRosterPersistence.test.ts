@@ -103,7 +103,7 @@ describe('siege checkpoint ownership', () => {
     expect(parseCommanderFourGateDefenseState({ ...state, heavyCavalryCharged: true }, defenseParseContext(preparing))).toBeUndefined()
   })
 
-  it('writes a Commander V save once, unchanged, and serves the next save and load without parsing it again', () => {
+  it('writes a Commander V save once and unchanged, serves it again without parsing, and fails closed on a forged roster', () => {
     const profile = createFourGateDefenseProfile('PREPARING'), storage = new MemoryStorage(), store = new CareerProfileStore(storage)
     expect(store.save(profile)).toBe(true)
     const bytes = storage.getItem(CAREER_STORAGE_KEY)!
@@ -126,16 +126,13 @@ describe('siege checkpoint ownership', () => {
     expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(bytes)
     // A cold reader of the same bytes sees exactly the profile the store answered with.
     expect(loaded).toStrictEqual(new CareerProfileStore(new MemoryStorage({ initialValues: [[CAREER_STORAGE_KEY, bytes]] })).load())
-  })
-
-  it('fails closed on a same-size forged Commander target roster without deleting the corrupt saved mission', () => {
-    const profile = createFourGateDefenseProfile(), storage = new MemoryStorage(), store = new CareerProfileStore(storage)
-    const raw = profile
-    raw.activeMission!.targetActorIds[229] = 'four-gate-save:air:ranger:31'
-    const corrupt = JSON.stringify(raw)
-    storage.setItem(CAREER_STORAGE_KEY, corrupt)
-    expect(store.loadChecked().profile).toBeNull()
-    expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(corrupt)
+    // A same-size forged target roster is refused on read and the corrupt saved mission stays in place.
+    const forged = createFourGateDefenseProfile(), forgedStorage = new MemoryStorage(), forgedStore = new CareerProfileStore(forgedStorage)
+    forged.activeMission!.targetActorIds[229] = 'four-gate-save:air:ranger:31'
+    const corrupt = JSON.stringify(forged)
+    forgedStorage.setItem(CAREER_STORAGE_KEY, corrupt)
+    expect(forgedStore.loadChecked().profile).toBeNull()
+    expect(forgedStorage.getItem(CAREER_STORAGE_KEY)).toBe(corrupt)
   })
 
   it('refuses a four-gate save from before the single-gate rosters without rewriting it and still offers the career behind it', () => {
