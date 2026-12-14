@@ -48,7 +48,7 @@ import type { TacticalOrder } from '../battle/TacticalOrder'
 import { parsePersonalSquad, type CareerPersonalSquadMember } from '../career/CareerPersonalSquad'
 import { preloadPersonalSquadMember, spawnPersonalSquadActor } from '../career/PersonalSquadRuntime'
 import { coopSession, type CoopMessage, type CoopSession } from './CoopLink'
-import { coopGuestLaunchId } from './CoopLaunch'
+import { coopGuestCareerStorage, coopGuestLaunchId } from './CoopLaunch'
 import { commitCoopMissionMerit, emptyCoopStats, parseCoopMissionMerit, recordCoopGuestEvent, type CoopMissionKind } from './CoopMissionMerit'
 import { showCoopToast } from './CoopLobbyUI'
 import { CoopSiegeMirror, coopSiegeStructures, coopSiegeWire, parseCoopSiegeWire, type CoopSiegeGate, type CoopSiegeWorld } from './CoopSiegeMirror'
@@ -993,8 +993,8 @@ export class CoopGuestMission {
         const record = parseCoopMissionMerit(message.record)
         if (!record) return
         // The guest's own award, by the same single-player rules, in its own save.
-        const result = commitCoopMissionMerit(record)
-        showCoopToast('merit' in result ? `任務${record.victory ? '勝利' : '結束'}：你獲得 ${result.merit} 軍功（已存入你自己的生涯存檔）` : result.error)
+        const result = commitCoopMissionMerit(record, coopGuestCareerStorage() ?? localStorage)
+        showCoopToast('merit' in result ? `任務${record.victory ? '勝利' : '結束'}：你獲得 ${result.merit} 軍功（已存入你自己的角色）` : result.error)
       }),
       link.on('structures', message => this.applyStructures(message.hp)),
       link.on('siege', message => this.applySiege(message.siege)),

@@ -7,6 +7,7 @@ import { PLAYER_MOUNT_IDS } from '../battle/BattleConfig'
 import { addCareerItem, careerItemTotal, normalizeCareerInventory } from '../career/CareerInventory'
 import { PERSONAL_SQUAD_LIMIT, type CareerPersonalSquadMember } from '../career/CareerPersonalSquad'
 import { CAREER_RANK_THRESHOLDS, createCareerProfile, promoteCareer, type CareerProfile } from '../career/CareerProfile'
+import { CAREER_STORAGE_KEY, CareerProfileStore } from '../career/CareerProfileStore'
 import {
   heavyCavalryRecruitmentChoice, PERSONAL_RECRUITMENT_ROLES, resolvePersonalRecruitment,
   type PersonalRecruitmentChoice, type PersonalRecruitmentRole,
@@ -19,6 +20,8 @@ import type { CharacterFaction } from '../world/CharacterVisuals'
 
 /** Session key of the guest's choice; the co-op launch keeps it while it swaps the page's session for the host's. */
 export const COOP_GUEST_QUICK_START_KEY = 'sagaburst_coop_guest_quick_start'
+/** Session key of the character built from that choice, as Career bytes: Town services and awards write it like a save. */
+export const COOP_GUEST_SESSION_CAREER_KEY = 'sagaburst_coop_guest_career'
 
 export interface CoopGuestSquadChoice {
   tier: CharacterTier
@@ -153,11 +156,46 @@ export function readCoopGuestQuickStart(storage: Pick<Storage, 'getItem'>): Coop
   try { return parseCoopGuestQuickStart(JSON.parse(storage.getItem(COOP_GUEST_QUICK_START_KEY) ?? 'null')) } catch { return null }
 }
 
-/** Keeps the choice for this tab; false when the session refuses the write (the guest stays on the picker). */
-export function writeCoopGuestQuickStart(storage: Pick<Storage, 'setItem'>, choice: CoopGuestQuickStart): boolean {
+/** Keeps the choice for this tab, starting a new character; false when the session refuses the write (the guest stays on the picker). */
+export function writeCoopGuestQuickStart(storage: Pick<Storage, 'setItem' | 'removeItem'>, choice: CoopGuestQuickStart): boolean {
   const valid = parseCoopGuestQuickStart(choice)
   if (!valid) return false
-  try { storage.setItem(COOP_GUEST_QUICK_START_KEY, JSON.stringify(valid)); return true } catch { return false }
+  try {
+    storage.setItem(COOP_GUEST_QUICK_START_KEY, JSON.stringify(valid))
+    storage.removeItem(COOP_GUEST_SESSION_CAREER_KEY)
+    return true
+  } catch { return false }
+}
+
+/**
+ * The tab's co-op character seen as a Career save: `CareerProfileStore` reads and writes it under its usual key,
+ * and the bytes live in one session entry. Nothing else of the session is visible through it.
+ */
+export function coopGuestSessionCareerStorage(session: Storage): Storage {
+  const own = (key: string): boolean => key === CAREER_STORAGE_KEY
+  return {
+    get length() { return session.getItem(COOP_GUEST_SESSION_CAREER_KEY) === null ? 0 : 1 },
+    key: index => index === 0 && session.getItem(COOP_GUEST_SESSION_CAREER_KEY) !== null ? CAREER_STORAGE_KEY : null,
+    getItem: key => own(key) ? session.getItem(COOP_GUEST_SESSION_CAREER_KEY) : null,
+    setItem: (key, value) => { if (!own(key)) throw new Error('Only the co-op character is stored here'); session.setItem(COOP_GUEST_SESSION_CAREER_KEY, value) },
+    removeItem: key => { if (own(key)) session.removeItem(COOP_GUEST_SESSION_CAREER_KEY) },
+    clear: () => session.removeItem(COOP_GUEST_SESSION_CAREER_KEY),
+  }
+}
+
+/**
+ * The tab's co-op character: as last saved this tab (purchases, merit and skills carry across scenes), else built
+ * from the choice and saved. Null without a choice. A character the session cannot keep still plays, unsaved.
+ */
+export function loadCoopGuestSessionCareer(session: Storage): CareerProfile | null {
+  const choice = readCoopGuestQuickStart(session)
+  if (!choice) return null
+  const store = new CareerProfileStore(coopGuestSessionCareerStorage(session))
+  const kept = store.loadChecked().profile
+  if (kept?.faction === choice.faction) return kept
+  const built = buildCoopGuestQuickStartProfile(choice)
+  store.save(built)
+  return built
 }
 
 const MOUNT_NAMES: Partial<Record<string, string>> = { 'armored-horse': '重甲戰馬', 'snow-leopard': '雪豹' }

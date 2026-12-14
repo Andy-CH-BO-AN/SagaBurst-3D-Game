@@ -210,7 +210,7 @@ import { installTownStyles } from './TownUI'
 import { townWartimeHostile } from './TownWartime'
 import { TownWorld } from './TownWorld'
 import { coopSession } from '../coop/CoopLink'
-import { announceCoopScene, coopGuestCharacterAssets, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
+import { announceCoopScene, coopGuestCareerStorage, coopGuestCharacterAssets, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
 import { commitCoopRaceAward, parseCoopRaceAward } from '../coop/CoopRaceAward'
 import { formatCoopTownResultNotice, parseCoopTownResult } from '../coop/CoopTownResult'
 import type { CombatDamageContext } from '../combat/CombatAttribution'
@@ -305,6 +305,8 @@ export class TownScene {
   private coopHostHostile = false
   /** Guest with its own Career save: services commit there, character-only (never the host's world). */
   private coopOwnSave = false
+  /** The guest's own career is this tab's co-op character, not a Career save: kept for this co-op only. */
+  private coopSessionCareer = false
   /** Guest: its own arrows in the host's Town; hits are forwarded like its melee. */
   private readonly coopGuestArrows: ArrowProjectile[] = []
   /** Purely visual co-op arrows (host/partner shots on guest, guest shots on host). */
@@ -1281,8 +1283,11 @@ export class TownScene {
     for (const npc of NPC.live.collect(() => true)) npc.group.removeFromParent()
     for (const mount of Mount.live.collect(mount => !own.has(mount))) mount.group.removeFromParent()
     // Services, equipment and mounts now use the guest's own save; the host's copy only built the world.
-    const ownStore = new CareerProfileStore(localStorage), ownProfile = ownStore.loadChecked().profile
+    // Without a Career save, this tab's co-op character (quick start) is the guest's own career for these services.
+    const ownStorage = coopGuestCareerStorage() ?? localStorage
+    const ownStore = new CareerProfileStore(ownStorage), ownProfile = ownStore.loadChecked().profile
     if (ownProfile) { this.store = ownStore; this.profile = ownProfile; this.coopPlayerSource = null; this.coopOwnSave = true }
+    this.coopSessionCareer = Boolean(ownProfile) && ownStorage !== localStorage
     // Stand beside the host instead of inside it.
     if (this.player.currentMount) { this.player.currentMount.group.position.x += 2.5; this.player.syncMountTransform() }
     else this.player.group.position.x += 2.5
@@ -1326,7 +1331,7 @@ export class TownScene {
         const award = parseCoopRaceAward(message.award)
         if (!award) return
         // The one write to the guest's own save in co-op: this race's win.
-        const result = commitCoopRaceAward(award)
+        const result = commitCoopRaceAward(award, coopGuestCareerStorage() ?? localStorage)
         this.reloadCoopGuestProfile()
         this.coopGuestRaceText = 'merit' in result ? `你贏得賽馬！軍功 +${result.merit}（已存入你自己的生涯存檔）` : result.error
       }),
@@ -4840,7 +4845,7 @@ export class TownScene {
    * captured into it, unlike the ordinary Town commit.
    */
   private commitCoopGuestProfile(profile: CareerProfile): boolean {
-    if (!this.coopOwnSave) { this.notice = '這台電腦沒有生涯存檔，合作時不能用城鎮服務。'; return false }
+    if (!this.coopOwnSave) { this.notice = '這台電腦沒有生涯存檔，也還沒選出征身分，合作時不能用城鎮服務。'; return false }
     const latest = this.store.loadChecked()
     if (latest.error || !latest.profile || latest.profile.tutorial?.careerId !== this.profile.tutorial?.careerId
       || profile.tutorial?.careerId !== this.profile.tutorial?.careerId) {
@@ -5266,7 +5271,8 @@ export class TownScene {
         totalMerit: own.totalMerit,
         banner: this.coopHostHostile
           ? { tone: 'alert', title: '全鎮追擊中 · 服務暫停' }
-          : this.coopOwnSave ? { tone: 'info', title: '可使用商店、坐騎、HR 與晉升', detail: '任務由主機接取' }
+          : this.coopOwnSave ? { tone: 'info', title: '可使用商店、坐騎、HR 與晉升',
+            detail: this.coopSessionCareer ? '這次合作的角色，離開分頁後不保留 · 任務由主機接取' : '任務由主機接取' }
             : { tone: 'info', title: '沒有生涯存檔：城鎮服務不開放', detail: 'Tab 背包照常可用 · 任務由主機接取' },
       })
     } else {

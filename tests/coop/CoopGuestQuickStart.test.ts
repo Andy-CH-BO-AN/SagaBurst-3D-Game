@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { consumeCoopGuestLaunch, coopGuestOwnSquad, coopGuestPlayerSource, listenForCoopLaunch, releaseCoopGuestHeldLaunch, type CoopLaunchPayload } from '../../src/coop/CoopLaunch'
+import { consumeCoopGuestLaunch, coopGuestCareerStorage, coopGuestOwnSquad, coopGuestPlayerSource, listenForCoopLaunch, releaseCoopGuestHeldLaunch, type CoopLaunchPayload } from '../../src/coop/CoopLaunch'
 import { fullQuickStart, writeCoopGuestQuickStart } from '../../src/coop/CoopGuestQuickStart'
 import { coopSession } from '../../src/coop/CoopLink'
+import { CareerProfileStore } from '../../src/career/CareerProfileStore'
 import { COOP_PROTOCOL_VERSION } from '../../src/coop/CoopProtocol'
 import { installGameStorageOverride } from '../../src/save/GameStorage'
 import { coopBridgeDouble } from '../helpers/coopBridgeDouble'
@@ -41,6 +42,27 @@ describe('Co-op guest without a Career save', () => {
     expect(character).toMatchObject({ faction: 'viking', rank: 'commander', selectedMountId: 'snow-leopard' })
     expect(coopGuestOwnSquad()).toHaveLength(30)
     expect(coopGuestOwnSquad()[0]).toMatchObject({ characterTier: 5, heavyCavalry: true, visualAssetId: 'viking-heavy-hero-t5' })
+    expect(localStorage.length).toBe(0)
+  })
+
+  it('keeps what the quick-start character earns in Town for the next scene of this tab, never in a Career save', () => {
+    globals.window = { sagaburstCoop: double.bridge, location: { pathname: '/', search: '', assign: vi.fn() } }
+    globals.localStorage = new MemoryStorage()
+    globals.sessionStorage = new MemoryStorage()
+    expect(writeCoopGuestQuickStart(sessionStorage, fullQuickStart('roman'))).toBe(true)
+    const launch = (id: string) => sessionStorage.setItem('sagaburst_coop_guest_launch',
+      JSON.stringify({ id, version: COOP_PROTOCOL_VERSION, scene: 'town', local: {}, session: {} } satisfies CoopLaunchPayload))
+
+    launch('town-1')
+    consumeCoopGuestLaunch(true)
+    // A Town service commits through the guest's own career storage, as it would to a Career save.
+    const store = new CareerProfileStore(coopGuestCareerStorage()!)
+    const bought = store.loadChecked().profile!
+    expect(store.save({ ...bought, availableMerit: 1234 })).toBe(true)
+
+    launch('game-2')
+    consumeCoopGuestLaunch(true)
+    expect(coopGuestPlayerSource(null)!.read()).toMatchObject({ faction: 'roman', rank: 'commander', availableMerit: 1234 })
     expect(localStorage.length).toBe(0)
   })
 })

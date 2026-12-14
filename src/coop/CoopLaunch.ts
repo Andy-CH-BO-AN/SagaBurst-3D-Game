@@ -17,7 +17,7 @@ import { CAREER_STORAGE_KEY, CareerProfileStore } from '../career/CareerProfileS
 import { DEFENSE_CAMPAIGN_PROGRESS_STORAGE_KEY } from '../campaign/CampaignProgress'
 import { installGameStorageOverride, MemoryStorage } from '../save/GameStorage'
 import { SAVE_KEY } from '../save/SaveManager'
-import { buildCoopGuestQuickStartProfile, COOP_GUEST_QUICK_START_KEY, readCoopGuestQuickStart } from './CoopGuestQuickStart'
+import { COOP_GUEST_QUICK_START_KEY, COOP_GUEST_SESSION_CAREER_KEY, coopGuestSessionCareerStorage, loadCoopGuestSessionCareer, readCoopGuestQuickStart } from './CoopGuestQuickStart'
 import { coopSession, type CoopMessage } from './CoopLink'
 import { COOP_PROTOCOL_VERSION } from './CoopProtocol'
 
@@ -30,7 +30,7 @@ const GUEST_RESTORE_KEY = 'sagaburst_coop_session_restore'
  * survives the page reload.
  */
 const HOST_PENDING_SCENE_KEY = 'sagaburst_coop_town_return'
-const COOP_SESSION_KEYS = new Set([GUEST_LAUNCH_KEY, GUEST_SESSION_BACKUP_KEY, GUEST_RESTORE_KEY, HOST_PENDING_SCENE_KEY, 'sagaburst_coop_link', COOP_GUEST_QUICK_START_KEY])
+const COOP_SESSION_KEYS = new Set([GUEST_LAUNCH_KEY, GUEST_SESSION_BACKUP_KEY, GUEST_RESTORE_KEY, HOST_PENDING_SCENE_KEY, 'sagaburst_coop_link', COOP_GUEST_QUICK_START_KEY, COOP_GUEST_SESSION_CAREER_KEY])
 const SHARED_LOCAL_KEYS = [CAREER_STORAGE_KEY, SAVE_KEY, DEFENSE_CAMPAIGN_PROGRESS_STORAGE_KEY]
 
 /** The host scene the guests mirror: a Game battlefield, the Career Town, a duel arena, an Arena Squad Trial or a prison break. */
@@ -162,6 +162,8 @@ export function announceCoopHostAway(): void {
 let guestLaunchId: string | null = null
 let guestOwnSquad: CareerPersonalSquadMember[] = []
 let guestOwnProfile: CareerProfile | null = null
+/** Where the guest's own career lives: its Career save, or this tab's co-op character; null when it has neither. */
+let guestCareerStorage: Storage | null = null
 /**
  * The character this guest plays: its own save, or a fresh recruit of the host's faction when this
  * computer has no readable Career save. Never the host's own character.
@@ -201,16 +203,22 @@ export function mergeSkillProgress(saved: SkillStateInput | undefined, gained: S
  * this computer has no Career save, or when that save now belongs to another career.
  */
 export function commitCoopGuestSkills(skills: SkillState): boolean {
-  if (!guestLaunchId || !guestOwnProfile) return false
-  const store = new CareerProfileStore(localStorage)
+  if (!guestLaunchId || !guestCareerStorage || !guestCharacter) return false
+  const store = new CareerProfileStore(guestCareerStorage)
   const latest = store.loadChecked().profile
-  if (!latest || latest.tutorial?.careerId !== guestOwnProfile.tutorial?.careerId) return false
+  if (!latest || latest.tutorial?.careerId !== guestCharacter.tutorial?.careerId) return false
   const next = cloneCareerProfile(latest)
   next.skills = mergeSkillProgress(latest.skills, skills)
   if (!store.save(next)) return false
-  guestOwnProfile = next
+  if (guestOwnProfile) guestOwnProfile = next
   return true
 }
+
+/**
+ * The guest's own career storage for Town services and awards: its Career save, or this tab's co-op character
+ * (picked in the quick start). Null outside a guest page or when the guest has neither.
+ */
+export function coopGuestCareerStorage(): Storage | null { return guestLaunchId ? guestCareerStorage : null }
 
 /**
  * Co-op guest: its own character (faction look, hero/tier, HP, skills, equipment, mounts) from its own
@@ -221,7 +229,7 @@ export function commitCoopGuestSkills(skills: SkillState): boolean {
  */
 export function coopGuestPlayerSource(host: CareerProfile | null | undefined): CoopPlayerSource | null {
   if (!guestLaunchId || !guestCharacter) return null
-  const ownSave = guestOwnProfile !== null
+  const ownSave = guestCareerStorage !== null
   let working = cloneCareerProfile(guestCharacter)
   working.activeMission = host?.activeMission ? { ...structuredClone(host.activeMission), mountState: undefined } : undefined
   working.activeOutpostMission = host?.activeOutpostMission ? structuredClone(host.activeOutpostMission) : undefined
@@ -335,8 +343,10 @@ export function consumeCoopGuestLaunch(asGuest = true): { scene: CoopSceneKind; 
   // No save of its own: the start picked in this tab, else a fresh recruit of the host's faction; never the host's character.
   let hostFaction: CareerProfile['faction'] | undefined
   try { hostFaction = new CareerProfileStore(hostStorage).loadChecked().profile?.faction } catch { hostFaction = undefined }
-  guestCharacter = guestOwnProfile ?? coopGuestQuickStartCharacter() ?? createCareerProfile(hostFaction ?? 'roman')
-  // The guest commands its own HR squad: from its save, or the squad it picked for this tab.
+  const sessionCareer = guestOwnProfile ? null : coopGuestQuickStartCharacter()
+  guestCareerStorage = guestOwnProfile ? localStorage : sessionCareer ? coopGuestSessionCareerStorage(sessionStorage) : null
+  guestCharacter = guestOwnProfile ?? sessionCareer ?? createCareerProfile(hostFaction ?? 'roman')
+  // The guest commands its own HR squad: from its save, or the squad of this tab's co-op character.
   if (!guestOwnProfile) guestOwnSquad = guestCharacter.personalSquad?.members.map(member => structuredClone(member)) ?? []
   guestLaunchId = payload.id
   guestScene = payload.scene
@@ -345,9 +355,7 @@ export function consumeCoopGuestLaunch(asGuest = true): { scene: CoopSceneKind; 
 
 /** The character picked in this tab's quick start, or null without a usable pick. */
 function coopGuestQuickStartCharacter(): CareerProfile | null {
-  const choice = readCoopGuestQuickStart(sessionStorage)
-  if (!choice) return null
-  try { return buildCoopGuestQuickStartProfile(choice) }
+  try { return loadCoopGuestSessionCareer(sessionStorage) }
   catch (error) { console.warn('[coop] quick start could not be built', error); return null }
 }
 
