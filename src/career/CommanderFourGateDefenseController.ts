@@ -78,6 +78,8 @@ const RAMP_TESTUDO_MAX_WIDTH = 8
  * each halts this far outside the gate and storms it from there.
  */
 /** `chargeDistance`: a block breaks into its charge at the gate this far out (m). */
+/** A wall testudo walking to another vehicle's mouth: the pace of its lead point (m/s) and when it has arrived (m). */
+const WALL_TESTUDO_MARCH = { pace: 1.6, arrival: .5 } as const
 const GATE_TESTUDO = { lateral: 5, rearGap: 20, standoff: 8, minimumPace: 1.6, chargeDistance: 50 } as const
 /** Archers and heavy cavalry muster this far outside the south wall (m), behind the army; the gate
  * testudos start level with the vehicles' fronts (`vanguardFront`). */
@@ -157,8 +159,10 @@ export class CommanderFourGateDefenseController {
   private readonly vanguards = new Map<number, { key: string; members: NPC[]; position: THREE.Vector3; group: { rotation: { y: number } }; stop: THREE.Vector3 }>()
   /** The heavy cavalry wedge's leader point while it waits. */
   private heavyWedge?: { key: string; position: THREE.Vector3; group: { rotation: { y: number } } }
-  /** Wall testudos already sent to their own (or the nearest) docked vehicle. */
-  private readonly wallTestudoOrders = new Set<TownSiegeRampId>()
+  /** Each wall testudo sent in: the docked vehicle whose mouth it now fights at (its own, or the nearest). */
+  private readonly wallTestudoOrders = new Map<TownSiegeRampId, TownSiegeRampId>()
+  /** Wall testudos marching along the walk to another vehicle's mouth: the point their block follows. */
+  private readonly wallTestudoMarches = new Map<TownSiegeRampId, { position: THREE.Vector3; group: { rotation: { y: number } }; end: THREE.Vector3 }>()
 
   constructor(private readonly actorFactory: CareerActorFactory, private readonly residents: readonly CommanderTownResident[],
     private readonly player: () => Player, private readonly readProfile: () => CareerProfile,
@@ -665,35 +669,93 @@ export class CommanderFourGateDefenseController {
   }
 
   /**
-   * Each wall testudo goes at the enemy once its own vehicle docks. One whose vehicle can no longer
-   * dock marches to the nearest vehicle that has, and fights there. Each order is given once.
+   * Each wall testudo goes at the enemy once its own vehicle docks. Whenever the vehicle it fights at
+   * (its own, or one it moved to) is destroyed or abandoned, docked or not, it re-forms at the nearest
+   * vehicle still docked, marching there shields toward its way (not sidling square to the wall) and
+   * turning out to the field on arrival. With every vehicle lost it breaks up and charges. Derived
+   * from the vehicles' saved states alone, so a reload reaches the same posts.
    */
-  private updateWallTestudos(): void {
+  private updateWallTestudos(dt: number): void {
     const siege = this.fourGateSiege, formations = this.formations, deployment = this.deployment
     if (!siege || !formations || !deployment || this.defenderChargeKeys.has('wall')) return
+    const allLost = siege.ramps.size > 0 && [...siege.ramps.values()].every(ramp => fourGateSiegeVehicleDisabled(ramp.controller.state))
     for (const [rampId, ids] of deployment.wallTestudos) {
       const key = `wall:${rampId}`
-      if (this.wallTestudoOrders.has(rampId) || !formations.has(key)) continue
-      const state = siege.ramps.get(rampId)?.controller.state
-      if (state === 'DOCKED') { this.wallTestudoOrders.add(rampId); formations.command(key, 'attack'); continue }
-      if (!fourGateSiegeVehicleDisabled(state)) continue
-      const own = deployment.docks.get(rampId)!
-      let target: THREE.Vector3 | undefined, best = Infinity
+      if (this.defenderChargeKeys.has(key) || !formations.has(key)) { this.wallTestudoMarches.delete(rampId); continue }
+      if (allLost) { this.wallTestudoMarches.delete(rampId); this.chargeDefenders(key, ids); continue }
+      const post = this.wallTestudoOrders.get(rampId) ?? rampId
+      const state = siege.ramps.get(post)?.controller.state
+      if (!this.wallTestudoOrders.has(rampId) && state === 'DOCKED') {
+        this.wallTestudoOrders.set(rampId, rampId); formations.command(key, 'attack'); continue
+      }
+      if (!fourGateSiegeVehicleDisabled(state)) {
+        const march = this.wallTestudoMarches.get(rampId)
+        if (march && this.advanceWallTestudoMarch(march, dt)) {
+          this.wallTestudoMarches.delete(rampId)
+          this.formWallTestudoAt(key, ids, deployment.docks.get(post)!)
+        }
+        continue
+      }
+      const from = deployment.docks.get(post)!
+      let target: TownSiegeRampId | undefined, best = Infinity
       for (const [other, ramp] of siege.ramps) {
         const dock = deployment.docks.get(other)
-        if (other === rampId || ramp.controller.state !== 'DOCKED' || !dock) continue
-        const distance = Math.hypot(dock.x - own.x, dock.z - own.z)
-        if (distance < best) { best = distance; target = dock }
+        if (other === post || ramp.controller.state !== 'DOCKED' || !dock) continue
+        const distance = Math.hypot(dock.x - from.x, dock.z - from.z)
+        if (distance < best) { best = distance; target = other }
       }
       if (!target) continue
-      this.wallTestudoOrders.add(rampId)
-      const members = ids.map(id => this.actorsById.get(id)).filter((npc): npc is NPC => Boolean(npc && !npc.dead && !this.isPlayerCommanded(npc)))
-      const { outward } = townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE)
-      formations.dissolve(key)
-      formations.open({ key, actors: members, forward: { x: outward.x, z: outward.z }, mode: 'attack',
-        at: { center: { x: target.x, y: target.y, z: target.z } } })
+      this.wallTestudoOrders.set(rampId, target)
+      this.marchWallTestudo(rampId, key, ids, deployment.docks.get(target)!)
     }
   }
+
+  private wallTestudoMembers(ids: readonly string[]): NPC[] {
+    return ids.map(id => this.actorsById.get(id)).filter((npc): npc is NPC => Boolean(npc && !npc.dead && !this.isPlayerCommanded(npc)))
+  }
+
+  /** Forms the block at `dock` facing the field, and sends it at the enemy. */
+  private formWallTestudoAt(key: string, ids: readonly string[], dock: THREE.Vector3): void {
+    const { outward } = townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE)
+    this.formations?.dissolve(key)
+    this.formations?.open({ key, actors: this.wallTestudoMembers(ids), forward: { x: outward.x, z: outward.z }, mode: 'attack',
+      at: { center: { x: dock.x, y: dock.y, z: dock.z } } })
+  }
+
+  /**
+   * Re-forms the block where it stands facing `dock`, then walks it there behind a point that moves
+   * along the wall walk: a block facing along the walk is a plain column, so the shields lead the way.
+   */
+  private marchWallTestudo(rampId: TownSiegeRampId, key: string, ids: readonly string[], dock: THREE.Vector3): void {
+    const members = this.wallTestudoMembers(ids)
+    this.wallTestudoMarches.delete(rampId)
+    if (!members.length) return
+    const start = members.reduce((sum, npc) => sum.add(npc.combatPosition), new THREE.Vector3()).divideScalar(members.length)
+    const dx = dock.x - start.x, dz = dock.z - start.z, length = Math.hypot(dx, dz)
+    if (length < WALL_TESTUDO_MARCH.arrival) { this.formWallTestudoAt(key, ids, dock); return }
+    const ahead = BATTLE_FORMATION.followDistance / length
+    // The block trails the point by the follow distance, so the point runs that far past each end.
+    const position = new THREE.Vector3(start.x + dx * ahead, dock.y, start.z + dz * ahead)
+    const end = new THREE.Vector3(dock.x + dx * ahead, dock.y, dock.z + dz * ahead)
+    const group = { rotation: { y: Math.atan2(dx, dz) } }
+    const leader: BattleFormationLeader = { combatPosition: position, group, dead: false }
+    this.formations?.dissolve(key)
+    if (!this.formations?.open({ key, actors: members, forward: { x: dx / length, z: dz / length }, mode: 'follow', leader: () => leader,
+      at: { center: { x: start.x, y: start.y, z: start.z } } })) { this.formWallTestudoAt(key, ids, dock); return }
+    this.wallTestudoMarches.set(rampId, { position, group, end })
+  }
+
+  /** Moves the march point on; true once the block has reached the mouth. */
+  private advanceWallTestudoMarch(march: { position: THREE.Vector3; end: THREE.Vector3 }, dt: number): boolean {
+    const { position, end } = march
+    const remaining = Math.hypot(end.x - position.x, end.z - position.z)
+    if (remaining < WALL_TESTUDO_MARCH.arrival) return true
+    const step = Math.min(remaining, WALL_TESTUDO_MARCH.pace * dt) / remaining
+    position.x += (end.x - position.x) * step
+    position.z += (end.z - position.z) * step
+    return false
+  }
+
 
   /**
    * Soldiers who march with a siege vehicle do it as one testudo: its front rank `behind` metres
@@ -1057,7 +1119,7 @@ export class CommanderFourGateDefenseController {
     this.updateVanguardTestudos(dt)
     this.updateArchers()
     this.updateHeavyCavalry(dt)
-    this.updateWallTestudos()
+    this.updateWallTestudos(dt)
     this.updateDefenderCharges(grid, dt)
     this.openingFormations?.update(dt)
   }
@@ -1516,7 +1578,7 @@ export class CommanderFourGateDefenseController {
   private disposeAttackers(): void {
     for (const key of this.attackerFormationKeys) this.openingFormations?.dissolve(key)
     this.attackerFormationKeys.clear(); this.freshAttackerIds.clear(); this.vanguards.clear()
-    this.heldAttackers.clear(); this.archerPostCache = undefined; this.heavyWedge = undefined; this.heavyWedgeOrder = undefined; this.wallTestudoOrders.clear()
+    this.heldAttackers.clear(); this.archerPostCache = undefined; this.heavyWedge = undefined; this.heavyWedgeOrder = undefined; this.wallTestudoOrders.clear(); this.wallTestudoMarches.clear()
     this.chargedDefenders.clear(); this.defenderChargeKeys.clear(); this.defenderChargeClock = 0
     this.spawnBatch?.cancel(); this.spawnBatch = undefined
     this.fourGateSiege?.dispose(); this.fourGateSiege = undefined
