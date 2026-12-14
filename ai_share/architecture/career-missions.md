@@ -67,7 +67,7 @@
 - 部署：`CommanderFourGateDefenseDeployment` 依真實 walk surfaces 與實體障礙選站。攻城車以 `COMMANDER_FOUR_GATE_SIEGE_LANES`（南門左右各兩條車道，依 `spread` 偏好沿城牆分散在離門約 40m 與 90m 處，取最接近的合法位置）規劃；`townSiegeLaneMaxLateral` 是規劃與存檔解析共用的離門上限（無 `spread` 65m，有 `spread` 130m）；`FOUR_GATE_SIEGE_ESCORT_CLEARANCE.edgeReserve` 讓車隊集結點離開南方邊界的山賊營地。城牆龜甲陣佔各車接牆口最近的走道；城樓遊俠佔 gatehouse 窗口；城牆弓兵三排（後排只需較遠的射線越過城垛）避開接牆口、樓梯、城樓與牆角後平均散開。
 - 攻方行為：
   - 護車龜甲陣（`CommanderInfantryEscort`，checkpoint v2）跟在本車後方，本車 DOCKED／毀棄／停滯／全組死亡時保存 receipt，再經 `TownFourGateSiege.resumeExternalMovement` 從本車接牆口入城。
-  - 門前龜甲陣前排與攻城車車頭同線出發（後兩塊再往後 20m），弓兵集結在登城部隊之後（城外約 196m），重騎兵隊（門右側車道）最後（約 226m）。
+  - 門前龜甲陣前排與攻城車車頭同線出發（後兩塊再往後 20m），弓兵集結在登城部隊之後（城外約 196m），重騎兵隊（門右側車道）最後（約 226m）。這兩個距離以離地圖邊界最遠的南門為準；離邊界較近的門（東、北、西）按少掉的空間往內收（`commanderFourGateRearMuster`），後排才不會落到地圖外。
   - 門前龜甲陣跟著推進最快的攻城車（不比它的推進比例更靠前；重騎兵跟進也用同一進度），走到離城門 50m、任一車接牆、城門開啟或陣形散掉即 Charge。散陣後以 `gate-infantry` 角色只攻本門：城門關閉時砍城門，不改走已接牆的坡道，也不追城牆上的守軍；城破後從城門衝進去，地面上（任何區域）的守軍優先，城牆或塔上的守軍最後才打，不會跑去爬攻城車坡道。
   - 弓兵在全軍後方集結；開戰即以 `formation` 走向各自射擊位（城外約 56–67m 四排，沿整面南牆從門左約 100m 到門右約 110m 平均分配，避開門前通道、重騎兵車道與各攻城車車道），速度略快於攻城車但不與其同步。到位或途中被打即改 Attack。射擊位由 roster 順序決定，reload 時仍在行軍（`formation`）的弓兵重新派往原射擊位。
   - 重騎兵以錐形陣在城門右側約 22m 的自己車道上、全軍後方跟進，停在城外 100m，不與門前龜甲陣共用通道。攻方傷亡達 40%、城門被攻破（不再是關閉狀態）或有騎手先被打，保存一次性的 `heavyCavalryCharged` 後衝鋒：以 `gate-cavalry` 角色只攻城門：城門仍關則散陣砍城門，城門已破則錐形陣下 Attack 命令衝向城鎮中心，遇敵自動衝鋒。
@@ -86,7 +86,7 @@
 
 - 版面只由任務 ID 決定（`isCommanderFullSiegeMission`，定義在無依賴的 `CommanderFullSiegeId.ts`）：`createCommanderMission` 保證 ID 帶 `commander-full-siege-` 前綴；parser 拒絕模板與 ID 不一致的存檔。
 - 每座門（北、南、東、西）都複製南門的攻方 920 人與守方 1–8 隊編制：攻方 3,680 人、16 台攻城車（`commanderFourGateSiegeLanes`）。守方每門兩隊、每隊 200 人：1、2 隊北門，3、4 隊南門，5、6 隊東門，7、8 隊西門（牆上與門後各一隊）。原生居民只補南門座位，所以 Town 居民的任務身分與單門相同；其餘為 `<mission>:<gate>:garrison:<gateSquad>:<n>`。
-- 0 號中央騎兵 200 騎：8 名軍官、24 名 T4 重騎兵（`<mission>:reserve:rider:<n>`）、168 名 T3 長槍騎兵，比例同單門；城鎮中心後方 20 騎一排。城內預備弓兵 200 名（三組 60／80／60）；每門各 50 名城垛弓兵。
+- 0 號中央騎兵 200 騎：8 名軍官、24 名 T4 重騎兵（`<mission>:reserve:rider:<n>`，和城門駐軍一樣由任務自己生成，不是城鎮居民；`commanderFourGateNativeSquadIds` 是出發前「城鎮必須已有哪些居民」的唯一判斷）、168 名 T3 長槍騎兵，比例同單門；城鎮中心後方 20 騎一排。城內預備弓兵 200 名（三組 60／80／60）；每門各 50 名城垛弓兵。
 - 城鎮中心龜甲陣 100 人：原 50 人，加 35 名百夫長級劍兵（`:hall:sword:20-54`）與 15 名 T4 遊俠（`:hall:ranger:<n>`，排在盾後）。`planFourGateHallTestudo` 對 50 人以上的隊伍改試較寬的方陣；維京長屋柱列太密，最後允許方陣跨過屋柱（柱子只推開壓到的少數人，牆、門與家具仍須淨空）。
 - 指令隊容量：只有全開任務的官方授權接受每隊 200 人（`MAX_COMMANDER_MISSION_SQUAD_SIZE`），其他授權與自訂戰鬥維持 50 人上限。
 - 部署：西門內院有建築與巨鷹進場航道，拒馬龜甲陣在一般站位用完後才沿城牆延伸；其他門與單門任務站位相同。

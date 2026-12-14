@@ -25,8 +25,12 @@ const townGateEdgeRoom = (gateId: TownGateId) => {
  * gate-relative depth as the gate with the most room.
  */
 export function townSiegeWorldEdgeInset(gateId: TownGateId) {
-  const deepest = Math.max(...TOWN_GATES.map(g => townGateEdgeRoom(g.id)))
-  return Math.max(TOWN_SIEGE_MIN_WORLD_EDGE_INSET, TOWN_SIEGE_WORLD_EDGE_INSET - (deepest - townGateEdgeRoom(gateId)))
+  return Math.max(TOWN_SIEGE_MIN_WORLD_EDGE_INSET, TOWN_SIEGE_WORLD_EDGE_INSET - townGateRoomShortfall(gateId))
+}
+
+/** How much less room (m) `gateId` has before the world edge than the gate with the most room. */
+export function townGateRoomShortfall(gateId: TownGateId) {
+  return Math.max(...TOWN_GATES.map(g => townGateEdgeRoom(g.id))) - townGateEdgeRoom(gateId)
 }
 export type TownSiegeApproach = 'near-wall' | 'world-edge'
 /** Optional mounted escort envelope behind the complete vehicle, including body radius. */

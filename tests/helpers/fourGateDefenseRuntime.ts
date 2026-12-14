@@ -1,4 +1,4 @@
-import { commanderFourGateGarrisonSlots, commanderFourGateGroundResidents, FOUR_GATE_RESERVE_SQUAD, prepareFourGateGroundResident } from '../../src/career/CommanderFourGateDefenseRoster'
+import { commanderFourGateGroundResidents, commanderFourGateNativeSquadIds, FOUR_GATE_RESERVE_SQUAD, prepareFourGateGroundResident } from '../../src/career/CommanderFourGateDefenseRoster'
 import { isCommanderFourGateCurtainArcher, isCommanderFourGateNorthReserveArcher, isCommanderFourGateHallTrooper } from '../../src/town/TownNativeGuardIdentity'
 import type { ActiveCareerMission } from '../../src/career/CareerMissionState'
 import type { CareerProfile } from '../../src/career/CareerProfile'
@@ -17,8 +17,8 @@ const SERVICE_ROLES: Record<string, TownRole> = { commander: 'commander', 'hr-of
 
 export function fourGateNativeSpecs(mission: ActiveCareerMission) {
   const authored = new Map(townAuthoredRoster().map(spec => [spec.id, spec]))
-  const garrison = new Set(commanderFourGateGarrisonSlots(mission.id).map(slot => slot.actorId))
-  const nativeIds = [...mission.friendlyActorIds.filter(id => !garrison.has(id)),
+  // Only Town residents are natives: the mission spawns its garrison and plaza riders itself, as in Town.
+  const nativeIds = [...commanderFourGateNativeSquadIds(mission.id, mission.friendlyActorIds),
     ...(mission.fourGateDefense?.autonomousActorIds ?? []).filter(id => !isCommanderFourGateCurtainArcher(id) && !isCommanderFourGateNorthReserveArcher(id) && !isCommanderFourGateHallTrooper(id))]
   const ground = commanderFourGateGroundResidents()
   const reserve = mission.officialSquad!.squads!.find(squad => squad.squadId === FOUR_GATE_RESERVE_SQUAD)!.actorIds

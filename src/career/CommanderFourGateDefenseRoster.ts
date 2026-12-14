@@ -367,6 +367,18 @@ export function commanderFourGateGarrisonSlots(missionId: string): CommanderFour
   return commanderFourGateDefenderSlots(missionId).filter(slot => !slot.native)
 }
 
+/** Every squad member the mission spawns itself (gate garrison and, in the full siege, the plaza heavy riders);
+ * the rest of the squads are Town residents. */
+export function commanderFourGateMissionSpawnedSquadIds(missionId: string): string[] {
+  return [...commanderFourGateGarrisonSlots(missionId).map(slot => slot.actorId), ...commanderFourGateReserveRiderIds(missionId)]
+}
+
+/** The friendly squad members the Town scene must already hold as residents before the mission starts. */
+export function commanderFourGateNativeSquadIds(missionId: string, friendlyActorIds: readonly string[]): string[] {
+  const spawned = new Set(commanderFourGateMissionSpawnedSquadIds(missionId))
+  return friendlyActorIds.filter(id => !spawned.has(id))
+}
+
 export function commanderFourGateMissionSquads(missionId: string): OfficialCommandSquad[] {
   const seats = commanderFourGateDefenderSlots(missionId), size = commanderFourGateSquadSize(missionId)
   const squadIds = [...new Set(seats.map(seat => seat.squadId))]
