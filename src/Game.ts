@@ -508,6 +508,8 @@ export class Game {
         || Boolean(savedInventory?.items?.some(item => item.id === T4_RANGER_BOW_RANGED_ID && item.quantity > 0))
       // Co-op guest: its own character (hero body, gear, mount) is built inside the host's mission.
       const coopCharacter = coopGuestCharacterAssets()
+      // Co-op guest: its own squad is mirrored from the host; this page must load those bodies and their gear too.
+      const coopSquad = coopCharacter ? coopGuestOwnSquad() : []
       const ownsCareerT4Bow = (personalProfile?.ownedWeapons.includes(T4_RANGER_BOW_RANGED_ID) ?? false)
         || Boolean(coopCharacter?.equipmentIds.includes(T4_RANGER_BOW_RANGED_ID))
       const usesPersonalT4Bow = personalMembers.some(member => member.type === 'ranger' || member.equipment?.ranged === T4_RANGER_BOW_RANGED_ID)
@@ -528,7 +530,7 @@ export class Game {
       const coopSelectedFeline = felineVariantFromMountId(coopCharacter?.mountId)
       if (coopSelectedFeline) felineVariants.add(coopSelectedFeline)
       if (personalSelectedFeline) felineVariants.add(personalSelectedFeline)
-      for (const member of personalMembers) {
+      for (const member of [...personalMembers, ...coopSquad]) {
         const memberFeline = felineVariantFromMountId(member.equipment?.mount)
         if (memberFeline) felineVariants.add(memberFeline)
       }
@@ -553,7 +555,7 @@ export class Game {
         game.clock.start(); requestAnimationFrame(game._loop)
         return game
       }
-      await Promise.all([prepareByzantineEquipment([...(coopCharacter?.equipmentIds ?? []), ...heavyPreload.equipmentIds, ...(rangerHorseArcherPlan ? rangerHorseArcherEquipmentIds(rangerHorseArcherPlan) : []), ...(battleConfig && !campaignConfig ? (['viking', 'roman'] as const).flatMap(faction => { const army = normalizeArmyConfig(battleConfig[faction], faction); return [...t5EquipmentIdsForArmy(army), ...t4EquipmentIdsForArmy(army)] }) : []), battleConfig?.playerLoadout?.meleeWeaponId, battleConfig?.playerLoadout?.shieldId, personalProfile?.equipment?.melee, personalProfile?.equipment?.shield, ...personalMembers.flatMap(member => { const { loadout } = personalMemberLoadout(member, personalProfile!.faction); return [loadout.meleeWeaponId, loadout.shieldId] })]), preloadPaladinEquipment(), preloadHighTierEquipment(), HumanoidAssetRegistry.preload(), HorseAssetRegistry.preload(renderer), BlackCatVisual.preloadVariants(felineVariants), SnowLeopardVisual.preload(), CorgiVisual.preload(), XongkoroVisual.preload()])
+      await Promise.all([prepareByzantineEquipment([...(coopCharacter?.equipmentIds ?? []), ...heavyPreload.equipmentIds, ...(rangerHorseArcherPlan ? rangerHorseArcherEquipmentIds(rangerHorseArcherPlan) : []), ...(battleConfig && !campaignConfig ? (['viking', 'roman'] as const).flatMap(faction => { const army = normalizeArmyConfig(battleConfig[faction], faction); return [...t5EquipmentIdsForArmy(army), ...t4EquipmentIdsForArmy(army)] }) : []), battleConfig?.playerLoadout?.meleeWeaponId, battleConfig?.playerLoadout?.shieldId, personalProfile?.equipment?.melee, personalProfile?.equipment?.shield, ...personalMembers.flatMap(member => { const { loadout } = personalMemberLoadout(member, personalProfile!.faction); return [loadout.meleeWeaponId, loadout.shieldId] }), ...coopSquad.flatMap(member => { const { loadout } = personalMemberLoadout(member, member.characterFaction); return [loadout.meleeWeaponId, loadout.shieldId] })]), preloadPaladinEquipment(), preloadHighTierEquipment(), HumanoidAssetRegistry.preload(), HorseAssetRegistry.preload(renderer), BlackCatVisual.preloadVariants(felineVariants), SnowLeopardVisual.preload(), CorgiVisual.preload(), XongkoroVisual.preload()])
       const heroAssets = new Set<HeroAssetId>()
       if (trainingGround) heroAssets.add('maki-archer-t4')
       if (rangerHorseArcherPlan) for (const assetId of RANGER_HORSE_ARCHER_HERO_ASSETS) heroAssets.add(assetId)
@@ -563,6 +565,10 @@ export class Game {
       if (benchmarkSettings) heroAssets.add(createHeroBenchmarkScenario(benchmarkSettings).assetId)
       for (const member of personalMembers) {
         const hero = personalMemberLoadout(member, personalProfile!.faction).hero
+        if (hero) heroAssets.add(hero.visualAssetId)
+      }
+      for (const member of coopSquad) {
+        const hero = personalMemberLoadout(member, member.characterFaction).hero
         if (hero) heroAssets.add(hero.visualAssetId)
       }
       if (campaignConfig?.careerMissionKind === 'outpost-relief') {
