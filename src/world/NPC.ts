@@ -4038,7 +4038,9 @@ export class NPC {
       return true
     }
     if (this.duelUnarmed && this.duelHostile) {
-      this.updateUnarmedDuel(dt, player, obstacles, cameraDistance, onHitEntity, navigationWorld)
+      // A co-op duel aims the opponent at the nearest living partner (setMissionCombatTarget); else the player.
+      const partner = this.missionCombatTarget instanceof NPC && !this.missionCombatTarget.dead ? this.missionCombatTarget : null
+      this.updateUnarmedDuel(dt, partner ?? player, obstacles, cameraDistance, onHitEntity, navigationWorld)
       return true
     }
 
