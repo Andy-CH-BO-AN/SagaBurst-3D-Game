@@ -35,7 +35,7 @@
 ## 指揮權
 
 - 任務屬於主機：主機照單人規則指揮正式部隊與自己的 HR；客機只能指揮自己的 HR 私兵。
-- 客機私兵來自客機存檔或本分頁的出征身分（`coopGuestOwnSquad`，唯讀），由主機以 `spawnPersonalSquadActor` 生成並模擬；不帶 `player-personal` ownership，`ArmyCommandController._acceptsNpc` 一律拒絕，主機選單碰不到。客機用只操作 `CoopGuestMission.ownSquad` 鏡像的指揮控制器，命令轉送主機套用；Follow 改為跟隨主機上的客機傀儡。客機列陣 command ID 依座位加偏移（`guestFormationId`），避免與主機及其他客機衝突。
+- 客機私兵來自客機存檔或本分頁的出征身分（`coopGuestOwnSquad`，唯讀），由主機以 `spawnPersonalSquadActor` 生成並模擬（主機先收下名單，場景的 `guestSquad` 允許時才生成：戰場隨時、城鎮只在任務期間；生成點用 `guestSquadSpot` 在客機身後找 `guestSquadSpotClear` 判定的空位，城鎮以 `civilianBodyClear` 判定；城鎮任務中由 `TownMissionCombat` 的 `coopGuestSquads` 當指揮部隊模擬）；不帶 `player-personal` ownership，`ArmyCommandController._acceptsNpc` 一律拒絕，主機選單碰不到。客機用只操作 `CoopGuestMission.ownSquad` 鏡像的指揮控制器，命令轉送主機套用；Follow 改為跟隨主機上的客機傀儡。客機列陣 command ID 依座位加偏移（`guestFormationId`），避免與主機及其他客機衝突。
 
 ## 城鎮
 

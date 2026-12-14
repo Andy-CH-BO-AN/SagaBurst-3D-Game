@@ -92,8 +92,10 @@ export interface CoopGamePort {
   readonly acceptsGuestHit?: (target: NPC | Mount) => boolean
   /** Scenes with their own damage rules (Town hostility) apply the guest's hit themselves; `attacker` is that guest's puppet. */
   readonly applyGuestHit?: (target: NPC | Mount, damage: number, context: CombatDamageContext, attacker: NPC) => void
-  /** Whether the guest's own HR squad joins this scene (battlefield missions only). */
+  /** Whether the guest's own HR squad joins this scene now (battlefields; Town only during a mission). Read each frame. */
   readonly guestSquad?: boolean
+  /** Host: whether a squad member's body fits at this point (no wall, building or prop); default: anywhere. */
+  readonly guestSquadSpotClear?: (x: number, z: number) => boolean
   /** Host: actors the guest's own melee/shots may target in scenes without a faction rule (arena opponent). */
   readonly guestTarget?: (npc: NPC) => boolean
   /**
@@ -251,6 +253,25 @@ function mountState(mount: Mount): CoopMountState {
  * The players never overlap: each computer pushes only its own Player (or the mount it rides) out of
  * the other players' bodies, whose positions their own computers own.
  */
+/**
+ * Where one guest squad member spawns: its rank-and-file spot behind the guest when that is clear, else the nearest
+ * clear point on rings around the guest (who stands somewhere open). Members never share a point.
+ */
+export function guestSquadSpot(wanted: { x: number; z: number }, anchor: { x: number; z: number }, taken: readonly { x: number; z: number }[],
+  clear?: (x: number, z: number) => boolean): { x: number; z: number } {
+  const free = (x: number, z: number): boolean => !taken.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < 1.6 ** 2) && (!clear || clear(x, z))
+  if (free(wanted.x, wanted.z)) return wanted
+  for (let ring = 1; ring <= 18; ring++) {
+    const radius = ring * 2.2, steps = Math.max(8, Math.round(2 * Math.PI * radius / 2.2))
+    for (let i = 0; i < steps; i++) {
+      const angle = i / steps * Math.PI * 2, x = anchor.x + Math.sin(angle) * radius, z = anchor.z + Math.cos(angle) * radius
+      if (free(x, z)) return { x, z }
+    }
+  }
+  // Nothing open within ~40 m: stand with the guest rather than inside a wall.
+  return { x: anchor.x, z: anchor.z }
+}
+
 export function separateLocalPlayerFromPeers(player: Player, peers: readonly NPC[], obstacles: readonly ObstacleData[]): void {
   for (const peer of peers) separateLocalPlayerFromPeer(player, peer, obstacles)
 }
@@ -372,7 +393,8 @@ export class CoopHostMission {
       }),
       link.on('fire', (message, from) => { const slot = this.slots.get(from); if (slot) this.showGuestProjectile(slot, message.f as FireEvent) }),
       link.on('guestSquad', (message, from) => {
-        const slot = port.guestSquad === false ? null : this.slotFor(from)
+        // Kept even while this scene refuses squads: a Town mission that starts later brings them in.
+        const slot = this.slotFor(from)
         if (slot) this.acceptGuestSquad(slot, message.members)
       }),
       link.on('order', (message, from) => { const slot = this.slots.get(from); if (slot) this.applySquadOrder(slot, message.o as SquadOrder) }),
@@ -395,6 +417,13 @@ export class CoopHostMission {
 
   /** The partner of a one-guest scene (Town, arenas): the lowest seat with a puppet. */
   get guestProxy(): NPC | null { return this.primarySlot()?.proxy ?? null }
+
+  /** Every connected guest's own squad member still standing (the host simulates them). */
+  get guestSquadActors(): NPC[] {
+    const out: NPC[] = []
+    for (const slot of this.slots.values()) for (const npc of slot.squad) if (!npc.dead) out.push(npc)
+    return out
+  }
 
   /** Every connected guest's puppet. */
   get guestProxies(): NPC[] {
@@ -537,7 +566,7 @@ export class CoopHostMission {
         this.updatePuppet(slot.proxy, dt, slot.proxy.group.position.distanceTo(this.port.camera.position))
         slot.proxy.fitMountedSeat()
       }
-      if (slot.pendingSquad && slot.proxy) {
+      if (slot.pendingSquad && slot.proxy && this.port.guestSquad !== false) {
         const members = slot.pendingSquad
         slot.pendingSquad = null
         void this.spawnGuestSquad(slot, members)
@@ -850,11 +879,15 @@ export class CoopHostMission {
     if (generation !== slot.squadGeneration || !this.link.isPeer(slot.seat)) return
     const batch = gameplayNpcSpawns.batch()
     slot.squadBatch = batch
+    const taken: { x: number; z: number }[] = []
     members.forEach((member, index) => batch.enqueue(`coop-guest:${slot.seat}:${member.id}`, () => {
       const anchor = slot.proxy?.combatPosition ?? this.port.player.position
       const yaw = slot.proxy?.group.rotation.y ?? 0
       const back = 3 + Math.floor(index / 6) * 2.2, side = (index % 6 - 2.5) * 2.2
-      const placement = { x: anchor.x - Math.sin(yaw) * back + Math.cos(yaw) * side, z: anchor.z - Math.cos(yaw) * back - Math.sin(yaw) * side, yaw }
+      const wanted = { x: anchor.x - Math.sin(yaw) * back + Math.cos(yaw) * side, z: anchor.z - Math.cos(yaw) * back - Math.sin(yaw) * side }
+      const spot = guestSquadSpot(wanted, anchor, taken, this.port.guestSquadSpotClear)
+      taken.push(spot)
+      const placement = { ...spot, yaw }
       const { npc, mount } = spawnPersonalSquadActor(this.port.scene, member, member.characterFaction, placement, this.port.combatEmit)
       // Not the host's 'player-personal' squad: host mission records and commands never claim it.
       npc.combatOwnership = undefined

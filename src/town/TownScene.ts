@@ -192,6 +192,7 @@ import { applyTownSkillXp } from './TownSkillProgression'
 import { isAutonomousTownGuard, isCommanderFourGateHallTrooper } from './TownNativeGuardIdentity'
 import { TownOutskirtsWarfareController } from './TownOutskirtsWarfareController'
 import { personalMemberLoadout, TownPersonalSquadController } from './TownPersonalSquadController'
+import { preloadPersonalSquadMember } from '../career/PersonalSquadRuntime'
 import { commitTownProfile, type TownProfileChange } from './TownProfileCommit'
 import { TownProjectileObstacles } from './TownProjectileObstacles'
 import { appendPersonalRecruitmentConfigurator } from './TownRecruitmentPanel'
@@ -210,7 +211,7 @@ import { installTownStyles } from './TownUI'
 import { townWartimeHostile } from './TownWartime'
 import { TownWorld } from './TownWorld'
 import { coopSession } from '../coop/CoopLink'
-import { announceCoopScene, coopGuestCareerStorage, coopGuestCharacterAssets, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
+import { announceCoopScene, coopGuestCareerStorage, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
 import { commitCoopRaceAward, parseCoopRaceAward } from '../coop/CoopRaceAward'
 import { formatCoopTownResultNotice, parseCoopTownResult } from '../coop/CoopTownResult'
 import type { CombatDamageContext } from '../combat/CombatAttribution'
@@ -483,8 +484,12 @@ export class TownScene {
       const playerHero = resolveCareerHeroAsset(profile)
       // Co-op guest: its own character (from its own save) walks in the host's Town.
       const coopCharacter = coopGuestCharacterAssets()
+      // Its own squad joins Town missions too, mirrored from the host: load those bodies, gear and mounts here as well.
+      const coopSquad = coopCharacter ? coopGuestOwnSquad() : []
       const coopPreload = coopCharacter ? [...(coopCharacter.hero ? [HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[coopCharacter.hero].descriptor)] : []),
-        prepareByzantineEquipment(coopCharacter.equipmentIds)] : []
+        prepareByzantineEquipment(coopCharacter.equipmentIds),
+        ...coopSquad.map(member => preloadPersonalSquadMember(member, member.characterFaction)),
+        ...(coopSquad.some(member => member.equipment.mount === 'armored-horse') ? [HorseAssetRegistry.preloadArmored(renderer)] : [])] : []
       const sceneContext = resolveCareerTownSceneContext(profile)
       // Veteran VI includes the opposing native population and may borrow home
       // residents. Resolve their actual civilian styles before queued spawning.
@@ -837,6 +842,7 @@ export class TownScene {
         personalSquad: () => this.personalSquad,
         patrol: () => this.patrol,
         raceActors: () => this.race?.actors ?? [],
+        coopGuestSquads: () => this.coopHost?.guestSquadActors ?? [],
         raceMounts: () => this.race?.allMounts ?? [],
         onActorMoved: npc => this.race?.observeActorMovement(npc),
         commandActors: () => {
@@ -1180,7 +1186,10 @@ export class TownScene {
       // The host reads every live actor in its Town; the guest only holds its mirrors.
       get npcs() { return guest ? town.coopGuestNpcs : NPC.live.collect(npc => inScene(npc.group), hostNpcs) },
       get mounts() { return guest ? town.coopGuestMounts : Mount.live.collect(mount => !mount.disposed && inScene(mount.group), hostMounts) },
-      arrows: this.coopVisualArrows, projectiles: true, selfUpdatesPuppets: true, guestSquad: false,
+      arrows: this.coopVisualArrows, projectiles: true, selfUpdatesPuppets: true,
+      // Guests bring their own squads into the host's Town missions (four-gate defense, field missions), not into peace.
+      get guestSquad() { return town.coopMissionTakesGuestSquads() },
+      guestSquadSpotClear: (x, z) => civilianBodyClear({ x, z }, town.world.obstacles, { radius: 1.1, height: 2.6 }),
       // Host: the four-gate defense, once the host's own claim is saved, by the host's saved result.
       ...(guest ? {} : { missionSettlement: () => {
         const active = town.profile.activeMission
@@ -1292,6 +1301,8 @@ export class TownScene {
     if (this.player.currentMount) { this.player.currentMount.group.position.x += 2.5; this.player.syncMountTransform() }
     else this.player.group.position.x += 2.5
     this.coopGuest = new CoopGuestMission(this.coopPort(true), reason => showCoopGuestEnd(reason))
+    // The host takes the squad only while it runs a Town mission; it follows this guest there.
+    this.coopGuest.deploySquad(coopGuestOwnSquad())
     // The host simulates the siege; this page's own vehicles give way to the host's mirror.
     if (this.defense instanceof CommanderFourGateDefenseController) this.defense.releaseForCoopGuest()
     this.personalCommandUI?.setEnabled(false)
@@ -1449,6 +1460,12 @@ export class TownScene {
   private get coopWorldKeepsRunning(): boolean {
     return Boolean(this.coopHost?.guestProxies.length && !this.result && !this.missionResultOpen
       && !this.spawnErrorShown && !this.deploymentFailed && !this.profile.activeRace && !this.retirementFinale?.active)
+  }
+
+  /** Host: a Town mission is running, so guests' own squads fight in it. */
+  private coopMissionTakesGuestSquads(): boolean {
+    const active = this.profile.activeMission
+    return Boolean(this.defense?.active || active && !active.result)
   }
 
   /** Host: the guests' living proxies, targets and fighters in a hostile Town. */
