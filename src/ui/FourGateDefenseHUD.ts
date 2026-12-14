@@ -115,6 +115,8 @@ export class FourGateDefenseHUD {
     this.hint.textContent = view.hint
     this.balance.style.width = `${view.friendlyPercent}%`
     for (const [id, nodes] of this.gates) nodes.root.hidden = !view.gates.some(gate => gate.id === id)
+    // 多門同時受攻時改成扁寬版面，城門橫排（窄螢幕 2×2），四個門都看得到。
+    this.element.dataset.gateCount = String(view.gates.length)
     for (const gate of view.gates) {
       const nodes = this.gates.get(gate.id)
       if (!nodes) continue

@@ -3162,7 +3162,7 @@ export class TownScene {
   private townParkedMountBlockers(except: Mount | null | undefined = this.player?.currentMount): { x: number; z: number; radius: number }[] {
     const raceOwn = new Set<Mount>(this.race?.allMounts ?? [])
     const all = new Set<Mount>([...(this.mounts ?? []), ...(this.combatMounts ?? []), ...(this.personalSquad?.mounts ?? []), ...(this.outskirts?.mounts ?? []),
-      ...(this.enemyEaglePatrol?.mounts ?? []), ...(this.defense?.enemyMounts ?? []), ...(this.temporaryMounts?.all ?? []),
+      ...(this.enemyEaglePatrol?.mounts ?? []), ...(this.defense?.enemyMounts ?? []), ...(this.defense?.garrisonMounts ?? []), ...(this.temporaryMounts?.all ?? []),
       ...(this.residents ?? []).flatMap(r => [r.homeMount, r.npc.mount].filter((m): m is Mount => Boolean(m)))])
     return [...all].filter(m => !m.dead && !m.disposed && !m.riderNpc && m !== except && !raceOwn.has(m)).map(m => ({
       x: m.group.position.x, z: m.group.position.z, radius: m.combatRadius,
@@ -4036,6 +4036,7 @@ export class TownScene {
     for (const mount of this.mounts ?? []) add(mount)
     for (const mount of this.mission?.battlefieldMounts ?? []) add(mount, true)
     for (const mount of this.defense?.enemyMounts ?? []) add(mount, true)
+    for (const mount of this.defense?.garrisonMounts ?? []) add(mount, true)
     for (const mount of this.duel?.allMounts ?? []) add(mount, true)
     for (const mount of this.race?.allMounts ?? []) add(mount)
     // Outskirts mounts keep their controller's lifetime, independently of mission settlement.
@@ -4727,7 +4728,7 @@ export class TownScene {
     // Use fresh owners rather than the per-frame combat list, which may predate restore/equipment.
     if (!civilianMountsClear(point, [
       ...this.mounts, ...this.residents.map(r => r.homeMount), this.careerMounts?.activeMount, this.player.currentMount,
-      ...(this.mission?.battlefieldMounts ?? []), ...(this.defense?.enemyMounts ?? []), ...(this.duel?.allMounts ?? []),
+      ...(this.mission?.battlefieldMounts ?? []), ...(this.defense?.enemyMounts ?? []), ...(this.defense?.garrisonMounts ?? []), ...(this.duel?.allMounts ?? []),
       ...(this.race?.allMounts ?? []), ...(this.outskirts?.mounts ?? []), ...(this.enemyEaglePatrol?.mounts ?? []),
       ...(this.personalSquad?.mounts ?? []), ...this.temporaryMounts.all,
     ], [reused, ...vacatingMounts], coveredRiders)) return false
@@ -5199,11 +5200,12 @@ export class TownScene {
     if (this.raceDeployFailedOnLoad && !this.panel && !this.result) { this.raceDeployFailedOnLoad = false; this.showRaceDeployFailure() }
     if (this.deploymentFailed && !this.spawnErrorShown) {
       this.spawnErrorShown = true
-      const panel = this.openPanel('部隊建立失敗', '空軍沒能出發，名冊都還在。再試一次，或重新載入繼續任務。')
+      const airFailed = this.enemyEaglePatrol?.batches.some(batch => batch.status === 'failed')
+      const panel = this.openPanel('部隊建立失敗', `${airFailed ? '空軍' : '部隊'}沒能出發，名冊都還在。再試一次，或重新載入繼續任務。`)
       if (this.defense instanceof CommanderFourGateDefenseController) this.button(panel, '重試敵軍部署', () => {
         this.dispose(); this.onRestart(this.profile)
       })
-      if (this.enemyEaglePatrol?.batches.some(batch => batch.status === 'failed')) this.button(panel, '重試空軍部署', () => {
+      if (airFailed) this.button(panel, '重試空軍部署', () => {
         this.enemyEaglePatrol?.retryFailedDeployment()
         if (!this.deploymentFailed) { this.spawnErrorShown = false; this.closePanel() }
       })

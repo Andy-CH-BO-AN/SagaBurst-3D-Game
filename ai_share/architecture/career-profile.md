@@ -6,7 +6,7 @@
 
 ## 存檔、軍功與軍階
 
-- `CareerProfileStore` 使用 `sagaburst_career_v2`（profile version 2），與 RPG／Campaign 存檔隔離。`loadChecked` 區分無存檔與損壞資料；**載入失敗不得覆寫**。
+- `CareerProfileStore` 使用 `sagaburst_career_v2`（profile version 2），與 RPG／Campaign 存檔隔離。`loadChecked` 區分無存檔與損壞資料；**載入失敗不得覆寫**。四門守城任務的存檔裡，同一名士兵在 `siege.actors` 與 `officialSquad.members` 的副本只存與 `fourGateDefense.actors` 不同的欄位（`FourGateSaveEncoding`），讀取時還原；四門全開約 6,000 名士兵，不這樣存會超過瀏覽器的 localStorage 容量。
 - `TownProfileCommit` 集中 Town 候選資料與現場 checkpoint 的優先序、保存後發布、兵權交接與返城恢復。**保存拒絕不發布、不交接**；普通保存與讀檔不整補。
 - `CareerProfile` 分開 lifetime `totalMerit`、可花費 `availableMerit` 與任命 `rank`。晉升**必須明確任命**，領獎不自動升階；獎勵以已領 battle／mission ID 保持冪等。
 - `CareerMissionMeritPolicy`／`MeritCalculator` 管理軍功；各 board 勝場按任務 Tier 分開保存，**不由當前軍階反推**。Duel 擊敗 tier 不改 board 勝場。

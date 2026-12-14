@@ -23,6 +23,7 @@ import type { TownOutskirtsWarfareController } from '../town/TownOutskirtsWarfar
 import { townWartimePeers } from '../town/TownWartime'
 import type { Mount } from '../world/Mount'
 import type { NPC } from '../world/NPC'
+import type { CombatEventSink } from '../combat/CombatAttribution'
 import { gameplayNpcSpawns, trackNpcSpawn, type NpcSpawnBatch, type NpcSpawnScheduler } from '../world/NpcSpawnScheduler'
 import { SpatialGrid } from '../world/SpatialGrid'
 import { getTerrainHeight, type EntityCollisionBody } from '../world/Terrain'
@@ -90,6 +91,17 @@ const MUSTER = { archers: 196, heavyCavalry: 226 } as const
  * Muster depths are authored for the gate with the most room before the world edge (south); a gate
  * nearer the border musters as far from the edge instead, so its back ranks stay inside the world.
  */
+/** A garrison soldier's body at its post; a rider (the full siege's plaza riders) is built in the saddle. */
+export function spawnCommanderGarrisonBody(factory: CareerActorFactory, spec: NpcSpawnSpec, station: { x: number; y: number; z: number; yaw: number },
+  emit: CombatEventSink): { npc: NPC; mount?: Mount } {
+  const id = spec.actorId!, npc = trackNpcSpawn(factory.npc(spec, id, emit, { y: station.y }))
+  if (!spec.loadout?.mountId) return { npc }
+  const mount = trackNpcSpawn(factory.mount(spec.loadout.mountId, station.x, station.z, undefined, id))
+  mount.temporaryCombatId = `${id}:mount`; mount.group.rotation.y = station.yaw
+  npc.mountVehicle(mount)
+  return { npc, mount }
+}
+
 const musterDepth = (gateId: TownGateId, role: keyof typeof MUSTER) => MUSTER[role] - townGateRoomShortfall(gateId)
 
 /** Authored muster of an archer or heavy rider: archers behind the ramp testudos, heavy cavalry last. */
@@ -121,6 +133,8 @@ export class CommanderFourGateDefenseController {
   readonly events = new CombatEventStream()
   readonly enemies: NPC[] = []
   readonly enemyMounts: Mount[] = []
+  /** Horses of the mission's own mounted garrison (the full siege's plaza riders). */
+  readonly garrisonMounts: Mount[] = []
   readonly waitingEnemies: NPC[] = []
   readonly groups: { id: typeof TOWN_GATES[number]['id']; members: NPC[]; cavalry: NPC[]; leader: NPC | null }[] = []
   personalActors: () => readonly NPC[] = () => []
@@ -588,14 +602,15 @@ export class CommanderFourGateDefenseController {
       ...createCommanderFourGateReserveRiders(active.id, this.readProfile().faction)]) {
       const id = spec.actorId!, saved = this.state!.actors[id], station = this.deployment!.stations.get(id)!
       spec.x = station.x; spec.z = station.z
-      const npc = trackNpcSpawn(this.actorFactory.npc(spec, id, this.events.emit, { y: station.y }))
+      const { npc, mount } = spawnCommanderGarrisonBody(this.actorFactory, spec, station, this.events.emit)
       npc.enableBattlefieldEngagement()
       npc.respawnEnabled = false
+      if (mount) { this.garrisonMounts.push(mount); this.actorMounts.set(id, mount) }
       // Commanded through the gate's official squad, exactly like the native members.
       if (active.officialSquad && officialIds.has(id)) {
         npc.setCommandSquad(officialActorSquadId(active.officialSquad, id)); npc.combatOwnership = 'mission-official'
       }
-      if (saved) restoreCommandActor(npc, saved)
+      if (saved) restoreCommandActor(npc, saved, mount)
       else {
         npc.group.rotation.y = station.yaw
         npc.setTacticalOrder('defend')
@@ -1712,7 +1727,8 @@ export class CommanderFourGateDefenseController {
     this.tracker?.dispose(); this.tracker = null; this.nativeStatsFrozen = false
     for (const release of this.releaseNativeEventBindings.splice(0)) release()
     for (const npc of this.reinforcements) npc.dispose()
-    this.reinforcements.length = 0
+    for (const mount of this.garrisonMounts) mount.dispose()
+    this.reinforcements.length = 0; this.garrisonMounts.length = 0
     this.enemies.length = 0; this.enemyMounts.length = 0; this.groups.length = 0; this.plannedPositions.length = 0
     this.invalidateFieldNpcCache()
     this.hudSlots = undefined

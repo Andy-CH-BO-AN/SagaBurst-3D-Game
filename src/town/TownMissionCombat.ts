@@ -43,7 +43,7 @@ export interface TownCombatResident {
 interface MissionControllers {
   field: Pick<BanditMissionController, 'active' | 'fieldNpcs' | 'friendlies' | 'ambientBandits' | 'missionBandits' | 'combatPeersFor' | 'updateFlow' | 'updateDepartingCavalry' | 'departingNpcs' | 'cavalryMounts' | 'veteranEnemySquads' | 'markVeteranEnemySquadEngaged' | 'travelEncounter' | 'prepareTravelEncounter' | 'noteTravelHit' | 'engageFormalMission' | 'isMissionTarget' | 'allowsMissionCombatTarget' | 'prepareRetirementEvacuation' | 'isRetirementEvacuating' | 'updateRetirementTravel'>
   duel: Pick<CareerDuelController, 'active' | 'phase' | 'update' | 'isMissionActor' | 'fieldNpcs' | 'allMounts' | 'opponent' | 'isParkedResident' | 'combatEnabled' | 'persistRuntimeProgress' | 'setExternalCombat'>
-  defense: Pick<CommanderTownMissionController, 'active' | 'phase' | 'assault' | 'updateFlow' | 'fieldNpcs' | 'peersFor' | 'updateCivilianOrder' | 'waitingEnemies' | 'enemyMounts'> & {
+  defense: Pick<CommanderTownMissionController, 'active' | 'phase' | 'assault' | 'updateFlow' | 'fieldNpcs' | 'peersFor' | 'updateCivilianOrder' | 'waitingEnemies' | 'enemyMounts' | 'garrisonMounts'> & {
     readonly combatEnabled?: boolean
     isMissionActor?(npc: NPC): boolean
     updateSiege?(dt: number, grid: SpatialGrid<NPC>): void
@@ -401,7 +401,7 @@ export class TownMissionCombat {
       ...field.departingNpcs, ...duel.fieldNpcs, ...defense.fieldNpcs, ...defense.waitingEnemies, ...(outskirts?.actors ?? []), ...(this.town.airPatrol?.()?.actors ?? []), ...(this.town.personalSquad?.()?.actors ?? [])])
     for (const actor of actors) if (actor.dead) this.updateCorpse(actor, dt)
     const mounts = new Set([...(this.town.mounts ?? []), ...(this.town.raceMounts?.() ?? []), ...this.town.residents.flatMap(r => r.homeMount ? [r.homeMount] : []),
-      ...field.cavalryMounts, ...duel.allMounts, ...defense.enemyMounts, ...(outskirts?.mounts ?? []), ...(this.town.airPatrol?.()?.mounts ?? []), ...(this.town.personalSquad?.()?.mounts ?? [])])
+      ...field.cavalryMounts, ...duel.allMounts, ...defense.enemyMounts, ...defense.garrisonMounts, ...(outskirts?.mounts ?? []), ...(this.town.airPatrol?.()?.mounts ?? []), ...(this.town.personalSquad?.()?.mounts ?? [])])
     for (const mount of mounts) if (mount.dead && !mount.disposed) mount.update(dt, mount.isFlyingMount ? this.town.airspaceObstacles ?? this.town.obstacles : this.town.obstacles)
   }
 
@@ -1232,7 +1232,7 @@ export class TownMissionCombat {
       devProf.add('actorUpdateMs', prepActorMs)
       this.publishPopulation(devProf, collector?.publishAndReset(), prepActorMs, otherParts)
     }
-    for (const mount of defense.enemyMounts) if (mount.dead || !mount.riderNpc && !mount.riderPlayer) {
+    for (const mount of [...defense.enemyMounts, ...defense.garrisonMounts]) if (mount.dead || !mount.riderNpc && !mount.riderPlayer) {
       mount.setCameraDistance(mount.group.position.distanceTo(this.town.cameraPosition))
       mount.setInFrustum?.(this.isActorInFrustum(mount.group.position))
       mount.update(dt, mount.isFlyingMount ? this.town.airspaceObstacles ?? this.town.obstacles : this.town.obstacles)
@@ -1480,7 +1480,7 @@ export class TownMissionCombat {
       enemy.updateTownPeace(dt, enemy.group.position.distanceTo(this.town.cameraPosition), false, false, 0, 0, inFrustum)
     }
     // Lethal damage immediately releases the rider; keep mission mounts' collapse advancing.
-    for (const mount of defense.enemyMounts) {
+    for (const mount of [...defense.enemyMounts, ...defense.garrisonMounts]) {
       mount.setCameraDistance(mount.group.position.distanceTo(this.town.cameraPosition))
       mount.setInFrustum?.(this.isActorInFrustum(mount.group.position))
       if (mount.dead || !mount.riderNpc && !mount.riderPlayer) mount.update(dt, mount.isFlyingMount ? this.town.airspaceObstacles ?? this.town.obstacles : this.town.obstacles)
