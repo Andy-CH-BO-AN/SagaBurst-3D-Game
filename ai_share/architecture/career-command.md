@@ -40,6 +40,7 @@
 ## HR 私兵
 
 - `CareerPersonalSquad` 在 domain 驗證 rank、`availableMerit` 與共用人數上限；招募一次 save 原子保存扣款與 `personalSquad.members`（永久唯一 ID、正式身分、招募兵種與雇用價），不保存 XP 或世界狀態。`CareerRecruitmentCatalog` 是招募配發與價格的唯一來源；`TownRecruitmentPanel` 只呈現。
+- 重騎兵（`heavyCavalry`）在 T1–T5 都可招募：兵種固定記為 `spearman`，T4／T5 固定是該陣營的重甲菁英身分（`personalHeroVariantFor`），配發照該陣營 Heavy Cavalry 預設（T1–T3 `resolveUnitLoadout`、T4 `resolveT4UnitLoadout`、T5 `resolveT5UnitLoadout`）。`heavyCavalry` 隨成員保存；騎乘且持近戰時 `personalMemberLoadout` 用 `<faction>_heavy_cavalry` preset。
 - `CareerInventory` 以 `inventory.quantities` 為唯一數量來源，ownership arrays 只是投影；Player、HR、Town／Civilian 的配置共同占用庫存，收起與回收不解除分配。
 - 招募配發只在招募交易時發生一次；之後卸裝、出售或載入都不重新配發，也不從歷史格式推導裝備。
 - 換裝與賣人只在整隊 RESERVE 時進行；賣人只退 `availableMerit` 並扣除隨隊員離開的裝備。

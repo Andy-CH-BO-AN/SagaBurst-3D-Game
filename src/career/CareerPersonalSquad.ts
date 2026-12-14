@@ -13,7 +13,8 @@ export interface CareerPersonalSquadMember {
   recruitmentRole: PersonalRecruitmentRole
   /** Durable elite body (Centurion / Dragon Oathguard / Byzantine Cataphract / Ironblood Warlord); absent for the default classes. */
   visualAssetId?: PersonalHeroVariantAssetId
-
+  /** Hired as Heavy Cavalry (`resolvePersonalRecruitment` heavy kit); fights as the faction's Heavy Cavalry while mounted. */
+  heavyCavalry?: true
 }
 /** Live recruitment categories; prices and grants belong to the current catalog. */
 export const PERSONAL_SQUAD_PRODUCTS = [
@@ -52,7 +53,7 @@ export function recruitPersonalSquadMembers(current: CareerProfile, choice: Pers
     ids.add(id)
     hires.push({ id, type, characterFaction: product.characterFaction, characterTier: product.characterTier,
       ...(product.heroArchetype ? { heroArchetype: product.heroArchetype } : {}), ...(product.visualAssetId ? { visualAssetId: product.visualAssetId } : {}), recruitmentRole: product.recruitmentRole,
-      originalHirePrice: product.price, equipment: { ...product.equipment } })
+      ...(product.heavyCavalry ? { heavyCavalry: true as const } : {}), originalHirePrice: product.price, equipment: { ...product.equipment } })
   }
   const next = cloneCareerProfile(current)
   normalizeCareerInventory(next)
@@ -85,12 +86,16 @@ export function parsePersonalSquad(value: unknown, _faction: CareerProfile['fact
         || equipment[slot] !== null && typeof equipment[slot] !== 'string')) throw new Error('Missing current recruitment identity')
     const visualAssetId = member.visualAssetId
     if (visualAssetId !== undefined && (member.characterTier === undefined || member.type !== 'commander' && member.type !== 'captain')) throw new Error('Invalid member hero variant')
-    const resolved = resolvePersonalRecruitment(characterFaction, { characterTier, heroArchetype, recruitmentRole, ...(visualAssetId ? { visualAssetId } : {}) })
+    const heavyCavalry = member.heavyCavalry
+    if (heavyCavalry !== undefined && heavyCavalry !== true) throw new Error('Invalid member heavy cavalry')
+    const resolved = resolvePersonalRecruitment(characterFaction, { characterTier, heroArchetype, recruitmentRole,
+      ...(visualAssetId ? { visualAssetId } : {}), ...(heavyCavalry ? { heavyCavalry } : {}) })
     if (!resolved || resolved.type !== member.type) throw new Error('Invalid member identity')
     const originalHirePrice = member.originalHirePrice
     if (originalHirePrice === undefined) throw new Error('Missing hire price')
     if (!Number.isSafeInteger(originalHirePrice) || originalHirePrice < 0) throw new Error('Invalid hire price')
     return { id: member.id, type: member.type, originalHirePrice, characterFaction, characterTier, ...(heroArchetype ? { heroArchetype } : {}), ...(visualAssetId ? { visualAssetId } : {}), recruitmentRole,
+      ...(heavyCavalry ? { heavyCavalry } : {}),
       equipment: {
         melee: equipment.melee, ranged: equipment.ranged, shield: equipment.shield, mount: equipment.mount,
       } }

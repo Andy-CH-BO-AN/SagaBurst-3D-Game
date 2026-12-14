@@ -20,7 +20,7 @@
 
 ## 角色與模擬
 
-- 客機 Player 由 `coopGuestPlayerSource` 從**客機自己的存檔**建立（外觀、英雄／Tier、HP、技能、裝備、坐騎），並帶入主機目前任務／賽馬狀態；客機沒有可讀的生涯存檔時改用主機陣營的全新新兵（進度只留在本頁），絕不沿用主機角色。場景內換裝或換坐騎只存在這一頁記憶體；技能以 `commitCoopGuestSkills` 只寫回 `skills`（逐項保留較高進度，存檔已換成別的生涯就不寫）。
+- 客機 Player 由 `coopGuestPlayerSource` 從**客機自己的存檔**建立（外觀、英雄／Tier、HP、技能、裝備、坐騎），並帶入主機目前任務／賽馬狀態；客機沒有可讀的生涯存檔時，等待畫面先讓客機選出征身分（`CoopGuestQuickStart`：文明、滿等指揮官、全部 T5 裝備與全部坐騎進背包、私兵階級／兵種／重騎／人數），選擇只存在本分頁 session（`COOP_GUEST_QUICK_START_KEY`，launch 切換 session 時保留），由 `buildCoopGuestQuickStartProfile` 建出角色與私兵，進度只留在本頁、不寫任何存檔；選定前收到的主機 launch 先暫停（`listenForCoopLaunch`），選定後才跟上。沒有選擇時才退回主機陣營的全新新兵。絕不沿用主機角色。場景內換裝或換坐騎只存在這一頁記憶體；技能以 `commitCoopGuestSkills` 只寫回 `skills`（逐項保留較高進度，存檔已換成別的生涯就不寫）。
 - 主機先載入客機英雄與裝備再建傀儡（`lookReady`），傀儡最大 HP 用客機實際值（`applyCoopMaxHp`）；各場景以 `coopGuestCharacterAssets` 預載。
 - `CoopHostMission`：每個 NPC／坐騎分配 wire ID，生成訊息帶 `NPC.networkDescriptor` 與目前武裝，武裝改變時重送。每個客機座位一個 slot（傀儡、坐騎、私兵、戰績、已送出的 actor／建物 HP），生成與快照逐座位送出，快照的客機 HP 是該座位自己的。每位客機另外收到**其他客機**的傀儡與坐騎（`partner`，只供顯示與碰撞，命中不受理）與其他客機的投射物。敵軍照一般規則鎖定並傷害傀儡。客機的命中由主機以該座位的傀儡為來源經 `damageNpc`／`damageMount` 套用。客機斷線只移除它的傀儡與私兵，戰績留著供重連。場景以 `guestProxies`／`seatOf`／`proxyOf` 取得各座位傀儡；`applyGuestHit`／`applyGuestStructureHit` 帶出手的傀儡。
 - `CoopGuestMission`：建出場景後移除本機 NPC 與坐騎（只留自己的坐騎），略過生成排程、任務規則、`battleController` 與 AI，由 `updateWorld` 套用快照。`NPC.updateCoopPuppet`／`Mount.updateCoopPuppet` 只負責呈現。`DamageRouter.setDamageInterceptor` 把客機 Player 的命中轉給主機，回傳結果只用於畫面回饋。客機 HP 以主機為準，**只有墜落傷害**在本機先扣再同步。投射物只用顯示用的 `ArrowProjectile`。
@@ -35,7 +35,7 @@
 ## 指揮權
 
 - 任務屬於主機：主機照單人規則指揮正式部隊與自己的 HR；客機只能指揮自己的 HR 私兵。
-- 客機私兵來自客機存檔（`coopGuestOwnSquad`，唯讀），由主機以 `spawnPersonalSquadActor` 生成並模擬；不帶 `player-personal` ownership，`ArmyCommandController._acceptsNpc` 一律拒絕，主機選單碰不到。客機用只操作 `CoopGuestMission.ownSquad` 鏡像的指揮控制器，命令轉送主機套用；Follow 改為跟隨主機上的客機傀儡。客機列陣 command ID 依座位加偏移（`guestFormationId`），避免與主機及其他客機衝突。
+- 客機私兵來自客機存檔或本分頁的出征身分（`coopGuestOwnSquad`，唯讀），由主機以 `spawnPersonalSquadActor` 生成並模擬；不帶 `player-personal` ownership，`ArmyCommandController._acceptsNpc` 一律拒絕，主機選單碰不到。客機用只操作 `CoopGuestMission.ownSquad` 鏡像的指揮控制器，命令轉送主機套用；Follow 改為跟隨主機上的客機傀儡。客機列陣 command ID 依座位加偏移（`guestFormationId`），避免與主機及其他客機衝突。
 
 ## 城鎮
 

@@ -1,6 +1,12 @@
 /** LAN co-op lobby, guest waiting room and the always-on link badge. */
 import { CAREER_RANK_LABELS } from '../career/CareerProfile'
 import { CareerProfileStore } from '../career/CareerProfileStore'
+import { PERSONAL_SQUAD_LIMIT } from '../career/CareerPersonalSquad'
+import type { CharacterTier } from '../combat/CharacterIdentity'
+import {
+  describeCoopGuestQuickStart, fullQuickStart, readCoopGuestQuickStart, recruitQuickStart, writeCoopGuestQuickStart, type CoopGuestQuickStart,
+} from './CoopGuestQuickStart'
+import { coopGuestHasNoCareerSave, coopGuestHeldLaunch, onCoopGuestHeldLaunch, releaseCoopGuestHeldLaunch } from './CoopLaunch'
 import { COOP_MAX_GUESTS, coopSession, DEFAULT_COOP_PORT, parseCoopAddress, type CoopRoom, type CoopRoomInfo } from './CoopLink'
 
 const STYLE_ID = 'coop-lobby-style'
@@ -123,6 +129,38 @@ const COOP_CSS = `
   .coop-manual summary:focus-visible{outline:2px solid var(--brass-hi);outline-offset:3px}
   .coop-manual[open] summary{margin-bottom:8px}
   @media (prefers-reduced-motion:reduce){.coop-room{transition:none}.coop-room:not(:disabled):hover,.coop-room:not(:disabled):focus-visible{transform:none}.coop-listening::before{animation:none}}
+
+  /* Quick start for a guest without a Career save: the muster roll beside the choices. */
+  .coop-card.coop-card-wide{width:min(980px,100%)}
+  .coop-qs{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;align-items:start}
+  @media (max-width:820px){.coop-qs{grid-template-columns:1fr}}
+  .coop-qs-presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;grid-column:1/-1}
+  .coop-qs-preset{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px 12px;border:1px solid #4b3d2c;border-radius:2px;cursor:pointer;
+    background:rgba(10,8,6,.45);color:var(--vellum);font:inherit;text-align:left}
+  .coop-qs-preset b{font-size:15.5px;letter-spacing:.06em}
+  .coop-qs-preset span{font-size:12.5px;color:var(--vellum-dim);line-height:1.45}
+  .coop-qs-preset[aria-pressed=true]{border-color:var(--brass);box-shadow:inset 0 0 0 1px var(--brass);background:rgba(200,155,76,.12)}
+  .coop-qs-preset.static{cursor:default}
+  .coop-qs-rows{display:flex;flex-direction:column;gap:8px}
+  .coop-qs-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;padding:10px 12px;background:rgba(10,8,6,.45);border-left:3px solid #4b3d2c}
+  .coop-qs-row h3{margin:0;font:700 15px/1.3 var(--serif);letter-spacing:.06em}
+  .coop-qs-row p{font-size:12.5px;color:var(--vellum-dim)}
+  .coop-qs-sub{flex-basis:100%;display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px 10px;align-items:center;padding-top:8px;border-top:1px dashed rgba(200,155,76,.25)}
+  .coop-qs-sub > span{font-size:13px;color:var(--vellum-dim)}
+  .coop-seg{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  .coop-seg button{min-height:34px;padding:0 12px;border-radius:2px;border:1px solid #5a4a33;background:transparent;color:var(--vellum);font:600 14px/1 var(--serif);cursor:pointer}
+  .coop-seg button:disabled{opacity:.4;cursor:default}
+  .coop-seg button[aria-pressed=true]{border-color:#6e5126;color:#1d140b;background:linear-gradient(180deg,var(--brass-hi),var(--brass) 45%,#93692c)}
+  .coop-seg button:focus-visible,.coop-qs-preset:focus-visible{outline:2px solid var(--brass-hi);outline-offset:2px}
+  .coop-qs-count{min-width:44px;text-align:center;font:700 17px/1 ui-monospace,Consolas,monospace}
+  .coop-roll{position:sticky;top:0;display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:2px;color:#2a2118;
+    background:linear-gradient(180deg,#eadbb9,#dcc89f);box-shadow:inset 0 0 0 1px rgba(0,0,0,.25),0 6px 18px rgba(0,0,0,.5)}
+  .coop-roll h2{margin:0;font:900 20px/1.3 var(--serif);letter-spacing:.08em}
+  .coop-roll dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 10px;font-size:13.5px}
+  .coop-roll dt{color:#6b5a3e}
+  .coop-roll dd{margin:0;font-weight:700}
+  .coop-roll .coop-btn{width:100%}
+  .coop-roll-note{font-size:12.5px;color:#5d4c33}
 
   #coop-badge{position:fixed;top:8px;right:8px;z-index:9500;padding:4px 12px;border-radius:2px;background:rgba(18,15,12,.86);
     border:1px solid #8a6a3a;box-shadow:inset 0 0 0 1px rgba(0,0,0,.5);color:#ead9b8;
@@ -333,7 +371,109 @@ export function showCoopLobby(onBack: () => void, onEnterCareer: () => void, onG
   return dispose
 }
 
-/** Guest between missions: nothing to do but wait for the host's launch. */
+/** A row of choice buttons; the pressed one is the current value. */
+function segmented<T>(label: string, options: readonly (readonly [T, string])[], current: T, pick: (value: T) => void): HTMLElement {
+  const group = el('div', { className: 'coop-seg', role: 'group' })
+  group.setAttribute('aria-label', label)
+  for (const [value, text] of options) {
+    const button = el('button', { type: 'button', textContent: text })
+    button.setAttribute('aria-pressed', String(Object.is(value, current)))
+    button.onclick = () => pick(value)
+    group.append(button)
+  }
+  return group
+}
+
+function sameQuickStart(a: CoopGuestQuickStart, b: CoopGuestQuickStart): boolean { return JSON.stringify(a) === JSON.stringify(b) }
+
+/**
+ * The guest without a Career save picks its start here. A host scene that arrived first waits for the pick;
+ * after it, the guest follows at once. The pick stays in this tab only.
+ */
+function quickStartPicker(): { node: HTMLElement, dispose: () => void } {
+  let draft: CoopGuestQuickStart = readCoopGuestQuickStart(sessionStorage) ?? recruitQuickStart('roman')
+  let saved = readCoopGuestQuickStart(sessionStorage)
+  const root = el('div', { className: 'coop-qs' })
+  const error = el('p', { className: 'coop-error' })
+  error.hidden = true
+  const update = (patch: Partial<CoopGuestQuickStart>): void => { draft = { ...draft, ...patch }; render() }
+  const updateSquad = (patch: Partial<NonNullable<CoopGuestQuickStart['squad']>>): void => {
+    if (draft.squad) update({ squad: { ...draft.squad, ...patch } })
+  }
+  const yesNo = (label: string, value: boolean, set: (next: boolean) => void) => segmented(label, [[false, '不要'], [true, '要']] as const, value, set)
+  const row = (title: string, hint: string, control: HTMLElement, sub?: HTMLElement): HTMLElement => {
+    const node = el('section', { className: 'coop-qs-row' }, el('div', {}, el('h3', { textContent: title }), el('p', { textContent: hint })), control)
+    if (sub) node.append(sub)
+    return node
+  }
+  const render = (): void => {
+    const roman = draft.faction === 'roman'
+    const full = fullQuickStart(draft.faction), bare = recruitQuickStart(draft.faction)
+    const preset = sameQuickStart(draft, full) ? 'full' : sameQuickStart(draft, bare) ? 'bare' : 'custom'
+    const presetButton = (key: string, title: string, detail: string, next?: CoopGuestQuickStart): HTMLElement => {
+      const button = el('button', { type: 'button', className: `coop-qs-preset${next ? '' : ' static'}` }, el('b', { textContent: title }), el('span', { textContent: detail }))
+      button.setAttribute('aria-pressed', String(preset === key))
+      if (next) button.onclick = () => { draft = next; render() }
+      else button.disabled = true
+      return button
+    }
+    const squad = draft.squad
+    const squadSub = squad ? el('div', { className: 'coop-qs-sub' },
+      el('span', { textContent: '階級' }),
+      segmented('私兵階級', ([1, 2, 3, 4, 5] as const).map(tier => [tier, `T${tier}`] as const), squad.tier, tier => updateSquad({ tier: tier as CharacterTier })),
+      el('span', { textContent: '重騎' }),
+      segmented('私兵重騎', [[false, '不要'], [true, `要（${roman ? '重甲戰馬' : '雪豹'}・騎槍・盾）`]] as const, squad.heavyCavalry, heavyCavalry => updateSquad({ heavyCavalry })),
+      ...(squad.heavyCavalry ? [] : [el('span', { textContent: '兵種' }),
+        segmented('私兵兵種', [['swordsman', '劍兵'], ['axeman', '斧兵'], ['spearman', '槍兵'], ['javelin', '標槍兵'], ['archer', '弓兵']] as const, squad.role, role => updateSquad({ role }))]),
+      el('span', { textContent: '人數' }),
+      (() => {
+        const minus = el('button', { type: 'button', textContent: '−' }), plus = el('button', { type: 'button', textContent: '+' })
+        minus.setAttribute('aria-label', '少 5 人'); plus.setAttribute('aria-label', '多 5 人')
+        minus.disabled = squad.count <= 5; plus.disabled = squad.count >= PERSONAL_SQUAD_LIMIT
+        minus.onclick = () => updateSquad({ count: Math.max(5, squad.count - 5) })
+        plus.onclick = () => updateSquad({ count: Math.min(PERSONAL_SQUAD_LIMIT, squad.count + 5) })
+        return el('div', { className: 'coop-seg' }, minus, el('span', { className: 'coop-qs-count', textContent: String(squad.count) }), plus,
+          el('span', { className: 'coop-muted', textContent: `／ ${PERSONAL_SQUAD_LIMIT}` }))
+      })()) : undefined
+    const choices = el('div', { className: 'coop-qs-rows' },
+      row('文明', '你的外觀與兵種；跟主機不同陣營也能並肩作戰。',
+        segmented('文明', [['roman', '羅馬'], ['viking', '維京']] as const, draft.faction, faction => update({ faction }))),
+      row('滿等指揮官', '直接任命為指揮官，所有兵種職業解鎖、技能全滿。', yesNo('滿等指揮官', draft.maxLevel, maxLevel => update({ maxLevel }))),
+      row('全部 T5 裝備', 'T5 武器與盾牌全部放進背包，進場後按 Tab 自己挑。', yesNo('全部 T5 裝備', draft.allTier5Gear, allTier5Gear => update({ allTier5Gear }))),
+      row('全部坐騎', '每種坐騎都放進背包，進場後按 Tab → 坐騎自己挑。', yesNo('全部坐騎', draft.allMounts, allMounts => update({ allMounts }))),
+      row('私兵', '只有你能指揮的私兵，裝備照兵種預設。',
+        yesNo('私兵', Boolean(squad), on => update({ squad: on ? fullQuickStart(draft.faction).squad : null })), squadSub))
+    const lines = el('dl')
+    for (const line of describeCoopGuestQuickStart(draft)) lines.append(el('dt', { textContent: line.label }), el('dd', { textContent: line.value }))
+    const held = coopGuestHeldLaunch()
+    const unchanged = saved !== null && sameQuickStart(saved, draft)
+    const confirm = el('button', { type: 'button', className: 'coop-btn', textContent: held ? '以此配置出征' : unchanged ? '已選定，等主機出發' : '選定這個配置' })
+    confirm.disabled = !held && unchanged
+    confirm.onclick = () => {
+      if (!writeCoopGuestQuickStart(sessionStorage, draft)) {
+        error.textContent = '這個配置存不起來（瀏覽器拒絕寫入），請再按一次。'; error.hidden = false; return
+      }
+      error.hidden = true
+      saved = draft
+      render()
+      releaseCoopGuestHeldLaunch()
+    }
+    const roll = el('aside', { className: 'coop-roll' },
+      el('h2', { textContent: '出征名冊' }), lines, confirm,
+      el('p', { className: 'coop-roll-note', textContent: held ? '主機已經出發，選定後馬上跟上。' : '這台電腦沒有生涯存檔；這個角色只在這次合作中使用，不會存檔。' }), error)
+    root.replaceChildren(
+      el('div', { className: 'coop-qs-presets' },
+        presetButton('bare', '新兵起步', '新兵、背包空、沒有私兵', bare),
+        presetButton('full', '全副武裝', '滿等指揮官、全 T5 與全坐騎、30 名 T5 重騎', full),
+        presetButton('custom', '自訂', preset === 'custom' ? '目前是自訂配置' : '改下面任一項就會切到這裡')),
+      choices, roll)
+  }
+  const offHeld = onCoopGuestHeldLaunch(render)
+  render()
+  return { node: root, dispose: offHeld }
+}
+
+/** Guest between missions: wait for the host's launch (a guest without a Career save first picks its start). */
 export function showCoopGuestWaiting(onLeave: () => void): () => void {
   installStyles()
   const link = coopSession()
@@ -341,10 +481,14 @@ export function showCoopGuestWaiting(onLeave: () => void): () => void {
   const status = el('p', { className: 'coop-status' })
   const leave = el('button', { className: 'coop-btn secondary', textContent: '離開房間' })
   const table = councilTable()
-  panel.append(el('div', { className: 'coop-card' },
-    banner('區網合作 · CO-OP', '等待主機'),
-    el('p', { className: 'coop-muted coop-intro', textContent: '主機進入生涯模式後，你會自動進入主機的城鎮，並跟著主機出戰。' }),
-    table.node, status, el('div', { className: 'coop-row' }, leave)))
+  const picking = coopGuestHasNoCareerSave()
+  const picker = picking ? quickStartPicker() : null
+  panel.append(el('div', { className: picking ? 'coop-card coop-card-wide' : 'coop-card' },
+    banner('區網合作 · CO-OP', picking ? '選擇出征身分' : '等待主機'),
+    el('p', { className: 'coop-muted coop-intro', textContent: picking
+      ? '這台電腦沒有生涯存檔。選好身分後，主機進入生涯模式時你就會跟著進城、出戰。'
+      : '主機進入生涯模式後，你會自動進入主機的城鎮，並跟著主機出戰。' }),
+    ...(picker ? [picker.node] : [table.node]), status, el('div', { className: 'coop-row' }, leave)))
   document.body.append(panel)
   const render = (): void => {
     table.render()
@@ -352,8 +496,9 @@ export function showCoopGuestWaiting(onLeave: () => void): () => void {
   }
   const offChange = link.onChange(render)
   render()
-  leave.onclick = () => { offChange(); panel.remove(); void link.leave().then(onLeave) }
-  return () => { offChange(); panel.remove() }
+  const close = (): void => { offChange(); picker?.dispose(); panel.remove() }
+  leave.onclick = () => { close(); void link.leave().then(onLeave) }
+  return close
 }
 
 /** Small persistent indicator of the co-op link in every scene. */

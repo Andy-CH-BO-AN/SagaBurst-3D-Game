@@ -17,6 +17,7 @@ import { CAREER_STORAGE_KEY, CareerProfileStore } from '../career/CareerProfileS
 import { DEFENSE_CAMPAIGN_PROGRESS_STORAGE_KEY } from '../campaign/CampaignProgress'
 import { installGameStorageOverride, MemoryStorage } from '../save/GameStorage'
 import { SAVE_KEY } from '../save/SaveManager'
+import { buildCoopGuestQuickStartProfile, COOP_GUEST_QUICK_START_KEY, readCoopGuestQuickStart } from './CoopGuestQuickStart'
 import { coopSession, type CoopMessage } from './CoopLink'
 import { COOP_PROTOCOL_VERSION } from './CoopProtocol'
 
@@ -29,7 +30,7 @@ const GUEST_RESTORE_KEY = 'sagaburst_coop_session_restore'
  * survives the page reload.
  */
 const HOST_PENDING_SCENE_KEY = 'sagaburst_coop_town_return'
-const COOP_SESSION_KEYS = new Set([GUEST_LAUNCH_KEY, GUEST_SESSION_BACKUP_KEY, GUEST_RESTORE_KEY, HOST_PENDING_SCENE_KEY, 'sagaburst_coop_link'])
+const COOP_SESSION_KEYS = new Set([GUEST_LAUNCH_KEY, GUEST_SESSION_BACKUP_KEY, GUEST_RESTORE_KEY, HOST_PENDING_SCENE_KEY, 'sagaburst_coop_link', COOP_GUEST_QUICK_START_KEY])
 const SHARED_LOCAL_KEYS = [CAREER_STORAGE_KEY, SAVE_KEY, DEFENSE_CAMPAIGN_PROGRESS_STORAGE_KEY]
 
 /** The host scene the guests mirror: a Game battlefield, the Career Town, a duel arena, an Arena Squad Trial or a prison break. */
@@ -249,19 +250,57 @@ export function coopGuestCharacterAssets(): { hero: HeroAssetId | null; equipmen
 /** The guest's own HR personal squad (read-only from its own Career save); the guest commands only these. */
 export function coopGuestOwnSquad(): readonly CareerPersonalSquadMember[] { return guestOwnSquad }
 
+/** Guest without a Career save that has not picked its start yet: the host's latest launch waits for the pick. */
+let heldLaunch: CoopLaunchPayload | null = null
+const heldLaunchListeners = new Set<() => void>()
+
+/** True when this computer has no readable Career save: the guest plays a character built for co-op. */
+export function coopGuestHasNoCareerSave(): boolean {
+  try { return new CareerProfileStore(localStorage).loadChecked().profile === null } catch { return true }
+}
+
+/** A guest that must pick its start before it can follow the host (no Career save, no pick in this tab). */
+export function coopGuestNeedsQuickStart(): boolean {
+  return coopGuestHasNoCareerSave() && readCoopGuestQuickStart(sessionStorage) === null
+}
+
+/** Guest picker: whether a host scene is waiting for the pick, and a callback when that changes. */
+export function coopGuestHeldLaunch(): boolean { return heldLaunch !== null }
+export function onCoopGuestHeldLaunch(listener: () => void): () => void {
+  heldLaunchListeners.add(listener)
+  return () => { heldLaunchListeners.delete(listener) }
+}
+
+/** Guest picker: the pick was saved, so follow the host scene that waited for it (if any). */
+export function releaseCoopGuestHeldLaunch(): void {
+  const payload = heldLaunch
+  heldLaunch = null
+  if (payload) stageCoopGuestLaunch(payload)
+}
+
+function stageCoopGuestLaunch(payload: CoopLaunchPayload): void {
+  try {
+    if (sessionStorage.getItem(GUEST_SESSION_BACKUP_KEY) === null) {
+      sessionStorage.setItem(GUEST_SESSION_BACKUP_KEY, JSON.stringify(sessionEntries(sessionStorage)))
+    }
+    sessionStorage.setItem(GUEST_LAUNCH_KEY, JSON.stringify(payload))
+  } catch (error) { console.warn('[coop] could not stage mission', error); return }
+  document.exitPointerLock?.()
+  window.location.assign(window.location.pathname + window.location.search)
+}
+
 /** Guest: park the host's mission and reload into it (ignores the mission already running). */
 export function listenForCoopLaunch(): () => void {
   return coopSession().on('launch', (message: CoopMessage) => {
     const payload = parseCoopLaunchPayload(message.payload)
     if (!payload || payload.id === guestLaunchId || !coopSession().isGuest) return
-    try {
-      if (sessionStorage.getItem(GUEST_SESSION_BACKUP_KEY) === null) {
-        sessionStorage.setItem(GUEST_SESSION_BACKUP_KEY, JSON.stringify(sessionEntries(sessionStorage)))
-      }
-      sessionStorage.setItem(GUEST_LAUNCH_KEY, JSON.stringify(payload))
-    } catch (error) { console.warn('[coop] could not stage mission', error); return }
-    document.exitPointerLock?.()
-    window.location.assign(window.location.pathname + window.location.search)
+    // Outside a host scene, a guest with nothing to play waits on its picker; the newest launch replaces an older one.
+    if (!guestLaunchId && coopGuestNeedsQuickStart()) {
+      heldLaunch = payload
+      for (const listener of heldLaunchListeners) listener()
+      return
+    }
+    stageCoopGuestLaunch(payload)
   })
 }
 
@@ -293,13 +332,23 @@ export function consumeCoopGuestLaunch(asGuest = true): { scene: CoopSceneKind; 
   replaceSessionEntries(sessionStorage, payload.session)
   const hostStorage = new MemoryStorage(payload.local)
   installGameStorageOverride(hostStorage)
-  // No save of its own: a fresh recruit of the host's faction, never a copy of the host's character.
+  // No save of its own: the start picked in this tab, else a fresh recruit of the host's faction; never the host's character.
   let hostFaction: CareerProfile['faction'] | undefined
   try { hostFaction = new CareerProfileStore(hostStorage).loadChecked().profile?.faction } catch { hostFaction = undefined }
-  guestCharacter = guestOwnProfile ?? createCareerProfile(hostFaction ?? 'roman')
+  guestCharacter = guestOwnProfile ?? coopGuestQuickStartCharacter() ?? createCareerProfile(hostFaction ?? 'roman')
+  // The guest commands its own HR squad: from its save, or the squad it picked for this tab.
+  if (!guestOwnProfile) guestOwnSquad = guestCharacter.personalSquad?.members.map(member => structuredClone(member)) ?? []
   guestLaunchId = payload.id
   guestScene = payload.scene
   return { scene: payload.scene, ...(payload.config ? { config: payload.config } : {}) }
+}
+
+/** The character picked in this tab's quick start, or null without a usable pick. */
+function coopGuestQuickStartCharacter(): CareerProfile | null {
+  const choice = readCoopGuestQuickStart(sessionStorage)
+  if (!choice) return null
+  try { return buildCoopGuestQuickStartProfile(choice) }
+  catch (error) { console.warn('[coop] quick start could not be built', error); return null }
 }
 
 /** Guest: leave the co-op mission; the next page restores this page's own session data. */

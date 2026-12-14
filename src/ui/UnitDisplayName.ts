@@ -77,7 +77,7 @@ export function personalUnitDisplayName(member: CareerPersonalSquadMember, _fact
   const hero = identity.heroArchetype === 'ranger' ? '遊俠・' : identity.heroArchetype && member.visualAssetId ? `${HERO_CLASS_NAMES[identity.combatProfileId!].zh}・`
     : identity.heroArchetype === 'captain' ? '隊長・' : identity.heroArchetype === 'commander' ? '指揮官・' : ''
   // The derived name replaces the roster ordinal; it is the same in the roster and on the field.
-  return `${personalSquadMemberName(member.id, faction)}・私兵・${FACTIONS[faction]}${hero}${PERSONAL_ROLE_NAMES[member.recruitmentRole]}${tierSuffix(identity.characterTier)}`
+  return `${personalSquadMemberName(member.id, faction)}・私兵・${FACTIONS[faction]}${hero}${member.heavyCavalry ? '重騎兵' : PERSONAL_ROLE_NAMES[member.recruitmentRole]}${tierSuffix(identity.characterTier)}`
 }
 
 export interface CombatUnitDisplayInfo {
