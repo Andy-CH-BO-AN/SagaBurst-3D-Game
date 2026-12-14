@@ -92,11 +92,14 @@ describe('siege checkpoint ownership', () => {
     expect(personal({ status: 'reserve', hp: 1 })).toBe(false)
   })
 
-  it('keeps the heavy cavalry charge across a save and refuses it before the attack', () => {
+  it('keeps the heavy cavalry charge and its gates across a save and refuses it before the attack', () => {
     const profile = createFourGateDefenseProfile('ATTACKING'), store = new CareerProfileStore(new MemoryStorage())
-    profile.activeMission!.fourGateDefense!.heavyCavalryCharged = true
+    Object.assign(profile.activeMission!.fourGateDefense!, { heavyCavalryCharged: true, heavyCavalryChargedGates: ['south'] })
     expect(store.save(profile)).toBe(true)
-    expect(store.load()!.activeMission!.fourGateDefense!.heavyCavalryCharged).toBe(true)
+    expect(store.load()!.activeMission!.fourGateDefense!).toMatchObject({ heavyCavalryCharged: true, heavyCavalryChargedGates: ['south'] })
+    // A charged gate the mission does not attack is a forged save.
+    const attacking = profile.activeMission!.fourGateDefense!
+    expect(parseCommanderFourGateDefenseState({ ...attacking, heavyCavalryChargedGates: ['north'] }, defenseParseContext(profile))).toBeUndefined()
     // The refusal is the defense state's own rule; a preparing defense carries no enemy records.
     const preparing = createFourGateDefenseProfile('PREPARING'), state = preparing.activeMission!.fourGateDefense!
     expect(parseCommanderFourGateDefenseState(state, defenseParseContext(preparing))?.phase).toBe('PREPARING')
