@@ -357,6 +357,8 @@ export class CoopHostMission {
   private readonly unsubscribe: Array<() => void> = []
 
   constructor(private readonly port: CoopGamePort, private readonly link: CoopSession = coopSession()) {
+    // DEV console: `coopHostMission.debugGuests()` shows what this host sees of each guest.
+    if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { coopHostMission?: CoopHostMission }).coopHostMission = this
     this.unsubscribe.push(
       link.on('ready', (_message, from) => {
         const slot = this.slotFor(from)
@@ -377,6 +379,18 @@ export class CoopHostMission {
       link.on('squadFollow', (_message, from) => { const slot = this.slots.get(from); if (slot) this.followGuest(slot) }),
       link.onChange(() => { for (const slot of this.slots.values()) if (!link.isPeer(slot.seat)) this.releaseSlot(slot) }),
     )
+  }
+
+  /** DEV diagnostics: each guest seat's last reported state, its look asset status and the proxy the host fights with. */
+  debugGuests(): Record<string, unknown>[] {
+    const round = (v: { x: number; y: number; z: number }) => [v.x, v.y, v.z].map(n => +n.toFixed(1))
+    return [...this.slots.values()].map(slot => ({
+      seat: slot.seat, peer: this.link.isPeer(slot.seat), ready: slot.ready,
+      reported: slot.state ? round(slot.state) : null, look: slot.state ? this.lookAssets.get(lookKey(slot.state.look)) ?? 'not requested' : null,
+      proxy: slot.proxy ? { pos: round(slot.proxy.combatPosition), dead: slot.proxy.dead, hp: slot.proxy.hp, faction: slot.proxy.faction,
+        inNpcList: this.port.npcs.includes(slot.proxy), inScene: Boolean(slot.proxy.group.parent) } : null,
+      squad: slot.squad.length,
+    }))
   }
 
   /** The partner of a one-guest scene (Town, arenas): the lowest seat with a puppet. */

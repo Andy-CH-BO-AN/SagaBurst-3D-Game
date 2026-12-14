@@ -635,7 +635,8 @@ export class CareerDuelArenaScene {
       else this.arena.constrainGroundedBody(this.player.group.position)
     }
     this.coopGuest!.updateWorld(dt)
-    separateLocalPlayerFromPeers(this.player, this.coopGuest!.peerBodies, this.arena.obstacles)
+    // The host's opponent is solid too: the guest only moves itself out of it, the host moves the opponent.
+    separateLocalPlayerFromPeers(this.player, [...this.coopGuest!.peerBodies, ...this.coopGuest!.targets], this.arena.obstacles)
     this.melee()
     this.updateShots(dt)
     this.updateCoopArrows(dt)
