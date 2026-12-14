@@ -1,7 +1,7 @@
 /**
  * LAN co-op link. Electron keeps the socket in the main process (it survives the
  * Town <-> mission page reloads); a plain browser connects directly to a hub
- * started with `npm run coop:hub` and reconnects after reloads from sessionStorage.
+ * opened by the dev server (or `npm run coop:hub`) and reconnects after reloads from sessionStorage.
  */
 export type CoopRole = 'host' | 'guest'
 export type CoopLinkStatus = 'idle' | 'connecting' | 'connected' | 'closed'
@@ -30,6 +30,8 @@ export interface CoopLinkState {
   port: number
   error: string | null
   addresses?: string[]
+  /** Browser host on `npm run dev`: the dev page's port, so teammates know which address to open. */
+  pagePort?: number
   /** Desktop: this page's hub seat and the seats it can reach, kept by the main process across page reloads. */
   seat?: number | null
   peers?: number[]
@@ -154,6 +156,8 @@ export interface CoopBridge {
 }
 
 const BROWSER_LINK_KEY = 'sagaburst_coop_link'
+/** Must match electron/coop-hub-dev.cjs. */
+const COOP_DEV_HUB_ENDPOINT = '/__sagaburst/coop-hub'
 
 function isLoopbackHost(host: string): boolean {
   const lower = host.toLowerCase()
@@ -186,7 +190,23 @@ class BrowserCoopBridge implements CoopBridge {
     return this.state
   }
 
-  host(port = DEFAULT_COOP_PORT): Promise<CoopLinkState> { return this.open('host', window.location.hostname || 'localhost', port, window.location?.protocol === 'https:') }
+  /**
+   * On `npm run dev` the dev server opens the hub itself (electron/coop-hub-dev.cjs), so hosting needs no
+   * second terminal. Elsewhere (a built page, or the request fails) the page connects to a hub started by hand.
+   */
+  async host(port = DEFAULT_COOP_PORT, room?: CoopRoomInfo): Promise<CoopLinkState> {
+    const secure = window.location?.protocol === 'https:'
+    let lan: { addresses?: string[]; pagePort?: number } = {}
+    if (import.meta.env?.DEV && !secure) {
+      try {
+        const response = await fetch(COOP_DEV_HUB_ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(room ?? {}) })
+        if (response.ok) lan = await response.json() as typeof lan
+      } catch { /* no dev server: a hand-started hub may still be there */ }
+    }
+    const addresses = Array.isArray(lan.addresses) ? lan.addresses.filter(a => typeof a === 'string') : undefined
+    const pagePort = Number.isInteger(lan.pagePort) ? lan.pagePort : undefined
+    return this.open('host', window.location.hostname || 'localhost', port, secure, { ...(addresses ? { addresses } : {}), ...(pagePort ? { pagePort } : {}) })
+  }
   join(address: string, port = DEFAULT_COOP_PORT, secure = false): Promise<CoopLinkState> { return this.open('guest', address.trim(), port, secure) }
 
   /**
@@ -253,10 +273,10 @@ class BrowserCoopBridge implements CoopBridge {
     if (old) { old.onopen = old.onclose = old.onerror = old.onmessage = null; old.close() }
   }
 
-  private open(role: CoopRole, address: string, port: number, secure = false): Promise<CoopLinkState> {
+  private open(role: CoopRole, address: string, port: number, secure = false, lan: Pick<CoopLinkState, 'addresses' | 'pagePort'> = {}): Promise<CoopLinkState> {
     this.closeSocket()
     this.storage?.setItem(BROWSER_LINK_KEY, JSON.stringify({ role, address, port, key: this.seatKey, ...(secure ? { secure: true } : {}) }))
-    this.setState({ role, status: 'connecting', address, port, error: null })
+    this.setState({ role, status: 'connecting', address, port, error: null, addresses: lan.addresses, pagePort: lan.pagePort })
     this.settlePendingOpen()
     if (!secure && typeof window !== 'undefined' && window.location?.protocol === 'https:' && !isLoopbackHost(address)) {
       this.setState({ status: 'closed', error: '目前網頁為 HTTPS，瀏覽器會阻擋明文 ws:// 區網連線；請改用桌面版、本機 HTTP 或輸入 wss:// 位址。' })
@@ -270,7 +290,9 @@ class BrowserCoopBridge implements CoopBridge {
       socket.binaryType = 'arraybuffer'
       this.socket = socket
       socket.onopen = () => { this.setState({ status: 'connected' }); resolve(this.state) }
-      socket.onerror = () => this.setState({ error: `無法連線到 ${address}:${port}（主機需先執行 npm run coop:hub）` })
+      socket.onerror = () => this.setState({ error: role === 'host'
+        ? '無法開房：請用 npm run dev 開啟遊戲（或另外執行 npm run coop:hub）後再按「建立房間」。'
+        : `無法連線到 ${address}:${port}，主機的房間可能已經關閉。` })
       socket.onclose = event => {
         if (this.socket !== socket) return
         this.socket = null
