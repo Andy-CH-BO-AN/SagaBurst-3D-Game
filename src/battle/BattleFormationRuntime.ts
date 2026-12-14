@@ -3,12 +3,17 @@ import { activeWeather } from '../world/Weather'
 import * as THREE from 'three'
 import type { TacticalOrder } from './TacticalOrder'
 import type { ArmyCommandTarget } from './CommandTarget'
+import { FollowTrail } from './FollowTrail'
 import {
   assignBattleFormation,
   BATTLE_FORMATION,
   battleFormationRank,
   battleShieldPose,
   corridorColumns,
+  formationForwardConeRadians,
+  formationRetargetCloserRatio,
+  formationRetargetSeconds,
+  formationWheelInPlaceRadians,
   initialBattleFormationSeats,
   CorridorWidth,
   turnHeading,
@@ -20,9 +25,10 @@ import {
   type BattleFormationSlot,
   type BattleFormationTraits,
 } from './BattleFormation'
+import { NavigationPathFollower } from '../navigation/NavigationPathFollower'
 import type { NavigationWorld } from '../navigation/NavigationWorld'
 import { getOutpostNavLayer, isRampartLayer, layerSide } from '../navigation/OutpostLayeredNavigation'
-import { getTerrainHeight, getWalkRampHeight, type ObstacleData, type WalkRampSurface } from '../world/Terrain'
+import { findBlockingObstacleAlongPath, getTerrainHeight, getWalkRampHeight, type ObstacleData, type WalkRampSurface } from '../world/Terrain'
 
 /** The parts of an NPC a battle formation drives. */
 export interface BattleFormationActor {
@@ -107,8 +113,22 @@ const ROUTE_GOAL_DRIFT = 3
 /** Seat velocity smoothing time (s); a seat that moves this much further than its pace allows in a frame was re-seated, not marched. */
 const SEAT_VELOCITY_SMOOTHING = .2
 const SEAT_JUMP = 1
+/** Mounted pathfinding clearances for a cavalry wedge tip (matching regular mounted NPCs). */
+const WEDGE_OBSTACLE_RADIUS = 1.0
+const WEDGE_OBSTACLE_HEIGHT = 2.6
+const WEDGE_PATH_ARRIVAL = 3.0
 
-const scratch = { right: new THREE.Vector3(), forward: new THREE.Vector3(), facing: new THREE.Vector3(), point: new THREE.Vector3(), seat: new THREE.Vector3() }
+const scratch = {
+  right: new THREE.Vector3(),
+  forward: new THREE.Vector3(),
+  facing: new THREE.Vector3(),
+  point: new THREE.Vector3(),
+  seat: new THREE.Vector3(),
+  aim: new THREE.Vector3(),
+  trail: { position: new THREE.Vector3(), yaw: 0 },
+  rowForward: new THREE.Vector3(),
+  rowRight: new THREE.Vector3(),
+}
 
 class LiveBattleFormation<A extends BattleFormationActor, K extends string = ArmyCommandTarget> {
   mode: BattleFormationMode = 'hold'
@@ -142,6 +162,11 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
   /** The enemy the opened wedge charged, and the charge's direction (unit vector). */
   private readonly chargedAt = new THREE.Vector3()
   private readonly chargeDirection = new THREE.Vector3()
+  /** Tip pathfinder and curved trail used by a cavalry wedge before releasing its charge. */
+  private readonly wedgePath = new NavigationPathFollower()
+  private readonly trail = new FollowTrail()
+  private readonly tip = new THREE.Vector3()
+  private trailReady = false
 
   constructor(readonly id: number, readonly kind: BattleFormationKind, readonly target: K,
     center: THREE.Vector3, forward: THREE.Vector3,
@@ -201,7 +226,22 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     for (const member of this.members) {
       member.slot = slots.get(member.key)!
     }
+    if (this.kind === 'wedge' && !this.trailReady) this.resetWedgeTrail()
     this.syncShieldPoses()
+  }
+
+  private frontOffset(): number {
+    return Math.max(0, ...this.members.map(member => -member.slot.back))
+  }
+
+  private resetWedgeTrail(): void {
+    const front = this.frontOffset()
+    const x = this.anchor.x + Math.sin(this.heading) * front
+    const z = this.anchor.z + Math.cos(this.heading) * front
+    this.tip.set(x, getTerrainHeight(x, z), z)
+    this.trail.reset(this.tip, this.heading)
+    this.trailReady = true
+    this.wedgePath.clear()
   }
 
   /** False once the formation has dissolved. */
@@ -239,9 +279,9 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     let speed = 0
     if (this.mode === 'hold' || this.mode === 'follow' && (!leader || leader.dead) || this.wedgePhase === 'regroup') this.halt()
     if (this.mode === 'follow' && leader && !leader.dead) {
-      speed = this.followLeader(dt, leader, navigation, pace.follow)
+      speed = this.followLeader(dt, leader, navigation, obstacles, pace.follow)
     } else if (this.mode === 'advance' && this.wedgePhase === 'formed') {
-      speed = this.advance(dt, navigation, pace.advance)
+      speed = this.advance(dt, navigation, obstacles, pace.advance)
       if (this.kind === 'wedge' && this.shouldRelease()) { this.release(); return true }
     }
     // Measure on the march, and once where the formation first stands (a wall walk is narrow from the start).
@@ -290,8 +330,11 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
       for (const { actor } of this.members) { x += actor.combatPosition.x; z += actor.combatPosition.z }
       this.anchor.set(x / this.members.length, this.anchor.y, z / this.members.length)
       this.route = null
+      this.trailReady = false
+      this.resetWedgeTrail()
       this.recallRiders()
     }
+    this.wedgePath.clear()
     this.wedgePhase = 'formed'
     this.syncShieldPoses()
   }
@@ -300,7 +343,8 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
   private shouldRelease(): boolean {
     if (this.members.some(member => member.seat.contact)) return true
     if (!this.goal || !this.goalIsEnemy) return false
-    const front = Math.max(0, ...this.members.map(member => -member.slot.back))
+    if (this.trailReady) return Math.hypot(this.goal.x - this.tip.x, this.goal.z - this.tip.z) <= BATTLE_FORMATION.wedge.releaseDistance
+    const front = this.frontOffset()
     return Math.hypot(this.goal.x - this.anchor.x, this.goal.z - this.anchor.z) - front <= BATTLE_FORMATION.wedge.releaseDistance
   }
 
@@ -344,6 +388,8 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     const z = this.chargedAt.z + forward.z * BATTLE_FORMATION.wedge.rallyBeyond
     this.anchor.set(x, getTerrainHeight(x, z), z)
     this.heading = Math.atan2(-forward.x, -forward.z)
+    this.trailReady = false
+    this.wedgePath.clear()
     this.relayout()
     if (navigation) {
       const ahead = scratch.forward.set(-forward.x, 0, -forward.z)
@@ -386,38 +432,47 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
       seat.target !== null && Math.hypot(seat.target.x - this.anchor.x, seat.target.z - this.anchor.z) <= reach)
   }
 
-  private followLeader(dt: number, leader: BattleFormationLeader, navigation: NavigationWorld | null, maxSpeed: number): number {
+  private followLeader(dt: number, leader: BattleFormationLeader, navigation: NavigationWorld | null,
+    obstacles: readonly ObstacleData[], maxSpeed: number): number {
     const yaw = leader.group.rotation.y
     const goal = scratch.point.set(leader.combatPosition.x - Math.sin(yaw) * BATTLE_FORMATION.followDistance, 0,
       leader.combatPosition.z - Math.cos(yaw) * BATTLE_FORMATION.followDistance)
+    if (this.kind === 'wedge') {
+      const distance = Math.hypot(goal.x - this.tip.x, goal.z - this.tip.z)
+      const step = this.stepWedgeToward(dt, goal, navigation, obstacles, maxSpeed, distance > 2)
+      if (distance <= 2) this.heading = turnHeading(this.heading, yaw, dt * 2, this.kind)
+      return step
+    }
     const step = this.stepToward(dt, goal, navigation, maxSpeed)
-    this.heading = turnHeading(this.heading, yaw, dt * 2)
+    this.heading = turnHeading(this.heading, yaw, dt * 2, this.kind)
     return step
   }
 
-  private advance(dt: number, navigation: NavigationWorld | null, maxSpeed: number): number {
+  private advance(dt: number, navigation: NavigationWorld | null, obstacles: readonly ObstacleData[], maxSpeed: number): number {
     if (this.wall) return this.advanceAlongWall(dt, Math.min(maxSpeed, PACE[this.kind].advance))
     // The front rank in contact locks the block: no march, no turning, until it has been quiet a while.
     if (this.members.some(member => member.slot.row === 0 && member.seat.contact)) this.frontContactAt = this.elapsed
     if (this.elapsed - this.frontContactAt < BATTLE_FORMATION.engagedQuietSeconds) return this.halt()
     this.retargetIn -= dt
     if (this.retargetIn <= 0) {
-      this.retargetIn = BATTLE_FORMATION.retargetSeconds
+      const retargetSeconds = formationRetargetSeconds(this.kind)
+      this.retargetIn = retargetSeconds
       const enemy = this.pickGoal()
       this.goalIsEnemy = enemy !== null
       this.goal = enemy ?? this.fallbackGoal?.clone() ?? null
-      this.route = null
+      if (retargetSeconds > 0 || !this.goal) this.route = null
     }
     if (!this.goal) return this.halt()
+    if (this.kind === 'wedge') return this.stepWedgeToward(dt, this.goal, navigation, obstacles, maxSpeed, true)
     // Stop with the front rank at the enemy; the soldiers there fight from their seats.
-    const front = Math.max(0, ...this.members.map(member => -member.slot.back))
+    const front = this.frontOffset()
     if (Math.hypot(this.goal.x - this.anchor.x, this.goal.z - this.anchor.z) <= front + 1.2) return this.halt()
     const desired = Math.atan2(this.goal.x - this.anchor.x, this.goal.z - this.anchor.z)
-    const turned = turnHeading(this.heading, desired, dt)
+    const turned = turnHeading(this.heading, desired, dt, this.kind)
     const remaining = Math.abs(Math.atan2(Math.sin(desired - turned), Math.cos(desired - turned)))
     this.heading = turned
     // Wheel in place through a sharp turn rather than sliding sideways.
-    if (remaining > Math.PI / 3) return this.halt()
+    if (remaining > formationWheelInPlaceRadians(this.kind)) return this.halt()
     return this.stepToward(dt, this.goal, navigation, maxSpeed, false)
   }
 
@@ -457,22 +512,57 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
    * block round. The current target is kept unless it is gone or a new one is clearly closer.
    */
   private pickGoal(): THREE.Vector3 | null {
-    const cone = Math.cos(BATTLE_FORMATION.forwardConeRadians)
+    const cone = Math.cos(formationForwardConeRadians(this.kind))
     const forward = { x: Math.sin(this.heading), z: Math.cos(this.heading) }
+    const origin = this.kind === 'wedge' && this.trailReady ? this.tip : this.anchor
     let best: { x: number; z: number } | null = null, bestDistance = Infinity
     let kept: { x: number; z: number } | null = null, keptDistance = Infinity
     for (const { seat } of this.members) {
       const target = seat.target
       if (!target) continue
-      const dx = target.x - this.anchor.x, dz = target.z - this.anchor.z
+      const dx = target.x - origin.x, dz = target.z - origin.z
       const distance = Math.hypot(dx, dz)
       if (distance > 1e-6 && (dx * forward.x + dz * forward.z) / distance < cone) continue
       if (distance < bestDistance) { bestDistance = distance; best = target }
       if (this.goal && Math.hypot(target.x - this.goal.x, target.z - this.goal.z) < BATTLE_FORMATION.targetTrackRadius
         && distance < keptDistance) { keptDistance = distance; kept = target }
     }
-    const pick = kept && bestDistance > keptDistance * BATTLE_FORMATION.retargetCloserRatio ? kept : best
+    const pick = kept && bestDistance > keptDistance * formationRetargetCloserRatio(this.kind) ? kept : best
     return pick ? new THREE.Vector3(pick.x, 0, pick.z) : null
+  }
+
+  /** Moves a cavalry wedge's tip using regular mounted pathfinding (direct-first + A*) and records its FollowTrail. */
+  private stepWedgeToward(dt: number, goal: THREE.Vector3, navigation: NavigationWorld | null,
+    obstacles: readonly ObstacleData[], maxSpeed: number, face: boolean): number {
+    if (!this.trailReady) this.resetWedgeTrail()
+    const distance = Math.hypot(goal.x - this.tip.x, goal.z - this.tip.z)
+    if (distance < .5) return this.ramp(0, dt)
+    let aim = goal
+    if (navigation) {
+      const blocked = findBlockingObstacleAlongPath(
+        this.tip, goal, WEDGE_OBSTACLE_RADIUS, WEDGE_OBSTACLE_HEIGHT, 0, obstacles as ObstacleData[],
+      ) !== null
+      const route = this.wedgePath.resolveMoveTarget(
+        this.tip, goal, navigation, blocked, scratch.aim, WEDGE_PATH_ARRIVAL,
+      )
+      if (route === 'pending' || route === 'unreachable') return this.ramp(0, dt)
+      if (route === 'path') aim = scratch.aim
+    }
+    const dx = aim.x - this.tip.x, dz = aim.z - this.tip.z
+    const length = Math.hypot(dx, dz)
+    if (length < 1e-6) return this.ramp(0, dt)
+    // Do not throttle the wedge for stragglers: they catch up on their own via `pace.catchUp`.
+    const wanted = Math.min(maxSpeed, distance * 1.5)
+    const speed = this.ramp(wanted, dt)
+    const step = Math.min(length, speed * dt)
+    this.tip.x += dx / length * step
+    this.tip.z += dz / length * step
+    this.tip.y = getTerrainHeight(this.tip.x, this.tip.z)
+    this.trail.record(this.tip)
+    if (face) this.heading = turnHeading(this.heading, Math.atan2(dx, dz), dt, 'wedge')
+    this.trail.sampleFrom(this.tip, this.heading, this.frontOffset(), scratch.trail)
+    this.anchor.set(scratch.trail.position.x, getTerrainHeight(scratch.trail.position.x, scratch.trail.position.z), scratch.trail.position.z)
+    return speed
   }
 
   /** Moves the anchor toward `goal` along an A* route; returns the speed used. */
@@ -489,7 +579,7 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     const step = Math.min(length, speed * dt)
     this.anchor.x += dx / length * step
     this.anchor.z += dz / length * step
-    if (face && distance > 2) this.heading = turnHeading(this.heading, Math.atan2(dx, dz), dt)
+    if (face && distance > 2) this.heading = turnHeading(this.heading, Math.atan2(dx, dz), dt, this.kind)
     return speed
   }
 
@@ -546,6 +636,7 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
 
   /** 1 while the block is tight, easing to 0 as soldiers trail their seats by the cohesion distance. */
   private cohesionScale(): number {
+    if (this.kind === 'wedge') return 1
     const lag = this.averageLag(), limit = this.pace().cohesion
     return Math.min(1, Math.max(0, (limit - lag) / (limit / 2)))
   }
@@ -602,9 +693,25 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
   }
 
   /** Where `member` stands in the block right now, at the height of the surface he stands on. */
-  private seatWorld(member: Member<A>, forward: THREE.Vector3, right: THREE.Vector3): THREE.Vector3 {
+  private seatWorld(member: Member<A>, forward: THREE.Vector3, right: THREE.Vector3, front = 0, facingOut?: THREE.Vector3): THREE.Vector3 {
     const { actor, slot } = member
-    const position = seatPosition(this.anchor, forward, right, slot, new THREE.Vector3())
+    let position: THREE.Vector3
+    if (this.kind === 'wedge' && this.trailReady) {
+      const behind = Math.max(0, slot.back + front)
+      this.trail.sampleFrom(this.tip, this.heading, behind, scratch.trail)
+      const yaw = scratch.trail.yaw
+      const rowFwd = scratch.rowForward.set(Math.sin(yaw), 0, Math.cos(yaw))
+      const rowRight = scratch.rowRight.set(rowFwd.z, 0, -rowFwd.x)
+      position = new THREE.Vector3(
+        scratch.trail.position.x + rowRight.x * slot.lateral,
+        0,
+        scratch.trail.position.z + rowRight.z * slot.lateral,
+      )
+      facingOut?.copy(rowFwd)
+    } else {
+      position = seatPosition(this.anchor, forward, right, slot, new THREE.Vector3())
+      if (facingOut) seatFacing(forward, right, slot, facingOut)
+    }
     position.y = !this.wall ? (raisedFloorHeight(this.anchor) ?? surfaceHeight(position.x, position.z, actor.combatPosition.y))
       : slot.row < this.wall.rows ? this.wall.line.heightAt(position.x, position.z) ?? this.wall.line.y
         : getTerrainHeight(position.x, position.z)
@@ -615,9 +722,11 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
   seats(): { actor: A; position: THREE.Vector3; heading: number }[] {
     const forward = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading))
     const right = new THREE.Vector3(forward.z, 0, -forward.x)
+    const front = this.frontOffset()
     return this.members.map(member => {
-      const facing = seatFacing(forward, right, member.slot, new THREE.Vector3())
-      return { actor: member.actor, position: this.seatWorld(member, forward, right), heading: Math.atan2(facing.x, facing.z) }
+      const facing = new THREE.Vector3()
+      const position = this.seatWorld(member, forward, right, front, facing)
+      return { actor: member.actor, position, heading: Math.atan2(facing.x, facing.z) }
     })
   }
 
@@ -625,25 +734,29 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     obstacles: readonly ObstacleData[]): void {
     const forward = scratch.forward.set(Math.sin(this.heading), 0, Math.cos(this.heading))
     const right = scratch.right.set(forward.z, 0, -forward.x)
+    const front = this.frontOffset()
     const speedLimit = anchorSpeed > 0 ? anchorSpeed + pace.catchUp : pace.hold
     // On open ground a soldier whose seat runs onto a tree steps round it alone; the block keeps its shape.
     const ground = navigation && !this.wall && raisedFloorHeight(this.anchor) === null ? groundProbe(navigation, obstacles) : null
-    const positions = this.members.map(member => this.seatWorld(member, forward, right))
+    const facings = this.members.map(() => new THREE.Vector3())
+    const positions = this.members.map((member, index) => this.seatWorld(member, forward, right, front, facings[index]))
     const lead = anchorSpeed * TREE_STEP_ASIDE_LEAD_SECONDS
     const rate = Math.max(TREE_STEP_ASIDE_MIN_RATE, anchorSpeed) * dt
     const spacing = BATTLE_FORMATION[this.kind].columnSpacing
     this.members.forEach((member, index) => {
       const { actor, seat } = member
       const position = positions[index]
+      const facing = facings[index]
+      const rowRight = this.kind === 'wedge' && this.trailReady
+        ? scratch.rowRight.set(facing.z, 0, -facing.x) : right
       const wanted = ground && position.y - getTerrainHeight(position.x, position.z) < .3
-        ? treeStepAside(ground, positions, index, forward, right, lead, member.slot.lateral, spacing) : 0
+        ? treeStepAside(ground, positions, index, facing, rowRight, lead, member.slot.lateral, spacing) : 0
       // Lining up on a wall re-seats everyone at once; no step round a tree carries onto the walkway.
       member.aside = this.wall ? 0 : member.aside + Math.max(-rate, Math.min(rate, wanted - member.aside))
       if (member.aside !== 0) {
-        position.addScaledVector(right, member.aside)
+        position.addScaledVector(rowRight, member.aside)
         position.y = surfaceHeight(position.x, position.z, actor.combatPosition.y)
       }
-      const facing = seatFacing(forward, right, member.slot, scratch.facing)
       seat.rampart = this.wall !== null && member.slot.row < this.wall.rows
       this.trackSeatVelocity(member, position, dt, speedLimit)
       actor.holdBattleFormationSeat(seat, position, facing, speedLimit)

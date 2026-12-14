@@ -406,6 +406,65 @@ describe('Live battle formations', () => {
     expect(centre.x).toBeLessThan(1.6 * 4 + .01)
   })
 
+  it('turns a cavalry wedge at 90°/s toward enemies in any direction without halting to wheel in place', () => {
+    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
+    const riders = attackingWedge(runtime)
+    runtime.update(0)
+    const tipStart = riders[0].seatPosition.clone()
+    const heading = () => Math.atan2(riders[0].seatFacing.x, riders[0].seatFacing.z)
+    // Enemy 135° behind-right (outside infantry's 60° cone): wedge still acquires it, turns at 90°/s and advances immediately.
+    riders[0].battleFormation!.target = { x: 100, z: -100 }
+    runtime.update(.25)
+    expect(heading()).toBeCloseTo(Math.PI / 8)
+    expect(riders[0].seatPosition.distanceTo(tipStart)).toBeGreaterThan(.2)
+    runtime.update(.5)
+    expect(heading()).toBeCloseTo((3 * Math.PI) / 8)
+  })
+
+  it('pathfinds a wedge tip around obstacles along a curved trail without throttling for stragglers', () => {
+    // Wall blocking the direct line from z=0 to z=30, with an opening to the right (x > 6).
+    const { navigation, obstacles } = groundWorld([], [[-20, 14, 6, 16]])
+    const navWorld = {
+      grid: navigation.grid,
+      revision: 1,
+      queryPath(start: { x: number; z: number }, goal: { x: number; z: number }) {
+        const s = navigation.grid.worldToCell(start), g = navigation.grid.worldToCell(goal)
+        const path = s && g ? navigation.grid.findPathCells(s, g) : null
+        return path ? { status: 'path' as const, path } : { status: 'unreachable' as const }
+      },
+    } as unknown as NavigationWorld
+    const runtime = new BattleFormationRuntime<Soldier>(() => navWorld, obstacles)
+    const riders = attackingWedge(runtime)
+    runtime.setFallbackGoal('roman_lancer', { x: 0, z: 30 })
+    // Straggler left 30 m behind should not throttle the wedge tip.
+    riders[2].combatPosition.set(-2, 0, -30)
+    let maxX = 0
+    for (let i = 0; i < 12; i++) {
+      riders[2].combatPosition.set(-2, 0, -30)
+      runtime.update(.25)
+      maxX = Math.max(maxX, riders[0].seatPosition.x)
+    }
+    // Tip steered right past the wall opening (x > 6) and reached past the wall at full pace despite the straggler.
+    expect(maxX).toBeGreaterThan(6)
+    expect(riders[0].seatPosition.z).toBeGreaterThan(16)
+    // Rear rank trails behind the tip along the curved path instead of sitting ahead of it.
+    expect(riders[1].seatPosition.z).toBeLessThan(riders[0].seatPosition.z)
+  })
+
+  it('retargets a cavalry wedge immediately to any slightly closer enemy without waiting a second', () => {
+    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
+    const riders = attackingWedge(runtime)
+    // Start tracking an enemy 30 m ahead-left; then a slightly closer enemy (27 m, only 10% closer) appears ahead-right.
+    riders[0].battleFormation!.target = { x: -10, z: 28 }
+    runtime.update(.1)
+    const initialHeading = Math.atan2(riders[0].seatFacing.x, riders[0].seatFacing.z)
+    expect(initialHeading).toBeLessThan(0)
+    riders[1].battleFormation!.target = { x: 10, z: 25 }
+    runtime.update(.1)
+    const nextHeading = Math.atan2(riders[0].seatFacing.x, riders[0].seatFacing.z)
+    expect(nextHeading).toBeGreaterThan(initialHeading)
+  })
+
   it('rides a wedge at its slowest mount\'s own speed rather than a fixed slow pace', () => {
     const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
     const riders = [new Soldier('c0', true, 0, 0), new Soldier('c1', true, 2, -3), new Soldier('c2', true, -2, -3)]
