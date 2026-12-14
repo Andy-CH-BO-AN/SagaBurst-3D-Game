@@ -380,6 +380,18 @@ export class CoopHostMission {
   constructor(private readonly port: CoopGamePort, private readonly link: CoopSession = coopSession()) {
     // DEV console: `coopHostMission.debugGuests()` shows what this host sees of each guest.
     if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { coopHostMission?: CoopHostMission }).coopHostMission = this
+    // DEV: a guest's console can ask what this host sees of it (`coopGuestMission.debugHost()`).
+    if (import.meta.env.DEV) this.unsubscribe.push(link.on('debugGuests', (_message, from) => {
+      const targetName = (target: NPC | 'player' | null): string | null => target === null ? null : target === 'player' ? 'host player'
+        : target === this.slots.get(from)?.proxy ? 'YOU' : target.name
+      const npc = (body: NPC | null | undefined) => body ? { pos: [body.combatPosition.x, body.combatPosition.y, body.combatPosition.z].map(n => +n.toFixed(1)),
+        dead: body.dead, hp: body.hp, faction: body.faction, hostileToPlayer: body.hostileToPlayer === true, hasTarget: body.hasLiveCombatTarget, inScene: Boolean(body.group.parent),
+        target: targetName(body.combatTargetForDebug) } : null
+      const nearest = [...this.port.npcs].filter(other => !other.dead && !other.coopPuppet && other.faction !== Faction.PLAYER)
+        .map(other => ({ other, d: this.slots.get(from)?.proxy ? other.combatPosition.distanceTo(this.slots.get(from)!.proxy!.combatPosition) : Infinity }))
+        .sort((a, b) => a.d - b.d).slice(0, 3).map(({ other, d }) => ({ ...npc(other), distance: +d.toFixed(1), name: other.name }))
+      link.send({ t: 'debugGuests', guests: this.debugGuests(), nearestToYou: nearest, host: { pos: [this.port.player.position.x, this.port.player.position.z].map(n => +n.toFixed(1)) } }, from)
+    }))
     this.unsubscribe.push(
       link.on('ready', (_message, from) => {
         const slot = this.slotFor(from)
@@ -1025,6 +1037,7 @@ export class CoopGuestMission {
   private siege: CoopSiegeMirror | null = null
 
   constructor(private readonly port: CoopGamePort, private readonly onEnd: (reason: string) => void, private readonly link: CoopSession = coopSession()) {
+    if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { coopGuestMission?: CoopGuestMission }).coopGuestMission = this
     this.unsubscribe.push(
       // The host re-announced the scene this page already mirrors: it got there after this page (the Town
       // return loads on both sides at once), so its new host bridge has not heard this guest yet.
@@ -1062,6 +1075,13 @@ export class CoopGuestMission {
   private join(): void {
     this.link.send({ t: 'ready' })
     if (this.squadMembers.length) this.link.send({ t: 'guestSquad', members: this.squadMembers })
+  }
+
+  /** DEV console: asks the host what it sees of this guest (its proxy, the enemies nearest to it) and logs the answer. */
+  debugHost(): void {
+    const off = this.link.on('debugGuests', message => { off(); console.log('[coop] host sees', JSON.stringify(message, null, 2)) })
+    this.link.send({ t: 'debugGuests' })
+    console.log('[coop] asked the host; this guest reports', JSON.stringify(playerFeet(this.port.player)))
   }
 
   /** Brings the guest's own HR squad into the host's mission. */
