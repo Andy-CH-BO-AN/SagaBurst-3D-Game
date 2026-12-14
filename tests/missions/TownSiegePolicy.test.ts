@@ -9,7 +9,10 @@ import { Vector3 } from 'three'
 import { AvailableBreachEntrances } from '../../src/navigation/AvailableBreachEntrances'
 import { TownGateBreachPolicy } from '../../src/career/TownGateBreachPolicy'
 import { getTownRampartLayout, townRampartHeight } from '../../src/town/TownRamparts'
-import { COMMANDER_FULL_SIEGE_ID, commanderFourGateDefenderSlots, commanderFourGateDefenseSlots } from '../../src/career/CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FULL_SIEGE_ID, commanderFourGateDefenderSlots, commanderFourGateDefenseSlots, commanderFourGateNativeSquadIds } from '../../src/career/CommanderFourGateDefenseRoster'
+import { fourGateScenePopulation } from '../../src/town/FourGateScenePopulation'
+import { townRoster } from '../../src/town/TownRules'
+import type { TownWorld } from '../../src/town/TownWorld'
 import { planCommanderFourGateDefenseDeployment } from '../../src/career/CommanderFourGateDefenseDeployment'
 import { getCommanderMissionDefinition, createCommanderMission } from '../../src/career/CommanderMissionCatalog'
 import { parseActiveMission } from '../../src/career/ActiveMissionParser'
@@ -25,10 +28,10 @@ import { PursuitBlockList } from '../../src/navigation/PursuitBlockList'
 
 const EMPTY_LAYOUT = { decks: [], ramps: [], corners: [], lengths: [], perimeter: 1, wallSpans: [] }
 
-function fullSiegeMission() {
+function fullSiegeMission(templateId: typeof COMMANDER_FULL_SIEGE_ID | typeof COMMANDER_FOUR_GATE_DEFENSE_ID = COMMANDER_FULL_SIEGE_ID) {
   const profile = createCareerProfile('roman')
   Object.assign(profile, careerRankFixture('roman', 'commander'), { totalMerit: 20_000, availableMerit: 20_000 })
-  return createCommanderMission(profile, COMMANDER_FULL_SIEGE_ID, 'garrison')!
+  return createCommanderMission(profile, templateId, 'garrison')!
 }
 
 describe('Siege deployment and shared rule ownership', () => {
@@ -51,6 +54,18 @@ describe('Siege deployment and shared rule ownership', () => {
     expect(parseActiveMission(saved, 'roman', 'commander')?.id).toBe(mission.id)
     // The layout follows the id, so a single-gate template may never carry a full-siege id.
     expect(parseActiveMission({ ...saved, templateId: 'commander-four-gate-defense' }, 'roman', 'commander')).toBeUndefined()
+  })
+
+  it('starts each four-gate mission from the Town scene it really has: every native squad member is a resident there', () => {
+    const world = { faction: 'roman', obstacles: [], civicFloorY: () => 0 } as unknown as TownWorld
+    // The commander, the HR officer and the eagle trainer are the world's service residents, added beside the roster.
+    const service = new Set(['commander', 'hr-officer', 'eagle-trainer'])
+    const missing = ([COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FULL_SIEGE_ID] as const).flatMap(templateId => {
+      const mission = fullSiegeMission(templateId)
+      const scene = new Set(fourGateScenePopulation(mission.id, townRoster(), world).map(spec => spec.id))
+      return commanderFourGateNativeSquadIds(mission.id, mission.friendlyActorIds).filter(id => !scene.has(id) && !service.has(id))
+    })
+    expect(missing).toEqual([])
   })
 
   it('stations every full-siege defender: four 200/200 gate sectors, the 100-strong hall testudo and the 200 plaza riders', () => {

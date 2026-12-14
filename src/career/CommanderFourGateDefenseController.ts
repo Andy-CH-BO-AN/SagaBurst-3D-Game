@@ -36,7 +36,7 @@ import { acceptsCareerMissionStat, careerMissionCommandMeritPolicy, type ActiveC
 import type { PersonalActorCheckpoint } from './CareerPersonalSquadMission'
 import type { CareerProfile } from './CareerProfile'
 import { FOUR_GATE_SIEGE_ESCORT_CLEARANCE, planCommanderFourGateDefenseDeployment } from './CommanderFourGateDefenseDeployment'
-import { COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, commanderFourGateAttackedGates, commanderFourGateSiegeLanes, createCommanderFourGateReserveRiders, FOUR_GATE_RESERVE_SQUAD, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, createCommanderFourGateCurtainArchers, createCommanderFourGateNorthReserveArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, createCommanderFourGateHallTroops, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, commanderFourGateAttackedGates, commanderFourGateSiegeLanes, createCommanderFourGateReserveRiders, FOUR_GATE_RESERVE_SQUAD, commanderFourGateDefenseSlots, commanderFourGateNativeSquadIds, commanderFourGateMissionSquads, createCommanderFourGateCurtainArchers, createCommanderFourGateNorthReserveArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, createCommanderFourGateHallTroops, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
 import { evaluateFourGateObjective, fourGateAssignedSquadActorIds, fourGatePreparationSeconds, isTieredFourGateDefenseId, type FourGateDefenseSquadId } from './FourGateSiegeAssignment'
 import { townSiegeFrame, townSiegeRampId, TOWN_SIEGE_DOCK_INWARD } from './TownFourGateSiegePolicy'
 import { SIEGE_RAMP, type TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
@@ -324,9 +324,8 @@ export class CommanderFourGateDefenseController {
     const friendlyIds = new Set(active.friendlyActorIds)
     const native = this.residents.filter(r => friendlyIds.has(r.spec.id))
     // A missing native member is a recoverable deployment error, never permission to shrink the army.
-    // The mission garrison is spawned below, never a Town resident.
-    const garrisonIds = new Set(commanderFourGateGarrisonSlots(active.id).map(slot => slot.actorId))
-    if (new Set(native.map(r => r.spec.id)).size !== active.friendlyActorIds.filter(id => !garrisonIds.has(id)).length) return false
+    // The mission garrison and the full siege's plaza riders are spawned below, never Town residents.
+    if (new Set(native.map(r => r.spec.id)).size !== commanderFourGateNativeSquadIds(active.id, active.friendlyActorIds).length) return false
     this.deployment = planCommanderFourGateDefenseDeployment(active.id, native.map(r => r.spec),
       this.context.world.fortifications.rampartLayout, this.context.world.obstacles, obstacle => this.context.world.siegeDockPassages?.isRailObstacle(obstacle) ?? false,
       this.readProfile().faction, this.context.townCenterFloorY)
