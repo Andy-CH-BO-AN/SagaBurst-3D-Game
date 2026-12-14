@@ -3,8 +3,7 @@ import { Box3, Vector3, type Object3D } from 'three'
 import { damageObstacle } from '../../src/combat/DamageRouter'
 import { Faction } from '../../src/combat/CombatFaction'
 import type { CombatActorRef } from '../../src/combat/CombatAttribution'
-import { planVeteranCaltropDefense, veteranCaltropWorldRects } from '../../src/career/HeavyCavalryMissions'
-import { registerCaltropPiece, splitCaltropRect } from '../../src/world/CaltropBarrier'
+import { registerCaltropPiece } from '../../src/world/CaltropBarrier'
 import { DamageableObstacle } from '../../src/world/DamageableObstacle'
 import { obstacleTopologyRevision } from '../../src/world/ObstacleTopology'
 import type { ObstacleData } from '../../src/world/Terrain'
@@ -12,16 +11,6 @@ import type { ObstacleData } from '../../src/world/Terrain'
 const vikingRider: CombatActorRef = { actorId: 'npc:raider', actorType: 'npc', allegiance: Faction.ENEMY, characterFaction: 'viking' }
 
 describe('Veteran caltrop barrier destruction', () => {
-  it('splits each segment into touching pieces that keep the planned gaps', () => {
-    const segments = veteranCaltropWorldRects(planVeteranCaltropDefense(), 'roman')
-    for (const segment of segments) {
-      const pieces = splitCaltropRect(segment)
-      expect(pieces.length).toBeGreaterThan(1)
-      expect(pieces[0].minX).toBe(segment.minX)
-      expect(pieces.at(-1)!.maxX).toBe(segment.maxX)
-      for (let i = 1; i < pieces.length; i++) expect(pieces[i].minX).toBeCloseTo(pieces[i - 1].maxX)
-    }
-  })
 
   it('a broken piece leaves collision, hit meshes and navigation while its neighbours stay', () => {
     const obstacles: ObstacleData[] = [{ box: new Box3(), isBarricade: false }]

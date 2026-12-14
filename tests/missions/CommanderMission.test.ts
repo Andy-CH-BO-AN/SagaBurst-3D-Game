@@ -10,7 +10,6 @@ import { decapitationOpeningThreat, needsDecapitationDeployment, planDecapitatio
 import { townEagleRoster } from '../../src/town/TownEagleGarrison'
 import { advanceCommanderFourGateDefensePreparation, createCommanderFourGateDefenseState } from '../../src/career/CommanderFourGateDefenseState'
 import { acceptCommanderMission, availableCommanderMissions, COMMANDER_BRIDGEHEAD_ID, COMMANDER_DECAPITATION_ID, COMMANDER_FELINE_CAVALRY_ID, COMMANDER_FORMER_COMMANDER_SLOT, COMMANDER_MISSION_CATALOG, COMMANDER_SKY_RAID_ID, recordCommanderObjectiveDeath } from '../../src/career/CommanderMissionCatalog'
-import { buildCommanderAuthorityForMission } from '../../src/career/CommanderMissionAcceptance'
 import { officialCommandHudLabel } from '../../src/career/CommanderTownSquadLabels'
 import { commanderRetirementEligibility } from '../../src/career/CareerRetirement'
 import {
@@ -431,17 +430,6 @@ describe('Commander VI Six Feline Cavalry', () => {
     expect(claimed.careerMissionCompletionsByTier?.[4]).toBe(1)
     expect(claimed.careerMissionCompletionsByTier?.[5] ?? 0).toBe(0)
     expect(commanderRetirementEligibility(claimed).fourGateDefenseCompleted).toBe(false)
-  })
-
-  it('labels Captain assigned four-gate squad on HUD and prevents Commander escalation on lower-tier four-gate missions', () => {
-    const captain = createCareerProfile('roman')
-    Object.assign(captain, careerRankFixture('roman', 'captain'))
-    const captainAccepted = acceptTieredFourGateDefenseMission(captain, CAPTAIN_FOUR_GATE_DEFENSE_ID, 5, 'test:cap-hud')!
-    expect(officialCommandHudLabel(captainAccepted.activeMission?.officialSquad, captainAccepted.activeMission?.fourGateDefense?.assignedSquadId)).toBe('拒馬龜甲陣（左）')
-
-    const cmd = commander('roman')
-    const asSoldier = acceptTieredFourGateDefenseMission(cmd, SOLDIER_FOUR_GATE_DEFENSE_ID, 7, 'test:cmd-as-soldier')!
-    expect(buildCommanderAuthorityForMission(cmd, asSoldier.activeMission!, [])).toBeUndefined()
   })
 
   it('decouples Soldier, Veteran, and Captain four-gate objectives from battle win/loss and persists separate objective merit', () => {

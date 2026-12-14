@@ -3,20 +3,28 @@ import { Vector3 } from 'three'
 import { allocateTownSiegeCrews, createTownSiegeCrewSlots, townSiegeFrame, TOWN_FOUR_GATE_SIEGE_LANES, TOWN_SOUTH_GATE_SIEGE_LANES, type TownSiegeRampAssignment } from '../../src/career/TownFourGateSiegePolicy'
 import { parseTownFourGateSiegeCheckpoint, type TownFourGateSiegeCheckpoint } from '../../src/career/TownFourGateSiegeCheckpoint'
 import { TownGateBreachPolicy } from '../../src/career/TownGateBreachPolicy'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { createActiveCareerMission } from '../../src/career/CareerMissionState'
-import { cloneCareerProfile, createCareerProfile } from '../../src/career/CareerProfile'
+import { cloneCareerProfile, createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
 
 import { captureBorrowedCharacterIdentities, resolveBorrowedCharacterIdentity } from '../../src/career/CareerBorrowedIdentity'
 
-import { CAREER_STORAGE_KEY, CareerProfileStore } from '../../src/career/CareerProfileStore'
+import { CAREER_STORAGE_KEY, CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
 import { MemoryStorage } from '../helpers/memoryStorage'
 import { createFourGateDefenseProfile } from '../helpers/commanderFourGateDefenseFixture'
 import { townSiege } from '../helpers/townSiegeDoubles'
 import { COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS as survivalSeconds, fourGateSurvivalAllyAlive, parseCommanderFourGateDefenseState } from '../../src/career/CommanderFourGateDefenseState'
 import type { PersonalActorCheckpoint } from '../../src/career/CareerPersonalSquadMission'
 import { commanderFourGateGarrisonSlots } from '../../src/career/CommanderFourGateDefenseRoster'
+
+/** The saved mission fields the defense state parser checks itself against. */
+function defenseParseContext(profile: CareerProfile): Parameters<typeof parseCommanderFourGateDefenseState>[1] {
+  const mission = profile.activeMission!
+  return { missionId: mission.id, faction: profile.faction, phase: mission.phase,
+    targetActorIds: mission.targetActorIds, friendlyActorIds: mission.friendlyActorIds,
+    civilianActorIds: mission.civilianActorIds ?? [], deadTargetActorIds: mission.deadTargetActorIds }
+}
 
 describe('siege checkpoint ownership', () => {
   it('restores a native identity receipt independently of slot equipment and preserves wounds and deaths', () => {
@@ -49,9 +57,7 @@ describe('siege checkpoint ownership', () => {
 
   it('validates a deadline victory reason against the actual living defense', () => {
     const profile = createFourGateDefenseProfile('ATTACKING'), mission = profile.activeMission!, state = mission.fourGateDefense!
-    const context = { missionId: mission.id, faction: profile.faction, phase: mission.phase,
-      targetActorIds: mission.targetActorIds, friendlyActorIds: mission.friendlyActorIds,
-      civilianActorIds: mission.civilianActorIds ?? [], deadTargetActorIds: mission.deadTargetActorIds }
+    const context = defenseParseContext(profile)
     state.combatElapsedSeconds = survivalSeconds; state.victoryReason = 'survival'
     expect(parseCommanderFourGateDefenseState(state, context)?.victoryReason).toBe('survival')
     expect(parseCommanderFourGateDefenseState({ ...state, victoryReason: 'elimination' }, context)).toBeUndefined()
@@ -87,24 +93,46 @@ describe('siege checkpoint ownership', () => {
   })
 
   it('keeps the heavy cavalry charge across a save and refuses it before the attack', () => {
-    const profile = createFourGateDefenseProfile('ATTACKING'), storage = new MemoryStorage(), store = new CareerProfileStore(storage)
-    const state = profile.activeMission!.fourGateDefense!
-    state.heavyCavalryCharged = true
+    const profile = createFourGateDefenseProfile('ATTACKING'), store = new CareerProfileStore(new MemoryStorage())
+    profile.activeMission!.fourGateDefense!.heavyCavalryCharged = true
     expect(store.save(profile)).toBe(true)
     expect(store.load()!.activeMission!.fourGateDefense!.heavyCavalryCharged).toBe(true)
-    const preparing = createFourGateDefenseProfile('PREPARING')
-    preparing.activeMission!.fourGateDefense!.heavyCavalryCharged = true
-    expect(store.save(preparing)).toBe(false)
+    // The refusal is the defense state's own rule; a preparing defense carries no enemy records.
+    const preparing = createFourGateDefenseProfile('PREPARING'), state = preparing.activeMission!.fourGateDefense!
+    expect(parseCommanderFourGateDefenseState(state, defenseParseContext(preparing))?.phase).toBe('PREPARING')
+    expect(parseCommanderFourGateDefenseState({ ...state, heavyCavalryCharged: true }, defenseParseContext(preparing))).toBeUndefined()
   })
 
-  it('fails closed on a same-size forged Commander target roster without deleting the corrupt saved mission', () => {
-    const profile = createFourGateDefenseProfile(), storage = new MemoryStorage(), store = new CareerProfileStore(storage)
-    const raw = profile
-    raw.activeMission!.targetActorIds[229] = 'four-gate-save:air:ranger:31'
-    const corrupt = JSON.stringify(raw)
-    storage.setItem(CAREER_STORAGE_KEY, corrupt)
-    expect(store.loadChecked().profile).toBeNull()
-    expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(corrupt)
+  it('writes a Commander V save once and unchanged, serves it again without parsing, and fails closed on a forged roster', () => {
+    const profile = createFourGateDefenseProfile('PREPARING'), storage = new MemoryStorage(), store = new CareerProfileStore(storage)
+    expect(store.save(profile)).toBe(true)
+    const bytes = storage.getItem(CAREER_STORAGE_KEY)!
+    // Byte for byte what the former parse, clone and stringify path wrote.
+    expect(bytes).toBe(JSON.stringify(cloneCareerProfile(parseCareerProfile(profile)!)))
+    // The remembered profile owns its objects: rewriting every object the caller still holds changes nothing.
+    const seen = new Set<object>(), visit = (value: unknown): void => {
+      if (!value || typeof value !== 'object' || seen.has(value)) return
+      seen.add(value)
+      for (const child of Object.values(value)) visit(child)
+      if (Array.isArray(value)) value.push('caller-edit')
+      else (value as Record<string, unknown>).callerEdit = true
+    }
+    visit(profile)
+    const parse = vi.spyOn(JSON, 'parse')
+    const loaded = store.load()
+    expect(store.save(loaded!)).toBe(true)
+    expect(parse).not.toHaveBeenCalled()
+    parse.mockRestore()
+    expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(bytes)
+    // A cold reader of the same bytes sees exactly the profile the store answered with.
+    expect(loaded).toStrictEqual(new CareerProfileStore(new MemoryStorage({ initialValues: [[CAREER_STORAGE_KEY, bytes]] })).load())
+    // A same-size forged target roster is refused on read and the corrupt saved mission stays in place.
+    const forged = createFourGateDefenseProfile(), forgedStorage = new MemoryStorage(), forgedStore = new CareerProfileStore(forgedStorage)
+    forged.activeMission!.targetActorIds[229] = 'four-gate-save:air:ranger:31'
+    const corrupt = JSON.stringify(forged)
+    forgedStorage.setItem(CAREER_STORAGE_KEY, corrupt)
+    expect(forgedStore.loadChecked().profile).toBeNull()
+    expect(forgedStorage.getItem(CAREER_STORAGE_KEY)).toBe(corrupt)
   })
 
   it('refuses a four-gate save from before the single-gate rosters without rewriting it and still offers the career behind it', () => {

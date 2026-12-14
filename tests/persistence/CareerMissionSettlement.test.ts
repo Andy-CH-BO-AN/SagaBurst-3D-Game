@@ -56,10 +56,10 @@ function fixture(kind: 'bandit' | 'captain-patrol-command' | 'commander-four-gat
     profile.activeMission!.phase = 'RETURNING'
   }
   const storage = new MemoryStorage(), store = new CareerProfileStore(storage)
-  // The large formal input is already supplied by the persistence fixture. Seed
-  // bytes directly; settlement's actual save/retry and final reload own validation.
-  if (kind === 'commander-four-gate-defense') storage.setItem(CAREER_STORAGE_KEY, JSON.stringify(profile))
-  else expect(store.save(profile)).toBe(true)
+  // The large formal input is already supplied by the persistence fixture. Its cases
+  // seed the exact durable frame they start from; settlement's actual save/retry and
+  // final reload own validation.
+  if (kind !== 'commander-four-gate-defense') expect(store.save(profile)).toBe(true)
   const residentState = { dead: true, group: { position: new Vector3(9, 0, 9), rotation: { y: 0 } },
     dismountFromMount: vi.fn(), restoreCombatLoadout: vi.fn(),
     restoreForTown: vi.fn((_destination?: Parameters<NPC['restoreForTown']>[0]) => { residentState.dead = false; events.push('restore') }), mountVehicle: vi.fn() }
@@ -223,8 +223,12 @@ describe('Town mission settlement transactions', () => {
     return h
   }
 
-  it('leaves Commander V storage and runtime untouched when the home return save fails', () => {
-    const h = commanderVHomeReturnFixture()
+  it('leaves storage and runtime untouched when a completed home return save fails', () => {
+    // The rejected write is the same commit for every completed direct return, so a
+    // one-camp mission carries it; Commander V's own rebuild is owned by the case below.
+    const h = fixture('bandit', true), profile = h.read()
+    profile.mountArmor = { 'armored-horse': 0, 'snow-leopard': 0 }
+    expect(h.store.save(profile)).toBe(true)
     const beforeReturn = h.storage.getItem(CAREER_STORAGE_KEY)
     // The real mount controller is rested only through Town rest; a failed save must not reach it.
     // No scene or Player is created: restInTown only reads the profile and commits through these ports.
@@ -235,8 +239,10 @@ describe('Town mission settlement transactions', () => {
     h.storage.writable = false
     expect(h.settlement.returnToTown('direct')).toEqual({ status: 'save-failed', destination: 'restart' })
     expect(h.events).toEqual(['save'])
+    expect(h.read()).toBe(profile)
     expect(h.town.restart).not.toHaveBeenCalled()
     expect(h.town.restPlayer).not.toHaveBeenCalled()
+    expect(h.field.cleanupMission).not.toHaveBeenCalled()
     expect(h.read().mountArmor).toEqual({ 'armored-horse': 0, 'snow-leopard': 0 })
     expect(mounts.checkpoint()?.armorImpact).toEqual({ 'armored-horse': 0, 'snow-leopard': 0 })
     expect(h.storage.getItem(CAREER_STORAGE_KEY)).toBe(beforeReturn)
@@ -384,6 +390,6 @@ describe('Town mission settlement transactions', () => {
     expect(saved.playerAerialState).toBeUndefined()
     expect(saved.townCommandSquad?.commandedActorIds ?? []).not.toContain('stale-actor-id')
     expect(careerMounts.checkpoint()?.armorImpact).toBeUndefined()
-    // Save failure on a completed return is owned by the Commander V home-return failure case above.
+    // Save failure on a completed return is owned by the home-return failure case above.
   })
 })
