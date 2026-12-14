@@ -1382,6 +1382,8 @@ export class TownScene {
 
   /** Guest frame: own walking/riding and the host's mirrored Town; no services, combat or mission rules. */
   private updateCoopGuestTown(dt: number): void {
+    // The guest's own clock: mount impact cooldowns read it (the host's ready frame never runs here).
+    this.elapsed += dt
     if (!this.panel && !this.equipment.visible) {
       this.orbit.update(this.input, dt, this.world.obstacles)
       if (!this.player.dead) this.player.update(dt, this.input, this.orbit.cameraYaw, this.orbit.getAimPoint(new THREE.Vector3()),
@@ -1478,6 +1480,9 @@ export class TownScene {
     }
     if (this.defense?.active || this.isProtectedTownAlly(target) || !this.prepareDamage()) return
     const result = target instanceof NPC ? damageNpc(target, amount, context) : damageMount(target, amount, context)
+    // A guest's charge throws the resident back from the guest's own mount, as the host's charge does from its own.
+    if (context.method === 'mount-impact' && target instanceof NPC && result.hitSuccess && !result.isMountHit && partner.mount)
+      applyMountImpactKnockback(partner.mount, target, { obstacles: this.world.obstacles, worldBound: getScenePlayableWorldBound(this.scene) })
     if (result.appliedDamage > 0) this.damageNumbers.spawn(result.appliedDamage, (target instanceof NPC ? target.combatPosition : target.group.position).clone())
     this.activateHostility(); this.persistCasualties()
   }
@@ -1526,6 +1531,18 @@ export class TownScene {
     const shieldBashLanded = player.consumeShieldBashImpact()
     if (player.dead) { player.consumeFistStrikes(); return }
     const source = createPlayerCombatActorRef(player)
+    // A charge tramples like the host's own: the hit goes to the host, which applies it under the Town's rules.
+    const playerMount = player.currentMount
+    if (playerMount && !playerMount.dead) for (const target of targets) {
+      if (!checkMountImpact(playerMount, target.combatPosition, .5)) continue
+      applyMountImpactDamage(playerMount, target, target.combatPosition, this.elapsed, amount => {
+        const result = damageNpc(target, Math.round(amount * this.skills.getMountedImpactMultiplier()),
+          { source, method: 'mount-impact', contact: { kind: 'body', time: 0, target } })
+        if (!result.hitSuccess || result.appliedDamage <= 0) return
+        this.damageNumbers.spawn(result.appliedDamage, target.combatPosition.clone().add(new THREE.Vector3(0, 1, 0)))
+        sound?.playHorseImpact(target.currentLod, true, target.combatPosition)
+      })
+    }
     // The host owns these soldiers' guard; the guest's shove only sends its damage.
     if (shieldBashLanded) resolveShieldBash(player.combatPosition, player.facingYaw, targets, {
       canBreakGuard: false,
@@ -5236,18 +5253,21 @@ export class TownScene {
             : { tone: 'info', title: 'Q / 反引號 指揮部隊' },
       })
     } else if (this.coopGuest) {
-      // The co-op guest sees no host ranks, merit or command lines it cannot use.
+      // The co-op guest sees its own character, never the host's rank or merit (this.profile is the host's
+      // world without a save of the guest's own), and no command lines it cannot use.
+      const own = this.coopOwnSave ? this.profile : this.coopPlayerSource?.read() ?? this.profile
       this.careerHud.render({
         mode: 'coop',
         hidden: compactDefense,
         faction,
         location: '合作模式 · 主機城鎮',
-        rankLabel: CAREER_RANK_LABELS[this.profile.rank],
-        availableMerit: this.profile.availableMerit,
-        totalMerit: this.profile.totalMerit,
+        rankLabel: CAREER_RANK_LABELS[own.rank],
+        availableMerit: own.availableMerit,
+        totalMerit: own.totalMerit,
         banner: this.coopHostHostile
           ? { tone: 'alert', title: '全鎮追擊中 · 服務暫停' }
-          : { tone: 'info', title: '可使用商店、坐騎、HR 與晉升', detail: '任務由主機接取' },
+          : this.coopOwnSave ? { tone: 'info', title: '可使用商店、坐騎、HR 與晉升', detail: '任務由主機接取' }
+            : { tone: 'info', title: '沒有生涯存檔：城鎮服務不開放', detail: 'Tab 背包照常可用 · 任務由主機接取' },
       })
     } else {
       const squads: TownCareerHudSquad[] = []
