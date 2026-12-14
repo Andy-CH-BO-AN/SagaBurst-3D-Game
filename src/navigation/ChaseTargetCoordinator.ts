@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { SpatialGrid } from '../world/SpatialGrid'
 import { type NPC } from '../world/NPC'
 import { combatAllegiancesHostile, Faction } from '../combat/CombatFaction'
+import { isElevatedSiegeOrFlyingTarget } from './PursuitPolicy'
 
 export const CHASE_GROUP_SIZE = 4
 export const CHASE_GROUP_TARGET_TTL_FRAMES = 8
@@ -59,7 +60,7 @@ export class ChaseTargetCoordinator {
       && (
         cached.target === null
         || (!cached.target.dead && combatAllegiancesHostile(npc, cached.target)
-          && (!groundOnly || !cached.target.mount?.isFlyingMount))
+          && (!groundOnly || !isElevatedSiegeOrFlyingTarget(cached.target)))
       )
     ) {
       return cached.target
@@ -74,7 +75,7 @@ export class ChaseTargetCoordinator {
     const target = hostileNpcGrid.findNearest(
       this._groupCenter,
       candidate => !candidate.dead && combatAllegiancesHostile(npc, candidate)
-        && (!groundOnly || !candidate.mount?.isFlyingMount),
+        && (!groundOnly || !isElevatedSiegeOrFlyingTarget(candidate)),
     )
 
     if (cached) {

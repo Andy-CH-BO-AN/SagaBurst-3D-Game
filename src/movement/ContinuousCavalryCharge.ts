@@ -12,6 +12,7 @@ import type { TacticalOrder } from '../battle/TacticalOrder'
 import type { NPC } from '../world/NPC'
 import type { Player } from '../player/Player'
 import type { SpatialGrid } from '../world/SpatialGrid'
+import { isElevatedSiegeOrFlyingTarget } from '../navigation/PursuitPolicy'
 import type { ChaseTargetCoordinator } from '../navigation/ChaseTargetCoordinator'
 
 export const CAVALRY_PASSTHROUGH_DURATION = 1.0 // seconds
@@ -165,7 +166,7 @@ export function findCavalryChargeTarget(
   const evaluateCandidate = (candidate: NPC): void => {
     if (candidate === cavalry || candidate.dead || !acceptsTarget(candidate)) return
     if (!checkHostile(cavalry, candidate)) return
-    if (candidate.mount?.isFlyingMount) return
+    if (isElevatedSiegeOrFlyingTarget(candidate)) return
     if (allowedFn && allowedFn(candidate) === false) return
 
     let priority = 0

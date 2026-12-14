@@ -19,6 +19,7 @@ export interface SiegeRampCrewActor extends PlatformOccupant {
   readonly pendingFall: Pick<FallingRider, 'begin'>
   siegeTransport: string | null
   siegeTransportSpeed: number
+  siegeRampPassenger?: boolean
   assignSiegeObstacle(obstacle: ObstacleData | null): void
 }
 
@@ -199,6 +200,7 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
     this.crew.set(npc.combatantId, npc)
     if (!this.controller.assigned || npc.dead) return
     npc.siegeTransport = this.assignment.id
+    npc.siegeRampPassenger = false
     npc.assignSiegeObstacle(null)
     npc.group.rotation.y = this.heading
     const assaultSlot = this.assignment.assaultIds.indexOf(npc.combatantId)
@@ -216,6 +218,7 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
         npc.position.set(s.startX + s.dirX * along + s.dirZ * lateral, s.topY,
           s.startZ + s.dirZ * along - s.dirX * lateral)
       }
+      npc.siegeRampPassenger = true
       this.platform.attach(npc)
     }
   }
@@ -223,7 +226,7 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
   releaseCrew(npc: Actor): void {
     this.controller.withdraw(npc.combatantId); this.platform.detach(npc.combatantId)
     this.crew.delete(npc.combatantId)
-    npc.siegeTransport = null; npc.siegeTransportSpeed = 0
+    npc.siegeTransport = null; npc.siegeTransportSpeed = 0; npc.siegeRampPassenger = false
   }
 
   snapshot(): MobileSiegeRampSnapshot<Id> {
@@ -486,8 +489,9 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
       for (const obstacle of this.obstacles) removeObstacleData(this.shared, obstacle)
     }
     if (state === 'DOCKED' || state === 'ABANDONED' || state === 'DESTROYED') {
-      for (const npc of this.crew.values()) { npc.siegeTransport = null; npc.siegeTransportSpeed = 0 }
+      for (const npc of this.crew.values()) { npc.siegeTransport = null; npc.siegeTransportSpeed = 0; npc.siegeRampPassenger = false }
       this.platform.release(npc => {
+        npc.siegeRampPassenger = false
         if (state === 'DESTROYED') npc.pendingFall.begin(npc.position, new THREE.Vector3())
       })
     }
@@ -498,8 +502,8 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
     if (this.disposed) return
     this.disposed = true
     this.unsubscribe(); this.controller.dispose()
-    this.platform.release(npc => { npc.siegeTransport = null })
-    for (const npc of this.crew.values()) npc.siegeTransport = null
+    this.platform.release(npc => { npc.siegeTransport = null; npc.siegeRampPassenger = false })
+    for (const npc of this.crew.values()) { npc.siegeTransport = null; npc.siegeRampPassenger = false }
     this.crew.clear()
     for (const obstacle of this.obstacles) removeObstacleData(this.shared, obstacle)
   }

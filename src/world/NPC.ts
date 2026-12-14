@@ -100,7 +100,7 @@ import { WEAPONS, type WeaponCombatKind } from '../rpg/WeaponDatabase'
 import type { NavigationWorld } from '../navigation/NavigationWorld'
 import type { ChaseTargetCoordinator } from '../navigation/ChaseTargetCoordinator'
 import { PursuitBlockList } from '../navigation/PursuitBlockList'
-import { DETECTION_RADIUS, isWithinEngagementRange, pursuitMayBreachGate, shouldRetainLayeredPursuitTarget } from '../navigation/PursuitPolicy'
+import { DETECTION_RADIUS, isElevatedSiegeOrFlyingTarget, isObstacleAttackableByActor, isWithinEngagementRange, pursuitMayBreachGate, shouldRetainLayeredPursuitTarget } from '../navigation/PursuitPolicy'
 import { TargetReacquireSchedule } from '../navigation/TargetReacquireSchedule'
 import { NavigationPathFollower, type NavigationRouteKind } from '../navigation/NavigationPathFollower'
 import { LayeredNavigationRoute, type LayeredNavigationRequest, type LayeredNavigationStep } from '../navigation/LayeredNavigationRoute'
@@ -452,6 +452,7 @@ export class NPC {
   /** Mission transport owns movement while combat still uses this world-space root. */
   siegeTransport: string | null = null
   siegeTransportSpeed = 0
+  siegeRampPassenger = false
   siegeEvacuation: THREE.Vector3 | null = null
   siegeBypassTarget: THREE.Vector3 | null = null
   townSiegeGateId: import('../town/TownLayout').TownGateId | null = null
@@ -2693,12 +2694,11 @@ export class NPC {
   }
 
   private _isAttackableObstacle(obstacle: ObstacleData | null): obstacle is ObstacleData {
-    const damageable = obstacle?.damageable
-    return Boolean(
-      !this.duelHostile
-      && damageable
-      && !damageable.destroyed
-      && damageable.isDamageableBy(this.characterFaction)
+    return isObstacleAttackableByActor(
+      obstacle?.damageable,
+      this.characterFaction,
+      this.hasActiveRangedWeapon,
+      this.duelHostile,
     )
   }
 
@@ -3385,7 +3385,7 @@ export class NPC {
         const npc = chaseTargetCoordinator && !this.combatTargetAllowed && !this.combatTargetPriority && this.pursuitBlockedTargets.size === 0
           ? chaseTargetCoordinator.findGroupTarget(this, hostileNpcGrid, groundOnly)
           : hostileNpcGrid.findNearest(this.combatPosition, candidate => !candidate.dead
-            && combatAllegiancesHostile(this, candidate) && this.combatTargetAllowed?.(candidate) !== false && (!groundOnly || !candidate.mount?.isFlyingMount)
+            && combatAllegiancesHostile(this, candidate) && this.combatTargetAllowed?.(candidate) !== false && (!groundOnly || !isElevatedSiegeOrFlyingTarget(candidate))
             && this._pursuitTargetAllowed(candidate) && (!this.combatTargetPriority || this.combatTargetPriority(candidate) === priority))
         if (npc && combatAllegiancesHostile(this, npc)) {
           const dSq = this.combatPosition.distanceToSquared(npc.combatPosition)
@@ -3394,7 +3394,7 @@ export class NPC {
       } else {
         for (const npc of allNPCs) {
           if (npc === this || npc.dead || !combatAllegiancesHostile(this, npc) || this.combatTargetAllowed?.(npc) === false
-            || groundOnly && npc.mount?.isFlyingMount || !this._pursuitTargetAllowed(npc)
+            || groundOnly && isElevatedSiegeOrFlyingTarget(npc) || !this._pursuitTargetAllowed(npc)
             || this.combatTargetPriority && this.combatTargetPriority(npc) !== priority) continue
           const dSq = this.combatPosition.distanceToSquared(npc.combatPosition)
           if (dSq < closestDistSq) {
@@ -3431,7 +3431,7 @@ export class NPC {
           || this.combatTargetAllowed?.(candidate) === false || !this._pursuitTargetAllowed(candidate)) return
         const prio = this.combatTargetPriority!(candidate)
         if (prio === null || prio > bestPriority) return
-        const airRank = preferGroundTargets && candidate.mount?.isFlyingMount ? 1 : 0
+        const airRank = preferGroundTargets && isElevatedSiegeOrFlyingTarget(candidate) ? 1 : 0
         if (prio === bestPriority && airRank > bestAirRank) return
         const dSq = this.combatPosition.distanceToSquared(candidate.combatPosition)
         if (prio < bestPriority || airRank < bestAirRank || dSq < bestDistSq || dSq === bestDistSq && order < bestOrder) {
@@ -4598,7 +4598,7 @@ export class NPC {
       return animationAdvanced
     }
 
-    let siegeObstacle: ObstacleData | null = this.holdsRampartFirePosition ? this.rampartThreat : null
+    let siegeObstacle: ObstacleData | null = this.holdsRampartFirePosition && this.hasActiveRangedWeapon ? this.rampartThreat : null
     const rtAtk = import.meta.env.DEV ? actorRuntimeProbe : null
     let rtAtkStart = rtAtk ? performance.now() : 0
     let rtAtkCovered = rtAtk ? _collector?.coveredMs ?? 0 : 0
