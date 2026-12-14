@@ -6,7 +6,7 @@ import { parseCaptainEagleCheckpoint, type CaptainEagleCheckpoint } from './Capt
 import { parseCommandActorCheckpoint } from './CareerCommandAuthority'
 import type { CareerMissionOutcome, CareerMissionPhase } from './CareerMissionState'
 import type { PersonalActorCheckpoint, PersonalActorPosition } from './CareerPersonalSquadMission'
-import { COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS, COMMANDER_FOUR_GATE_SIEGE_LANES, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, fourGateAutonomousActorIds, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS, commanderFourGateSiegeLanes, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, fourGateAutonomousActorIds, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
 import { parseCommanderInfantryEscort, type CommanderInfantryEscortCheckpoint } from './CommanderInfantryEscort'
 import { parseTownFourGateSiegeCheckpoint, type TownFourGateSiegeCheckpoint } from './TownFourGateSiegeCheckpoint'
 
@@ -274,7 +274,7 @@ export function parseCommanderFourGateDefenseState(value: unknown,
   const nativeReady = raw.phase !== 'DEPLOYING'
   if (nativeReady && defenders.some(id => !actors[id])) return undefined
   if (garrisonIds.some(id => actors[id] && (actors[id].status !== 'deployed' && actors[id].status !== 'dead' || actors[id].mount))) return undefined
-  const siege = raw.siege === undefined ? undefined : parseTownFourGateSiegeCheckpoint(raw.siege, targets.size + context.friendlyActorIds.length, COMMANDER_FOUR_GATE_SIEGE_LANES)
+  const siege = raw.siege === undefined ? undefined : parseTownFourGateSiegeCheckpoint(raw.siege, targets.size + context.friendlyActorIds.length, commanderFourGateSiegeLanes(context.missionId))
   if (raw.siege !== undefined && !siege || raw.deploymentComplete && !siege) return undefined
   const infantryEscort = raw.infantryEscort === undefined ? undefined : parseCommanderInfantryEscort(raw.infantryEscort, context.missionId)
   if (raw.infantryEscort !== undefined && !infantryEscort) return undefined
