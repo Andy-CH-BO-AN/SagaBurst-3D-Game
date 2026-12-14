@@ -27,7 +27,7 @@ import { MAX_SKILL_LEVEL } from '../rpg/SkillManager'
 import { isSkillProgressionTarget } from '../rpg/CombatSkillProgression'
 import type { CharacterTier } from '../combat/CharacterIdentity'
 import type { UnitTier } from '../battle/UnitPresetCatalog'
-import { Faction } from '../combat/CombatFaction'
+import { combatAllegiancesHostile, Faction } from '../combat/CombatFaction'
 import type { Player } from '../player/Player'
 import type { HpBar } from '../ui/HpBar'
 import { npcCombatDisplayName } from '../ui/CombatTargetDisplayName'
@@ -387,8 +387,9 @@ export class CoopHostMission {
       const npc = (body: NPC | null | undefined) => body ? { pos: [body.combatPosition.x, body.combatPosition.y, body.combatPosition.z].map(n => +n.toFixed(1)),
         dead: body.dead, hp: body.hp, faction: body.faction, hostileToPlayer: body.hostileToPlayer === true, hasTarget: body.hasLiveCombatTarget, inScene: Boolean(body.group.parent),
         target: targetName(body.combatTargetForDebug) } : null
-      const nearest = [...this.port.npcs].filter(other => !other.dead && !other.coopPuppet && other.faction !== Faction.PLAYER)
-        .map(other => ({ other, d: this.slots.get(from)?.proxy ? other.combatPosition.distanceTo(this.slots.get(from)!.proxy!.combatPosition) : Infinity }))
+      const proxy = this.slots.get(from)?.proxy
+      const nearest = [...this.port.npcs].filter(other => !other.dead && !other.coopPuppet && (!proxy || combatAllegiancesHostile(other, proxy)))
+        .map(other => ({ other, d: proxy ? other.combatPosition.distanceTo(proxy.combatPosition) : Infinity }))
         .sort((a, b) => a.d - b.d).slice(0, 3).map(({ other, d }) => ({ ...npc(other), distance: +d.toFixed(1), name: other.name }))
       link.send({ t: 'debugGuests', guests: this.debugGuests(), nearestToYou: nearest, host: { pos: [this.port.player.position.x, this.port.player.position.z].map(n => +n.toFixed(1)) } }, from)
     }))
