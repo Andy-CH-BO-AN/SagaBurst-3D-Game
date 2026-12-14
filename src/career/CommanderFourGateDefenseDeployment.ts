@@ -309,7 +309,7 @@ const WEAPONS = TOWN_SITES.weapons
 const TOWN_RESERVE_ARCHER_GROUPS = [
   { count: 15, x: (WEAPONS.x + HR_CENTER.x) / 2, z: (WEAPONS.z + HR_CENTER.z) / 2 },
   { count: 20, x: (WEAPONS.x + TOWN_CENTER_FRAME.minX) / 2, z: WEAPONS.z },
-  { count: 15, x: TOWN_CENTER_FRAME.maxX + 8, z: (TOWN_CENTER_FRAME.minZ + TOWN_CENTER_FRAME.maxZ) / 2 },
+  { count: 15, x: TOWN_CENTER_FRAME.maxX + 8, z: (TOWN_CENTER_FRAME.minZ + TOWN_CENTER_FRAME.maxZ) / 2 + 20 },
 ] as const
 const TOWN_RESERVE_SPACING = 2.4
 

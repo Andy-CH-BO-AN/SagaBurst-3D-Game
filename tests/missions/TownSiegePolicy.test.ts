@@ -94,7 +94,7 @@ describe('Siege deployment and shared rule ownership', () => {
     expect(closest).toBeGreaterThanOrEqual(2.29)
     // The 50 reserve archers stand on the ground in three groups inside the town (15/20/15), outside every squad, facing the gate.
     const townReserve = commanderFourGateNorthReserveArcherIds(mission.id).map(id => deployment.stations.get(id)!)
-    const groups = [{ x: -44.75, z: 4.75 }, { x: 13, z: -17 }, { x: 80, z: -26 }]
+    const groups = [{ x: -44.75, z: 4.75 }, { x: 13, z: -17 }, { x: 80, z: -6 }]
     const nearest = townReserve.map(st => groups.findIndex(g => Math.hypot(st.x - g.x, st.z - g.z) < 14))
     expect(commanderFourGateNorthReserveArcherIds(mission.id).every(id => uncommanded.has(id) && isAutonomousTownGuard(id))).toBe(true)
     expect([0, 1, 2].map(g => nearest.filter(n => n === g).length)).toEqual([15, 20, 15])
