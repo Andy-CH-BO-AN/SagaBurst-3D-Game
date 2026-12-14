@@ -17,7 +17,7 @@ afterEach(() => {
 })
 
 describe('Co-op guest without a Career save', () => {
-  it('holds the host scene until the guest picks its start, then plays that character and commands that squad', async () => {
+  it('holds the host scene until the guest picks its start, then plays that character, commands its squad and keeps Town changes across scenes', async () => {
     const assign = vi.fn()
     globals.window = { sagaburstCoop: double.bridge, location: { pathname: '/', search: '', assign } }
     globals.document = {}
@@ -42,27 +42,14 @@ describe('Co-op guest without a Career save', () => {
     expect(character).toMatchObject({ faction: 'viking', rank: 'commander', selectedMountId: 'snow-leopard' })
     expect(coopGuestOwnSquad()).toHaveLength(30)
     expect(coopGuestOwnSquad()[0]).toMatchObject({ characterTier: 5, heavyCavalry: true, visualAssetId: 'viking-heavy-hero-t5' })
-    expect(localStorage.length).toBe(0)
-  })
 
-  it('keeps what the quick-start character earns in Town for the next scene of this tab, never in a Career save', () => {
-    globals.window = { sagaburstCoop: double.bridge, location: { pathname: '/', search: '', assign: vi.fn() } }
-    globals.localStorage = new MemoryStorage()
-    globals.sessionStorage = new MemoryStorage()
-    expect(writeCoopGuestQuickStart(sessionStorage, fullQuickStart('roman'))).toBe(true)
-    const launch = (id: string) => sessionStorage.setItem('sagaburst_coop_guest_launch',
-      JSON.stringify({ id, version: COOP_PROTOCOL_VERSION, scene: 'town', local: {}, session: {} } satisfies CoopLaunchPayload))
-
-    launch('town-1')
-    consumeCoopGuestLaunch(true)
-    // A Town service commits through the guest's own career storage, as it would to a Career save.
+    // Town services write that character like a save; the host's next scene reloads the page and keeps it.
     const store = new CareerProfileStore(coopGuestCareerStorage()!)
-    const bought = store.loadChecked().profile!
-    expect(store.save({ ...bought, availableMerit: 1234 })).toBe(true)
-
-    launch('game-2')
+    expect(store.save({ ...store.loadChecked().profile!, availableMerit: 1234 })).toBe(true)
+    sessionStorage.setItem('sagaburst_coop_guest_launch', JSON.stringify({ ...launch, id: 'game-2' }))
     consumeCoopGuestLaunch(true)
-    expect(coopGuestPlayerSource(null)!.read()).toMatchObject({ faction: 'roman', rank: 'commander', availableMerit: 1234 })
+    expect(coopGuestPlayerSource(null)!.read()).toMatchObject({ faction: 'viking', availableMerit: 1234 })
     expect(localStorage.length).toBe(0)
   })
+
 })
