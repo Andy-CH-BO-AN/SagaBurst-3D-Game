@@ -5,15 +5,16 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 
 import { type TownSiegeAttackerRole } from '../../src/career/TownFourGateSiege'
 import { AIType, NPC, Faction } from '../../src/world/NPC'
-import { Vector3 } from 'three'
+import { Box3, Vector3 } from 'three'
 import { AvailableBreachEntrances } from '../../src/navigation/AvailableBreachEntrances'
 import { TownGateBreachPolicy } from '../../src/career/TownGateBreachPolicy'
 import { getTownRampartLayout, townRampartHeight } from '../../src/town/TownRamparts'
-import { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FULL_SIEGE_ID, commanderFourGateDefenderSlots, commanderFourGateDefenseSlots, commanderFourGateNativeSquadIds } from '../../src/career/CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FULL_SIEGE_ID, createCommanderFourGateHallTroops, createCommanderFourGateReserveRiders, commanderFourGateDefenderSlots, commanderFourGateDefenseSlots, commanderFourGateNativeSquadIds } from '../../src/career/CommanderFourGateDefenseRoster'
 import { fourGateScenePopulation } from '../../src/town/FourGateScenePopulation'
-import { commanderFourGateRearMuster } from '../../src/career/CommanderFourGateDefenseController'
+import { commanderFourGateRearMuster, spawnCommanderGarrisonBody } from '../../src/career/CommanderFourGateDefenseController'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../../src/town/TownBounds'
 import { townRoster } from '../../src/town/TownRules'
+import { TOWN_GATES } from '../../src/town/TownLayout'
 import type { TownWorld } from '../../src/town/TownWorld'
 import { planCommanderFourGateDefenseDeployment } from '../../src/career/CommanderFourGateDefenseDeployment'
 import { getCommanderMissionDefinition, createCommanderMission } from '../../src/career/CommanderMissionCatalog'
@@ -24,7 +25,7 @@ import { fourGateNativeSpecs } from '../helpers/fourGateDefenseRuntime'
 
 import { getTerrainHeight } from '../../src/world/Terrain'
 import { SiegeConvoy } from '../../src/campaign/SiegeConvoy'
-import { ActorDouble, asNpc, MountDouble } from '../helpers/careerActorDoubles'
+import { ActorDouble, asNpc, MountDouble, recordingActorFactory } from '../helpers/careerActorDoubles'
 import { preparedTownSiege, townSiege } from '../helpers/townSiegeDoubles'
 import { PursuitBlockList } from '../../src/navigation/PursuitBlockList'
 
@@ -80,11 +81,43 @@ describe('Siege deployment and shared rule ownership', () => {
 
   it('stations every full-siege defender: four 200/200 gate sectors, the 100-strong hall testudo and the 200 plaza riders', () => {
     const mission = fullSiegeMission()
-    const deployment = planCommanderFourGateDefenseDeployment(mission.id, fourGateNativeSpecs(mission), getTownRampartLayout(), [])
+    // One house between the south gateway and its ranged arc: the posts it hides move further back.
+    const house = { box: new Box3(new Vector3(-12, -5, 60), new Vector3(12, 12, 68)), isBarricade: false }
+    const deployment = planCommanderFourGateDefenseDeployment(mission.id, fourGateNativeSpecs(mission), getTownRampartLayout(), [house])
     expect(deployment.sectors.map(s => `${s.gateId}:${s.wallActorIds.length}/${s.cavalryActorIds.length}`))
       .toEqual(['north:200/200', 'south:200/200', 'east:200/200', 'west:200/200'])
     expect([deployment.docks.size, deployment.hall.actorIds.length, deployment.stations.size]).toEqual([16, 100, 2300])
     expect(mission.friendlyActorIds.every(id => deployment.stations.has(id))).toBe(true)
+    // The 200 reserve archers: 50 behind each gate, every one facing its own gate.
+    const archers = deployment.northReserveArcherIds.map(id => deployment.stations.get(id)!)
+    expect(TOWN_GATES.map((gate, g) => archers.slice(g * 50, g * 50 + 50).filter(post => Math.hypot(post.x - gate.x, post.z - gate.z) < 100
+      && Math.abs(Math.atan2(Math.sin(post.yaw - Math.atan2(gate.x - post.x, gate.z - post.z)), Math.cos(post.yaw - Math.atan2(gate.x - post.x, gate.z - post.z)))) < .4).length))
+      .toEqual([50, 50, 50, 50])
+    // The 200 plaza riders: four compact companies of 50 under the walls, one per gate, no horse on top of another post.
+    const riders = [...deployment.stations.values()].filter(post => post.kind === 'reserve')
+    const companies = TOWN_GATES.map((_, g) => riders.filter((__, i) => i % 4 === g))
+    const centre = (posts: typeof riders) => ({ x: posts.reduce((t, p) => t + p.x, 0) / posts.length, z: posts.reduce((t, p) => t + p.z, 0) / posts.length })
+    expect(companies.map((posts, g) => posts.filter(p => Math.hypot(p.x - TOWN_GATES[g].x, p.z - TOWN_GATES[g].z) < 160
+      && Math.hypot(p.x - centre(posts).x, p.z - centre(posts).z) < 25).length)).toEqual([50, 50, 50, 50])
+    expect(companies.every((a, i) => companies.every((b, j) => i === j || Math.hypot(centre(a).x - centre(b).x, centre(a).z - centre(b).z) > 60))).toBe(true)
+    const others = [...deployment.stations.values()].filter(post => post.kind !== 'reserve' && post.kind !== 'hall')
+    // (The wall walk above them is a separate level.)
+    const ground = [...riders, ...others]
+    expect(riders.filter(r => ground.some(p => p !== r && Math.abs(p.x - r.x) < 1.5 && Math.abs(p.z - r.z) < 1.5 && Math.abs(p.y - r.y) < 2 && Math.hypot(p.x - r.x, p.z - r.z) < 1.5)).length).toBe(0)
+    // Every south arc post sees the gateway past the house.
+    const arc = [...deployment.seats.values()].filter(seat => seat.gateId === 'south' && (seat.post === 'arc-front' || seat.post === 'arc-rear'))
+    const hidden = arc.map(seat => deployment.stations.get(seat.actorId)!).filter(post => Array.from({ length: 200 }, (_, i) => i / 200)
+      .some(t => { const x = post.x * (1 - t), z = post.z + (94 - post.z) * t; return x > -12 && x < 12 && z > 60 && z < 68 }))
+    expect([arc.length > 0, hidden.length]).toEqual([true, 0])
+  })
+
+  it('builds the full siege\'s 24 plaza riders in the saddle at their posts, and the foot garrison on foot', () => {
+    const mission = fullSiegeMission(), factory = recordingActorFactory(), post = { x: 80, y: 1, z: -100, yaw: .7 }
+    const riders = createCommanderFourGateReserveRiders(mission.id, 'roman'), [foot] = createCommanderFourGateHallTroops(mission.id, 'roman')
+    const bodies = [...riders, foot].map(spec => spawnCommanderGarrisonBody(factory, spec, post, () => {}))
+    expect(riders).toHaveLength(24)
+    expect(bodies.filter(({ npc, mount }) => mount && npc.mount === mount && mount.group.position.x === 80 && mount.group.rotation.y === .7).length).toBe(24)
+    expect([bodies[24].mount, bodies[24].npc.mount ?? null]).toEqual([undefined, null])
   })
 
   it('routes a mounted reserve rider through the hall aisle before resuming the player order', () => {

@@ -33,6 +33,7 @@ export class CommanderTownMissionController {
   readonly events = new CombatEventStream()
   readonly enemies: NPC[] = []
   readonly enemyMounts: Mount[] = []
+  readonly garrisonMounts: readonly Mount[] = []
   readonly groups: never[] = []
   readonly waitingEnemies: NPC[] = []
   personalActors: () => readonly NPC[] = () => []

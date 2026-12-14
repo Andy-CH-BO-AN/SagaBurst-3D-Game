@@ -62,7 +62,7 @@ describe('Town four-gate defense combat', () => {
       field: { fieldNpcs: [], ambientBandits: [], veteranEnemySquads: [] },
       defense: {
         active: { kind: 'commander-four-gate-defense', targetActorIds: [1] }, combatEnabled: true, phase: 'ATTACKING',
-        fieldNpcs: [attacker], waitingEnemies: [], enemyMounts: [], updateFlow: () => {}, updateCivilianOrder: () => {},
+        fieldNpcs: [attacker], waitingEnemies: [], enemyMounts: [], garrisonMounts: [], updateFlow: () => {}, updateCivilianOrder: () => {},
         peersFor: () => [], updateSiege: (_dt: number, grid: { getNearby(p: Vector3, r: number): NPC[] }) => { siegeNearby = grid.getNearby(new Vector3(0, 0, 0), 10) },
       },
       duel: { fieldNpcs: [], isParkedResident: () => false },
