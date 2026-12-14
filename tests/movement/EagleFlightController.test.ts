@@ -121,17 +121,6 @@ describe('Eagle flight boarding clearance', () => {
     assert.equal(eagle.currentHp, 127)
   })
 
-  it('custom aerial spawn already above the ground flies when that spot is not a landing pad', () => {
-    const flight = new EagleFlightController()
-    const position = new Vector3(0, 40, 0)
-    const rotation = new Euler(0, Math.PI / 2, 0, 'YXZ')
-    flight.yaw = Math.PI / 2
-    flight.setIntent({ yaw: Math.PI / 2, pitch: 0, takeoff: true })
-    flight.update(position, rotation, .1, [rearWall], 3000, () => 0)
-    expect(flight.phase).toBe('cruise')
-    expect(position.y).toBeGreaterThan(30)
-  })
-
   it('captain deployment lifts a grounded eagle into cruise and an elevated aerial spawn keeps its altitude', () => {
     const flat = () => 0
     const grounded = new EagleFlightController()
