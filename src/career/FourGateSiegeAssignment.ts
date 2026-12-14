@@ -7,6 +7,7 @@ import { CAREER_RANKS, CAREER_RANK_LABELS, cloneCareerProfile, type CareerProfil
 import {
   COMMANDER_FOUR_GATE_DEFENSE_ENEMIES,
   COMMANDER_FOUR_GATE_DEFENSE_ID,
+  COMMANDER_FULL_SIEGE_ID,
   COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS,
   COMMANDER_FOUR_GATE_HEAVY_CAVALRY,
   FOUR_GATE_RESERVE_SQUAD,
@@ -144,7 +145,7 @@ export const TIERED_FOUR_GATE_DEFENSE_CATALOG: readonly TieredFourGateDefenseDef
 ]
 
 export function isAnyFourGateDefenseId(id: string): boolean {
-  return id === COMMANDER_FOUR_GATE_DEFENSE_ID || isTieredFourGateDefenseId(id)
+  return id === COMMANDER_FOUR_GATE_DEFENSE_ID || id === COMMANDER_FULL_SIEGE_ID || isTieredFourGateDefenseId(id)
 }
 
 export function getTieredFourGateDefenseDefinition(id: string): TieredFourGateDefenseDefinition | null {

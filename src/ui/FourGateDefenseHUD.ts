@@ -11,7 +11,8 @@ const RAMP_ICON = `<svg viewBox="0 0 24 14" aria-hidden="true" focusable="false"
 const RAMP_MARK: Readonly<Record<FourGateHudRampStatus, string>> = { absent: '·', staged: '', docked: '▲', abandoned: '‖', destroyed: '×' }
 
 /** Commander V defends the south gate alone, against four vehicles along its wall. */
-const GATE_ORDER = ['south'] as const
+/** 北、東、南、西；未受攻的城門隱藏（單門守城只顯示南門）。 */
+const GATE_ORDER = ['north', 'east', 'south', 'west'] as const
 const RAMP_LABELS = ['外左', '左', '右', '外右'] as const
 const GROUP_ORDER: readonly FourGateHudEnemyGroupKey[] = ['climbers', 'vanguard', 'archers', 'heavy-cavalry']
 
@@ -52,7 +53,7 @@ export class FourGateDefenseHUD {
       </div>
       <div class="fg-balance" aria-hidden="true"><i data-balance></i></div>
       <div class="fg-gates">${GATE_ORDER.map(id => `
-        <div class="fg-gate" data-gate="${id}" data-status="intact">
+        <div class="fg-gate" data-gate="${id}" data-status="intact"${id === 'south' ? '' : ' hidden'}>
           <div class="fg-gate-head"><span class="fg-gate-name"></span><span class="fg-gate-caption">城門耐久</span></div>
           <div class="fg-gate-bar" aria-hidden="true"><i></i></div>
           <div class="fg-gate-foot">
@@ -113,6 +114,7 @@ export class FourGateDefenseHUD {
     this.phase.textContent = view.label
     this.hint.textContent = view.hint
     this.balance.style.width = `${view.friendlyPercent}%`
+    for (const [id, nodes] of this.gates) nodes.root.hidden = !view.gates.some(gate => gate.id === id)
     for (const gate of view.gates) {
       const nodes = this.gates.get(gate.id)
       if (!nodes) continue

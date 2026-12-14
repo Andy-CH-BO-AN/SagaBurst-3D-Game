@@ -36,7 +36,7 @@ import { acceptsCareerMissionStat, careerMissionCommandMeritPolicy, type ActiveC
 import type { PersonalActorCheckpoint } from './CareerPersonalSquadMission'
 import type { CareerProfile } from './CareerProfile'
 import { FOUR_GATE_SIEGE_ESCORT_CLEARANCE, planCommanderFourGateDefenseDeployment } from './CommanderFourGateDefenseDeployment'
-import { COMMANDER_FOUR_GATE_ATTACKED_GATE, COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_SIEGE_LANES, FOUR_GATE_RESERVE_SQUAD, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, createCommanderFourGateCurtainArchers, createCommanderFourGateNorthReserveArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, createCommanderFourGateHallTroops, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, commanderFourGateAttackedGates, commanderFourGateSiegeLanes, createCommanderFourGateReserveRiders, FOUR_GATE_RESERVE_SQUAD, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, createCommanderFourGateCurtainArchers, createCommanderFourGateNorthReserveArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, createCommanderFourGateHallTroops, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
 import { evaluateFourGateObjective, fourGateAssignedSquadActorIds, fourGatePreparationSeconds, isTieredFourGateDefenseId, type FourGateDefenseSquadId } from './FourGateSiegeAssignment'
 import { townSiegeFrame, townSiegeRampId, TOWN_SIEGE_DOCK_INWARD } from './TownFourGateSiegePolicy'
 import { SIEGE_RAMP, type TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
@@ -58,6 +58,8 @@ export interface CommanderFourGateDefenseContext {
   unregisterHit: TownFourGateSiegeOptions['unregisterHit']
   /** Routes the opening testudos' blocks (and finds the wall walks they form on); without it they hold in place. */
   formationNavigation?: () => NavigationWorld | null
+  /** Build the attackers' bodies while the mission loads, so their arrival only places them. Off for a co-op guest. */
+  prebuildAttackers?: boolean
   /** Walkable town-center floor. The hall testudo stands on it. */
   townCenterFloorY?: number
 }
@@ -96,6 +98,9 @@ const HEAVY_CAVALRY_LANE = 22
 const ARCHER_POSTS = { outward: [56, 59.5, 63, 66.5], from: -100, to: 110, step: 1.6, gateLane: 12, vehicleLane: 8, cavalryLane: 7, pace: 2.4 } as const
 const ARCHER_COMMAND_ID = -4960
 
+/** The gate a siege vehicle belongs to (`town-siege-ramp:<gate>:<side>`). */
+const rampGateId = (rampId: string): TownGateId => rampId.split(':')[1] as TownGateId
+
 export class CommanderFourGateDefenseController {
   readonly events = new CombatEventStream()
   readonly enemies: NPC[] = []
@@ -127,6 +132,9 @@ export class CommanderFourGateDefenseController {
   private tracker: BattleStatsTracker | null = null
   private nativeStatsFrozen = false
   private spawnBatch?: NpcSpawnBatch
+  /** Attacker bodies built while the mission loads, kept out of the scene until they arrive. */
+  private prebuildBatch?: NpcSpawnBatch
+  private readonly prebuilt = new Map<string, { npc: NPC; mount?: Mount; parent: THREE.Object3D }>()
   private startedMissionId?: string
   private friendlyReady = false
   private preparationElapsed?: number
@@ -156,9 +164,9 @@ export class CommanderFourGateDefenseController {
   /** Attackers this mission still moves itself (gate testudos, heavy cavalry), out of siege routing. */
   private readonly heldAttackers = new Set<string>()
   /** Each gate testudo while it marches: its members and the point it follows. */
-  private readonly vanguards = new Map<number, { key: string; members: NPC[]; position: THREE.Vector3; group: { rotation: { y: number } }; stop: THREE.Vector3 }>()
-  /** The heavy cavalry wedge's leader point while it waits. */
-  private heavyWedge?: { key: string; position: THREE.Vector3; group: { rotation: { y: number } } }
+  private readonly vanguards = new Map<string, { key: string; members: NPC[]; position: THREE.Vector3; group: { rotation: { y: number } }; stop: THREE.Vector3 }>()
+  /** Each gate's heavy cavalry wedge leader point while it waits. */
+  private readonly heavyWedges = new Map<TownGateId, { key: string; position: THREE.Vector3; group: { rotation: { y: number } } }>()
   /** Each wall testudo sent in: the docked vehicle whose mouth it now fights at (its own, or the nearest). */
   private readonly wallTestudoOrders = new Map<TownSiegeRampId, TownSiegeRampId>()
   /** Wall testudos marching along the walk to another vehicle's mouth: the point their block follows. */
@@ -227,6 +235,10 @@ export class CommanderFourGateDefenseController {
   get civilianSurvived(): number { return this.civilians.length - this.civilianDeaths }
   get enemyRosterVersion(): CommanderEnemyRosterVersion { return COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION }
   get enemyTotal(): number { return this.active?.targetActorIds.length ?? COMMANDER_FOUR_GATE_DEFENSE_ENEMIES }
+  /** Gates under attack: the south gate, or all four in the full siege. */
+  private get attackedGates(): readonly TownGateId[] { return commanderFourGateAttackedGates(this.active?.id ?? '') }
+  /** Per-gate formation and charge key. The single-gate siege keeps its original key names. */
+  private gateKey(base: string, gateId: TownGateId): string { return this.attackedGates.length > 1 ? `${base}:${gateId}` : base }
   get remainingEnemies(): number {
     return fourGateRemainingTargets(this.active?.targetActorIds ?? [], this.active?.deadTargetActorIds ?? [], this.enemies)
   }
@@ -246,7 +258,7 @@ export class CommanderFourGateDefenseController {
       if (npc.dead || friendly.has(npc.combatantId)) continue
       friendly.add(npc.combatantId); friendlyAlive++
     }
-    const gateId = COMMANDER_FOUR_GATE_ATTACKED_GATE, gate = gateOf(gateId), ramps = this.fourGateSiege?.ramps
+    const ramps = this.fourGateSiege?.ramps
     const active = this.active
     let objective: FourGateHudSource['objective']
     if (active && isTieredFourGateDefenseId(active.templateId)) {
@@ -262,12 +274,15 @@ export class CommanderFourGateDefenseController {
     }
     return {
       phase: this.phase, preparationRemaining: this.preparationRemaining, survivalRemaining: this.survivalRemaining, spectating,
-      friendlyAlive, enemyAlive: this.remainingEnemies, enemyTotal: COMMANDER_FOUR_GATE_DEFENSE_ENEMIES,
+      friendlyAlive, enemyAlive: this.remainingEnemies, enemyTotal: this.enemyTotal,
       heavyCavalryCharged: Boolean(this.state?.heavyCavalryCharged),
-      gates: [{ id: gateId, gateState: gate?.state, gateHpRatio: gate?.hpRatio ?? 1,
-        // Left to right along the wall: outer left, left, right, outer right.
-        ramps: ([[-1, 1], [-1, 0], [1, 0], [1, 1]] as const).map(([side, lane]): MobileSiegeRampState | undefined =>
-          ramps?.get(townSiegeRampId(gateId, side, lane))?.controller.state) }],
+      gates: this.attackedGates.map(gateId => {
+        const gate = gateOf(gateId)
+        return { id: gateId, gateState: gate?.state, gateHpRatio: gate?.hpRatio ?? 1,
+          // Left to right along the wall: outer left, left, right, outer right.
+          ramps: ([[-1, 1], [-1, 0], [1, 0], [1, 1]] as const).map(([side, lane]): MobileSiegeRampState | undefined =>
+            ramps?.get(townSiegeRampId(gateId, side, lane))?.controller.state) }
+      }),
       enemyGroups: this.enemyGroupCounts(),
       ...(objective ? { objective } : {}),
     }
@@ -350,7 +365,43 @@ export class CommanderFourGateDefenseController {
       }
     }))
     if (this.state.phase === 'SPAWNING' || this.state.phase === 'ATTACKING') this.beginAttackers()
+    else this.prebuildAttackers()
     return true
+  }
+
+  /** Loading waits for the attackers' bodies; a failure there only means they are built on arrival instead. */
+  async waitForPrebuiltAttackers(progress: (completed: number, total: number) => void = () => {}): Promise<void> {
+    const batch = this.prebuildBatch
+    if (!batch) return
+    try { await this.scheduler.wait(batch, progress) }
+    catch (error) { if (batch.status === 'failed') console.error('Four-gate attackers will be built on arrival', error) }
+  }
+
+  /** Every attacker without a saved body, built now but kept out of the scene (no update, no render, no hits). */
+  private prebuildAttackers(): void {
+    const roster = this.roster, state = this.state
+    if (!this.context.prebuildAttackers || !roster || !state) return
+    const batch = this.scheduler.batch(() => this.disposePrebuiltAttackers())
+    this.prebuildBatch = batch
+    for (const spec of roster.all) {
+      const id = spec.actorId!
+      if (state.actors[id]) continue
+      batch.enqueue(`${id}:prebuild`, () => {
+        const npc = trackNpcSpawn(this.actorFactory.npc(spec, id, this.events.emit, spec.spawnY === undefined ? undefined : { y: spec.spawnY }))
+        const mount = spec.loadout?.mountId ? trackNpcSpawn(this.actorFactory.mount(spec.loadout.mountId, spec.x, spec.z, undefined, id)) : undefined
+        const parent = npc.group.parent
+        if (!parent) throw new Error(`Attacker ${id} was built outside a scene`)
+        npc.group.removeFromParent(); mount?.group.removeFromParent()
+        this.prebuilt.set(id, { npc, mount, parent })
+      })
+    }
+    batch.seal()
+  }
+
+  private disposePrebuiltAttackers(): void {
+    this.prebuildBatch?.cancel(); this.prebuildBatch = undefined
+    for (const { npc, mount } of this.prebuilt.values()) { npc.dispose(); mount?.dispose() }
+    this.prebuilt.clear()
   }
 
   /** Only called after the zero-second arrival intent is durable. */
@@ -379,7 +430,7 @@ export class CommanderFourGateDefenseController {
       attackerActorIds: roster.ground.filter(spec => roster.gateByActorId.get(spec.actorId!) === sector.gateId).map(spec => spec.actorId!) }))
     this.fourGateSiege = new TownFourGateSiege({ createRamp: this.context.createRamp, world: this.context.world,
       navigation: this.navigation, grid: new SpatialGrid<NPC>(), actors: () => this.fieldNpcs,
-      sectors, lanes: COMMANDER_FOUR_GATE_SIEGE_LANES,
+      sectors, lanes: commanderFourGateSiegeLanes(active.id),
       // Defenders answer only to this mission (their formations and charge rules), never to the siege's breach orders.
       acceptsOrders: npc => enemyIds.has(npc.combatantId) && !this.civilianCommandOwns(npc),
       // The gate testudos and the cavalry reserve storm the gate itself, never a docked ramp.
@@ -419,6 +470,8 @@ export class CommanderFourGateDefenseController {
       const point = this.legalGroundPoint(new THREE.Vector3(muster.x, 0, muster.z), occupied, spec.cavalry ? 4 : 1.6)
       spec.x = point.x; spec.z = point.z; occupied.push(point)
     }
+    // Bodies still unbuilt are built on arrival instead.
+    this.prebuildBatch?.cancel(); this.prebuildBatch = undefined
     const batch = this.scheduler.batch(() => { this.disposeAttackers(); this.spawnBatch = batch })
     this.spawnBatch = batch; this.startedMissionId = active.id
     for (const spec of roster.all) {
@@ -437,39 +490,39 @@ export class CommanderFourGateDefenseController {
     })
   }
 
-  /** Point `outward` metres outside the south wall, `lateral` metres along it (+: the gate's right). */
-  private outsidePoint(lateral: number, outward: number): THREE.Vector3 {
-    const { gate, outward: out, tangent } = townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE)
+  /** Point `outward` metres outside `gateId`'s wall, `lateral` metres along it (+: the gate's right). */
+  private outsidePoint(gateId: TownGateId, lateral: number, outward: number): THREE.Vector3 {
+    const { gate, outward: out, tangent } = townSiegeFrame(gateId)
     return new THREE.Vector3(gate.x + out.x * outward + tangent.x * lateral, 0, gate.z + out.z * outward + tangent.z * lateral)
   }
 
-  /** How far outside the south wall `point` stands (m). */
-  private outwardDistance(point: { x: number; z: number }): number {
-    const { gate, outward } = townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE)
+  /** How far outside `gateId`'s wall `point` stands (m). */
+  private outwardDistance(gateId: TownGateId, point: { x: number; z: number }): number {
+    const { gate, outward } = townSiegeFrame(gateId)
     return (point.x - gate.x) * outward.x + (point.z - gate.z) * outward.z
   }
 
   /** Where the vehicles' fronts started (m outside the wall): the front gate testudos start level with them. */
-  private get vanguardFront(): number {
-    const ramps = [...this.fourGateSiege!.ramps.values()]
+  private vanguardFront(gateId: TownGateId): number {
+    const ramps = this.gateRamps(gateId)
     return Math.min(...ramps.map(ramp => SIEGE_RAMP.bridgeLength - TOWN_SIEGE_DOCK_INWARD + ramp.controller.travelDistance))
   }
 
   /** Authored muster of a mustered attacker: gate testudos on the gate lane, archers behind them, heavy cavalry last. */
   private attackerMuster(actorId: string): THREE.Vector3 {
-    const slot = this.roster!.slotByActorId.get(actorId)!
+    const slot = this.roster!.slotByActorId.get(actorId)!, gateId = slot.gateId
     if (slot.role === 'vanguard') {
       const block = slot.block!, index = slot.slot - 1, columns = 7
       const lateral = (block % 2 ? -1 : 1) * GATE_TESTUDO.lateral + (index % columns - 3) * 1.3
-      return this.outsidePoint(lateral, this.vanguardFront + (block > 2 ? GATE_TESTUDO.rearGap : 0) + Math.floor(index / columns) * 1.5)
+      return this.outsidePoint(gateId, lateral, this.vanguardFront(gateId) + (block > 2 ? GATE_TESTUDO.rearGap : 0) + Math.floor(index / columns) * 1.5)
     }
     if (slot.role === 'archer') {
       // Four loose ranks behind the ramp testudos, either side of the heavy cavalry on the gate lane.
       const index = slot.slot - 1, side = index % 2 ? 1 : -1, file = Math.floor(index / 2) % 24, rank = Math.floor(index / 48)
-      return this.outsidePoint(side * (10 + file * 1.7), MUSTER.archers + rank * 2.5)
+      return this.outsidePoint(gateId, side * (10 + file * 1.7), MUSTER.archers + rank * 2.5)
     }
     const index = slot.slot - 1
-    return this.outsidePoint(HEAVY_CAVALRY_LANE + (index % 6 - 2.5) * 3.5, MUSTER.heavyCavalry + Math.floor(index / 6) * 4)
+    return this.outsidePoint(gateId, HEAVY_CAVALRY_LANE + (index % 6 - 2.5) * 3.5, MUSTER.heavyCavalry + Math.floor(index / 6) * 4)
   }
 
   private restoreNativeActors(active: ActiveCareerMission): void {
@@ -521,7 +574,8 @@ export class CommanderFourGateDefenseController {
     for (const spec of [...createCommanderFourGateGarrison(active.id, this.readProfile().faction),
       ...createCommanderFourGateCurtainArchers(active.id, this.readProfile().faction),
       ...createCommanderFourGateNorthReserveArchers(active.id, this.readProfile().faction),
-      ...createCommanderFourGateHallTroops(active.id, this.readProfile().faction)]) {
+      ...createCommanderFourGateHallTroops(active.id, this.readProfile().faction),
+      ...createCommanderFourGateReserveRiders(active.id, this.readProfile().faction)]) {
       const id = spec.actorId!, saved = this.state!.actors[id], station = this.deployment!.stations.get(id)!
       spec.x = station.x; spec.z = station.z
       const npc = trackNpcSpawn(this.actorFactory.npc(spec, id, this.events.emit, { y: station.y }))
@@ -547,9 +601,11 @@ export class CommanderFourGateDefenseController {
     }
   }
 
-  private materializeMount(spec: NpcSpawnSpec, saved?: PersonalActorCheckpoint): Mount | undefined {
+  private materializeMount(spec: NpcSpawnSpec, saved?: PersonalActorCheckpoint, body?: { mount?: Mount; parent: THREE.Object3D }): Mount | undefined {
     if (!spec.loadout?.mountId) return undefined
-    const mount = trackNpcSpawn(this.actorFactory.mount(spec.loadout.mountId, spec.x, spec.z, undefined, spec.actorId!))
+    let mount = body?.mount
+    if (mount) { trackNpcSpawn(mount); body!.parent.add(mount.group); mount.relocateUnspawned(spec.x, spec.z) }
+    else mount = trackNpcSpawn(this.actorFactory.mount(spec.loadout.mountId, spec.x, spec.z, undefined, spec.actorId!))
     mount.temporaryCombatId = `${spec.actorId}:mount`
     this.enemyMounts.push(mount); this.actorMounts.set(spec.actorId!, mount)
     if (saved?.mount) {
@@ -565,10 +621,17 @@ export class CommanderFourGateDefenseController {
 
   private materializeEnemy(spec: NpcSpawnSpec, crew: boolean): void {
     const id = spec.actorId!, saved = this.state!.actors[id]
-    const npc = trackNpcSpawn(this.actorFactory.npc(spec, id, this.events.emit, spec.spawnY === undefined ? undefined : { y: spec.spawnY }))
+    // A body built while loading only takes its planned point; otherwise it is built here.
+    const body = this.prebuilt.get(id)
+    this.prebuilt.delete(id)
+    let npc: NPC
+    if (body) {
+      npc = trackNpcSpawn(body.npc)
+      body.parent.add(npc.group); npc.relocateUnspawned(spec.x, spec.z, spec.spawnY)
+    } else npc = trackNpcSpawn(this.actorFactory.npc(spec, id, this.events.emit, spec.spawnY === undefined ? undefined : { y: spec.spawnY }))
     npc.enableBattlefieldEngagement()
     npc.respawnEnabled = false
-    const mount = this.materializeMount(spec)
+    const mount = this.materializeMount(spec, undefined, body)
     if (mount) npc.mountVehicle(mount)
     if (saved) restoreCommandActor(npc, saved, mount)
     else if (mount?.flight) {
@@ -629,18 +692,20 @@ export class CommanderFourGateDefenseController {
       const npc = this.actorsById.get(id)
       return npc && !npc.dead && !this.isPlayerCommanded(npc) ? npc : undefined
     }
-    const { gate, outward } = townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE)
-    const forward = { x: outward.x, z: outward.z }
     for (const [rampId, ids] of deployment.wallTestudos) {
+      const { outward } = townSiegeFrame(rampGateId(rampId)), forward = { x: outward.x, z: outward.z }
       const dock = deployment.docks.get(rampId)
       const members = ids.map(free).filter((npc): npc is NPC => Boolean(npc))
       if (!dock || !members.length) continue
       formations.open({ key: `wall:${rampId}`, actors: members, forward, mode: 'defend', snap, at: { center: { x: dock.x, y: dock.y, z: dock.z } } })
     }
-    const barricade = deployment.sectors[0].cavalryActorIds.filter(id => deployment.seats.get(id)?.post === 'barricade')
-      .map(free).filter((npc): npc is NPC => Boolean(npc))
-    formations.open({ key: 'ground:south', actors: barricade, forward, mode: 'defend', snap, maxWidth: BARRICADE_TESTUDO_MAX_WIDTH,
-      at: { front: townGatePoint(gate, 0, FOUR_GATE_GROUND_FRONT + DEFENDER_TESTUDO_BARRICADE_GAP) } })
+    for (const sector of deployment.sectors) {
+      const { gate, outward } = townSiegeFrame(sector.gateId)
+      const barricade = sector.cavalryActorIds.filter(id => deployment.seats.get(id)?.post === 'barricade')
+        .map(free).filter((npc): npc is NPC => Boolean(npc))
+      formations.open({ key: `ground:${sector.gateId}`, actors: barricade, forward: { x: outward.x, z: outward.z }, mode: 'defend', snap,
+        maxWidth: BARRICADE_TESTUDO_MAX_WIDTH, at: { front: townGatePoint(gate, 0, FOUR_GATE_GROUND_FRONT + DEFENDER_TESTUDO_BARRICADE_GAP) } })
+    }
     this.formHallTestudo(snap)
   }
 
@@ -678,9 +743,16 @@ export class CommanderFourGateDefenseController {
    */
   private updateWallTestudos(dt: number): void {
     const siege = this.fourGateSiege, formations = this.formations, deployment = this.deployment
-    if (!siege || !formations || !deployment || this.defenderChargeKeys.has('wall')) return
-    const allLost = siege.ramps.size > 0 && [...siege.ramps.values()].every(ramp => fourGateSiegeVehicleDisabled(ramp.controller.state))
+    if (!siege || !formations || !deployment) return
+    const lost = new Map<TownGateId, boolean>()
     for (const [rampId, ids] of deployment.wallTestudos) {
+      const gateId = rampGateId(rampId)
+      if (this.defenderChargeKeys.has(this.gateKey('wall', gateId))) continue
+      if (!lost.has(gateId)) {
+        const ramps = this.gateRamps(gateId)
+        lost.set(gateId, ramps.length > 0 && ramps.every(ramp => fourGateSiegeVehicleDisabled(ramp.controller.state)))
+      }
+      const allLost = lost.get(gateId)!
       const key = `wall:${rampId}`
       if (this.defenderChargeKeys.has(key) || !formations.has(key)) { this.wallTestudoMarches.delete(rampId); continue }
       if (allLost) { this.wallTestudoMarches.delete(rampId); this.chargeDefenders(key, ids); continue }
@@ -705,7 +777,8 @@ export class CommanderFourGateDefenseController {
       let target: TownSiegeRampId | undefined, best = Infinity
       for (const [other, ramp] of siege.ramps) {
         const dock = deployment.docks.get(other)
-        if (other === post || ramp.controller.state !== 'DOCKED' || !dock) continue
+        // A wall testudo only ever moves along its own gate's wall.
+        if (other === post || rampGateId(other) !== gateId || ramp.controller.state !== 'DOCKED' || !dock) continue
         const distance = Math.hypot(dock.x - from.x, dock.z - from.z)
         if (distance < best) { best = distance; target = other }
       }
@@ -721,7 +794,7 @@ export class CommanderFourGateDefenseController {
 
   /** Forms the block at `dock` facing the field, and sends it at the enemy. */
   private formWallTestudoAt(key: string, ids: readonly string[], dock: THREE.Vector3): void {
-    const { outward } = townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE)
+    const { outward } = townSiegeFrame(rampGateId(key.slice('wall:'.length)))
     this.formations?.dissolve(key)
     this.formations?.open({ key, actors: this.wallTestudoMembers(ids), forward: { x: outward.x, z: outward.z }, mode: 'attack',
       at: { center: { x: dock.x, y: dock.y, z: dock.z } } })
@@ -794,14 +867,19 @@ export class CommanderFourGateDefenseController {
       snap: members.every(npc => this.freshAttackerIds.has(npc.combatantId)), at: { center } }) !== null
   }
 
+  /** `gateId`'s siege vehicles. */
+  private gateRamps(gateId: TownGateId) {
+    return [...this.fourGateSiege?.ramps ?? []].flatMap(([id, ramp]) => rampGateId(id) === gateId ? [ramp] : [])
+  }
+
   /**
    * How far the army has come, 0..1: the progress of the furthest vehicle. A docked vehicle counts as
    * arrived; lost ones no longer count; with none left, 1. Derived from the saved vehicles alone, so a
    * reload resumes the same pace.
    */
-  private armyProgress(): number {
+  private armyProgress(gateId: TownGateId): number {
     let most = -1
-    for (const ramp of this.fourGateSiege?.ramps.values() ?? []) {
+    for (const ramp of this.gateRamps(gateId)) {
       const { state, distance, travelDistance } = ramp.controller
       if (fourGateSiegeVehicleDisabled(state) || !ramp.controller.assigned) continue
       most = Math.max(most, state === 'DOCKED' || travelDistance <= 0 ? 1 : distance / travelDistance)
@@ -814,9 +892,9 @@ export class CommanderFourGateDefenseController {
    * no vehicle is rolling (all docked or lost) the army marches at the vehicles' full speed, so the
    * gate testudos and heavy cavalry still close in rather than crawl.
    */
-  private armyPace(): number {
+  private armyPace(gateId: TownGateId): number {
     let pace = -1
-    for (const ramp of this.fourGateSiege?.ramps.values() ?? []) {
+    for (const ramp of this.gateRamps(gateId)) {
       const state = ramp.controller.state
       if (state === 'DOCKED' || fourGateSiegeVehicleDisabled(state) || !ramp.controller.assigned) continue
       pace = Math.max(pace, ramp.controller.currentSpeed)
@@ -824,8 +902,8 @@ export class CommanderFourGateDefenseController {
     return pace < 0 ? SIEGE_RAMP.speed : Math.max(GATE_TESTUDO.minimumPace, pace)
   }
 
-  private get southGateClosed(): boolean {
-    return this.context.world.gates.get(COMMANDER_FOUR_GATE_ATTACKED_GATE)?.state === 'closed'
+  private gateClosed(gateId: TownGateId): boolean {
+    return this.context.world.gates.get(gateId)?.state === 'closed'
   }
 
   /** Hands a held attacker to the siege's routing: storm the gate or climb, shoot from range. */
@@ -844,24 +922,25 @@ export class CommanderFourGateDefenseController {
   private updateVanguardTestudos(dt: number): void {
     const formations = this.formations, roster = this.roster
     if (!this.fourGateSiege || !roster) return
-    const closed = this.southGateClosed, progress = this.armyProgress(), pace = this.armyPace()
-    // The first vehicle at the wall sends every block in: they storm the gate instead of standing as targets.
-    const docked = [...this.fourGateSiege.ramps.values()].some(ramp => ramp.controller.state === 'DOCKED')
+    for (const gateId of this.attackedGates) {
+    const closed = this.gateClosed(gateId), progress = this.armyProgress(gateId), pace = this.armyPace(gateId)
+    // The first vehicle at this wall sends every block in: they storm the gate instead of standing as targets.
+    const docked = this.gateRamps(gateId).some(ramp => ramp.controller.state === 'DOCKED')
     for (let block = 1; block <= 4; block++) {
-      const key = `vanguard:${block}`, vanguard = this.vanguards.get(block)
+      const key = this.attackedGates.length > 1 ? `vanguard:${gateId}:${block}` : `vanguard:${block}`, vanguard = this.vanguards.get(key)
       const members = () => roster.vanguard.flatMap(spec => {
-        const npc = this.actorsById.get(spec.actorId!)
-        return npc && !npc.dead && roster.slotByActorId.get(spec.actorId!)!.block === block ? [npc] : []
+        const npc = this.actorsById.get(spec.actorId!), slot = roster.slotByActorId.get(spec.actorId!)!
+        return npc && !npc.dead && slot.gateId === gateId && slot.block === block ? [npc] : []
       })
       if (vanguard) {
-        if (!formations?.has(key) || !closed || docked) { this.releaseVanguard(block); continue }
+        if (!formations?.has(key) || !closed || docked) { this.releaseVanguard(key); continue }
         const { position, stop } = vanguard
         const remaining = Math.hypot(stop.x - position.x, stop.z - position.z)
         // 50m out, the block charges the gate.
-        if (remaining < .5 || this.outwardDistance(position) <= GATE_TESTUDO.chargeDistance) { this.releaseVanguard(block); continue }
+        if (remaining < .5 || this.outwardDistance(gateId, position) <= GATE_TESTUDO.chargeDistance) { this.releaseVanguard(key); continue }
         // In step: no further from the gate than the share of the march the furthest vehicle has made.
-        const halt = this.outwardDistance(stop), muster = this.vanguardFront + (block > 2 ? GATE_TESTUDO.rearGap : 0)
-        const ahead = this.outwardDistance(position) - (halt + (1 - progress) * Math.max(0, muster - halt))
+        const halt = this.outwardDistance(gateId, stop), muster = this.vanguardFront(gateId) + (block > 2 ? GATE_TESTUDO.rearGap : 0)
+        const ahead = this.outwardDistance(gateId, position) - (halt + (1 - progress) * Math.max(0, muster - halt))
         if (ahead <= 0) continue
         const step = Math.min(remaining, ahead, pace * dt)
         vanguard.group.rotation.y = Math.atan2(stop.x - position.x, stop.z - position.z)
@@ -876,26 +955,27 @@ export class CommanderFourGateDefenseController {
       this.attackerFormationKeys.add(key)
       const living = members()
       if (!living.length) continue
-      const { inward } = townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE)
+      const { inward } = townSiegeFrame(gateId)
       const center = living.reduce((sum, npc) => sum.add(npc.group.position), new THREE.Vector3()).divideScalar(living.length).setY(0)
       const position = center.clone().addScaledVector(new THREE.Vector3(inward.x, 0, inward.z), BATTLE_FORMATION.followDistance)
       const group = { rotation: { y: Math.atan2(inward.x, inward.z) } }
       const leader: BattleFormationLeader = { combatPosition: position, group, dead: false }
       const lateral = (block % 2 ? -1 : 1) * GATE_TESTUDO.lateral
-      const stop = this.outsidePoint(lateral, GATE_TESTUDO.standoff + (block > 2 ? GATE_TESTUDO.rearGap : 0))
+      const stop = this.outsidePoint(gateId, lateral, GATE_TESTUDO.standoff + (block > 2 ? GATE_TESTUDO.rearGap : 0))
       // Defend takes up the shield again (a Viking veteran's charge order slings it).
       for (const npc of living) { npc.setTacticalOrder('defend'); npc.missionMovement = false; npc.setMissionCombatTarget(null); npc.assignSiegeObstacle(null) }
       const kind = formations.open({ key, actors: living, forward: { x: inward.x, z: inward.z }, mode: 'follow', leader: () => leader,
         snap: living.every(npc => this.freshAttackerIds.has(npc.combatantId)), at: { center } })
-      if (kind) this.vanguards.set(block, { key, members: living, position, group, stop })
+      if (kind) this.vanguards.set(key, { key, members: living, position, group, stop })
       else for (const npc of living) this.releaseAttacker(npc)
+    }
     }
   }
 
-  private releaseVanguard(block: number): void {
-    const vanguard = this.vanguards.get(block)
+  private releaseVanguard(key: string): void {
+    const vanguard = this.vanguards.get(key)
     if (!vanguard) return
-    this.vanguards.delete(block)
+    this.vanguards.delete(key)
     this.formations?.dissolve(vanguard.key)
     for (const npc of vanguard.members) this.releaseAttacker(npc)
   }
@@ -911,21 +991,30 @@ export class CommanderFourGateDefenseController {
     const roster = this.roster, state = this.state, active = this.active, siege = this.fourGateSiege
     if (!roster || !state || !active || !siege) return
     const riders = roster.heavyCavalry.flatMap(spec => { const npc = this.actorsById.get(spec.actorId!); return npc ? [npc] : [] })
-    const held = riders.filter(npc => !npc.dead && this.heldAttackers.has(npc.combatantId))
-    if (!held.length) return
-    const key = 'heavy-cavalry', formations = this.formations
+    if (!riders.some(npc => !npc.dead && this.heldAttackers.has(npc.combatantId))) return
     if (!state.heavyCavalryCharged) {
       const dead = new Set(active.deadTargetActorIds ?? [])
       for (const npc of this.enemies) if (npc.dead) dead.add(npc.combatantId)
       const struck = riders.some(npc => npc.dead || npc.hp < npc.maxHp)
-      // The gate is down: they ride straight in.
-      if (fourGateHeavyCavalryShouldCharge(active.targetActorIds.length, dead.size) || struck || !this.southGateClosed) {
+      // A gate is down: they ride straight in. One saved charge sends every gate's wedge.
+      if (fourGateHeavyCavalryShouldCharge(active.targetActorIds.length, dead.size) || struck
+        || this.attackedGates.some(gateId => !this.gateClosed(gateId))) {
         state.heavyCavalryCharged = true
         if (this.autoSave !== false && !this.saveProgress(true)) { delete state.heavyCavalryCharged; return }
       }
     }
-    const { inward } = townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE)
-    if (!this.heavyWedge && !this.attackerFormationKeys.has(key) && formations) {
+    for (const gateId of this.attackedGates) {
+      const held = riders.filter(npc => !npc.dead && this.heldAttackers.has(npc.combatantId)
+        && roster.slotByActorId.get(npc.combatantId)?.gateId === gateId)
+      if (held.length) this.updateHeavyWedge(gateId, held, dt)
+    }
+  }
+
+  /** One gate's wedge: wait behind its army, then charge that gate. */
+  private updateHeavyWedge(gateId: TownGateId, held: NPC[], dt: number): void {
+    const state = this.state!, formations = this.formations, key = this.gateKey('heavy-cavalry', gateId)
+    const { inward } = townSiegeFrame(gateId)
+    if (!this.heavyWedges.has(gateId) && !this.attackerFormationKeys.has(key) && formations) {
       this.attackerFormationKeys.add(key)
       const center = held.reduce((sum, npc) => sum.add(npc.group.position), new THREE.Vector3()).divideScalar(held.length).setY(0)
       const position = center.clone().addScaledVector(new THREE.Vector3(inward.x, 0, inward.z), BATTLE_FORMATION.followDistance)
@@ -934,38 +1023,39 @@ export class CommanderFourGateDefenseController {
       for (const npc of held) { npc.setTacticalOrder('defend'); npc.missionMovement = false; npc.setMissionCombatTarget(null); npc.assignSiegeObstacle(null) }
       if (formations.open({ key, actors: held, forward: { x: inward.x, z: inward.z }, mode: 'follow', leader: () => leader,
         snap: held.every(npc => this.freshAttackerIds.has(npc.combatantId)), at: { center } }) === 'wedge') {
-        this.heavyWedge = { key, position, group }
+        this.heavyWedges.set(gateId, { key, position, group })
       } else formations.dissolve(key)
     }
-    const wedge = this.heavyWedge && formations?.has(key) ? this.heavyWedge : undefined
+    const saved = this.heavyWedges.get(gateId), wedge = saved && formations?.has(key) ? saved : undefined
     if (!state.heavyCavalryCharged) {
       if (!wedge) return
       // Behind the army at its pace, never closer than the halt line.
-      const outward = Math.max(HEAVY_CAVALRY_HOLD_DISTANCE, MUSTER.heavyCavalry - this.armyProgress() * (MUSTER.heavyCavalry - HEAVY_CAVALRY_HOLD_DISTANCE))
-      const ahead = this.outwardDistance(wedge.position) - outward
+      const outward = Math.max(HEAVY_CAVALRY_HOLD_DISTANCE, MUSTER.heavyCavalry - this.armyProgress(gateId) * (MUSTER.heavyCavalry - HEAVY_CAVALRY_HOLD_DISTANCE))
+      const ahead = this.outwardDistance(gateId, wedge.position) - outward
       if (ahead > 0) {
-        const step = Math.min(ahead, this.armyPace() * 1.5 * dt)
+        const step = Math.min(ahead, this.armyPace(gateId) * 1.5 * dt)
         wedge.position.x += inward.x * step; wedge.position.z += inward.z * step
         wedge.group.rotation.y = Math.atan2(inward.x, inward.z)
       }
       return
     }
-    if (this.southGateClosed) {
+    if (this.gateClosed(gateId)) {
       // The gate still stands: they hack at it (the siege gate AI) beside the gate testudos until it falls.
-      if (wedge) { formations!.dissolve(key); this.heavyWedge = undefined }
+      if (wedge) { formations!.dissolve(key); this.heavyWedges.delete(gateId) }
       for (const npc of held) this.releaseAttacker(npc)
       return
     }
     if (!wedge) { for (const npc of held) this.releaseAttacker(npc); return }
     // The gate is down: the wedge rides in on the attack command and breaks into a charge on contact.
-    if (!this.heavyWedgeOrder) {
-      this.heavyWedgeOrder = 'town'
+    if (!this.heavyWedgeOrders.has(gateId)) {
+      this.heavyWedgeOrders.add(gateId)
       for (const npc of held) npc.setMissionCombatTarget(undefined)
       formations!.command(key, 'attack')
       formations!.setFallbackGoal(key, { x: TOWN_CENTER.x, z: TOWN_CENTER.z })
     }
   }
-  private heavyWedgeOrder?: 'town'
+  /** Gates whose wedge has been sent into the town. */
+  private readonly heavyWedgeOrders = new Set<TownGateId>()
 
   /** Defenders who have left their formation and charge. */
   private readonly chargedDefenders = new Set<string>()
@@ -989,18 +1079,26 @@ export class CommanderFourGateDefenseController {
     this.defenderChargeClock = .5
     const dead = new Set(active.deadTargetActorIds ?? [])
     for (const npc of this.enemies) if (npc.dead) dead.add(npc.combatantId)
-    let climbers = 0, climbersDown = 0, gate = 0, gateDown = 0
+    // Each gate's defenders answer to their own gate's attackers.
+    const counts = new Map<TownGateId, { climbers: number; climbersDown: number; gate: number; gateDown: number }>()
     for (const slot of commanderFourGateDefenseSlots(active.id, this.enemyRosterVersion)) {
       const down = dead.has(slot.actorId) ? 1 : 0
-      if (slot.role === 'pusher' || slot.role === 'assault' || slot.role === 'infantry') { climbers++; climbersDown += down }
-      else if (slot.role === 'vanguard') { gate++; gateDown += down }
+      let count = counts.get(slot.gateId)
+      if (!count) counts.set(slot.gateId, count = { climbers: 0, climbersDown: 0, gate: 0, gateDown: 0 })
+      if (slot.role === 'pusher' || slot.role === 'assault' || slot.role === 'infantry') { count.climbers++; count.climbersDown += down }
+      else if (slot.role === 'vanguard') { count.gate++; count.gateDown += down }
     }
-    const sector = deployment.sectors[0]
-    if (fourGateHalfDown(climbers, climbersDown)) {
-      this.chargeDefenders('wall', [...sector.wallActorIds, ...deployment.curtainArcherIds.get(sector.gateId) ?? []],
-        [...deployment.wallTestudos.keys()].map(rampId => `wall:${rampId}`))
+    for (const sector of deployment.sectors) {
+      const count = counts.get(sector.gateId)
+      if (!count) continue
+      if (fourGateHalfDown(count.climbers, count.climbersDown)) {
+        this.chargeDefenders(this.gateKey('wall', sector.gateId), [...sector.wallActorIds, ...deployment.curtainArcherIds.get(sector.gateId) ?? []],
+          [...deployment.wallTestudos.keys()].filter(rampId => rampGateId(rampId) === sector.gateId).map(rampId => `wall:${rampId}`))
+      }
+      if (fourGateHalfDown(count.gate, count.gateDown)) {
+        this.chargeDefenders(this.gateKey('gate', sector.gateId), sector.cavalryActorIds, [`ground:${sector.gateId}`])
+      }
     }
-    if (fourGateHalfDown(gate, gateDown)) this.chargeDefenders('gate', sector.cavalryActorIds, ['ground:south'])
     // The town reserve archers go after the last attackers; one whose arrows run out charges before then.
     if (fourGateNorthReserveShouldCharge(this.remainingEnemies)) this.chargeDefenders('north', deployment.northReserveArcherIds, [])
     else {
@@ -1015,7 +1113,7 @@ export class CommanderFourGateDefenseController {
     }
     if (!this.defenderChargeKeys.has('plaza')) {
       const plaza = [...deployment.stations].flatMap(([id, station]) => station.kind === 'reserve' ? [id] : [])
-      const barricade = sector.cavalryActorIds.filter(id => deployment.seats.get(id)?.post === 'barricade')
+      const barricade = deployment.sectors.flatMap(sector => sector.cavalryActorIds.filter(id => deployment.seats.get(id)?.post === 'barricade'))
       const barricadeDown = barricade.filter(id => this.actorsById.get(id)?.dead).length
       const { contactRadius, contactHeight } = FOUR_GATE_DEFENDER_CHARGE
       const hit = plaza.some(id => {
@@ -1217,31 +1315,36 @@ export class CommanderFourGateDefenseController {
     if (this.playerIssuedCommands.has(id) || this.chargedDefenders.has(id)) return false
     const station = this.deployment?.stations.get(id)
     if (station?.kind === 'reserve') return this.actorsById.get(id)?.tacticalOrder !== 'charge'
-    return this.deployment?.seats.get(id)?.post === 'barricade' && this.southGateClosed
+    const seat = this.deployment?.seats.get(id)
+    return seat?.post === 'barricade' && this.gateClosed(seat.gateId)
   }
 
-  /** Each archer's fire post (by actor id), evenly spread along the south wall within bow range. */
+  /** Each archer's fire post (by actor id), evenly spread along his gate's wall within bow range. */
   private archerPostCache?: Map<string, THREE.Vector3>
   private archerPosts(): Map<string, THREE.Vector3> {
     if (this.archerPostCache) return this.archerPostCache
     const roster = this.roster!, deployment = this.deployment!, posts = new Map<string, THREE.Vector3>()
-    const { gate, tangent } = townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE)
-    const vehicles = [...deployment.docks.values()].map(dock => (dock.x - gate.x) * tangent.x + (dock.z - gate.z) * tangent.z)
+    for (const gateId of this.attackedGates) {
+    const { gate, tangent } = townSiegeFrame(gateId)
+    const vehicles = [...deployment.docks].flatMap(([rampId, dock]) => rampGateId(rampId) === gateId
+      ? [(dock.x - gate.x) * tangent.x + (dock.z - gate.z) * tangent.z] : [])
     const laterals: number[] = []
     for (let lateral = ARCHER_POSTS.from; lateral <= ARCHER_POSTS.to; lateral += ARCHER_POSTS.step) {
       if (Math.abs(lateral) < ARCHER_POSTS.gateLane || Math.abs(lateral - HEAVY_CAVALRY_LANE) < ARCHER_POSTS.cavalryLane
         || vehicles.some(v => Math.abs(lateral - v) < ARCHER_POSTS.vehicleLane)) continue
       laterals.push(lateral)
     }
-    const ranks = ARCHER_POSTS.outward.length, perRank = Math.ceil(roster.archers.length / ranks), occupied: THREE.Vector3[] = []
-    roster.archers.forEach((spec, index) => {
+    const archers = roster.archers.filter(spec => roster.gateByActorId.get(spec.actorId!) === gateId)
+    const ranks = ARCHER_POSTS.outward.length, perRank = Math.ceil(archers.length / ranks), occupied: THREE.Vector3[] = []
+    archers.forEach((spec, index) => {
       // Rank by rank, each rank spread over the whole wall; ranks stagger by half a post.
       const rank = index % ranks, file = Math.floor(index / ranks)
       const at = Math.min(laterals.length - 1, Math.floor((file + (rank % 2) / 2) * laterals.length / perRank))
-      const requested = this.outsidePoint(laterals[at], ARCHER_POSTS.outward[rank])
+      const requested = this.outsidePoint(gateId, laterals[at], ARCHER_POSTS.outward[rank])
       const point = this.legalGroundPoint(requested, occupied, 1.2)
       occupied.push(point); posts.set(spec.actorId!, point)
     })
+    }
     return this.archerPostCache = posts
   }
 
@@ -1251,7 +1354,7 @@ export class CommanderFourGateDefenseController {
     if (restoring && npc.tacticalOrder !== 'formation') return false
     const post = this.archerPosts().get(npc.combatantId)
     if (!post) return false
-    const { inward } = townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE)
+    const { inward } = townSiegeFrame(this.roster!.gateByActorId.get(npc.combatantId)!)
     npc.assignFormationTarget(ARCHER_COMMAND_ID, post, new THREE.Vector3(inward.x, 0, inward.z), ARCHER_POSTS.pace)
     return true
   }
@@ -1583,9 +1686,10 @@ export class CommanderFourGateDefenseController {
   private disposeAttackers(): void {
     for (const key of this.attackerFormationKeys) this.openingFormations?.dissolve(key)
     this.attackerFormationKeys.clear(); this.freshAttackerIds.clear(); this.vanguards.clear()
-    this.heldAttackers.clear(); this.archerPostCache = undefined; this.heavyWedge = undefined; this.heavyWedgeOrder = undefined; this.wallTestudoOrders.clear(); this.wallTestudoMarches.clear()
+    this.heldAttackers.clear(); this.archerPostCache = undefined; this.heavyWedges.clear(); this.heavyWedgeOrders.clear(); this.wallTestudoOrders.clear(); this.wallTestudoMarches.clear()
     this.chargedDefenders.clear(); this.defenderChargeKeys.clear(); this.defenderChargeClock = 0
     this.spawnBatch?.cancel(); this.spawnBatch = undefined
+    this.disposePrebuiltAttackers()
     this.fourGateSiege?.dispose(); this.fourGateSiege = undefined
     for (const npc of this.enemies) { this.actorsById.delete(npc.combatantId); this.actorMounts.delete(npc.combatantId); npc.dispose() }
     for (const mount of this.enemyMounts) mount.dispose()
