@@ -2,25 +2,104 @@
 import { COOP_MAX_GUESTS, coopSession, DEFAULT_COOP_PORT, parseCoopAddress } from './CoopLink'
 
 const STYLE_ID = 'coop-lobby-style'
+/*
+ * Medieval war-tent look: soot and torchlight behind an oak board with iron rivets,
+ * a crimson banner for the title, brass-plate buttons, and a round council table
+ * whose four seats are stamped with wax seals as players take them.
+ */
+const COOP_CSS = `
+  .coop-panel{
+    --soot:#120f0c;--oak:#2b2119;--oak-hi:#3a2c1f;--iron:#5a544c;--brass:#c89b4c;--brass-hi:#e9c77f;
+    --banner:#7a1d18;--wax:#a3271f;--vellum:#ead9b8;--vellum-dim:#b6a283;
+    --serif:"Noto Serif TC","Source Han Serif TC","Songti TC","PMingLiU","MingLiU",Georgia,serif;
+    --caps:'Cinzel','Trajan Pro',Georgia,serif;
+    position:fixed;inset:0;z-index:9000;display:grid;place-items:center;overflow:auto;padding:28px 16px;box-sizing:border-box;
+    color:var(--vellum);font:15px/1.7 var(--serif);
+    background:radial-gradient(ellipse 70% 55% at 50% 0%,rgba(214,138,58,.22),transparent 70%),
+      radial-gradient(ellipse 120% 90% at 50% 110%,rgba(0,0,0,.85),transparent 60%),var(--soot);
+  }
+  .coop-panel *{box-sizing:border-box}
+  .coop-panel [hidden]{display:none!important}
+  .coop-card{
+    position:relative;width:min(600px,100%);display:flex;flex-direction:column;gap:16px;padding:0 34px 30px;
+    border:2px solid #17120d;border-radius:4px;
+    background:
+      radial-gradient(circle at 12px 12px,#8d8478 0 3px,#2a2622 4px,transparent 5px),
+      radial-gradient(circle at calc(100% - 12px) 12px,#8d8478 0 3px,#2a2622 4px,transparent 5px),
+      radial-gradient(circle at 12px calc(100% - 12px),#8d8478 0 3px,#2a2622 4px,transparent 5px),
+      radial-gradient(circle at calc(100% - 12px) calc(100% - 12px),#8d8478 0 3px,#2a2622 4px,transparent 5px),
+      repeating-linear-gradient(90deg,transparent 0 118px,rgba(0,0,0,.28) 118px 120px),
+      linear-gradient(180deg,var(--oak-hi),var(--oak) 40%,#221a13);
+    box-shadow:inset 0 0 0 6px rgba(0,0,0,.18),inset 0 0 0 7px rgba(200,155,76,.28),0 24px 60px rgba(0,0,0,.7);
+  }
+  .coop-card p{margin:0}
+  .coop-banner{align-self:center;position:relative;margin:0 0 4px;padding:18px 40px 34px;min-width:min(320px,100%);text-align:center;
+    background:linear-gradient(180deg,#8e241d,var(--banner) 60%,#5e1612);
+    clip-path:polygon(0 0,100% 0,100% 100%,50% calc(100% - 18px),0 100%);
+    box-shadow:inset 0 0 0 1px rgba(233,199,127,.35)}
+  .coop-banner::before{content:"";position:absolute;inset:6px 8px 24px;border:1px solid rgba(233,199,127,.45);pointer-events:none}
+  .coop-eyebrow{display:block;font:600 11px/1 var(--caps);letter-spacing:.32em;color:var(--brass-hi);margin-bottom:8px}
+  .coop-card h1{margin:0;font:900 30px/1.2 var(--serif);letter-spacing:.18em;color:#f6e7c8;text-shadow:0 2px 0 rgba(0,0,0,.45)}
+  .coop-muted{color:var(--vellum-dim);font-size:13.5px}
+  .coop-intro{text-align:center}
+  .coop-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .coop-row input{flex:1;min-width:170px;padding:10px 12px;border-radius:2px;border:1px solid #4b3d2c;background:#14100b;color:var(--vellum);
+    font:15px/1.4 ui-monospace,"Cascadia Mono",Consolas,monospace;box-shadow:inset 0 2px 4px rgba(0,0,0,.6)}
+  .coop-row input::placeholder{color:#7d6d55;font-family:var(--serif)}
+  .coop-btn{padding:10px 18px;border-radius:2px;border:1px solid #6e5126;cursor:pointer;font:700 15px/1.3 var(--serif);letter-spacing:.08em;color:#1d140b;
+    background:linear-gradient(180deg,var(--brass-hi),var(--brass) 45%,#93692c);
+    box-shadow:inset 0 1px 0 rgba(255,240,200,.6),inset 0 -2px 0 rgba(0,0,0,.25),0 2px 0 #120d08;transition:filter .15s,transform .15s}
+  .coop-btn:hover:not(:disabled){filter:brightness(1.08)}
+  .coop-btn:active:not(:disabled){transform:translateY(1px);box-shadow:inset 0 1px 3px rgba(0,0,0,.4)}
+  .coop-btn:disabled{filter:grayscale(.7) brightness(.7);cursor:wait}
+  .coop-btn.secondary{color:var(--vellum);background:transparent;border-color:var(--iron);box-shadow:none;font-weight:600}
+  .coop-btn.secondary:hover{background:rgba(234,217,184,.06);border-color:#8a8174}
+  .coop-btn:focus-visible,.coop-row input:focus-visible,.coop-rules summary:focus-visible{outline:2px solid var(--brass-hi);outline-offset:3px}
+  .coop-host-row .coop-btn{flex:1}
+  .coop-status{padding:11px 14px;background:rgba(10,8,6,.55);border-left:3px solid var(--brass);white-space:pre-line;font-size:14px}
+  .coop-error{color:#f0a088;padding-left:14px;border-left:3px solid var(--wax)}
+  .coop-rules summary{cursor:pointer;color:var(--brass);font-weight:700;letter-spacing:.08em;list-style:none}
+  .coop-rules summary::before{content:"❧ ";color:var(--brass)}
+  .coop-rules[open] summary{margin-bottom:6px}
+  .coop-rules p{padding-left:1.2em}
+  .coop-divider{display:flex;align-items:center;gap:12px;color:var(--iron);font:600 11px var(--caps);letter-spacing:.3em}
+  .coop-divider::before,.coop-divider::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,transparent,#5a4a33,transparent)}
+  .coop-footnote{font-size:12.5px;border-top:1px solid rgba(200,155,76,.18);padding-top:12px}
+
+  .coop-table{position:relative;width:min(320px,82vw);aspect-ratio:1;margin:4px auto 6px}
+  .coop-table-top{position:absolute;inset:26%;border-radius:50%;display:grid;place-items:center;text-align:center;
+    background:radial-gradient(circle at 40% 35%,#5a4129,#3a2a1a 55%,#241910);
+    box-shadow:inset 0 0 0 5px #1c140d,inset 0 0 0 7px rgba(200,155,76,.45),inset 0 0 30px rgba(0,0,0,.6),0 10px 26px rgba(0,0,0,.6)}
+  .coop-table-count{font:900 34px/1 var(--serif);color:var(--brass-hi);letter-spacing:.06em}
+  .coop-table-count small{display:block;margin-top:6px;font:600 11px var(--serif);letter-spacing:.3em;color:var(--vellum-dim)}
+  .coop-seat{position:absolute;width:20%;display:flex;flex-direction:column;align-items:center;gap:3px;transform:translate(-50%,-50%)}
+  .coop-seat[data-seat="0"]{left:50%;top:9%}
+  .coop-seat[data-seat="1"]{left:91%;top:50%}
+  .coop-seat[data-seat="2"]{left:50%;top:87%}
+  .coop-seat[data-seat="3"]{left:9%;top:50%}
+  .coop-seal{width:100%;aspect-ratio:1;border-radius:50%;display:grid;place-items:center;font:900 clamp(16px,5vw,22px)/1 var(--serif);
+    color:rgba(234,217,184,.28);border:2px dashed rgba(234,217,184,.22);background:rgba(10,8,6,.35)}
+  .coop-seat.filled .coop-seal{color:#f6dcc0;border:0;text-shadow:0 1px 0 rgba(0,0,0,.5);
+    background:radial-gradient(circle at 38% 32%,#c8443a,var(--wax) 45%,#6d1611 80%);
+    border-radius:47% 53% 50% 50% / 52% 48% 52% 48%;
+    box-shadow:inset 0 0 0 4px rgba(0,0,0,.18),inset 0 0 0 6px rgba(255,190,170,.18),0 3px 8px rgba(0,0,0,.6)}
+  .coop-seat.you .coop-seal{outline:2px solid var(--brass-hi);outline-offset:3px}
+  .coop-seat-label{font-size:12px;letter-spacing:.08em;color:var(--vellum-dim);white-space:nowrap}
+  .coop-seat.filled .coop-seat-label{color:var(--vellum)}
+  .coop-seat.stamp .coop-seal{animation:coop-stamp .42s cubic-bezier(.2,1.6,.4,1)}
+  @keyframes coop-stamp{0%{transform:scale(1.6) rotate(-14deg);opacity:0}60%{opacity:1}100%{transform:none}}
+  @media (prefers-reduced-motion:reduce){.coop-seat.stamp .coop-seal{animation:none}.coop-btn{transition:none}}
+  @media (max-width:520px){.coop-card{padding:0 18px 22px}.coop-banner{padding:16px 24px 30px}.coop-card h1{font-size:24px}}
+
+  #coop-badge{position:fixed;top:8px;right:8px;z-index:9500;padding:4px 12px;border-radius:2px;background:rgba(18,15,12,.86);
+    border:1px solid #8a6a3a;box-shadow:inset 0 0 0 1px rgba(0,0,0,.5);color:#ead9b8;
+    font:12px/1.4 "Noto Serif TC","Songti TC","PMingLiU",Georgia,serif;letter-spacing:.06em;pointer-events:none}
+`
 function installStyles(): void {
   if (document.getElementById(STYLE_ID)) return
   const style = document.createElement('style')
   style.id = STYLE_ID
-  style.textContent = `
-    .coop-panel{position:fixed;inset:0;z-index:9000;display:grid;place-items:center;background:#171411;color:#efe3cc;font:15px/1.6 system-ui;overflow:auto;padding:24px;box-sizing:border-box}
-    .coop-card{width:min(560px,100%);display:flex;flex-direction:column;gap:14px;padding:28px;border:1px solid #6d5532;border-radius:12px;background:#211b14}
-    .coop-card h1{margin:0;font-size:26px;letter-spacing:.06em}
-    .coop-card p{margin:0}
-    .coop-muted{color:#b9a888;font-size:13px}
-    .coop-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-    .coop-row input{flex:1;min-width:160px;padding:9px 11px;border-radius:6px;border:1px solid #6d5532;background:#15110c;color:#f3e7cf;font:inherit}
-    .coop-btn{padding:9px 16px;border-radius:6px;border:1px solid #a07a3e;background:#3a2c18;color:#f6e9cf;font:inherit;cursor:pointer}
-    .coop-btn:hover{background:#4b3920}
-    .coop-btn.secondary{background:transparent;border-color:#6d5532}
-    .coop-status{padding:10px 12px;border-radius:6px;background:#15110c;border:1px solid #3c3020;white-space:pre-line}
-    .coop-error{color:#f19a7c}
-    #coop-badge{position:fixed;top:8px;right:8px;z-index:9500;padding:4px 10px;border-radius:999px;background:rgba(20,16,12,.82);border:1px solid #8a6a3a;color:#f1e6d2;font:12px system-ui;pointer-events:none}
-  `
+  style.textContent = COOP_CSS
   document.head.append(style)
 }
 
@@ -28,6 +107,10 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
   const node = Object.assign(document.createElement(tag), props)
   node.append(...children)
   return node
+}
+
+function banner(eyebrow: string, title: string): HTMLElement {
+  return el('header', { className: 'coop-banner' }, el('span', { className: 'coop-eyebrow', textContent: eyebrow }), el('h1', { textContent: title }))
 }
 
 function statusText(): string {
@@ -46,6 +129,44 @@ function statusText(): string {
   return link.peerConnected ? `已連線到主機 ${state.address}${seat}。` : `已連上 ${state.address}，等待主機回應…`
 }
 
+const SEAT_SEALS = ['主', '壹', '貳', '參']
+
+/** The council table: one wax seal per seat that is taken (host on top, guests clockwise). */
+function councilTable(): { node: HTMLElement, render: () => void } {
+  const count = el('div', { className: 'coop-table-count' })
+  const seats = SEAT_SEALS.slice(0, COOP_MAX_GUESTS + 1).map((glyph, seat) => {
+    const label = el('span', { className: 'coop-seat-label' })
+    const node = el('div', { className: 'coop-seat' }, el('span', { className: 'coop-seal', textContent: glyph }), label)
+    node.dataset.seat = String(seat)
+    return { node, label }
+  })
+  const node = el('div', { className: 'coop-table', role: 'img' }, el('div', { className: 'coop-table-top' }, count), ...seats.map(s => s.node))
+  const render = (): void => {
+    const link = coopSession()
+    const own = link.isHost ? 0 : link.seat
+    const taken = new Set<number>(link.peers)
+    if (link.connected && own !== null) taken.add(own)
+    let filled = 0
+    seats.forEach(({ node: seat, label }, index) => {
+      const isTaken = taken.has(index)
+      if (isTaken) filled++
+      if (isTaken && !seat.classList.contains('filled')) seat.classList.add('stamp')
+      if (!isTaken) seat.classList.remove('stamp')
+      seat.classList.toggle('filled', isTaken)
+      seat.classList.toggle('you', isTaken && index === own)
+      const who = index === 0 ? '主機' : `隊友 ${index}`
+      // A guest only hears from the host, so an unheard guest seat is unknown rather than empty.
+      label.textContent = isTaken ? (index === own ? `你・${who}` : who) : (link.isGuest && index > 0 ? '' : index === 0 ? '主機' : '空位')
+    })
+    const total = seats.length
+    // A guest cannot count the other guests, so its table shows the wait instead of a headcount.
+    if (link.isGuest) count.replaceChildren('候令', el('small', { textContent: '等主機出發' }))
+    else count.replaceChildren(`${filled}／${total}`, el('small', { textContent: '在席' }))
+    node.setAttribute('aria-label', link.isGuest ? `議事桌：你坐在${own ? `隊友 ${own}` : '隊友'}的位子` : `議事桌：${total} 個座位，${filled} 人在席`)
+  }
+  return { node, render }
+}
+
 /** Main-menu entry: create or join a room. */
 export function showCoopLobby(onBack: () => void, onEnterCareer: () => void, onGuestJoined: () => void): () => void {
   installStyles()
@@ -62,20 +183,23 @@ export function showCoopLobby(onBack: () => void, onEnterCareer: () => void, onG
   const leaveButton = el('button', { className: 'coop-btn secondary', textContent: '中斷連線' })
   const backButton = el('button', { className: 'coop-btn secondary', textContent: '返回主選單' })
   const desktop = Boolean((window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop)
+  const table = councilTable()
   card.append(
-    el('h1', { textContent: '區網合作 CO-OP' }),
-    el('p', { className: 'coop-muted', textContent: '最多 4 人（主機＋3 位隊友）連同一個 WiFi，一起進城、上戰場、闖競技場。' }),
-    el('details', { className: 'coop-muted' },
+    banner('區網合作 · CO-OP', '同袍營帳'),
+    el('p', { className: 'coop-muted coop-intro', textContent: '最多 4 人（主機＋3 位隊友）連同一個 WiFi，一起進城、上戰場、闖競技場。' }),
+    table.node,
+    el('div', { className: 'coop-row coop-host-row' }, hostButton),
+    el('div', { className: 'coop-divider', textContent: '或' }),
+    el('div', { className: 'coop-row' }, address, joinButton),
+    status, error,
+    el('div', { className: 'coop-row' }, careerButton, leaveButton, backButton),
+    el('details', { className: 'coop-muted coop-rules' },
       el('summary', { textContent: '合作規則' }),
       ...['主機指揮任務部隊；隊友只指揮自己帶來的私兵。',
         '你拿到的軍功、熟練度，和你自己在城裡買的東西，都存進你自己的存檔。',
         '主機的任務進度和城鎮戰況，不會改到你的存檔。',
         '競技場單挑最多 4 打 1；賽馬只有第一名拿獎勵。'].map(line => el('p', { textContent: `・${line}` }))),
-    el('div', { className: 'coop-row' }, hostButton),
-    el('div', { className: 'coop-row' }, address, joinButton),
-    status, error,
-    el('div', { className: 'coop-row' }, careerButton, leaveButton, backButton),
-    el('p', { className: 'coop-muted', textContent: desktop
+    el('p', { className: 'coop-muted coop-footnote', textContent: desktop
       ? `開房用連接埠 ${DEFAULT_COOP_PORT}。第一次開房時，系統若詢問是否允許區網連線，請選允許。`
       : `網頁版需要主機先在專案目錄執行 npm run coop:hub，並用 npm run dev -- --host 讓隊友開啟主機的網址。` }),
   )
@@ -83,6 +207,7 @@ export function showCoopLobby(onBack: () => void, onEnterCareer: () => void, onG
   document.body.append(panel)
 
   const render = (): void => {
+    table.render()
     status.textContent = statusText()
     status.hidden = !status.textContent
     error.textContent = link.state.error ?? ''
@@ -123,12 +248,14 @@ export function showCoopGuestWaiting(onLeave: () => void): () => void {
   const panel = el('section', { className: 'coop-panel', id: 'coop-guest-waiting' })
   const status = el('p', { className: 'coop-status' })
   const leave = el('button', { className: 'coop-btn secondary', textContent: '離開房間' })
+  const table = councilTable()
   panel.append(el('div', { className: 'coop-card' },
-    el('h1', { textContent: '等待主機' }),
-    el('p', { className: 'coop-muted', textContent: '主機進入生涯模式後，你會自動進入主機的城鎮，並跟著主機出戰。' }),
-    status, el('div', { className: 'coop-row' }, leave)))
+    banner('區網合作 · CO-OP', '等待主機'),
+    el('p', { className: 'coop-muted coop-intro', textContent: '主機進入生涯模式後，你會自動進入主機的城鎮，並跟著主機出戰。' }),
+    table.node, status, el('div', { className: 'coop-row' }, leave)))
   document.body.append(panel)
   const render = (): void => {
+    table.render()
     status.textContent = link.connected ? statusText() : '與主機的連線已中斷；可離開房間後重新加入。'
   }
   const offChange = link.onChange(render)
@@ -159,7 +286,7 @@ export function mountCoopBadge(): void {
 export function showCoopToast(text: string, seconds = 8): void {
   installStyles()
   const toast = el('div', { className: 'coop-toast', textContent: text })
-  toast.style.cssText = 'position:fixed;top:48px;left:50%;transform:translateX(-50%);z-index:9600;padding:10px 18px;border-radius:8px;background:rgba(20,16,12,.9);border:1px solid #a07a3e;color:#f6e9cf;font:15px system-ui;pointer-events:none;max-width:min(90vw,640px);text-align:center'
+  toast.style.cssText = 'position:fixed;top:48px;left:50%;transform:translateX(-50%);z-index:9600;padding:10px 18px;border-radius:8px;background:rgba(20,16,12,.9);border:1px solid #a07a3e;color:#f6e9cf;font:15px/1.6 "Noto Serif TC","Songti TC","PMingLiU",Georgia,serif;pointer-events:none;max-width:min(90vw,640px);text-align:center'
   document.body.append(toast)
   setTimeout(() => toast.remove(), seconds * 1000)
 }
