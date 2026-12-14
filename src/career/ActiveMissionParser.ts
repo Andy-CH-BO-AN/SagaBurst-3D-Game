@@ -29,7 +29,7 @@ import { parsePersonalMission } from './CareerPersonalSquadMission'
 import { parsePrisonBreakState } from './CareerPrisonBreak'
 import { CAREER_RANKS, type CareerProfile } from './CareerProfile'
 import { nonNegativeInteger, nonNegativeNumber, parseMissionMountState, parseMissionPlayerStats, uniqueStrings } from './CareerSaveFields'
-import { COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, commanderFourGateDefenseActorIds, commanderFourGateMissionSquads } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FULL_SIEGE_ID, commanderFourGateDefenseActorIds, commanderFourGateMissionSquads, isCommanderFullSiegeMission } from './CommanderFourGateDefenseRoster'
 import { parseCommanderFourGateDefenseState } from './CommanderFourGateDefenseState'
 import { COMMANDER_FELINE_CAVALRY_KIND, COMMANDER_IRON_LEGION_KIND, FELINE_ENEMY_TOTAL, FELINE_FRIENDLY_SQUAD_SIZES, FELINE_FRIENDLY_TOTAL, felineCavalryActorIds, felineVanguardActorId } from './CommanderMissionCatalog'
 import { FOUR_GATE_HALL_SQUAD, fourGateAssignedSquadActorIds, getTieredFourGateDefenseDefinition, isTieredFourGateDefenseId, type FourGateDefenseSquadId, type TieredFourGateDefenseDefinition } from './FourGateSiegeAssignment'
@@ -148,14 +148,18 @@ interface MissionParseContext {
   readonly personalSquad: PersonalSquadMission | undefined
 }
 
+/** Largest saved four-gate roster list: the full siege's 3,680 attackers, with room to spare. */
+const FOUR_GATE_ROSTER_LIMIT = 4096
 /** Four-gate rosters are bounded and duplicate-free before normalization can hide either. */
 function rejectsFourGateRosterShape(raw: Record<string, unknown>): boolean {
   return Boolean(raw.kind !== 'commander-four-gate-defense' || typeof raw.id !== 'string' || raw.id.length > 130
+    // The full siege's layout follows from its id: only a full-siege template may carry a full-siege id.
+    || (raw.templateId === COMMANDER_FULL_SIEGE_ID) !== isCommanderFullSiegeMission(raw.id)
     || !['targetActorIds', 'friendlyActorIds', 'civilianActorIds'].every(key => Array.isArray(raw[key])
-      && (raw[key] as unknown[]).length <= 1024 && (raw[key] as unknown[]).every(id => typeof id === 'string' && id.trim() === id && id.length <= 200)
+      && (raw[key] as unknown[]).length <= FOUR_GATE_ROSTER_LIMIT && (raw[key] as unknown[]).every(id => typeof id === 'string' && id.trim() === id && id.length <= 200)
       && new Set(raw[key] as unknown[]).size === (raw[key] as unknown[]).length)
     || ['deadTargetActorIds', 'deadFriendlyActorIds', 'deadCivilianActorIds'].some(key => raw[key] !== undefined
-      && (!Array.isArray(raw[key]) || (raw[key] as unknown[]).length > 1024
+      && (!Array.isArray(raw[key]) || (raw[key] as unknown[]).length > FOUR_GATE_ROSTER_LIMIT
         || (raw[key] as unknown[]).some(id => typeof id !== 'string' || id.trim() !== id || id.length > 200)
         || new Set(raw[key] as unknown[]).size !== (raw[key] as unknown[]).length)))
 }

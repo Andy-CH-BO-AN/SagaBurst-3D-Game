@@ -6,7 +6,12 @@ import { clonePersonalMission, type PersonalActorCheckpoint, type PersonalActorP
 import { parseFallingRiderSnapshot } from '../movement/FallingRider'
 import { parseEagleFlightSnapshot } from '../movement/EagleFlightController'
 import type { TacticalOrder } from '../battle/TacticalOrder'
+import { isCommanderFullSiegeMission } from './CommanderFullSiegeId'
 import { MAX_CUSTOM_BATTLE_COMMAND_SQUADS as MAX_COMMAND_SQUADS, MAX_CUSTOM_BATTLE_COMMAND_SQUAD_SIZE as MAX_COMMAND_SQUAD_SIZE, type SquadId } from '../battle/CommandTarget'
+
+/** Largest production squad the full siege may save; every other authority keeps the custom-battle cap. */
+export const MAX_COMMANDER_MISSION_SQUAD_SIZE = 200
+
 import { Faction, type CombatOwnership } from '../combat/CombatFaction'
 import type { CareerRank } from './CareerProfile'
 
@@ -141,9 +146,12 @@ export function parseOfficialCommandAuthority(value: unknown): OfficialCommandAu
   if (!value || typeof value !== 'object') return undefined
   const raw = value as Partial<OfficialCommandAuthority>
   const commander = raw.commandRank === 'commander'
+  // Only the full siege's own production squads exceed the custom-battle squad cap: it fields 200 per squad.
+  const squadCap = raw.type === 'mission-official' && typeof raw.missionId === 'string' && isCommanderFullSiegeMission(raw.missionId)
+    ? MAX_COMMANDER_MISSION_SQUAD_SIZE : MAX_COMMAND_SQUAD_SIZE
   if ((raw.type !== 'mission-official' && raw.type !== 'town-command') || raw.squadId !== 1
     || (raw.townFaction !== 'roman' && raw.townFaction !== 'viking')
-    || !Array.isArray(raw.actorIds) || raw.actorIds.length > (commander ? MAX_COMMAND_SQUADS * MAX_COMMAND_SQUAD_SIZE : 100)
+    || !Array.isArray(raw.actorIds) || raw.actorIds.length > (commander ? MAX_COMMAND_SQUADS * squadCap : 100)
     || !raw.actorIds.every(validId)) return undefined
   const rosterIds = new Set(raw.actorIds)
   if (rosterIds.size !== raw.actorIds.length) return undefined
@@ -158,7 +166,7 @@ export function parseOfficialCommandAuthority(value: unknown): OfficialCommandAu
     for (const squad of raw.squads) {
       if (!squad || !Number.isInteger(squad.squadId) || squad.squadId < 1 || squad.squadId > MAX_COMMAND_SQUADS
         || squadIds.has(squad.squadId) || !Array.isArray(squad.actorIds) || !squad.actorIds.length
-        || squad.actorIds.length > MAX_COMMAND_SQUAD_SIZE) return undefined
+        || squad.actorIds.length > squadCap) return undefined
       squadIds.add(squad.squadId)
       for (const id of squad.actorIds) {
         if (!validId(id) || actorIds.has(id) || !rosterIds.has(id)) return undefined

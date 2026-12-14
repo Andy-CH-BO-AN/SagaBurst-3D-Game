@@ -53,7 +53,7 @@
 模組與 Actor ID 沿用 `CommanderFourGate*` 名稱；任務只攻南門（`COMMANDER_FOUR_GATE_ATTACKED_GATE`），其他三門關閉、不受攻擊。
 
 - `CommanderFourGateDefenseState` 只接受現行守方與攻方 roster 版本（`COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION`、`COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION`，見 `CommanderFourGateDefenseRoster.ts`）；舊版進行中存檔依規則拒讀，不在讀檔時改寫。生涯入口對這種拒讀提供「離開任務」：只結束這場守城並進入城鎮，角色、軍功與其他生涯資料保留。其他讀不了的存檔仍不覆寫。現行 checkpoint 驗證精確任務名冊，戰前／戰中 Actor 與坐騎資源由任務保存。
-- 守方（`DEFENDER_SQUADS`，原生居民先補 T2、再補 T3 座位，其餘為 `<mission>:south:garrison:<squad>:<n>`）：
+- 守方（`defenderSquads(gateId)`，原生居民先補 T2、再補 T3 座位，其餘為 `<mission>:south:garrison:<squad>:<n>`）：
   - 1、2 隊：城牆左／右龜甲陣，各兩個 25 人陣守在各車接牆口（刀 15＋槍 10，T4 在前排）。
   - 3 隊：城樓 10 名 T4 遊俠弓兵＋城牆弓兵；4 隊：城牆弓兵。另有 50 名不受指揮的城垛弓兵（`<mission>:south:curtain:archer:<n>`），與 3、4 隊共 140 名沿城牆兩翼散開。
   - 5、6 隊：門後拒馬龜甲陣（100 人，堵住門洞）；7 隊：門後前排遠程（羅馬標槍、維京弓）；8 隊：門後後排弓兵；7、8 隊站在距城門 50m 起的弧線上（避開城牆樓梯），預設面向城門。
@@ -79,6 +79,18 @@
   - 城鎮中心守軍：攻方全軍剩 50 人以下。
 - HUD：`FourGateDefenseHUD` 不攔截輸入；資料只來自 `CommanderFourGateDefenseController.hudSource()` 唯讀快照，經 `FourGateDefenseHudModel` 轉成字串。顯示雙方總數與計時、南門耐久與狀態（「開啟」與「已攻破」分開）、四台攻城車（外左、左、右、外右，直接讀 `MobileSiegeRampController.state`），以及攻方四組（登城部隊、門前龜甲、弓兵、重騎兵）的剩餘人數：前兩組在 50% 處標出守軍衝鋒門檻並顯示是否已觸發，重騎兵顯示攻方傷亡對 40% 門檻（或城破）或已衝鋒。守方各部傷亡由命令面板顯示，HUD 不另列。未生成的敵軍不算死亡。
 - 玩家命令與 Dismiss receipt 原子鏡像到 mission／Siege checkpoint；`fourGateDefense` parser 保留完整騎手與原坐騎資源（空軍不進地面 parser）。結算經 `snapshotActiveMission` 把最後一幀與軍功／Tier 5 勝場同次保存，保存成功才清場並重建 Home Town。正式任務隔離 ambient 敵軍。
+
+### Commander V · Full Siege（四門全開守城）
+
+獨立任務 `COMMANDER_FULL_SIEGE_ID`（`commander-full-siege`），`kind` 同為 `commander-four-gate-defense`，共用上節的 Controller／State／Deployment。單門任務的 ID、名冊版本與站位不變。
+
+- 版面只由任務 ID 決定（`isCommanderFullSiegeMission`，定義在無依賴的 `CommanderFullSiegeId.ts`）：`createCommanderMission` 保證 ID 帶 `commander-full-siege-` 前綴；parser 拒絕模板與 ID 不一致的存檔。
+- 每座門（北、南、東、西）都複製南門的攻方 920 人與守方 1–8 隊編制：攻方 3,680 人、16 台攻城車（`commanderFourGateSiegeLanes`）。守方每門兩隊、每隊 200 人：1、2 隊北門，3、4 隊南門，5、6 隊東門，7、8 隊西門（牆上與門後各一隊）。原生居民只補南門座位，所以 Town 居民的任務身分與單門相同；其餘為 `<mission>:<gate>:garrison:<gateSquad>:<n>`。
+- 0 號中央騎兵 200 騎：8 名軍官、24 名 T4 重騎兵（`<mission>:reserve:rider:<n>`）、168 名 T3 長槍騎兵，比例同單門；城鎮中心後方 20 騎一排。城內預備弓兵 200 名（三組 60／80／60）；每門各 50 名城垛弓兵。
+- 城鎮中心龜甲陣 100 人：原 50 人，加 35 名百夫長級劍兵（`:hall:sword:20-54`）與 15 名 T4 遊俠（`:hall:ranger:<n>`，排在盾後）。`planFourGateHallTestudo` 對 50 人以上的隊伍改試較寬的方陣；維京長屋柱列太密，最後允許方陣跨過屋柱（柱子只推開壓到的少數人，牆、門與家具仍須淨空）。
+- 指令隊容量：只有全開任務的官方授權接受每隊 200 人（`MAX_COMMANDER_MISSION_SQUAD_SIZE`），其他授權與自訂戰鬥維持 50 人上限。
+- 部署：西門內院有建築與巨鷹進場航道，拒馬龜甲陣在一般站位用完後才沿城牆延伸；其他門與單門任務站位相同。
+- 戰場控制：各門各自推進、各自計算衝鋒門檻與破門；敵方重騎兵衝鋒旗標全場共用，任一門城破即觸發。HUD 顯示所有受攻城門。
 
 ## Game 開場陣形
 

@@ -106,6 +106,7 @@ body.four-gate-hud-active.four-gate-hud-has-objective #enemy-hud { top: 230px; }
   font-size: 10.5px; line-height: 1.2; color: #e8e3d6;
 }
 #four-gate-defense-hud .fg-objective[hidden] { display: none; }
+#four-gate-defense-hud .fg-gate[hidden] { display: none; }
 #four-gate-defense-hud .fg-objective[data-achieved="true"] {
   border-color: rgba(126, 217, 134, 0.75); background: rgba(24, 54, 30, 0.78); color: #d8f8dc;
 }

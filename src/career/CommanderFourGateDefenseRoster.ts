@@ -6,13 +6,14 @@ import { TOWN_PLAYABLE_WORLD_BOUND } from '../town/TownBounds'
 import { TOWN_CENTER, TOWN_CITY, TOWN_GATES, townGatePoint, type TownGateId } from '../town/TownLayout'
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import { AIType, Faction } from '../world/NPC'
-import { TOWN_SOUTH_GATE_SIEGE_LANES, townSiegeHeroInfantry, townSiegeRampId, townSiegeWorldEdgeInset, type TownSiegeCrewSlot, type TownSiegeLane } from './TownFourGateSiegePolicy'
+import { TOWN_SOUTH_GATE_SIEGE_LANES, townSiegeHeroInfantry, townSiegeRampId, townSiegeWorldEdgeInset, type TownSiegeCrewSlot, type TownSiegeLane, type TownSiegeLaneSpec } from './TownFourGateSiegePolicy'
 import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import type { SquadId } from '../battle/CommandTarget'
 import { TOWN_AUTONOMOUS_GUARD_IDS } from '../town/TownNativeGuardIdentity'
 import { isCivilian, townRosterIdentity, type TownActorSpec } from '../town/TownRules'
 import type { OfficialCommandSquad } from './CareerCommandAuthority'
-import { commanderGateDefenseSlots } from './CommanderTownRoster'
+import { COMMANDER_TOWN_GATE_ORDER, commanderGateDefenseSlots } from './CommanderTownRoster'
+import { COMMANDER_FULL_SIEGE_ID, isCommanderFullSiegeMission } from './CommanderFullSiegeId'
 
 export const COMMANDER_FOUR_GATE_DEFENSE_ID = 'commander-four-gate-defense'
 /** 10: the single south-gate assault (four vehicles, ramp testudos, four gate testudos of 75, archers,
@@ -27,6 +28,19 @@ export const FOUR_GATE_RESERVE_SQUAD = 10
 /** The only gate under attack; the other three stay shut and are never assaulted. */
 export const COMMANDER_FOUR_GATE_ATTACKED_GATE = 'south' as const satisfies TownGateId
 export const COMMANDER_FOUR_GATE_SIEGE_LANES = TOWN_SOUTH_GATE_SIEGE_LANES
+export { COMMANDER_FULL_SIEGE_ID, isCommanderFullSiegeMission }
+const SINGLE_GATE: readonly TownGateId[] = [COMMANDER_FOUR_GATE_ATTACKED_GATE]
+/** Gates under attack, in command-squad order (full siege: squads 1-2 north, 3-4 south, 5-6 east, 7-8 west). */
+export function commanderFourGateAttackedGates(missionId: string): readonly TownGateId[] {
+  return isCommanderFullSiegeMission(missionId) ? COMMANDER_TOWN_GATE_ORDER : SINGLE_GATE
+}
+/** The south-gate vehicle layout, copied to every gate of a full siege. */
+const FULL_SIEGE_LANES: readonly TownSiegeLaneSpec[] = COMMANDER_TOWN_GATE_ORDER.flatMap(gateId =>
+  TOWN_SOUTH_GATE_SIEGE_LANES.map(lane => ({ ...lane, gateId })))
+export function commanderFourGateSiegeLanes(missionId: string): readonly TownSiegeLaneSpec[] {
+  return isCommanderFullSiegeMission(missionId) ? FULL_SIEGE_LANES : COMMANDER_FOUR_GATE_SIEGE_LANES
+}
+const GATE_NAME: Record<TownGateId, string> = { north: 'North', south: 'South', east: 'East', west: 'West' }
 /** Per vehicle: its ramp testudo, 54 swords (the first a T5, the next 19 T4) and 36 T3 spears.
  * With the crew (4 T4 pushers, 5 T4 assault, 1 T5 assault leader) a vehicle is 2 T5 / 28 T4 / 70 T3. */
 export const COMMANDER_FOUR_GATE_RAMP_TESTUDO = { sword: 54, spear: 36, t5Swords: 1, t4Swords: 19 } as const
@@ -48,6 +62,22 @@ export const COMMANDER_FOUR_GATE_CURTAIN_ARCHERS = 50
 /** Uncommanded T3 reserve archers in three groups inside the town. They are not squad members. */
 export const COMMANDER_FOUR_GATE_NORTH_RESERVE_ARCHERS = 50
 export const COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS = 180
+/** Full siege: each command squad is one gate's wall half or ground half, 200 strong. */
+export const FULL_SIEGE_SQUAD_SIZE = 200
+/** Full siege plaza cavalry keeps today's 8 : 42 officer-to-lancer ratio at 200: 8 officers and 24 T4 heavy
+ * riders, then 168 T3 lancers. */
+export const FULL_SIEGE_RESERVE_RIDERS = 24
+export const FULL_SIEGE_RESERVE_ARCHERS = 200
+/** Full siege hall: 35 more T4 centurion-class swords and 15 T4 rangers. */
+export const FULL_SIEGE_HALL_EXTRA_SWORDS = 35
+export const FULL_SIEGE_HALL_RANGERS = 15
+
+export function commanderFourGateEnemyCount(missionId: string): number {
+  return COMMANDER_FOUR_GATE_DEFENSE_ENEMIES * commanderFourGateAttackedGates(missionId).length
+}
+export function commanderFourGateSquadSize(missionId: string): number {
+  return isCommanderFullSiegeMission(missionId) ? FULL_SIEGE_SQUAD_SIZE : FOUR_GATE_SQUAD_SIZE
+}
 
 /** `heavy-cavalry` is the whole cavalry reserve: the T4/T5 heavy cavalry and the T3 cavalry riding with them. */
 export type CommanderFourGateAttackerRole = 'pusher' | 'assault' | 'infantry' | 'vanguard' | 'archer' | 'heavy-cavalry'
@@ -79,8 +109,10 @@ export function commanderFourGateDefenseSlots(missionId: string,
   const cached = defenseSlotCache.get(cacheKey)
   if (cached) return cached
   const slots: CommanderFourGateDefenseSlot[] = []
-  const gateId = COMMANDER_FOUR_GATE_ATTACKED_GATE, base = `${missionId}:${gateId}`
-  for (const { side, lane } of COMMANDER_FOUR_GATE_SIEGE_LANES) {
+  const lanes = commanderFourGateSiegeLanes(missionId)
+  for (const gateId of commanderFourGateAttackedGates(missionId)) {
+  const base = `${missionId}:${gateId}`
+  for (const { side, lane } of lanes.filter(lane => lane.gateId === gateId)) {
     const prefix = `${base}:${laneLabel(side, lane)}`, vehicle = { gateId, side, lane }
     for (let slot = 1; slot <= 4; slot++) slots.push({ ...vehicle, actorId: `${prefix}:pusher:${slot}`, role: 'pusher', tier: 4, slot })
     for (let slot = 1; slot <= 5; slot++) slots.push({ ...vehicle, actorId: `${prefix}:assault:t4:${slot}`, role: 'assault', tier: 4, slot })
@@ -112,7 +144,8 @@ export function commanderFourGateDefenseSlots(missionId: string,
   for (let n = 1; n <= COMMANDER_FOUR_GATE_LIGHT_CAVALRY; n++) {
     slots.push({ gateId, actorId: `${base}:heavy-cavalry:t3:${n}`, role: 'heavy-cavalry', tier: 3, slot: COMMANDER_FOUR_GATE_HEAVY_CAVALRY + n })
   }
-  if (slots.length !== COMMANDER_FOUR_GATE_DEFENSE_ENEMIES) throw new Error('Invalid Commander V attacker roster')
+  }
+  if (slots.length !== commanderFourGateEnemyCount(missionId)) throw new Error('Invalid Commander V attacker roster')
   defenseSlotCache.set(cacheKey, slots)
   return slots
 }
@@ -122,15 +155,15 @@ export function commanderFourGateDefenseActorIds(missionId: string,
   return commanderFourGateDefenseSlots(missionId, enemyVersion).map(slot => slot.actorId)
 }
 
-/** Placeholder muster outside the south gate; the controller places every attacker before it spawns. */
-function attackerMuster(): { x: number; z: number } {
-  const gate = TOWN_GATES.find(gate => gate.id === COMMANDER_FOUR_GATE_ATTACKED_GATE)!
+/** Placeholder muster outside the attacked gate; the controller places every attacker before it spawns. */
+function attackerMuster(gateId: TownGateId): { x: number; z: number } {
+  const gate = TOWN_GATES.find(gate => gate.id === gateId)!
   return townGatePoint(gate, 0, -(TOWN_PLAYABLE_WORLD_BOUND - townSiegeWorldEdgeInset(gate.id) - TOWN_CITY.maxZ))
 }
 
 /** A foot soldier of the attacking faction: T3 preset kit, or the heavy T4 / T5 hero body. */
 function attackerFoot(slot: CommanderFourGateDefenseSlot, faction: CharacterFaction, name: string): NpcSpawnSpec {
-  const base = { actorId: slot.actorId, ...attackerMuster(), name: `${name} T${slot.tier}` }
+  const base = { actorId: slot.actorId, ...attackerMuster(slot.gateId), name: `${name} T${slot.tier}` }
   if (slot.tier >= 4 && slot.weapon !== 'spear') return { ...base, ...townSiegeHeroInfantry(faction, slot.tier === 5) }
   if (slot.tier === 4) {
     const hero = fourGateHallHeavyLoadout(faction, 'spear')
@@ -143,12 +176,13 @@ function attackerFoot(slot: CommanderFourGateDefenseSlot, faction: CharacterFact
 
 function attackerArcher(slot: CommanderFourGateDefenseSlot, faction: CharacterFaction): NpcSpawnSpec {
   const presetId: UnitPresetId = `${faction}_archer`
-  const base = { actorId: slot.actorId, ...attackerMuster(), faction: Faction.ENEMY, characterFaction: faction, aiType: AIType.RANGED,
+  const base = { actorId: slot.actorId, ...attackerMuster(slot.gateId), faction: Faction.ENEMY, characterFaction: faction, aiType: AIType.RANGED,
     cavalry: false, respawnEnabled: false, presetId }
-  if (slot.tier === 3) return { ...base, name: 'South Archer T3', tier: 3, characterTier: 3,
+  const gateName = GATE_NAME[slot.gateId]
+  if (slot.tier === 3) return { ...base, name: `${gateName} Archer T3`, tier: 3, characterTier: 3,
     loadout: { ...UNIT_PRESETS[presetId].tierLoadouts[3], mountId: null } }
   const hero = T4_UNIT_PROFILES[presetId]!
-  return { ...base, name: 'South Archer Leader T4', tier: 4, characterTier: 4,
+  return { ...base, name: `${gateName} Archer Leader T4`, tier: 4, characterTier: 4,
     heroArchetype: hero.combatProfileId === 'ranger' ? 'ranger' as const : 'captain' as const,
     loadout: { ...resolveT4UnitLoadout(presetId), mountId: null }, visualAssetId: hero.visualAssetId, combatProfileId: hero.combatProfileId,
     ...(hero.specialCombatProfile ? { specialCombatProfile: hero.specialCombatProfile } : {}) }
@@ -156,24 +190,25 @@ function attackerArcher(slot: CommanderFourGateDefenseSlot, faction: CharacterFa
 
 /** The heavy cavalry reserve: T4 heavy cavalry led by a mounted T5 hero on the same armoured mount. */
 function attackerHeavyCavalry(slot: CommanderFourGateDefenseSlot, faction: CharacterFaction): NpcSpawnSpec {
+  const gateName = GATE_NAME[slot.gateId]
   if (slot.tier === 3) {
     const presetId: UnitPresetId = `${faction}_sword_cavalry`
-    return { actorId: slot.actorId, ...attackerMuster(), faction: Faction.ENEMY, characterFaction: faction, aiType: AIType.MELEE,
-      cavalry: true, respawnEnabled: false, name: 'South Cavalry T3', tier: 3, characterTier: 3, presetId,
+    return { actorId: slot.actorId, ...attackerMuster(slot.gateId), faction: Faction.ENEMY, characterFaction: faction, aiType: AIType.MELEE,
+      cavalry: true, respawnEnabled: false, name: `${gateName} Cavalry T3`, tier: 3, characterTier: 3, presetId,
       loadout: { ...UNIT_PRESETS[presetId].tierLoadouts[3] } }
   }
   const presetId: UnitPresetId = `${faction}_heavy_cavalry`
   const heavy = resolveT4UnitLoadout(presetId)
   const mountId = UNIT_PRESETS[presetId].tierLoadouts[3].mountId
-  const base = { actorId: slot.actorId, ...attackerMuster(), faction: Faction.ENEMY, characterFaction: faction, aiType: AIType.MELEE,
+  const base = { actorId: slot.actorId, ...attackerMuster(slot.gateId), faction: Faction.ENEMY, characterFaction: faction, aiType: AIType.MELEE,
     cavalry: true, respawnEnabled: false }
   if (slot.tier === 5) {
     const leader = townSiegeHeroInfantry(faction, true)
-    return { ...base, ...leader, cavalry: true, name: 'South Heavy Cavalry Leader T5',
+    return { ...base, ...leader, cavalry: true, name: `${gateName} Heavy Cavalry Leader T5`,
       loadout: { ...leader.loadout, shieldId: heavy.shieldId, mountId } }
   }
   const hero = T4_UNIT_PROFILES[presetId]!
-  return { ...base, name: 'South Heavy Cavalry T4', tier: 4, characterTier: 4, heroArchetype: 'captain' as const, presetId,
+  return { ...base, name: `${gateName} Heavy Cavalry T4`, tier: 4, characterTier: 4, heroArchetype: 'captain' as const, presetId,
     loadout: { ...heavy, mountId: heavy.mountId ?? mountId }, visualAssetId: hero.visualAssetId, combatProfileId: hero.combatProfileId,
     ...(hero.specialCombatProfile ? { specialCombatProfile: hero.specialCombatProfile } : {}) }
 }
@@ -198,7 +233,10 @@ export type CommanderFourGateFootRole = 'melee' | 'spear' | 'archer' | 'ranged' 
 export interface CommanderFourGateGarrisonSlot {
   actorId: string
   gateId: TownGateId
+  /** Command squad. In the single-gate siege it equals `gateSquad`. */
   squadId: number
+  /** The south-gate squad plan this seat copies: 1-4 hold the wall, 5-8 the ground behind the gate. */
+  gateSquad: number
   role: CommanderFourGateFootRole
   tier: 2 | 3 | 4
   post: CommanderFourGateDefenderPost
@@ -216,20 +254,26 @@ const WALL_TESTUDO: readonly DefenderCompany[] = [
 /** Half of the barricade testudo (50). */
 const BARRICADE_HALF: readonly DefenderCompany[] = [
   { role: 'melee', tier: 4, count: 7 }, { role: 'melee', tier: 3, count: 8 }, { role: 'melee', tier: 2, count: 15 }, { role: 'spear', tier: 3, count: 20 }]
-const laneRamp = (side: -1 | 1, lane: TownSiegeLane) => townSiegeRampId(COMMANDER_FOUR_GATE_ATTACKED_GATE, side, lane)
+type DefenderSquadPlan = { squadId: number; groups: readonly { post: CommanderFourGateDefenderPost; companies: readonly DefenderCompany[]; rampId?: TownSiegeRampId }[] }
 
-/** The eight gate squads, all at the south gate. Squads 1-4 hold the wall, 5-8 the ground behind the gate. */
-const DEFENDER_SQUADS: readonly { squadId: number; groups: readonly { post: CommanderFourGateDefenderPost; companies: readonly DefenderCompany[]; rampId?: TownSiegeRampId }[] }[] = [
-  { squadId: 1, groups: [{ post: 'wall-testudo', rampId: laneRamp(-1, 0), companies: WALL_TESTUDO }, { post: 'wall-testudo', rampId: laneRamp(-1, 1), companies: WALL_TESTUDO }] },
-  { squadId: 2, groups: [{ post: 'wall-testudo', rampId: laneRamp(1, 0), companies: WALL_TESTUDO }, { post: 'wall-testudo', rampId: laneRamp(1, 1), companies: WALL_TESTUDO }] },
-  { squadId: 3, groups: [{ post: 'tower', companies: [{ role: 'ranger', tier: 4, count: 10 }] },
-    { post: 'wall-archer', companies: [{ role: 'archer', tier: 3, count: 30 }, { role: 'archer', tier: 2, count: 10 }] }] },
-  { squadId: 4, groups: [{ post: 'wall-archer', companies: [{ role: 'archer', tier: 2, count: 50 }] }] },
-  { squadId: 5, groups: [{ post: 'barricade', companies: BARRICADE_HALF }] },
-  { squadId: 6, groups: [{ post: 'barricade', companies: BARRICADE_HALF }] },
-  { squadId: 7, groups: [{ post: 'arc-front', companies: [{ role: 'ranged', tier: 3, count: 30 }, { role: 'ranged', tier: 2, count: 20 }] }] },
-  { squadId: 8, groups: [{ post: 'arc-rear', companies: [{ role: 'archer', tier: 3, count: 25 }, { role: 'archer', tier: 2, count: 25 }] }] },
-]
+/** One gate's eight squads (the south-gate plan). Squads 1-4 hold the wall, 5-8 the ground behind the gate. */
+function defenderSquads(gateId: TownGateId): readonly DefenderSquadPlan[] {
+  const laneRamp = (side: -1 | 1, lane: TownSiegeLane) => townSiegeRampId(gateId, side, lane)
+  return [
+    { squadId: 1, groups: [{ post: 'wall-testudo', rampId: laneRamp(-1, 0), companies: WALL_TESTUDO }, { post: 'wall-testudo', rampId: laneRamp(-1, 1), companies: WALL_TESTUDO }] },
+    { squadId: 2, groups: [{ post: 'wall-testudo', rampId: laneRamp(1, 0), companies: WALL_TESTUDO }, { post: 'wall-testudo', rampId: laneRamp(1, 1), companies: WALL_TESTUDO }] },
+    { squadId: 3, groups: [{ post: 'tower', companies: [{ role: 'ranger', tier: 4, count: 10 }] },
+      { post: 'wall-archer', companies: [{ role: 'archer', tier: 3, count: 30 }, { role: 'archer', tier: 2, count: 10 }] }] },
+    { squadId: 4, groups: [{ post: 'wall-archer', companies: [{ role: 'archer', tier: 2, count: 50 }] }] },
+    { squadId: 5, groups: [{ post: 'barricade', companies: BARRICADE_HALF }] },
+    { squadId: 6, groups: [{ post: 'barricade', companies: BARRICADE_HALF }] },
+    { squadId: 7, groups: [{ post: 'arc-front', companies: [{ role: 'ranged', tier: 3, count: 30 }, { role: 'ranged', tier: 2, count: 20 }] }] },
+    { squadId: 8, groups: [{ post: 'arc-rear', companies: [{ role: 'archer', tier: 3, count: 25 }, { role: 'archer', tier: 2, count: 25 }] }] },
+  ]
+}
+/** Full siege: gate i's wall half is command squad 2i+1, its ground half 2i+2. */
+const commandSquadOf = (full: boolean, gateIndex: number, gateSquad: number) =>
+  full ? gateIndex * 2 + (gateSquad <= 4 ? 1 : 2) : gateSquad
 
 /** The native gate soldiers (no civilians, merchant or officers) in their authored squad order. */
 function nativeGateSoldiers(): string[] {
@@ -245,21 +289,24 @@ const defenderSlotCache = new Map<string, CommanderFourGateGarrisonSlot[]>()
 export function commanderFourGateDefenderSlots(missionId: string): CommanderFourGateGarrisonSlot[] {
   const cached = defenderSlotCache.get(missionId)
   if (cached) return cached
-  const seats = DEFENDER_SQUADS.flatMap(({ squadId, groups }) => groups.flatMap(({ post, companies, rampId }) =>
-    companies.flatMap(({ role, tier, count }) => Array.from({ length: count }, () => ({ squadId, post, role, tier, rampId })))))
+  const gates = commanderFourGateAttackedGates(missionId), full = gates.length > 1
+  const seats = gates.flatMap((gateId, gateIndex) => defenderSquads(gateId).flatMap(({ squadId: gateSquad, groups }) =>
+    groups.flatMap(({ post, companies, rampId }) => companies.flatMap(({ role, tier, count }) => Array.from({ length: count }, () => ({
+      gateId, gateSquad, squadId: commandSquadOf(full, gateIndex, gateSquad), post, role, tier, rampId }))))))
+  // Natives keep the south-gate seats they hold in the single-gate siege; the other gates are all spawned.
   const natives = nativeGateSoldiers(), owner = new Map<number, string>()
   let next = 0
   for (const tier of [2, 3] as const) seats.forEach((seat, index) => {
-    if (seat.tier === tier && next < natives.length) owner.set(index, natives[next++])
+    if (seat.gateId === COMMANDER_FOUR_GATE_ATTACKED_GATE && seat.tier === tier && next < natives.length) owner.set(index, natives[next++])
   })
   if (next !== natives.length) throw new Error('Native gate soldiers exceed the Commander V seats')
-  const counters = new Map<number, number>()
+  const counters = new Map<string, number>()
   const slots = seats.map((seat, index): CommanderFourGateGarrisonSlot => {
-    const slot = (counters.get(seat.squadId) ?? 0) + 1
-    counters.set(seat.squadId, slot)
+    const key = `${seat.gateId}:${seat.gateSquad}`, slot = (counters.get(key) ?? 0) + 1
+    counters.set(key, slot)
     const native = owner.get(index)
-    return { actorId: native ?? `${missionId}:${COMMANDER_FOUR_GATE_ATTACKED_GATE}:garrison:${seat.squadId}:${slot}`,
-      gateId: COMMANDER_FOUR_GATE_ATTACKED_GATE, squadId: seat.squadId, role: seat.role, tier: seat.tier, post: seat.post,
+    return { actorId: native ?? `${missionId}:${seat.gateId}:garrison:${seat.gateSquad}:${slot}`,
+      gateId: seat.gateId, squadId: seat.squadId, gateSquad: seat.gateSquad, role: seat.role, tier: seat.tier, post: seat.post,
       ...(seat.rampId ? { rampId: seat.rampId } : {}), native: native !== undefined, slot }
   })
   defenderSlotCache.set(missionId, slots)
@@ -274,7 +321,25 @@ export function commanderFourGateGroundResidents(): Map<string, { role: Exclude<
 
 /** T3 lancers who fill the plaza cavalry after the civilians and the merchant leave it. */
 export function commanderFourGateReserveRecruits(missionId: string): string[] {
-  return Array.from({ length: FOUR_GATE_SQUAD_SIZE - FOUR_GATE_OFFICER_IDS.length }, (_, i) => `${missionId}:reserve:lancer:${i + 1}`)
+  const length = commanderFourGateSquadSize(missionId) - FOUR_GATE_OFFICER_IDS.length - commanderFourGateReserveRiderIds(missionId).length
+  return Array.from({ length }, (_, i) => `${missionId}:reserve:lancer:${i + 1}`)
+}
+
+/** Full siege only: T4 heavy riders this mission spawns beside the plaza officers. */
+export function commanderFourGateReserveRiderIds(missionId: string): string[] {
+  if (!isCommanderFullSiegeMission(missionId)) return []
+  return Array.from({ length: FULL_SIEGE_RESERVE_RIDERS }, (_, i) => `${missionId}:reserve:rider:${i + 1}`)
+}
+
+export function createCommanderFourGateReserveRiders(missionId: string, faction: CharacterFaction): NpcSpawnSpec[] {
+  const presetId: UnitPresetId = `${faction}_heavy_cavalry`
+  const heavy = resolveT4UnitLoadout(presetId), hero = T4_UNIT_PROFILES[presetId]!
+  const mountId = heavy.mountId ?? UNIT_PRESETS[presetId].tierLoadouts[3].mountId
+  return commanderFourGateReserveRiderIds(missionId).map(actorId => ({ actorId, x: TOWN_CENTER.x, z: TOWN_CENTER.z,
+    faction: Faction.TOWN, characterFaction: faction, aiType: AIType.MELEE, name: 'Plaza Heavy Cavalry T4', tier: 4, characterTier: 4,
+    heroArchetype: 'captain' as const, cavalry: true, respawnEnabled: false, presetId, loadout: { ...heavy, mountId },
+    visualAssetId: hero.visualAssetId, combatProfileId: hero.combatProfileId,
+    ...(hero.specialCombatProfile ? { specialCombatProfile: hero.specialCombatProfile } : {}) }))
 }
 
 export const FOUR_GATE_HALL_SWORDS = 19
@@ -282,9 +347,12 @@ export const FOUR_GATE_HALL_SPEARS = 10
 
 /** Mission-spawned T4 heavy infantry who stand in the town-center testudo. */
 export function commanderFourGateHallTroopIds(missionId: string): string[] {
+  const full = isCommanderFullSiegeMission(missionId)
+  const swords = FOUR_GATE_HALL_SWORDS + (full ? FULL_SIEGE_HALL_EXTRA_SWORDS : 0)
   return [
-    ...Array.from({ length: FOUR_GATE_HALL_SWORDS }, (_, i) => `${missionId}:hall:sword:${i + 1}`),
+    ...Array.from({ length: swords }, (_, i) => `${missionId}:hall:sword:${i + 1}`),
     ...Array.from({ length: FOUR_GATE_HALL_SPEARS }, (_, i) => `${missionId}:hall:spear:${i + 1}`),
+    ...Array.from({ length: full ? FULL_SIEGE_HALL_RANGERS : 0 }, (_, i) => `${missionId}:hall:ranger:${i + 1}`),
   ]
 }
 
@@ -300,12 +368,14 @@ export function commanderFourGateGarrisonSlots(missionId: string): CommanderFour
 }
 
 export function commanderFourGateMissionSquads(missionId: string): OfficialCommandSquad[] {
-  const seats = commanderFourGateDefenderSlots(missionId)
-  const squads: OfficialCommandSquad[] = DEFENDER_SQUADS.map(({ squadId }) => ({ squadId: squadId as SquadId,
+  const seats = commanderFourGateDefenderSlots(missionId), size = commanderFourGateSquadSize(missionId)
+  const squadIds = [...new Set(seats.map(seat => seat.squadId))]
+  const squads: OfficialCommandSquad[] = squadIds.map(squadId => ({ squadId: squadId as SquadId,
     actorIds: seats.filter(seat => seat.squadId === squadId).map(seat => seat.actorId) }))
-  squads.push({ squadId: FOUR_GATE_RESERVE_SQUAD, actorIds: [...FOUR_GATE_OFFICER_IDS, ...commanderFourGateReserveRecruits(missionId)] })
+  squads.push({ squadId: FOUR_GATE_RESERVE_SQUAD, actorIds: [...FOUR_GATE_OFFICER_IDS, ...commanderFourGateReserveRiderIds(missionId),
+    ...commanderFourGateReserveRecruits(missionId)] })
   const ids = squads.flatMap(squad => squad.actorIds)
-  if (squads.some(squad => squad.actorIds.length !== FOUR_GATE_SQUAD_SIZE) || new Set(ids).size !== ids.length) {
+  if (squads.some(squad => squad.actorIds.length !== size) || new Set(ids).size !== ids.length) {
     throw new Error('Invalid four-gate defense army')
   }
   return squads
@@ -359,12 +429,14 @@ export function prepareFourGateGroundResident(spec: TownActorSpec, company: { ro
     role: role === 'spear' ? 'spearman_infantry' : role === 'ranged' ? 'ranged_infantry' : role === 'archer' ? 'archer_infantry' : 'melee_infantry' }
 }
 
-export function commanderFourGateCurtainArcherIds(missionId: string): string[] {
-  return Array.from({ length: COMMANDER_FOUR_GATE_CURTAIN_ARCHERS }, (_, i) => `${missionId}:${COMMANDER_FOUR_GATE_ATTACKED_GATE}:curtain:archer:${i + 1}`)
+export function commanderFourGateCurtainArcherIds(missionId: string, gateId?: TownGateId): string[] {
+  return (gateId ? [gateId] : commanderFourGateAttackedGates(missionId)).flatMap(gate =>
+    Array.from({ length: COMMANDER_FOUR_GATE_CURTAIN_ARCHERS }, (_, i) => `${missionId}:${gate}:curtain:archer:${i + 1}`))
 }
 
 export function commanderFourGateNorthReserveArcherIds(missionId: string): string[] {
-  return Array.from({ length: COMMANDER_FOUR_GATE_NORTH_RESERVE_ARCHERS }, (_, i) => `${missionId}:north:reserve:archer:${i + 1}`)
+  const length = isCommanderFullSiegeMission(missionId) ? FULL_SIEGE_RESERVE_ARCHERS : COMMANDER_FOUR_GATE_NORTH_RESERVE_ARCHERS
+  return Array.from({ length }, (_, i) => `${missionId}:north:reserve:archer:${i + 1}`)
 }
 
 /** Permanent eagle and watchtower guards, plus this mission's curtain archers, town reserve and hall company. */
@@ -382,15 +454,23 @@ export function createCommanderFourGateNorthReserveArchers(missionId: string, fa
 
 export function createCommanderFourGateCurtainArchers(missionId: string, faction: CharacterFaction): NpcSpawnSpec[] {
   return commanderFourGateCurtainArcherIds(missionId).map(actorId => {
-    const gate = TOWN_GATES.find(gate => gate.id === COMMANDER_FOUR_GATE_ATTACKED_GATE)!
+    const gate = TOWN_GATES.find(gate => actorId.startsWith(`${missionId}:${gate.id}:curtain:`))!
     return { actorId, ...townGatePoint(gate, 0, 20), faction: Faction.TOWN, characterFaction: faction,
-      aiType: AIType.RANGED, name: 'South curtain archer T3', tier: 3, characterTier: 3,
+      aiType: AIType.RANGED, name: `${GATE_NAME[gate.id]} curtain archer T3`, tier: 3, characterTier: 3,
       cavalry: false, respawnEnabled: false, ...fourGateFootLoadout(faction, 'archer', 3) }
   })
 }
 
 export function createCommanderFourGateHallTroops(missionId: string, faction: CharacterFaction): NpcSpawnSpec[] {
   return commanderFourGateHallTroopIds(missionId).map(actorId => {
+    if (actorId.includes(':hall:ranger:')) {
+      const presetId: UnitPresetId = `${faction}_archer`, hero = T4_UNIT_PROFILES[presetId]!
+      return { actorId, x: TOWN_CENTER.x, z: TOWN_CENTER.z, faction: Faction.TOWN, characterFaction: faction,
+        aiType: AIType.RANGED, name: 'Hall Ranger T4', tier: 4, characterTier: 4,
+        heroArchetype: hero.combatProfileId === 'ranger' ? 'ranger' as const : 'captain' as const, cavalry: false, respawnEnabled: false, presetId,
+        loadout: { ...resolveT4UnitLoadout(presetId), mountId: null }, visualAssetId: hero.visualAssetId, combatProfileId: hero.combatProfileId,
+        ...(hero.specialCombatProfile ? { specialCombatProfile: hero.specialCombatProfile } : {}) }
+    }
     const role = actorId.includes(':hall:spear:') ? 'spear' as const : 'sword' as const
     const hero = fourGateHallHeavyLoadout(faction, role)
     return { actorId, x: TOWN_CENTER.x, z: TOWN_CENTER.z, faction: Faction.TOWN, characterFaction: faction,
@@ -401,23 +481,23 @@ export function createCommanderFourGateHallTroops(missionId: string, faction: Ch
 }
 
 export function createCommanderFourGateGarrison(missionId: string, faction: CharacterFaction): NpcSpawnSpec[] {
-  const gate = TOWN_GATES.find(gate => gate.id === COMMANDER_FOUR_GATE_ATTACKED_GATE)!
   return commanderFourGateGarrisonSlots(missionId).map(slot => {
+    const gate = TOWN_GATES.find(gate => gate.id === slot.gateId)!, gateName = GATE_NAME[slot.gateId]
     const base = { actorId: slot.actorId, ...townGatePoint(gate, 0, 20), faction: Faction.TOWN, characterFaction: faction,
       cavalry: false, respawnEnabled: false }
     if (slot.role === 'ranger') {
       const presetId: UnitPresetId = `${faction}_archer`, hero = T4_UNIT_PROFILES[presetId]!
-      return { ...base, aiType: AIType.RANGED, name: 'South gate-tower ranger T4', tier: 4, characterTier: 4,
+      return { ...base, aiType: AIType.RANGED, name: `${gateName} gate-tower ranger T4`, tier: 4, characterTier: 4,
         heroArchetype: hero.combatProfileId === 'ranger' ? 'ranger' as const : 'captain' as const, presetId,
         loadout: { ...resolveT4UnitLoadout(presetId), mountId: null }, visualAssetId: hero.visualAssetId, combatProfileId: hero.combatProfileId,
         ...(hero.specialCombatProfile ? { specialCombatProfile: hero.specialCombatProfile } : {}) }
     }
     if (slot.tier === 4) {
-      return { ...base, aiType: AIType.MELEE, name: `South ${slot.role === 'spear' ? 'spear' : 'sword'} T4`, tier: 4, characterTier: 4,
+      return { ...base, aiType: AIType.MELEE, name: `${gateName} ${slot.role === 'spear' ? 'spear' : 'sword'} T4`, tier: 4, characterTier: 4,
         heroArchetype: 'captain' as const, ...fourGateHallHeavyLoadout(faction, slot.role === 'spear' ? 'spear' : 'sword') }
     }
     return { ...base, aiType: slot.role === 'archer' || slot.role === 'ranged' ? AIType.RANGED : AIType.MELEE,
-      name: `South ${slot.role} T${slot.tier}`, tier: slot.tier, characterTier: slot.tier,
+      name: `${gateName} ${slot.role} T${slot.tier}`, tier: slot.tier, characterTier: slot.tier,
       ...fourGateFootLoadout(faction, slot.role, slot.tier) }
   })
 }
@@ -432,10 +512,10 @@ export function createCommanderFourGateDefenseRoster(missionId: string, faction:
   const crew = slots.filter(slot => slot.role === 'pusher' || slot.role === 'assault').map((slot): TownSiegeCrewSlot => ({
     gateId: slot.gateId, side: slot.side!, lane: slot.lane!, role: slot.role as 'pusher' | 'assault',
     spec: { actorId: slot.actorId, x: 0, z: 0, ...townSiegeHeroInfantry(faction, slot.tier === 5),
-      name: `South ${slot.role === 'pusher' ? 'Siege Pusher' : 'Assault Infantry'} T${slot.tier}` } }))
-  const infantry = slots.filter(slot => slot.role === 'infantry').map(slot => attackerFoot(slot, faction, `South Ramp ${slot.weapon === 'spear' ? 'Spear' : 'Sword'}`))
+      name: `${GATE_NAME[slot.gateId]} ${slot.role === 'pusher' ? 'Siege Pusher' : 'Assault Infantry'} T${slot.tier}` } }))
+  const infantry = slots.filter(slot => slot.role === 'infantry').map(slot => attackerFoot(slot, faction, `${GATE_NAME[slot.gateId]} Ramp ${slot.weapon === 'spear' ? 'Spear' : 'Sword'}`))
   const vanguard = slots.filter(slot => slot.role === 'vanguard').map(slot => attackerFoot(slot, faction,
-    slot.tier === 5 ? 'South Gate Leader' : `South Gate ${slot.weapon === 'spear' ? 'Spear' : 'Sword'}`))
+    slot.tier === 5 ? `${GATE_NAME[slot.gateId]} Gate Leader` : `${GATE_NAME[slot.gateId]} Gate ${slot.weapon === 'spear' ? 'Spear' : 'Sword'}`))
   const archers = slots.filter(slot => slot.role === 'archer').map(slot => attackerArcher(slot, faction))
   const heavyCavalry = slots.filter(slot => slot.role === 'heavy-cavalry').map(slot => attackerHeavyCavalry(slot, faction))
   const ground = [...crew.map(slot => slot.spec), ...infantry, ...vanguard, ...archers, ...heavyCavalry]
@@ -450,7 +530,7 @@ export function commanderFourGateHeroAssetIds(missionId: string): HeroAssetId[] 
   for (const faction of ['roman', 'viking'] as const) {
     const specs = [...createCommanderFourGateDefenseRoster(missionId, faction).all, ...createCommanderFourGateGarrison(missionId, faction),
       ...createCommanderFourGateCurtainArchers(missionId, faction), ...createCommanderFourGateNorthReserveArchers(missionId, faction),
-      ...createCommanderFourGateHallTroops(missionId, faction)]
+      ...createCommanderFourGateHallTroops(missionId, faction), ...createCommanderFourGateReserveRiders(missionId, faction)]
     for (const spec of specs) if (spec.visualAssetId) ids.add(spec.visualAssetId)
   }
   return [...ids]

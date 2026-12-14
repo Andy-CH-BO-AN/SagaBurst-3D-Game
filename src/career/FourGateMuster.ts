@@ -19,11 +19,11 @@ export interface FourGateHallMuster {
   maxWidth: number
 }
 
-/** Civilians carry a bow, so the testudo seats them behind the shielded ranks. */
+/** Civilians and the full siege's hall rangers carry a bow, so the testudo seats them behind the shielded ranks. */
 function hallRank(actorId: string): number {
   return battleFormationRank('testudo', {
     mounted: false, flying: false, lance: false,
-    shield: true, ranged: actorId.startsWith('civilian-'),
+    shield: true, ranged: actorId.startsWith('civilian-') || actorId.includes(':hall:ranger:'),
   })
 }
 
@@ -33,9 +33,10 @@ function hallBodyColliders(spec: ReturnType<typeof architectureSpec>) {
     if (collider.role === 'roof' || collider.role === 'overhead') return []
     const [minX, minY, minZ, maxX, maxY, maxZ] = collider.box
     if (head <= minY || feet >= maxY) return []
-    return [[minX, minZ, maxX, maxZ] as const]
+    return [Object.assign([minX, minZ, maxX, maxZ] as const, { post: collider.role === 'post' })]
   })
 }
+type HallCollider = readonly [number, number, number, number] & { readonly post: boolean }
 function bodyHitsHall(colliders: readonly (readonly [number, number, number, number])[], x: number, z: number): boolean {
   return colliders.some(([minX, minZ, maxX, maxZ]) =>
     x + FOOT_RADIUS > minX && x - FOOT_RADIUS < maxX && z + FOOT_RADIUS > minZ && z - FOOT_RADIUS < maxZ)
@@ -53,12 +54,40 @@ export function planFourGateHallTestudo(faction: ArchitectureFaction, actorIds: 
   const worldFloorY = hallFloorY ?? getTerrainHeight(TOWN_CENTER.x, TOWN_CENTER.z) + spec.floorY
   const interior = spec.interior
   if (!interior) throw new Error('Town Center must define an indoor deployment area')
-  const columns = corridorColumns('testudo', FOUR_GATE_HALL_TESTUDO_MAX_WIDTH)
-  const { slots } = assignBattleFormation('testudo', actorIds.map(id => ({ id, rank: hallRank(id) })), columns)
   const forward = { x: Math.sin(TOWN_CENTER.yaw), z: Math.cos(TOWN_CENTER.yaw) }
   const yaw = Math.atan2(forward.x, forward.z)
   const colliders = hallBodyColliders(spec)
   const doorLimit = interior.maxZ - DOOR_CLEARANCE
+  // The single-gate company of 50 keeps its 8m block. A larger company (the full siege's 100)
+  // tries wider, shallower blocks until one fits the nave.
+  const widths = actorIds.length > 50 ? HALL_WIDER_BLOCKS : [FOUR_GATE_HALL_TESTUDO_MAX_WIDTH]
+  // The longhouse's roof posts split its nave into aisles too narrow for 100 shields. As a last
+  // resort the larger company stands across the post rows: a post only nudges the body on it, and
+  // every wall, door and furnishing still has to stay clear.
+  const attempts = [...widths.map(width => ({ width, colliders })),
+    ...(actorIds.length > 50 ? widths.map(width => ({ width, colliders: colliders.filter(collider => !collider.post) })) : [])]
+  for (const { width, colliders } of attempts) {
+    const placed = placeHallBlock(actorIds, width, interior, colliders, doorLimit)
+    if (!placed) continue
+    const posts = new Map<string, FourGateMusterPost>()
+    for (const id of actorIds) {
+      const slot = placed.slots.get(id)!
+      const world = architectureLocalToWorld(TOWN_CENTER, placed.x + slot.lateral, placed.z - slot.back)
+      posts.set(id, { ...world, y: worldFloorY, yaw })
+    }
+    const center = architectureLocalToWorld(TOWN_CENTER, placed.x, placed.z)
+    return { posts, center: { ...center, y: worldFloorY }, forward, maxWidth: width }
+  }
+  throw new Error(`${faction} town center cannot hold its defensive testudo`)
+}
+
+const HALL_WIDER_BLOCKS = [FOUR_GATE_HALL_TESTUDO_MAX_WIDTH, 10, 12, 14, 16, 18, 20] as const
+
+function placeHallBlock(actorIds: readonly string[], width: number,
+  interior: { minX: number; maxX: number; minZ: number; maxZ: number },
+  colliders: readonly HallCollider[], doorLimit: number) {
+  const columns = corridorColumns('testudo', width)
+  const { slots } = assignBattleFormation('testudo', actorIds.map(id => ({ id, rank: hallRank(id) })), columns)
   const offsets = actorIds.map(id => {
     const slot = slots.get(id)
     if (!slot) throw new Error('Missing hall formation seat: ' + id)
@@ -76,7 +105,10 @@ export function planFourGateHallTestudo(faction: ArchitectureFaction, actorIds: 
   const fits = (x: number, z: number) => {
     if (x + minLateral - FOOT_RADIUS < interior.minX || x + maxLateral + FOOT_RADIUS > interior.maxX
       || z - maxBack - FOOT_RADIUS < interior.minZ || z - minBack + FOOT_RADIUS > doorLimit) return false
-    return offsets.every(slot => !bodyHitsHall(colliders, x + slot.lateral, z - slot.back))
+    // Only furnishings overlapping the block's footprint can touch a seat.
+    const near = colliders.filter(([minX, minZ, maxX, maxZ]) => x + maxLateral + FOOT_RADIUS > minX && x + minLateral - FOOT_RADIUS < maxX
+      && z - minBack + FOOT_RADIUS > minZ && z - maxBack - FOOT_RADIUS < maxZ)
+    return !near.length || offsets.every(slot => !bodyHitsHall(near, x + slot.lateral, z - slot.back))
   }
   const midZ = (interior.minZ + interior.maxZ) / 2
   // Same 0.4m lattice as the full scan. Visiting it by rising score, and within a
@@ -88,15 +120,7 @@ export function planFourGateHallTestudo(faction: ArchitectureFaction, actorIds: 
   }
   candidates.sort((a, b) => a.score - b.score || a.order - b.order)
   const best = candidates.find(cell => fits(cell.x, cell.z))
-  if (!best) throw new Error(`${faction} town center cannot hold its defensive testudo`)
-  const posts = new Map<string, FourGateMusterPost>()
-  for (const id of actorIds) {
-    const slot = slots.get(id)!
-    const world = architectureLocalToWorld(TOWN_CENTER, best.x + slot.lateral, best.z - slot.back)
-    posts.set(id, { ...world, y: worldFloorY, yaw })
-  }
-  const center = architectureLocalToWorld(TOWN_CENTER, best.x, best.z)
-  return { posts, center: { ...center, y: worldFloorY }, forward, maxWidth: FOUR_GATE_HALL_TESTUDO_MAX_WIDTH }
+  return best ? { x: best.x, z: best.z, slots } : undefined
 }
 
 /**
@@ -106,16 +130,21 @@ export function planFourGateHallTestudo(faction: ArchitectureFaction, actorIds: 
  */
 export function planFourGateRearCavalry(_faction: ArchitectureFaction, actorIds: readonly string[],
   obstacles: readonly ObstacleData[] = []): FourGateMusterPost[] {
-  const columns = 10, rows = Math.ceil(actorIds.length / columns)
+  // The full siege's 200 riders stand twenty abreast so the block stays as shallow as the single-gate 50.
+  const columns = actorIds.length > 50 ? 20 : 10, rows = Math.ceil(actorIds.length / columns)
   const columnSpacing = 2.6, rowSpacing = 3.6, radius = MOUNT_MOVEMENT_RADIUS + .25
   const width = (columns - 1) * columnSpacing, depth = (rows - 1) * rowSpacing
-  const ground = obstacles.filter(obstacle => !obstacle.physicalPassable && !obstacle.walkSurface)
+  const centerX = (TOWN_CENTER_FRAME.minX + TOWN_CENTER_FRAME.maxX) / 2
+  // Only colliders over the searched ground (behind the hall, within the widest shift) can block a seat;
+  // dropping the rest up front keeps the 200-rider search off the town's thousands of other colliders.
+  const reachX = 40 + width / 2 + radius
+  const ground = obstacles.filter(({ physicalPassable, walkSurface, box }) => !physicalPassable && !walkSurface
+    && box.max.x > centerX - reachX && box.min.x < centerX + reachX && box.min.z < TOWN_CENTER_FRAME.minZ)
   const blocked = (x: number, z: number) => {
     const y = getTerrainHeight(x, z)
     return ground.some(({ box }) => box.min.y < y + 2.5 && box.max.y > y + .2
       && x + radius > box.min.x && x - radius < box.max.x && z + radius > box.min.z && z - radius < box.max.z)
   }
-  const centerX = (TOWN_CENTER_FRAME.minX + TOWN_CENTER_FRAME.maxX) / 2
   for (let back = 4; TOWN_CENTER_FRAME.minZ - back - depth - radius > TOWN_CITY.minZ + 4; back += 1) {
     const front = TOWN_CENTER_FRAME.minZ - back
     for (let shift = 0; shift <= 40; shift += 1) for (const sign of shift ? [1, -1] : [1]) {
