@@ -157,8 +157,8 @@ export class CommanderFourGateDefenseController {
   private readonly vanguards = new Map<number, { key: string; members: NPC[]; position: THREE.Vector3; group: { rotation: { y: number } }; stop: THREE.Vector3 }>()
   /** The heavy cavalry wedge's leader point while it waits. */
   private heavyWedge?: { key: string; position: THREE.Vector3; group: { rotation: { y: number } } }
-  /** Wall testudos already sent to their own (or the nearest) docked vehicle. */
-  private readonly wallTestudoOrders = new Set<TownSiegeRampId>()
+  /** Each wall testudo sent in: the docked vehicle whose mouth it now fights at (its own, or the nearest). */
+  private readonly wallTestudoOrders = new Map<TownSiegeRampId, TownSiegeRampId>()
 
   constructor(private readonly actorFactory: CareerActorFactory, private readonly residents: readonly CommanderTownResident[],
     private readonly player: () => Player, private readonly readProfile: () => CareerProfile,
@@ -665,35 +665,44 @@ export class CommanderFourGateDefenseController {
   }
 
   /**
-   * Each wall testudo goes at the enemy once its own vehicle docks. One whose vehicle can no longer
-   * dock marches to the nearest vehicle that has, and fights there. Each order is given once.
+   * Each wall testudo goes at the enemy once its own vehicle docks. Whenever the vehicle it fights at
+   * (its own, or one it moved to) is destroyed or abandoned, docked or not, it re-forms at the nearest
+   * vehicle still docked. With every vehicle lost it breaks up and charges. Derived from the vehicles'
+   * saved states alone, so a reload reaches the same posts.
    */
   private updateWallTestudos(): void {
     const siege = this.fourGateSiege, formations = this.formations, deployment = this.deployment
     if (!siege || !formations || !deployment || this.defenderChargeKeys.has('wall')) return
+    const allLost = siege.ramps.size > 0 && [...siege.ramps.values()].every(ramp => fourGateSiegeVehicleDisabled(ramp.controller.state))
     for (const [rampId, ids] of deployment.wallTestudos) {
       const key = `wall:${rampId}`
-      if (this.wallTestudoOrders.has(rampId) || !formations.has(key)) continue
-      const state = siege.ramps.get(rampId)?.controller.state
-      if (state === 'DOCKED') { this.wallTestudoOrders.add(rampId); formations.command(key, 'attack'); continue }
+      if (this.defenderChargeKeys.has(key) || !formations.has(key)) continue
+      if (allLost) { this.chargeDefenders(key, ids); continue }
+      const post = this.wallTestudoOrders.get(rampId) ?? rampId
+      const state = siege.ramps.get(post)?.controller.state
+      if (!this.wallTestudoOrders.has(rampId) && state === 'DOCKED') {
+        this.wallTestudoOrders.set(rampId, rampId); formations.command(key, 'attack'); continue
+      }
       if (!fourGateSiegeVehicleDisabled(state)) continue
-      const own = deployment.docks.get(rampId)!
-      let target: THREE.Vector3 | undefined, best = Infinity
+      const from = deployment.docks.get(post)!
+      let target: TownSiegeRampId | undefined, best = Infinity
       for (const [other, ramp] of siege.ramps) {
         const dock = deployment.docks.get(other)
-        if (other === rampId || ramp.controller.state !== 'DOCKED' || !dock) continue
-        const distance = Math.hypot(dock.x - own.x, dock.z - own.z)
-        if (distance < best) { best = distance; target = dock }
+        if (other === post || ramp.controller.state !== 'DOCKED' || !dock) continue
+        const distance = Math.hypot(dock.x - from.x, dock.z - from.z)
+        if (distance < best) { best = distance; target = other }
       }
       if (!target) continue
-      this.wallTestudoOrders.add(rampId)
+      this.wallTestudoOrders.set(rampId, target)
+      const dock = deployment.docks.get(target)!
       const members = ids.map(id => this.actorsById.get(id)).filter((npc): npc is NPC => Boolean(npc && !npc.dead && !this.isPlayerCommanded(npc)))
       const { outward } = townSiegeFrame(COMMANDER_FOUR_GATE_ATTACKED_GATE)
       formations.dissolve(key)
       formations.open({ key, actors: members, forward: { x: outward.x, z: outward.z }, mode: 'attack',
-        at: { center: { x: target.x, y: target.y, z: target.z } } })
+        at: { center: { x: dock.x, y: dock.y, z: dock.z } } })
     }
   }
+
 
   /**
    * Soldiers who march with a siege vehicle do it as one testudo: its front rank `behind` metres
