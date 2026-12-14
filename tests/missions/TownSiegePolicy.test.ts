@@ -11,6 +11,8 @@ import { TownGateBreachPolicy } from '../../src/career/TownGateBreachPolicy'
 import { getTownRampartLayout, townRampartHeight } from '../../src/town/TownRamparts'
 import { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FULL_SIEGE_ID, commanderFourGateDefenderSlots, commanderFourGateDefenseSlots, commanderFourGateNativeSquadIds } from '../../src/career/CommanderFourGateDefenseRoster'
 import { fourGateScenePopulation } from '../../src/town/FourGateScenePopulation'
+import { commanderFourGateRearMuster } from '../../src/career/CommanderFourGateDefenseController'
+import { TOWN_PLAYABLE_WORLD_BOUND } from '../../src/town/TownBounds'
 import { townRoster } from '../../src/town/TownRules'
 import type { TownWorld } from '../../src/town/TownWorld'
 import { planCommanderFourGateDefenseDeployment } from '../../src/career/CommanderFourGateDefenseDeployment'
@@ -54,6 +56,14 @@ describe('Siege deployment and shared rule ownership', () => {
     expect(parseActiveMission(saved, 'roman', 'commander')?.id).toBe(mission.id)
     // The layout follows the id, so a single-gate template may never carry a full-siege id.
     expect(parseActiveMission({ ...saved, templateId: 'commander-four-gate-defense' }, 'roman', 'commander')).toBeUndefined()
+  })
+
+  it('musters every full-siege archer and heavy rider inside the world, at the gates nearer the border too', () => {
+    // The Town sits off-centre: the east gate has 50m less room before the world edge than the south gate.
+    const outside = commanderFourGateDefenseSlots(fullSiegeMission().id).filter(slot => slot.role === 'archer' || slot.role === 'heavy-cavalry')
+      .filter(slot => { const p = commanderFourGateRearMuster(slot); return Math.max(Math.abs(p.x), Math.abs(p.z)) > TOWN_PLAYABLE_WORLD_BOUND - 2 })
+      .map(slot => `${slot.gateId}:${slot.role}:${slot.slot}`)
+    expect(outside).toEqual([])
   })
 
   it('starts each four-gate mission from the Town scene it really has: every native squad member is a resident there', () => {

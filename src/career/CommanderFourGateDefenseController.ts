@@ -36,9 +36,9 @@ import { acceptsCareerMissionStat, careerMissionCommandMeritPolicy, type ActiveC
 import type { PersonalActorCheckpoint } from './CareerPersonalSquadMission'
 import type { CareerProfile } from './CareerProfile'
 import { FOUR_GATE_SIEGE_ESCORT_CLEARANCE, planCommanderFourGateDefenseDeployment } from './CommanderFourGateDefenseDeployment'
-import { COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, commanderFourGateAttackedGates, commanderFourGateSiegeLanes, createCommanderFourGateReserveRiders, FOUR_GATE_RESERVE_SQUAD, commanderFourGateDefenseSlots, commanderFourGateNativeSquadIds, commanderFourGateMissionSquads, createCommanderFourGateCurtainArchers, createCommanderFourGateNorthReserveArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, createCommanderFourGateHallTroops, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, commanderFourGateAttackedGates, commanderFourGateSiegeLanes, createCommanderFourGateReserveRiders, FOUR_GATE_RESERVE_SQUAD, commanderFourGateDefenseSlots, commanderFourGateNativeSquadIds, commanderFourGateMissionSquads, createCommanderFourGateCurtainArchers, createCommanderFourGateNorthReserveArchers, createCommanderFourGateDefenseRoster, createCommanderFourGateGarrison, createCommanderFourGateHallTroops, type CommanderEnemyRosterVersion, type CommanderFourGateDefenseSlot } from './CommanderFourGateDefenseRoster'
 import { evaluateFourGateObjective, fourGateAssignedSquadActorIds, fourGatePreparationSeconds, isTieredFourGateDefenseId, type FourGateDefenseSquadId } from './FourGateSiegeAssignment'
-import { townSiegeFrame, townSiegeRampId, TOWN_SIEGE_DOCK_INWARD } from './TownFourGateSiegePolicy'
+import { townGateRoomShortfall, townSiegeFrame, townSiegeRampId, TOWN_SIEGE_DOCK_INWARD } from './TownFourGateSiegePolicy'
 import { SIEGE_RAMP, type TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import type { MobileSiegeRampState } from '../campaign/MobileSiegeRampController'
 import { advanceCommanderFourGateDefenseCombat, advanceCommanderFourGateDefensePreparation, skipCommanderFourGateDefensePreparation, COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS, fourGateRemainingTargets, fourGateTargetsAccounted, recordNativeTownGuardCombat, resolveCommanderFourGateDefenseOutcome } from './CommanderFourGateDefenseState'
@@ -86,6 +86,22 @@ const GATE_TESTUDO = { lateral: 5, rearGap: 20, standoff: 8, minimumPace: 1.6, c
 /** Archers and heavy cavalry muster this far outside the south wall (m), behind the army; the gate
  * testudos start level with the vehicles' fronts (`vanguardFront`). */
 const MUSTER = { archers: 196, heavyCavalry: 226 } as const
+/**
+ * Muster depths are authored for the gate with the most room before the world edge (south); a gate
+ * nearer the border musters as far from the edge instead, so its back ranks stay inside the world.
+ */
+const musterDepth = (gateId: TownGateId, role: keyof typeof MUSTER) => MUSTER[role] - townGateRoomShortfall(gateId)
+
+/** Authored muster of an archer or heavy rider: archers behind the ramp testudos, heavy cavalry last. */
+export function commanderFourGateRearMuster(slot: Pick<CommanderFourGateDefenseSlot, 'gateId' | 'role' | 'slot'>): { x: number; z: number } {
+  const index = slot.slot - 1
+  // Four loose ranks behind the ramp testudos, either side of the heavy cavalry on the gate lane.
+  const [lateral, outward] = slot.role === 'archer'
+    ? [(index % 2 ? 1 : -1) * (10 + Math.floor(index / 2) % 24 * 1.7), musterDepth(slot.gateId, 'archers') + Math.floor(index / 48) * 2.5]
+    : [HEAVY_CAVALRY_LANE + (index % 6 - 2.5) * 3.5, musterDepth(slot.gateId, 'heavyCavalry') + Math.floor(index / 6) * 4]
+  const { gate, outward: out, tangent } = townSiegeFrame(slot.gateId)
+  return { x: gate.x + out.x * outward + tangent.x * lateral, z: gate.z + out.z * outward + tangent.z * lateral }
+}
 /** The heavy cavalry halt in their wedge this far outside the wall (m). */
 const HEAVY_CAVALRY_HOLD_DISTANCE = 100
 /** The heavy cavalry keep to their own lane this far right of the gate, clear of the gate testudos (m). */
@@ -507,7 +523,7 @@ export class CommanderFourGateDefenseController {
     return Math.min(...ramps.map(ramp => SIEGE_RAMP.bridgeLength - TOWN_SIEGE_DOCK_INWARD + ramp.controller.travelDistance))
   }
 
-  /** Authored muster of a mustered attacker: gate testudos on the gate lane, archers behind them, heavy cavalry last. */
+  /** Authored muster of a mustered attacker: gate testudos on the gate lane, archers and heavy cavalry behind them. */
   private attackerMuster(actorId: string): THREE.Vector3 {
     const slot = this.roster!.slotByActorId.get(actorId)!, gateId = slot.gateId
     if (slot.role === 'vanguard') {
@@ -515,13 +531,8 @@ export class CommanderFourGateDefenseController {
       const lateral = (block % 2 ? -1 : 1) * GATE_TESTUDO.lateral + (index % columns - 3) * 1.3
       return this.outsidePoint(gateId, lateral, this.vanguardFront(gateId) + (block > 2 ? GATE_TESTUDO.rearGap : 0) + Math.floor(index / columns) * 1.5)
     }
-    if (slot.role === 'archer') {
-      // Four loose ranks behind the ramp testudos, either side of the heavy cavalry on the gate lane.
-      const index = slot.slot - 1, side = index % 2 ? 1 : -1, file = Math.floor(index / 2) % 24, rank = Math.floor(index / 48)
-      return this.outsidePoint(gateId, side * (10 + file * 1.7), MUSTER.archers + rank * 2.5)
-    }
-    const index = slot.slot - 1
-    return this.outsidePoint(gateId, HEAVY_CAVALRY_LANE + (index % 6 - 2.5) * 3.5, MUSTER.heavyCavalry + Math.floor(index / 6) * 4)
+    const { x, z } = commanderFourGateRearMuster(slot)
+    return new THREE.Vector3(x, 0, z)
   }
 
   private restoreNativeActors(active: ActiveCareerMission): void {
@@ -1029,7 +1040,8 @@ export class CommanderFourGateDefenseController {
     if (!state.heavyCavalryCharged) {
       if (!wedge) return
       // Behind the army at its pace, never closer than the halt line.
-      const outward = Math.max(HEAVY_CAVALRY_HOLD_DISTANCE, MUSTER.heavyCavalry - this.armyProgress(gateId) * (MUSTER.heavyCavalry - HEAVY_CAVALRY_HOLD_DISTANCE))
+      const muster = musterDepth(gateId, 'heavyCavalry')
+      const outward = Math.max(HEAVY_CAVALRY_HOLD_DISTANCE, muster - this.armyProgress(gateId) * (muster - HEAVY_CAVALRY_HOLD_DISTANCE))
       const ahead = this.outwardDistance(gateId, wedge.position) - outward
       if (ahead > 0) {
         const step = Math.min(ahead, this.armyPace(gateId) * 1.5 * dt)
