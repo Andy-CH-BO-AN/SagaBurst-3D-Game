@@ -669,11 +669,12 @@ export class CommanderFourGateDefenseController {
   }
 
   /**
-   * Each wall testudo goes at the enemy once its own vehicle docks. Whenever the vehicle it fights at
-   * (its own, or one it moved to) is destroyed or abandoned, docked or not, it re-forms at the nearest
-   * vehicle still docked, marching there shields toward its way (not sidling square to the wall) and
-   * turning out to the field on arrival. With every vehicle lost it breaks up and charges. Derived
-   * from the vehicles' saved states alone, so a reload reaches the same posts.
+   * Each wall testudo goes at the enemy once its own vehicle docks. If its own vehicle is destroyed or
+   * abandoned before it docks, the testudo re-forms at the nearest vehicle still docked, marching there
+   * shields toward its way (not sidling square to the wall) and turning out to the field on arrival.
+   * Once the vehicle it fights at (its own, or the one it moved to) has docked and then falls, the wall
+   * there is already a melee: the testudo breaks up and charges. With every vehicle lost all of them
+   * charge. Derived from the vehicles' saved states alone, so a reload reaches the same posts.
    */
   private updateWallTestudos(dt: number): void {
     const siege = this.fourGateSiege, formations = this.formations, deployment = this.deployment
@@ -684,7 +685,7 @@ export class CommanderFourGateDefenseController {
       if (this.defenderChargeKeys.has(key) || !formations.has(key)) { this.wallTestudoMarches.delete(rampId); continue }
       if (allLost) { this.wallTestudoMarches.delete(rampId); this.chargeDefenders(key, ids); continue }
       const post = this.wallTestudoOrders.get(rampId) ?? rampId
-      const state = siege.ramps.get(post)?.controller.state
+      const vehicle = siege.ramps.get(post)?.controller, state = vehicle?.state
       if (!this.wallTestudoOrders.has(rampId) && state === 'DOCKED') {
         this.wallTestudoOrders.set(rampId, rampId); formations.command(key, 'attack'); continue
       }
@@ -695,6 +696,10 @@ export class CommanderFourGateDefenseController {
           this.formWallTestudoAt(key, ids, deployment.docks.get(post)!)
         }
         continue
+      }
+      // A vehicle that had docked (its docking run complete) fell with the fight already on the wall.
+      if (vehicle && vehicle.dockingProgress >= 1) {
+        this.wallTestudoMarches.delete(rampId); this.chargeDefenders(key, ids); continue
       }
       const from = deployment.docks.get(post)!
       let target: TownSiegeRampId | undefined, best = Infinity
