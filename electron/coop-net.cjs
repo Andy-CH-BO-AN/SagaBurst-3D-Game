@@ -2,8 +2,12 @@
 // and lets a secure sagaburst:// page reach plain ws:// LAN peers through IPC.
 const { ipcMain } = require('electron')
 const WebSocket = require('ws')
+const dgram = require('node:dgram')
 const { randomUUID } = require('node:crypto')
-const { COOP_CLOSE_FULL, COOP_CLOSE_VERSION, COOP_HUB_VERSION, COOP_MAX_GUESTS, DEFAULT_COOP_PORT, lanAddresses, startHub } = require('./coop-hub.cjs')
+const {
+  COOP_CLOSE_FULL, COOP_CLOSE_VERSION, COOP_DISCOVERY_PORT, COOP_HUB_VERSION, COOP_MAX_GUESTS, COOP_ROOM_TAG, DEFAULT_COOP_PORT,
+  lanAddresses, startHub,
+} = require('./coop-hub.cjs')
 
 /** Why the hub refused this page, in the words the lobby shows. */
 function closeReason(code) {
@@ -17,6 +21,8 @@ function installCoopNet(getWindow) {
   let socket = null
   // seat/peers follow the hub's notices, so a renderer reloaded mid-session still knows its seat and room.
   let state = { role: null, status: 'idle', address: null, port: DEFAULT_COOP_PORT, error: null, seat: null, peers: [] }
+  // What the hub announces about this machine's room; the lobby fills it in from the host's Career.
+  let room = {}
   // This app's guest reconnect key: the hub gives a rejoining page its previous seat.
   const seatKey = randomUUID()
 
@@ -50,7 +56,7 @@ function installCoopNet(getWindow) {
   const startOwnedHub = (mine, hubPort) => {
     const run = (async () => {
       let started
-      try { started = await startHub(hubPort) }
+      try { started = await startHub(hubPort, () => {}, { beaconMs: 1000, room: () => room }) }
       catch (error) { if (mine !== epoch) return null; throw error }
       if (mine !== epoch) { await started.close(); return null }
       return started
@@ -95,8 +101,9 @@ function installCoopNet(getWindow) {
   }
 
   ipcMain.handle('coop:status', () => snapshot())
-  ipcMain.handle('coop:host', async (_event, port) => {
+  ipcMain.handle('coop:host', async (_event, port, info) => {
     const mine = ++epoch
+    if (info && typeof info === 'object') room = { name: info.name, detail: info.detail, faction: info.faction }
     if (hubStarting) await hubStarting
     await teardown()
     if (mine !== epoch) return snapshot()
@@ -118,10 +125,33 @@ function installCoopNet(getWindow) {
     return connect(`ws://${host}:${hubPort}`, 'guest', host, hubPort)
   })
   ipcMain.handle('coop:leave', () => leave())
+
+  // Room discovery: while a lobby is open, forward every room announcement heard on the LAN to the page,
+  // which keeps the list. A failure to listen (port taken, firewall) leaves only the manual IP entry.
+  let scanner = null
+  const stopScan = () => { const old = scanner; scanner = null; if (old) try { old.close() } catch { /* already closed */ } }
+  ipcMain.on('coop:scan', (_event, on) => {
+    if (!on) { stopScan(); return }
+    if (scanner) return
+    const listener = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+    scanner = listener
+    listener.on('error', error => {
+      if (scanner !== listener) return
+      stopScan()
+      emit('coop:scan-error', `無法搜尋區網房間（${error?.message ?? error}），請改用手動輸入 IP。`)
+    })
+    listener.on('message', (data, remote) => {
+      if (scanner !== listener || data.length > 2048) return
+      let payload
+      try { payload = JSON.parse(data.toString('utf8')) } catch { return }
+      if (payload?.t === COOP_ROOM_TAG) emit('coop:room', { address: remote.address, payload })
+    })
+    listener.bind(COOP_DISCOVERY_PORT)
+  })
   ipcMain.on('coop:send', (_event, data) => {
     if (socket && socket.readyState === WebSocket.OPEN) socket.send(data)
   })
-  return { dispose: leave }
+  return { dispose: () => { stopScan(); return leave() } }
 }
 
 module.exports = { installCoopNet }

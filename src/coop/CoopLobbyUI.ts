@@ -1,5 +1,7 @@
 /** LAN co-op lobby, guest waiting room and the always-on link badge. */
-import { COOP_MAX_GUESTS, coopSession, DEFAULT_COOP_PORT, parseCoopAddress } from './CoopLink'
+import { CAREER_RANK_LABELS } from '../career/CareerProfile'
+import { CareerProfileStore } from '../career/CareerProfileStore'
+import { COOP_MAX_GUESTS, coopSession, DEFAULT_COOP_PORT, parseCoopAddress, type CoopRoom, type CoopRoomInfo } from './CoopLink'
 
 const STYLE_ID = 'coop-lobby-style'
 /*
@@ -91,6 +93,37 @@ const COOP_CSS = `
   @media (prefers-reduced-motion:reduce){.coop-seat.stamp .coop-seal{animation:none}.coop-btn{transition:none}}
   @media (max-width:520px){.coop-card{padding:0 18px 22px}.coop-banner{padding:16px 24px 30px}.coop-card h1{font-size:24px}}
 
+  /* Rooms heard on this WiFi: each hangs as a pennant in its host's colours; the whole cloth is the join button. */
+  .coop-rooms{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+  .coop-room{--cloth:#4a3a26;--trim:var(--brass);position:relative;width:100%;display:grid;grid-template-columns:46px 1fr auto;align-items:center;gap:14px;
+    padding:10px 46px 10px 12px;border:0;cursor:pointer;text-align:left;color:var(--vellum);font:inherit;
+    background:repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0 1px,transparent 1px 3px),linear-gradient(90deg,rgba(0,0,0,.28),transparent 30%),var(--cloth);
+    clip-path:polygon(0 0,100% 0,calc(100% - 26px) 50%,100% 100%,0 100%);box-shadow:inset 4px 0 0 var(--trim),inset 0 1px 0 rgba(255,255,255,.08);
+    transform-origin:0 50%;transition:transform .45s cubic-bezier(.3,1.6,.5,1),filter .15s}
+  .coop-room[data-faction=roman]{--cloth:#7a1d18;--trim:var(--brass-hi)}
+  .coop-room[data-faction=viking]{--cloth:#22364d;--trim:#b9c3c9}
+  .coop-room:not(:disabled):hover,.coop-room:not(:disabled):focus-visible{transform:skewY(-1deg) translateX(3px);filter:brightness(1.12)}
+  .coop-room:focus-visible{outline:2px solid var(--brass-hi);outline-offset:3px}
+  .coop-room:disabled{cursor:default;filter:saturate(.3) brightness(.7)}
+  .coop-room-sigil{width:42px;height:42px;display:grid;place-items:center;border-radius:50%;border:2px solid var(--trim);color:var(--trim);font:900 19px/1 var(--serif);background:rgba(0,0,0,.25)}
+  .coop-room-name{display:block;font:700 17px/1.3 var(--serif);letter-spacing:.05em}
+  .coop-room-detail{display:block;font-size:12.5px;color:rgba(234,217,184,.72)}
+  .coop-room-side{display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+  .coop-room-seats{display:flex;gap:5px}
+  .coop-room-seats i{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--trim)}
+  .coop-room-seats i.taken{border:0;background:radial-gradient(circle at 38% 32%,#c8443a,var(--wax) 50%,#6d1611)}
+  .coop-room-cta{font:700 13px/1 var(--serif);letter-spacing:.24em;color:var(--trim)}
+  .coop-rooms-empty{padding:14px;text-align:center;color:var(--vellum-dim);font-size:13.5px;border:1px dashed rgba(234,217,184,.18)}
+  .coop-rooms-empty strong{display:block;color:var(--vellum);font-size:15px;margin-bottom:2px}
+  .coop-listening{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--vellum-dim)}
+  .coop-listening::before{content:"";width:7px;height:7px;border-radius:50%;background:#f0a050;box-shadow:0 0 8px #f08a3c;animation:coop-ember 1.6s ease-in-out infinite}
+  @keyframes coop-ember{50%{opacity:.35;box-shadow:0 0 2px #f08a3c}}
+  .coop-manual summary{cursor:pointer;color:var(--brass);font-size:13.5px;list-style:none}
+  .coop-manual summary::before{content:"❧ "}
+  .coop-manual summary:focus-visible{outline:2px solid var(--brass-hi);outline-offset:3px}
+  .coop-manual[open] summary{margin-bottom:8px}
+  @media (prefers-reduced-motion:reduce){.coop-room{transition:none}.coop-room:not(:disabled):hover,.coop-room:not(:disabled):focus-visible{transform:none}.coop-listening::before{animation:none}}
+
   #coop-badge{position:fixed;top:8px;right:8px;z-index:9500;padding:4px 12px;border-radius:2px;background:rgba(18,15,12,.86);
     border:1px solid #8a6a3a;box-shadow:inset 0 0 0 1px rgba(0,0,0,.5);color:#ead9b8;
     font:12px/1.4 "Noto Serif TC","Songti TC","PMingLiU",Georgia,serif;letter-spacing:.06em;pointer-events:none}
@@ -121,7 +154,7 @@ function statusText(): string {
   if (link.isHost) {
     const addresses = state.addresses?.length ? state.addresses.map(a => `${a}`).join('、') : '（找不到區網 IP，請在系統設定查看本機 IP）'
     const guests = link.peers.length
-    return `房間已建立（連接埠 ${state.port}）\n請隊友輸入這台電腦的 IP：${addresses}\n${guests
+    return `房間已建立。隊友打開「區網合作」就會在列表看到這個房間。\n列表沒出現時，請隊友手動輸入這台電腦的 IP：${addresses}\n${guests
       ? `✔ ${guests}／${COOP_MAX_GUESTS} 位隊友已加入。進入生涯模式後，所有隊友都會跟著你進城鎮、戰場與競技場。`
       : `等待隊友加入…（最多 ${COOP_MAX_GUESTS} 位）`}`
   }
@@ -167,6 +200,33 @@ function councilTable(): { node: HTMLElement, render: () => void } {
   return { node, render }
 }
 
+/** How this machine's room introduces itself: the host's Career faction and rank, when there is one. */
+function ownRoomInfo(): CoopRoomInfo {
+  try {
+    const profile = new CareerProfileStore().loadChecked().profile
+    if (!profile) return { detail: '尚未從軍' }
+    return { faction: profile.faction, detail: `${profile.faction === 'roman' ? '羅馬' : '維京'}・${CAREER_RANK_LABELS[profile.rank] ?? ''}` }
+  } catch { return {} }
+}
+
+const FACTION_SIGIL: Record<string, string> = { roman: '羅', viking: '維' }
+
+/** One room as a pennant; disabled when it cannot be joined (full, another game version, or a join under way). */
+function roomPennant(room: CoopRoom, onJoin?: () => void): HTMLLIElement {
+  const cta = !room.compatible ? '版本不同' : room.full ? '已滿' : '加入'
+  const seats = el('span', { className: 'coop-room-seats' })
+  for (let i = 0; i < room.max; i++) seats.append(el('i', { className: i < room.players ? 'taken' : '' }))
+  const button = el('button', { className: 'coop-room', type: 'button', disabled: !onJoin },
+    el('span', { className: 'coop-room-sigil', textContent: FACTION_SIGIL[room.faction ?? ''] ?? '營' }),
+    el('span', {}, el('span', { className: 'coop-room-name', textContent: room.name }),
+      el('span', { className: 'coop-room-detail', textContent: [room.detail, room.address].filter(Boolean).join('・') })),
+    el('span', { className: 'coop-room-side' }, seats, el('span', { className: 'coop-room-cta', textContent: cta })))
+  if (room.faction) button.dataset.faction = room.faction
+  button.setAttribute('aria-label', `${room.name}${room.detail ? `，${room.detail}` : ''}，${room.players}／${room.max} 人，${cta}`)
+  if (onJoin) button.onclick = onJoin
+  return el('li', {}, button)
+}
+
 /** Main-menu entry: create or join a room. */
 export function showCoopLobby(onBack: () => void, onEnterCareer: () => void, onGuestJoined: () => void): () => void {
   installStyles()
@@ -184,13 +244,20 @@ export function showCoopLobby(onBack: () => void, onEnterCareer: () => void, onG
   const backButton = el('button', { className: 'coop-btn secondary', textContent: '返回主選單' })
   const desktop = Boolean((window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop)
   const table = councilTable()
+  const own = ownRoomInfo()
+  const rooms = el('ul', { className: 'coop-rooms' })
+  rooms.setAttribute('aria-label', '同一個 WiFi 上的房間')
+  const listening = el('p', { className: 'coop-listening', textContent: '正在找同一個 WiFi 上的房間…' })
+  const roomsDivider = el('div', { className: 'coop-divider', textContent: '附近的營帳' })
+  const manual = el('details', { className: 'coop-manual' },
+    el('summary', { textContent: '列表裡找不到房間？手動輸入主機 IP' }),
+    el('div', { className: 'coop-row' }, address, joinButton))
   card.append(
     banner('區網合作 · CO-OP', '同袍營帳'),
     el('p', { className: 'coop-muted coop-intro', textContent: '最多 4 人（主機＋3 位隊友）連同一個 WiFi，一起進城、上戰場、闖競技場。' }),
     table.node,
     el('div', { className: 'coop-row coop-host-row' }, hostButton),
-    el('div', { className: 'coop-divider', textContent: '或' }),
-    el('div', { className: 'coop-row' }, address, joinButton),
+    roomsDivider, rooms, listening, manual,
     status, error,
     el('div', { className: 'coop-row' }, careerButton, leaveButton, backButton),
     el('details', { className: 'coop-muted coop-rules' },
@@ -200,14 +267,27 @@ export function showCoopLobby(onBack: () => void, onEnterCareer: () => void, onG
         '主機的任務進度和城鎮戰況，不會改到你的存檔。',
         '競技場單挑最多 4 打 1；賽馬只有第一名拿獎勵。'].map(line => el('p', { textContent: `・${line}` }))),
     el('p', { className: 'coop-muted coop-footnote', textContent: desktop
-      ? `開房用連接埠 ${DEFAULT_COOP_PORT}。第一次開房時，系統若詢問是否允許區網連線，請選允許。`
-      : `網頁版需要主機先在專案目錄執行 npm run coop:hub，並用 npm run dev -- --host 讓隊友開啟主機的網址。` }),
+      ? `房間用連接埠 ${DEFAULT_COOP_PORT}、${DEFAULT_COOP_PORT + 1}。第一次開房或找房間時，系統若詢問是否允許區網連線，請選允許。`
+      : '網頁版只找得到開啟這個網頁的那台電腦：主機先在專案目錄執行 npm run coop:hub，並用 npm run dev -- --host 讓隊友開啟主機的網址。' }),
   )
   panel.append(card)
   document.body.append(panel)
 
+  let heard: CoopRoom[] = []
+  let scanError: string | null = null
+  const renderRooms = (): void => {
+    const busy = link.state.status === 'connecting'
+    if (heard.length) rooms.replaceChildren(...heard.map(room => roomPennant(room, room.compatible && !room.full && !busy ? () => { void link.join(room.address, room.port) } : undefined)))
+    else rooms.replaceChildren(el('li', { className: 'coop-rooms-empty' }, el('strong', { textContent: '還沒有房間' }),
+      scanError ?? '請主機按「建立房間」，房間就會出現在這裡。'))
+  }
   const render = (): void => {
     table.render()
+    // The host's own room is the council table above; the list is for finding someone else's.
+    const hosting = link.isHost
+    roomsDivider.hidden = rooms.hidden = manual.hidden = hosting
+    listening.hidden = hosting || Boolean(scanError)
+    renderRooms()
     status.textContent = statusText()
     status.hidden = !status.textContent
     error.textContent = link.state.error ?? ''
@@ -219,7 +299,9 @@ export function showCoopLobby(onBack: () => void, onEnterCareer: () => void, onG
     if (link.isGuest && link.connected) { dispose(); onGuestJoined() }
   }
   const offChange = link.onChange(render)
-  hostButton.onclick = () => { void link.host(DEFAULT_COOP_PORT) }
+  let stopScan = (): void => {}
+  stopScan = link.scanRooms(next => { heard = next; renderRooms() }, message => { scanError = message; render() })
+  hostButton.onclick = () => { void link.host(DEFAULT_COOP_PORT, own) }
   const join = (): void => {
     const target = parseCoopAddress(address.value)
     if (!target) { error.textContent = '主機位址格式不正確，請輸入主機的 IP，例如 192.168.1.20'; error.hidden = false; return }
@@ -235,6 +317,7 @@ export function showCoopLobby(onBack: () => void, onEnterCareer: () => void, onG
     if (disposed) return
     disposed = true
     offChange()
+    stopScan()
     panel.remove()
   }
   render()
