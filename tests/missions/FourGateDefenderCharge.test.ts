@@ -15,7 +15,7 @@ function gateCharges(dead: ReadonlySet<string>, chargedState: Parameters<typeof 
       wall: fourGateHalfDown(tally.climbers, tally.climbersDown),
       gate: fourGateHalfDown(tally.gate, tally.gateDown),
       heavyCavalry: fourGateGateHeavyCavalryShouldCharge(tally, false, false),
-      reserve: fourGateGateReserveShouldCharge(tally, gates.length),
+      reserve: fourGateGateReserveShouldCharge(tally),
       plaza: fourGateGatePlazaShouldCharge(false, 10, 0, fourGateHeavyCavalryChargedAt(chargedState, gateId)),
     }]
   })) as Record<TownGateId, Record<'wall' | 'gate' | 'heavyCavalry' | 'reserve' | 'plaza', boolean>>
@@ -25,9 +25,9 @@ const quiet = { wall: false, gate: false, heavyCavalry: false, reserve: false, p
 
 describe('four-gate defender charges', () => {
   it('lets the north gate\'s losses charge only the north gate\'s defenders and heavy cavalry', () => {
-    // All but 20 of the north gate's attackers are down; the other three gates have lost no one.
+    // 100 of the north gate's attackers still stand; the other three gates have lost no one.
     const north = commanderFourGateDefenseSlots(COMMANDER_FULL_SIEGE_ID).filter(slot => slot.gateId === 'north')
-    const dead = new Set(north.slice(20).map(slot => slot.actorId))
+    const dead = new Set(north.slice(100).map(slot => slot.actorId))
     const charges = gateCharges(dead, undefined)
     expect(charges.north).toEqual({ wall: true, gate: true, heavyCavalry: true, reserve: true, plaza: false })
     expect([charges.east, charges.south, charges.west]).toEqual([quiet, quiet, quiet])

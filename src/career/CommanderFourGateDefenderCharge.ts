@@ -11,7 +11,7 @@ import type { TownGateId } from '../town/TownLayout'
  *   full siege) once half its barricade testudo is down, once anyone reaches or strikes one of them, or once
  *   that gate's enemy heavy cavalry charge;
  * - each town reserve archer (who shoots from his post until then) once his own arrows run out, and the rest
- *   of the gate's block together once its gate's share of 100 attackers remain;
+ *   of the gate's block together once 100 of its gate's attackers remain;
  * - the town-center company once the whole attacking army is down to a handful.
  * A gate's attacking heavy cavalry charge once that gate's attackers have lost 40%, once that gate is down,
  * or once anyone strikes them.
@@ -22,7 +22,7 @@ export const FOUR_GATE_DEFENDER_CHARGE = {
   halfDownShare: .5,
   /** The town-center company charges once this few attackers remain in the whole army. */
   hallEnemiesRemaining: 50,
-  /** The town reserve archers charge once this few attackers remain, shared out evenly between the attacked gates. */
+  /** A gate's town reserve archers charge once this few of that gate's attackers remain. */
   northReserveEnemiesRemaining: 100,
   /** A gate's heavy cavalry charge once that gate's attackers have lost this share. */
   heavyCavalryLossShare: .4,
@@ -72,8 +72,8 @@ export function fourGateGateTallies(slots: readonly { readonly actorId: string; 
 }
 
 /** A gate's town reserve archer block goes after the last of that gate's attackers. */
-export function fourGateGateReserveShouldCharge(tally: FourGateGateTally, attackedGates: number): boolean {
-  return tally.total > 0 && tally.total - tally.down <= FOUR_GATE_DEFENDER_CHARGE.northReserveEnemiesRemaining / Math.max(1, attackedGates)
+export function fourGateGateReserveShouldCharge(tally: FourGateGateTally): boolean {
+  return tally.total > 0 && tally.total - tally.down <= FOUR_GATE_DEFENDER_CHARGE.northReserveEnemiesRemaining
 }
 
 /** A gate's plaza cavalry ride out once that gate's barricade is half down, they are reached or struck, or that gate's heavy cavalry charged. */

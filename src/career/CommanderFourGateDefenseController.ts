@@ -1123,7 +1123,6 @@ export class CommanderFourGateDefenseController {
     if (this.defenderChargeClock > 0) return
     this.defenderChargeClock = .5
     const tallies = fourGateGateTallies(commanderFourGateDefenseSlots(active.id, this.enemyRosterVersion), this.deadAttackerIds())
-    const gates = this.attackedGates
     const { contactRadius, contactHeight } = FOUR_GATE_DEFENDER_CHARGE
     for (const sector of deployment.sectors) {
       const gateId = sector.gateId, tally = tallies.get(gateId)
@@ -1136,7 +1135,7 @@ export class CommanderFourGateDefenseController {
         this.chargeDefenders(this.gateKey('gate', gateId), sector.cavalryActorIds, [`ground:${gateId}`])
       }
       // The gate's reserve archer block goes after the last of its attackers.
-      if (fourGateGateReserveShouldCharge(tally, gates.length)) {
+      if (fourGateGateReserveShouldCharge(tally)) {
         this.chargeDefenders(this.gateKey('north', gateId), deployment.northReserveArcherIds.filter(id => deployment.reserveGates.get(id) === gateId), [])
       }
       const plazaKey = this.gateKey('plaza', gateId)
