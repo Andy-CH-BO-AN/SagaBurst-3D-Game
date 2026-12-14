@@ -153,6 +153,14 @@ function statusText(): string {
   if (state.status !== 'connected') return '連線已中斷。'
   if (link.isHost) {
     const addresses = state.addresses?.length ? state.addresses.map(a => `${a}`).join('、') : '（找不到區網 IP，請在系統設定查看本機 IP）'
+    // A browser host: teammates first open this page from the host's machine, then the room is in their list.
+    if (state.pagePort && state.addresses?.length) {
+      const pages = state.addresses.map(a => `http://${a}:${state.pagePort}`).join('\n')
+      const guests = link.peers.length
+      return `房間已建立。請隊友用瀏覽器打開：\n${pages}\n再進「區網合作」，就會在列表看到這個房間。\n${guests
+        ? `✔ ${guests}／${COOP_MAX_GUESTS} 位隊友已加入。進入生涯模式後，所有隊友都會跟著你進城鎮、戰場與競技場。`
+        : `等待隊友加入…（最多 ${COOP_MAX_GUESTS} 位）`}`
+    }
     const guests = link.peers.length
     return `房間已建立。隊友打開「區網合作」就會在列表看到這個房間。\n列表沒出現時，請隊友手動輸入這台電腦的 IP：${addresses}\n${guests
       ? `✔ ${guests}／${COOP_MAX_GUESTS} 位隊友已加入。進入生涯模式後，所有隊友都會跟著你進城鎮、戰場與競技場。`
@@ -268,7 +276,7 @@ export function showCoopLobby(onBack: () => void, onEnterCareer: () => void, onG
         '競技場單挑最多 4 打 1；賽馬只有第一名拿獎勵。'].map(line => el('p', { textContent: `・${line}` }))),
     el('p', { className: 'coop-muted coop-footnote', textContent: desktop
       ? `房間用連接埠 ${DEFAULT_COOP_PORT}、${DEFAULT_COOP_PORT + 1}。第一次開房或找房間時，系統若詢問是否允許區網連線，請選允許。`
-      : '網頁版只找得到開啟這個網頁的那台電腦：主機先在專案目錄執行 npm run coop:hub，並用 npm run dev -- --host 讓隊友開啟主機的網址。' }),
+      : '網頁版：主機用 npm run dev 開遊戲，按「建立房間」就會開房；隊友用主機畫面上顯示的網址打開遊戲，房間就會出現在列表。' }),
   )
   panel.append(card)
   document.body.append(panel)
@@ -295,6 +303,7 @@ export function showCoopLobby(onBack: () => void, onEnterCareer: () => void, onG
     const busy = link.state.status === 'connecting'
     hostButton.disabled = joinButton.disabled = busy
     careerButton.hidden = !(link.isHost && link.connected)
+    hostButton.hidden = link.isHost && link.connected
     leaveButton.hidden = !link.role
     if (link.isGuest && link.connected) { dispose(); onGuestJoined() }
   }

@@ -1,9 +1,14 @@
-import { defineConfig } from 'vite'
+import { createRequire } from 'node:module'
+import { defineConfig, type Plugin } from 'vite'
+
+const { coopHubDevPlugin } = createRequire(import.meta.url)('./electron/coop-hub-dev.cjs') as { coopHubDevPlugin: () => Plugin }
 
 export default defineConfig(({ command, mode, isPreview }) => ({
   // The desktop build is served at sagaburst://game/, never through file://.
   base: (command === 'serve' && !isPreview) || mode === 'desktop' || mode === 'test'
     ? '/' : '/SagaBurst-3D-Game/',
   build: { outDir: mode === 'desktop' ? 'dist-desktop' : 'dist' },
-  server: { port: 5173, open: true },
+  // `host: true` lets LAN co-op teammates open the host's dev page; the plugin opens the hub from the lobby.
+  server: { port: 5173, open: true, host: true },
+  plugins: [coopHubDevPlugin()],
 }))

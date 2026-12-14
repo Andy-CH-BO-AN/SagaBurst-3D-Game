@@ -202,7 +202,7 @@ After **10 Commander mission victories**, including at least one victory in **So
 
 Choose **LAN Co-op** on the main menu to play Career with up to **3 friends** (4 computers total) on the same WiFi or LAN.
 
-- **Hosting and joining:** in the desktop app, creating a room automatically opens port `47820`; guests enter the host's LAN IP address to join. For local browser testing, run `npm run coop:hub` (HTTPS browsers block plain `ws://` LAN connections).
+- **Hosting and joining:** in the desktop app, creating a room automatically opens port `47820`; guests on the same WiFi see the room in the lobby list and click to join (manual IP entry stays as a fallback). In the browser, start the game with `npm run dev` and click Create Room: the dev server opens the hub itself and shows the address teammates should open (HTTPS pages block plain `ws://` LAN connections).
 - **Shared sessions:** guests follow the host into the same Career Town, battlefields, arena duels (up to **4v1**), arena squad trials, mounted races (all players plus the Commander; the fastest legal finisher wins the reward), and prison break.
 - **Characters and troops:** the host commands the official mission troops and its own HR personal squad; each guest fights with its own character, equipment, mount, and HR personal squad from its own save. A guest without a Career save joins as a fresh Recruit of the host's faction.
 - **Peaceful town services:** guests with their own Career save can use shops, stables, HR, appointments, and `Tab` equipment while the host's town is peaceful, and can borrow available stable horses.
