@@ -91,6 +91,7 @@
 - 指令隊容量：只有全開任務的官方授權接受每隊 200 人（`MAX_COMMANDER_MISSION_SQUAD_SIZE`），其他授權與自訂戰鬥維持 50 人上限。
 - 部署：西門內院有建築與巨鷹進場航道，拒馬龜甲陣在一般站位用完後才沿城牆延伸；其他門與單門任務站位相同。
 - 戰場控制：各門各自推進、各自計算衝鋒門檻與破門；敵方重騎兵衝鋒旗標全場共用，任一門城破即觸發。HUD 顯示所有受攻城門。
+- 玩家看到的文字：任務板說明走 `CommanderMissionCatalog` 的 briefing，士官長台詞與短目標走 `MissionBoardCopy` 的 `commander-full-siege`；指令隊名稱由 `officialCommandHudLabel` 依任務 ID 改用 `resolveCommanderFullSiegeTargetLabel`（1–8 隊為「北門城牆守軍／北門門後守軍」…），不沿用單門的南門隊名。
 
 ## Game 開場陣形
 
