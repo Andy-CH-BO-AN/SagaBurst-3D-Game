@@ -38,4 +38,25 @@ export class FollowTrail {
       behind -= length
     }
   }
+  /** Continuous sampling from the live head position, bridging the sub-step gap before the next recorded point. */
+  sampleFrom(head: THREE.Vector3, headYaw: number, behind: number, out: { position: THREE.Vector3; yaw: number }): void {
+    if (behind <= 1e-6) {
+      out.position.copy(head)
+      out.yaw = headYaw
+      return
+    }
+    const last = this.points[this.points.length - 1]
+    if (!last) {
+      out.position.set(head.x - Math.sin(headYaw) * behind, head.y, head.z - Math.cos(headYaw) * behind)
+      out.yaw = headYaw
+      return
+    }
+    const tailGap = Math.hypot(head.x - last.x, head.z - last.z)
+    if (tailGap > 1e-6 && behind <= tailGap) {
+      out.position.copy(head).lerp(last, behind / tailGap)
+      out.yaw = Math.atan2(head.x - last.x, head.z - last.z)
+      return
+    }
+    this.sample(Math.max(0, behind - tailGap), out)
+  }
 }

@@ -5500,7 +5500,7 @@ export class NPC {
           )
         }
       }
-    } else if (!skipBoidsAndObstacles) {
+    } else if (!skipBoidsAndObstacles && this.battleFormation?.kind !== 'wedge') {
       navigationRoute = this._resolveNavigationMoveTarget(target.position, obstacles, navigationWorld)
     }
     if (isConfirmedLayeredStep) {

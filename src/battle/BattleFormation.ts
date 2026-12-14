@@ -32,6 +32,15 @@ export const BATTLE_FORMATION = {
   circle: { columnSpacing: 1.3, rowSpacing: 1.5 },
   wedge: {
     columnSpacing: 2.6, rowSpacing: 3.4, maxMembers: 50, rowWidths: [1, 3, 5, 7, 9, 11, 9, 7, 5, 3, 1],
+    /** Turning limit of a cavalry wedge (90° per second). */
+    maxTurnRadiansPerSecond: Math.PI / 2,
+    /** Cavalry wedges never halt to wheel in place; they keep riding while turning. */
+    wheelInPlaceRadians: Infinity,
+    /** Cavalry wedges re-aim immediately and switch to any closer enemy without hysteresis. */
+    retargetSeconds: 0,
+    retargetCloserRatio: 1,
+    /** Cavalry wedges acquire enemies in all directions (360°). */
+    forwardConeRadians: Math.PI,
     /** Front rank this close (m) to the enemy it rides at: the wedge opens and every rider charges. */
     releaseDistance: 10,
     /** A released rider has ridden through once he is this far (m) past that enemy along the charge. */
@@ -56,8 +65,10 @@ export const BATTLE_FORMATION = {
   widenDelaySeconds: 2,
   /** A gap left by a fallen soldier is filled after this delay. */
   refillDelaySeconds: .5,
-  /** Turning limit of an advancing formation (30° per second). */
+  /** Turning limit of an advancing infantry formation (30° per second). */
   maxTurnRadiansPerSecond: Math.PI / 6,
+  /** Above this remaining turn angle (60°), an advancing infantry formation halts to wheel in place. */
+  wheelInPlaceRadians: Math.PI / 3,
   /** The formation's centre trails the player by this much on Follow me. */
   followDistance: 6,
   /** Seconds between re-aiming an advance at the nearest enemy group. */
@@ -366,10 +377,36 @@ export function battleShieldPose(kind: BattleFormationKind, slot: BattleFormatio
   return slot.row === 0 ? 'front' : 'overhead'
 }
 
+/** Maximum turning rate (radians/s) for `kind`. */
+export function formationTurnRate(kind: BattleFormationKind): number {
+  return kind === 'wedge' ? BATTLE_FORMATION.wedge.maxTurnRadiansPerSecond : BATTLE_FORMATION.maxTurnRadiansPerSecond
+}
+
+/** Remaining turn angle (radians) above which an advancing formation halts to wheel in place. */
+export function formationWheelInPlaceRadians(kind: BattleFormationKind): number {
+  return kind === 'wedge' ? BATTLE_FORMATION.wedge.wheelInPlaceRadians : BATTLE_FORMATION.wheelInPlaceRadians
+}
+
+/** Seconds between re-aiming an advance for `kind`. */
+export function formationRetargetSeconds(kind: BattleFormationKind): number {
+  return kind === 'wedge' ? BATTLE_FORMATION.wedge.retargetSeconds : BATTLE_FORMATION.retargetSeconds
+}
+
+/** Distance ratio a new enemy must beat to replace the tracked target for `kind`. */
+export function formationRetargetCloserRatio(kind: BattleFormationKind): number {
+  return kind === 'wedge' ? BATTLE_FORMATION.wedge.retargetCloserRatio : BATTLE_FORMATION.retargetCloserRatio
+}
+
+/** Half-angle (radians) of the forward enemy-acquisition cone for `kind`. */
+export function formationForwardConeRadians(kind: BattleFormationKind): number {
+  return kind === 'wedge' ? BATTLE_FORMATION.wedge.forwardConeRadians : BATTLE_FORMATION.forwardConeRadians
+}
+
 /** Turn `current` toward `desired` (both radians, heading = atan2(dx, dz)) by at most the turn limit. */
-export function turnHeading(current: number, desired: number, dt: number): number {
+export function turnHeading(current: number, desired: number, dt: number, kind?: BattleFormationKind): number {
   const delta = Math.atan2(Math.sin(desired - current), Math.cos(desired - current))
-  const step = BATTLE_FORMATION.maxTurnRadiansPerSecond * Math.max(0, dt)
+  const rate = kind ? formationTurnRate(kind) : BATTLE_FORMATION.maxTurnRadiansPerSecond
+  const step = rate * Math.max(0, dt)
   return current + Math.max(-step, Math.min(step, delta))
 }
 
