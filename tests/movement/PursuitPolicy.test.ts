@@ -1,6 +1,19 @@
 import { Vector3 } from 'three'
 import { expect, it } from 'vitest'
-import { isWithinEngagementRange, pursuitMayBreachGate, shouldRetainLayeredPursuitTarget, type EngagementActor, type PursuitGateActor } from '../../src/navigation/PursuitPolicy'
+import { Faction } from '../../src/combat/CombatFaction'
+import { ChaseTargetCoordinator } from '../../src/navigation/ChaseTargetCoordinator'
+import {
+  isElevatedSiegeOrFlyingTarget,
+  isObstacleAttackableByActor,
+  isWithinEngagementRange,
+  pursuitMayBreachGate,
+  shouldRetainLayeredPursuitTarget,
+  type AttackableDamageable,
+  type EngagementActor,
+  type PursuitGateActor,
+} from '../../src/navigation/PursuitPolicy'
+import { SpatialGrid } from '../../src/world/SpatialGrid'
+import type { NPC } from '../../src/world/NPC'
 
 // Map half-extent 200 m: the horizontal diagonal squared, as the battlefield opt-in defines it.
 const DIAGONAL_SQ = 400 * 400 * 2
@@ -126,4 +139,38 @@ it('retains layered pursuit targets on ramps and across distant layers while per
     nextElevated: false,
     directEngageRangeSq: meleeEngageRangeSq,
   })).toBe(false)
+})
+
+it('近戰守軍不先攻擊攻城車，且優先選擇地面敵兵而非移動攻城車上的突擊乘員', () => {
+  const obstacle = (kind: AttackableDamageable['kind'], ownerFaction: 'roman' | 'viking' = 'viking', destroyed = false): AttackableDamageable => ({
+    kind,
+    destroyed,
+    isDamageableBy: attacker => attacker !== ownerFaction,
+  })
+  const enemyRamp = obstacle('siege_ramp', 'viking')
+  const enemyGate = obstacle('gate', 'viking')
+  const enemyPalisade = obstacle('palisade', 'viking')
+
+  // Melee skips siege_ramp but still breaches gates/palisades; ranged may still shoot enemy siege_ramp.
+  expect(isObstacleAttackableByActor(enemyRamp, 'roman', false, false)).toBe(false)
+  expect(isObstacleAttackableByActor(enemyRamp, 'roman', true, false)).toBe(true)
+  expect(isObstacleAttackableByActor(enemyGate, 'roman', false, false)).toBe(true)
+  expect(isObstacleAttackableByActor(enemyPalisade, 'roman', false, false)).toBe(true)
+  expect(isObstacleAttackableByActor(obstacle('siege_ramp', 'roman'), 'roman', true, false)).toBe(false)
+  expect(isObstacleAttackableByActor(obstacle('siege_ramp', 'viking', true), 'roman', true, false)).toBe(false)
+  expect(isObstacleAttackableByActor(enemyGate, 'roman', false, true)).toBe(false)
+
+  // Ground melee target acquisition skips elevated siege-ramp passengers in favour of ground pushers/soldiers.
+  const defender = { combatPosition: new Vector3(0, 0, 0), faction: Faction.PLAYER, dead: false } as NPC
+  const rampPassenger = { combatPosition: new Vector3(0, 4.2, 8), faction: Faction.ENEMY, dead: false, siegeRampPassenger: true } as NPC
+  const groundPusher = { combatPosition: new Vector3(0, 0, 22), faction: Faction.ENEMY, dead: false, siegeRampPassenger: false } as NPC
+  expect(isElevatedSiegeOrFlyingTarget(rampPassenger)).toBe(true)
+  expect(isElevatedSiegeOrFlyingTarget(groundPusher)).toBe(false)
+
+  const grid = new SpatialGrid<NPC>(20)
+  grid.insert(rampPassenger)
+  grid.insert(groundPusher)
+  const coordinator = new ChaseTargetCoordinator()
+  expect(coordinator.findGroupTarget(defender, grid, true)).toBe(groundPusher)
+  expect(coordinator.findGroupTarget(defender, grid, false)).toBe(rampPassenger)
 })

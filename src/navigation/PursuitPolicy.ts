@@ -1,4 +1,6 @@
 import type { Vector3 } from 'three'
+import type { CharacterFaction } from '../world/CharacterVisuals'
+import type { DamageableObstacleKind } from '../world/DamageableObstacle'
 
 export const DETECTION_RADIUS = 300.0
 
@@ -66,4 +68,36 @@ export function shouldRetainLayeredPursuitTarget(context: LayeredPursuitTargetCo
   }
   return context.previousElevated === context.selfElevated
     && context.nextElevated !== context.selfElevated
+}
+
+export interface AttackableDamageable {
+  readonly kind: DamageableObstacleKind
+  readonly destroyed: boolean
+  isDamageableBy(attackerFaction: CharacterFaction): boolean
+}
+
+/** Melee troops should engage soldiers rather than hacking a moving siege ramp;
+ * ranged troops may still shoot enemy siege ramps. */
+export function isObstacleAttackableByActor(
+  damageable: AttackableDamageable | null | undefined,
+  attackerFaction: CharacterFaction,
+  hasActiveRangedWeapon: boolean,
+  duelHostile: boolean,
+): boolean {
+  return Boolean(
+    !duelHostile
+    && damageable
+    && !damageable.destroyed
+    && damageable.isDamageableBy(attackerFaction)
+    && (hasActiveRangedWeapon || damageable.kind !== 'siege_ramp'),
+  )
+}
+
+/** Airborne riders and assault crew riding an elevated moving siege ramp deck
+ * cannot be reached directly by ground melee troops. */
+export function isElevatedSiegeOrFlyingTarget(candidate: {
+  mount?: { isFlyingMount?: boolean } | null
+  siegeRampPassenger?: boolean
+}): boolean {
+  return Boolean(candidate.mount?.isFlyingMount || candidate.siegeRampPassenger)
 }

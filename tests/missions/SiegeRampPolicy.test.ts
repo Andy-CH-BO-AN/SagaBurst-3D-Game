@@ -220,6 +220,8 @@ describe('shared siege crew and vehicle lifecycle', () => {
     const { carrier } = abandoned
     for (const npc of crew) carrier.register(npc)
     expect(carrier.platform.size).toBe(5)
+    expect(crew.slice(0, 4).every(npc => npc.siegeRampPassenger === false)).toBe(true)
+    expect(crew.slice(4, 9).every(npc => npc.siegeRampPassenger === true)).toBe(true)
     const blocker = bodyAhead(carrier.position, 0, 1, .3)
     expect(carrier.canMove(.1, [], [blocker])).toBe(false)
     for (let frame = 0; frame < 100; frame++) carrier.update(.1, [], [blocker])
@@ -227,7 +229,7 @@ describe('shared siege crew and vehicle lifecycle', () => {
     expect(carrier.platform.size).toBe(0)
     expect(carrier.obstacles.every(obstacle => obstacle.navigationPassable === false)).toBe(true)
     expect(carrier.controller.alivePushers).toBe(4)
-    expect(crew.every(npc => npc.siegeTransport === null && npc.siegeTransportSpeed === 0 && npc.tacticalOrder === 'defend')).toBe(true)
+    expect(crew.every(npc => npc.siegeTransport === null && npc.siegeTransportSpeed === 0 && !npc.siegeRampPassenger && npc.tacticalOrder === 'defend')).toBe(true)
     expect(crew.filter(npc => npc.dead)).toHaveLength(1)
     expect(crew.slice(0, 4).every(npc => npc.siegeEvacuation === null)).toBe(true)
     const surface = carrier.surface
