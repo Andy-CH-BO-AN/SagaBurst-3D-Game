@@ -219,6 +219,7 @@ export function createTieredFourGateDefenseMission(
   if (!selectedActorIds?.length) return null
   const friendlyActorIds = squads.flatMap(squad => squad.actorIds)
   const targetActorIds = commanderFourGateDefenseActorIds(id)
+  const personalSquad = snapshotPersonalMission(profile)
   const officialSquad = definition.leadsAssignedSquad
     ? { ...createMissionCommandAuthority(id, profile.faction, 'captain', selectedActorIds, []), commandedSquadIds: [] }
     : undefined
@@ -235,7 +236,8 @@ export function createTieredFourGateDefenseMission(
     fourGateDefense: createCommanderFourGateDefenseState(id, definition.preparationSeconds, squadId),
     civilianActorIds: townRosterIdentity().filter(actor => isCivilian(actor.role)).map(actor => actor.id),
     ...(officialSquad ? { officialSquad } : {}),
-    ...(definition.leadsAssignedSquad ? { personalSquad: snapshotPersonalMission(profile) } : {}),
+    // Every tier brings the player's HR private squad (Captain+ owns one); only Captain also leads an official squad.
+    ...(personalSquad ? { personalSquad } : {}),
   }
 }
 

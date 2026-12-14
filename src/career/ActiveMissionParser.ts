@@ -231,7 +231,7 @@ function rejectsTieredFourGateRoster(
       || acceptedOfficialSquad.actorIds.length !== assignedActorIds.length) return true
     const expectedIds = new Set(assignedActorIds)
     if (acceptedOfficialSquad.actorIds.some(id => !expectedIds.has(id))) return true
-  } else if (raw.officialSquad !== undefined || raw.personalSquad !== undefined) {
+  } else if (raw.officialSquad !== undefined) {
     return true
   }
   return false
