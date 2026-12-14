@@ -65,15 +65,92 @@ export function decodeCoopFrame(frame: CoopFrame): { from: number | 'hub'; paylo
   return { from: frame[0], payload: frame.subarray(1) }
 }
 
+/** What an open room tells the LAN about itself (electron/coop-hub.cjs `roomInfo`). */
+export interface CoopRoomInfo {
+  name?: string
+  detail?: string
+  faction?: 'roman' | 'viking' | null
+}
+
+/** One room announcement as heard: the sender's address and the hub's untrusted JSON. */
+export interface CoopRoomBeacon { address: string; payload: unknown }
+
+/** A joinable room in the lobby list. */
+export interface CoopRoom {
+  key: string
+  address: string
+  port: number
+  name: string
+  detail: string
+  faction: 'roman' | 'viking' | null
+  players: number
+  max: number
+  full: boolean
+  /** False when the host runs a game version with another frame format: joining would be refused. */
+  compatible: boolean
+}
+
+const COOP_ROOM_TAG = 'sagaburst-room'
+/** A room that has not announced itself for this long has closed or left the network. */
+export const COOP_ROOM_TTL_MS = 4000
+
+/** Reads a room announcement; null for anything that is not an open SagaBurst room. */
+export function parseCoopRoomBeacon(beacon: CoopRoomBeacon): CoopRoom | null {
+  const data = beacon.payload as Record<string, unknown> | null
+  if (!data || typeof data !== 'object' || data.t !== COOP_ROOM_TAG) return null
+  const address = String(beacon.address ?? '').replace(/^::ffff:/i, '')
+  const port = Number(data.port), players = Number(data.players), max = Number(data.max)
+  if (!/^[A-Za-z0-9.:-]+$/.test(address) || !Number.isInteger(port) || port < 1 || port > 65535) return null
+  if (!Number.isInteger(players) || !Number.isInteger(max) || max < 2 || players < 1) return null
+  const text = (value: unknown, limit: number): string => (typeof value === 'string' ? value.trim().slice(0, limit) : '')
+  return {
+    key: `${address}:${port}`, address, port,
+    name: text(data.name, 40) || address, detail: text(data.detail, 60),
+    faction: data.faction === 'roman' || data.faction === 'viking' ? data.faction : null,
+    players: Math.min(players, max), max, full: players >= max,
+    compatible: Number(data.v) === COOP_HUB_VERSION,
+  }
+}
+
+/** The rooms heard recently, newest announcement winning, stale ones dropped. */
+export class CoopRoomList {
+  private readonly rooms = new Map<string, { room: CoopRoom; seenAt: number }>()
+  constructor(private readonly ttlMs = COOP_ROOM_TTL_MS) {}
+
+  /** Records an announcement; true when the visible list changed. */
+  hear(beacon: CoopRoomBeacon, now: number): boolean {
+    const room = parseCoopRoomBeacon(beacon)
+    if (!room) return false
+    const before = this.rooms.get(room.key)?.room
+    this.rooms.set(room.key, { room, seenAt: now })
+    return !before || JSON.stringify(before) !== JSON.stringify(room)
+  }
+
+  /** Drops rooms not heard within the TTL; true when any was dropped. */
+  prune(now: number): boolean {
+    let dropped = false
+    for (const [key, entry] of this.rooms) if (now - entry.seenAt > this.ttlMs) { this.rooms.delete(key); dropped = true }
+    return dropped
+  }
+
+  /** Joinable rooms first, then by name. */
+  list(): CoopRoom[] {
+    return [...this.rooms.values()].map(entry => entry.room)
+      .sort((a, b) => Number(a.full || !a.compatible) - Number(b.full || !b.compatible) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key))
+  }
+}
+
 /** Shape of `window.sagaburstCoop` exposed by electron/preload.cjs. */
 export interface CoopBridge {
   status(): Promise<CoopLinkState>
-  host(port?: number): Promise<CoopLinkState>
+  host(port?: number, room?: CoopRoomInfo): Promise<CoopLinkState>
   join(address: string, port?: number, secure?: boolean): Promise<CoopLinkState>
   leave(): Promise<void>
   send(data: CoopFrame): void
   onMessage(listener: (data: CoopFrame) => void): () => void
   onState(listener: (state: CoopLinkState) => void): () => void
+  /** Hears room announcements until the returned stop is called. Absent where nothing can be heard. */
+  scanRooms?(onRoom: (beacon: CoopRoomBeacon) => void, onError?: (message: string) => void): () => void
 }
 
 const BROWSER_LINK_KEY = 'sagaburst_coop_link'
@@ -111,6 +188,32 @@ class BrowserCoopBridge implements CoopBridge {
 
   host(port = DEFAULT_COOP_PORT): Promise<CoopLinkState> { return this.open('host', window.location.hostname || 'localhost', port, window.location?.protocol === 'https:') }
   join(address: string, port = DEFAULT_COOP_PORT, secure = false): Promise<CoopLinkState> { return this.open('guest', address.trim(), port, secure) }
+
+  /**
+   * A browser cannot hear UDP announcements. A guest page is usually opened from the host's own dev server,
+   * so ask the hub on that same machine what its room is.
+   */
+  scanRooms(onRoom: (beacon: CoopRoomBeacon) => void): () => void {
+    const address = typeof window !== 'undefined' ? window.location?.hostname : ''
+    if (!address || window.location.protocol === 'https:') return () => {}
+    let probe: WebSocket | null = null
+    const ask = (): void => {
+      if (probe) return
+      let socket: WebSocket
+      try { socket = new WebSocket(`ws://${address}:${DEFAULT_COOP_PORT}/?role=info`) } catch { return }
+      probe = socket
+      socket.onmessage = event => {
+        try { if (typeof event.data === 'string') onRoom({ address, payload: JSON.parse(event.data) }) } catch { /* not a room */ }
+      }
+      socket.onclose = socket.onerror = () => { if (probe === socket) probe = null }
+    }
+    ask()
+    const timer = setInterval(ask, 2000)
+    return () => {
+      clearInterval(timer)
+      if (probe) { probe.onmessage = probe.onclose = probe.onerror = null; probe.close(); probe = null }
+    }
+  }
 
   async leave(): Promise<void> {
     this.storage?.removeItem(BROWSER_LINK_KEY)
@@ -260,7 +363,23 @@ export class CoopSession {
   /** Counts host/join/leave calls: a superseded attempt's late result never overwrites a newer one. */
   private attempt = 0
 
-  async host(port?: number): Promise<CoopLinkState> { const n = ++this.attempt; return this.settle(n, await this.bridge.host(port)) }
+  async host(port?: number, room?: CoopRoomInfo): Promise<CoopLinkState> { const n = ++this.attempt; return this.settle(n, await this.bridge.host(port, room)) }
+
+  /**
+   * Keeps `onRooms` up to date with the rooms on the LAN (re-sent as rooms appear, change or go quiet)
+   * until the returned stop is called. `onError` hears why searching is impossible here.
+   */
+  scanRooms(onRooms: (rooms: CoopRoom[]) => void, onError?: (message: string) => void, now: () => number = Date.now): () => void {
+    if (!this.bridge.scanRooms) { onError?.('這個版本無法自動搜尋房間，請手動輸入主機 IP。'); return () => {} }
+    const list = new CoopRoomList()
+    let stopped = false
+    const stopListening = this.bridge.scanRooms(beacon => {
+      if (!stopped && list.hear(beacon, now())) onRooms(list.list())
+    }, message => { if (!stopped) onError?.(message) })
+    const timer = setInterval(() => { if (list.prune(now())) onRooms(list.list()) }, 1000)
+    onRooms(list.list())
+    return () => { stopped = true; clearInterval(timer); stopListening() }
+  }
   async join(address: string, port?: number, secure?: boolean): Promise<CoopLinkState> { const n = ++this.attempt; return this.settle(n, await this.bridge.join(address, port, secure)) }
   async leave(): Promise<void> { this.attempt++; await this.bridge.leave(); this.clearPeers(); this.changed() }
 

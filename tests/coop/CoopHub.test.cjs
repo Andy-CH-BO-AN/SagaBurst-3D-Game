@@ -1,7 +1,7 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const WebSocket = require('ws')
-const { COOP_CLOSE_FULL, COOP_CLOSE_VERSION, COOP_HUB_VERSION, startHub } = require('../../electron/coop-hub.cjs')
+const { COOP_CLOSE_FULL, COOP_CLOSE_VERSION, COOP_HUB_VERSION, COOP_ROOM_TAG, startHub } = require('../../electron/coop-hub.cjs')
 
 /** A page's socket on the hub, collecting what it receives as [kind, route char/byte, payload]. */
 function page(port, role, { key, version = COOP_HUB_VERSION } = {}) {
@@ -89,4 +89,20 @@ test('terminates silent sockets via heartbeat when pong stops', async () => {
   } finally {
     await hub.close()
   }
+})
+
+test('answers a room question with its name and headcount without taking a seat', async () => {
+  const hub = await startHub(0, () => {}, { room: () => ({ name: 'Tent', detail: 'Roman', faction: 'roman' }) })
+  const host = page(hub.port, 'host')
+  try {
+    await host.welcome()
+    const probe = new WebSocket(`ws://127.0.0.1:${hub.port}/?role=info`)
+    const reply = await new Promise((resolve, reject) => { probe.once('message', data => resolve(JSON.parse(String(data)))); probe.once('error', reject) })
+    assert.deepEqual(reply, { t: COOP_ROOM_TAG, v: COOP_HUB_VERSION, port: hub.port, name: 'Tent', detail: 'Roman', faction: 'roman', players: 1, max: 4 })
+    await new Promise(resolve => probe.once('close', resolve))
+    // The probe never held a seat: three guests still fit.
+    const guests = [page(hub.port, 'guest'), page(hub.port, 'guest'), page(hub.port, 'guest')]
+    assert.deepEqual((await Promise.all(guests.map(g => g.welcome()))).map(w => w.seat).sort(), [1, 2, 3])
+    for (const g of guests) g.socket.terminate()
+  } finally { host.socket.terminate(); await hub.close() }
 })
