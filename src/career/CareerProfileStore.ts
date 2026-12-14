@@ -15,6 +15,7 @@ import { parseTownPatrolCheckpoint } from '../town/TownPatrolCheckpoint'
 import { isHeroAssetId, type HeroAssetId } from '../world/HeroAssetCatalog'
 import { horseVariantFromSave } from '../world/HorseAssetRegistry'
 import { parseActiveMission } from './ActiveMissionParser'
+import { packFourGateSave, unpackFourGateSave } from './FourGateSaveEncoding'
 import { parseCareerAerialState } from './CareerAerialState'
 import { parseOfficialCommandAuthority, parseTownCommandSquad } from './CareerCommandAuthority'
 import type { CareerDuelTier } from './CareerDuelState'
@@ -399,7 +400,7 @@ const parsedStoredBytes = new WeakMap<Storage, { bytes: string; profile: CareerP
 function parseStoredCareerBytes(storage: Storage, bytes: string): CareerProfile | null {
   const cached = parsedStoredBytes.get(storage)
   if (cached?.bytes === bytes) return cached.profile
-  const profile = parseCareerProfile(JSON.parse(bytes))
+  const profile = parseCareerProfile(unpackFourGateSave(JSON.parse(bytes)))
   parsedStoredBytes.set(storage, { bytes, profile })
   return profile
 }
@@ -427,7 +428,7 @@ export class CareerProfileStore {
     try {
       const raw = this.storage.getItem(CAREER_STORAGE_KEY)
       if (raw === null) return null
-      return careerWithoutRejectedFourGateMission(JSON.parse(raw))
+      return careerWithoutRejectedFourGateMission(unpackFourGateSave(JSON.parse(raw)))
     } catch { return null }
   }
 
@@ -485,7 +486,8 @@ export class CareerProfileStore {
       // so it is serialized as is. Rereading these bytes yields this same profile, so it becomes the
       // cached parse and the next save or load skips parsing them again.
       const stringifyStart = devTelemetry ? performance.now() : 0
-      const serialized = JSON.stringify(parsed)
+      // A four-gate battle stores each soldier's repeated records as their differences (FourGateSaveEncoding).
+      const serialized = JSON.stringify(packFourGateSave(parsed))
       const stringifyMs = devTelemetry ? performance.now() - stringifyStart : 0
       const setItemStart = devTelemetry ? performance.now() : 0
       this.storage.setItem(
@@ -507,8 +509,8 @@ export class CareerProfileStore {
         })
       }
       return true
-    } catch {
-      console.warn('[CareerProfileStore] Failed to save:', CAREER_STORAGE_KEY)
+    } catch (error) {
+      console.warn('[CareerProfileStore] Failed to save:', CAREER_STORAGE_KEY, error)
       return false
     }
   }
