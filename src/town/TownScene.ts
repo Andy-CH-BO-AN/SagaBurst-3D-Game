@@ -795,7 +795,8 @@ export class TownScene {
               ramp.surface.topY - ramp.surface.startY) + ramp.bridgeSurface.length + 8)
           },
           unregisterHit: ramp => { this.siegeHitTargets.delete(ramp.damageable) },
-          formationNavigation: () => this.navigation, townCenterFloorY: this.world.civicFloorY('town-center') }, undefined, false)
+          formationNavigation: () => this.navigation, townCenterFloorY: this.world.civicFloorY('town-center'),
+          prebuildAttackers: !isCoopGuestLaunch() }, undefined, false)
       : new CommanderTownMissionController(missionActors, this.residents, () => this.player, () => this.profile,
         p => this.commit(p), this.navigation, undefined, { obstacles: this.world.obstacles,
           otherThreats: () => [...this.mission.ambientBandits, ...(this.outskirts?.actors ?? []), ...(this.enemyEaglePatrol?.actors ?? [])]
@@ -3552,6 +3553,9 @@ export class TownScene {
     for (const batch of initial) await gameplayNpcSpawns.wait(batch,
       (done, total) => progress(`部署開場部隊 ${done} / ${total}…`))
     await this.personalSquad?.waitForSpawns()
+    // Attackers are built behind this loading screen, so neither the H skip nor a short preparation stalls on their arrival.
+    if (this.defense instanceof CommanderFourGateDefenseController) await this.defense.waitForPrebuiltAttackers(
+      (done, total) => progress(`建立攻方 ${done} / ${total}…`))
     if (this.defense instanceof CommanderTownMissionController) this.defense.completeInitialDeployment()
   }
 

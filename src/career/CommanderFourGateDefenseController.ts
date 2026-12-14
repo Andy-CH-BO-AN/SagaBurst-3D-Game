@@ -58,6 +58,8 @@ export interface CommanderFourGateDefenseContext {
   unregisterHit: TownFourGateSiegeOptions['unregisterHit']
   /** Routes the opening testudos' blocks (and finds the wall walks they form on); without it they hold in place. */
   formationNavigation?: () => NavigationWorld | null
+  /** Build the attackers' bodies while the mission loads, so their arrival only places them. Off for a co-op guest. */
+  prebuildAttackers?: boolean
   /** Walkable town-center floor. The hall testudo stands on it. */
   townCenterFloorY?: number
 }
@@ -130,6 +132,9 @@ export class CommanderFourGateDefenseController {
   private tracker: BattleStatsTracker | null = null
   private nativeStatsFrozen = false
   private spawnBatch?: NpcSpawnBatch
+  /** Attacker bodies built while the mission loads, kept out of the scene until they arrive. */
+  private prebuildBatch?: NpcSpawnBatch
+  private readonly prebuilt = new Map<string, { npc: NPC; mount?: Mount; parent: THREE.Object3D }>()
   private startedMissionId?: string
   private friendlyReady = false
   private preparationElapsed?: number
@@ -360,7 +365,43 @@ export class CommanderFourGateDefenseController {
       }
     }))
     if (this.state.phase === 'SPAWNING' || this.state.phase === 'ATTACKING') this.beginAttackers()
+    else this.prebuildAttackers()
     return true
+  }
+
+  /** Loading waits for the attackers' bodies; a failure there only means they are built on arrival instead. */
+  async waitForPrebuiltAttackers(progress: (completed: number, total: number) => void = () => {}): Promise<void> {
+    const batch = this.prebuildBatch
+    if (!batch) return
+    try { await this.scheduler.wait(batch, progress) }
+    catch (error) { if (batch.status === 'failed') console.error('Four-gate attackers will be built on arrival', error) }
+  }
+
+  /** Every attacker without a saved body, built now but kept out of the scene (no update, no render, no hits). */
+  private prebuildAttackers(): void {
+    const roster = this.roster, state = this.state
+    if (!this.context.prebuildAttackers || !roster || !state) return
+    const batch = this.scheduler.batch(() => this.disposePrebuiltAttackers())
+    this.prebuildBatch = batch
+    for (const spec of roster.all) {
+      const id = spec.actorId!
+      if (state.actors[id]) continue
+      batch.enqueue(`${id}:prebuild`, () => {
+        const npc = trackNpcSpawn(this.actorFactory.npc(spec, id, this.events.emit, spec.spawnY === undefined ? undefined : { y: spec.spawnY }))
+        const mount = spec.loadout?.mountId ? trackNpcSpawn(this.actorFactory.mount(spec.loadout.mountId, spec.x, spec.z, undefined, id)) : undefined
+        const parent = npc.group.parent
+        if (!parent) throw new Error(`Attacker ${id} was built outside a scene`)
+        npc.group.removeFromParent(); mount?.group.removeFromParent()
+        this.prebuilt.set(id, { npc, mount, parent })
+      })
+    }
+    batch.seal()
+  }
+
+  private disposePrebuiltAttackers(): void {
+    this.prebuildBatch?.cancel(); this.prebuildBatch = undefined
+    for (const { npc, mount } of this.prebuilt.values()) { npc.dispose(); mount?.dispose() }
+    this.prebuilt.clear()
   }
 
   /** Only called after the zero-second arrival intent is durable. */
@@ -429,6 +470,8 @@ export class CommanderFourGateDefenseController {
       const point = this.legalGroundPoint(new THREE.Vector3(muster.x, 0, muster.z), occupied, spec.cavalry ? 4 : 1.6)
       spec.x = point.x; spec.z = point.z; occupied.push(point)
     }
+    // Bodies still unbuilt are built on arrival instead.
+    this.prebuildBatch?.cancel(); this.prebuildBatch = undefined
     const batch = this.scheduler.batch(() => { this.disposeAttackers(); this.spawnBatch = batch })
     this.spawnBatch = batch; this.startedMissionId = active.id
     for (const spec of roster.all) {
@@ -558,9 +601,11 @@ export class CommanderFourGateDefenseController {
     }
   }
 
-  private materializeMount(spec: NpcSpawnSpec, saved?: PersonalActorCheckpoint): Mount | undefined {
+  private materializeMount(spec: NpcSpawnSpec, saved?: PersonalActorCheckpoint, body?: { mount?: Mount; parent: THREE.Object3D }): Mount | undefined {
     if (!spec.loadout?.mountId) return undefined
-    const mount = trackNpcSpawn(this.actorFactory.mount(spec.loadout.mountId, spec.x, spec.z, undefined, spec.actorId!))
+    let mount = body?.mount
+    if (mount) { trackNpcSpawn(mount); body!.parent.add(mount.group); mount.relocateUnspawned(spec.x, spec.z) }
+    else mount = trackNpcSpawn(this.actorFactory.mount(spec.loadout.mountId, spec.x, spec.z, undefined, spec.actorId!))
     mount.temporaryCombatId = `${spec.actorId}:mount`
     this.enemyMounts.push(mount); this.actorMounts.set(spec.actorId!, mount)
     if (saved?.mount) {
@@ -576,10 +621,17 @@ export class CommanderFourGateDefenseController {
 
   private materializeEnemy(spec: NpcSpawnSpec, crew: boolean): void {
     const id = spec.actorId!, saved = this.state!.actors[id]
-    const npc = trackNpcSpawn(this.actorFactory.npc(spec, id, this.events.emit, spec.spawnY === undefined ? undefined : { y: spec.spawnY }))
+    // A body built while loading only takes its planned point; otherwise it is built here.
+    const body = this.prebuilt.get(id)
+    this.prebuilt.delete(id)
+    let npc: NPC
+    if (body) {
+      npc = trackNpcSpawn(body.npc)
+      body.parent.add(npc.group); npc.relocateUnspawned(spec.x, spec.z, spec.spawnY)
+    } else npc = trackNpcSpawn(this.actorFactory.npc(spec, id, this.events.emit, spec.spawnY === undefined ? undefined : { y: spec.spawnY }))
     npc.enableBattlefieldEngagement()
     npc.respawnEnabled = false
-    const mount = this.materializeMount(spec)
+    const mount = this.materializeMount(spec, undefined, body)
     if (mount) npc.mountVehicle(mount)
     if (saved) restoreCommandActor(npc, saved, mount)
     else if (mount?.flight) {
@@ -1637,6 +1689,7 @@ export class CommanderFourGateDefenseController {
     this.heldAttackers.clear(); this.archerPostCache = undefined; this.heavyWedges.clear(); this.heavyWedgeOrders.clear(); this.wallTestudoOrders.clear(); this.wallTestudoMarches.clear()
     this.chargedDefenders.clear(); this.defenderChargeKeys.clear(); this.defenderChargeClock = 0
     this.spawnBatch?.cancel(); this.spawnBatch = undefined
+    this.disposePrebuiltAttackers()
     this.fourGateSiege?.dispose(); this.fourGateSiege = undefined
     for (const npc of this.enemies) { this.actorsById.delete(npc.combatantId); this.actorMounts.delete(npc.combatantId); npc.dispose() }
     for (const mount of this.enemyMounts) mount.dispose()

@@ -8,7 +8,7 @@
 
 - `TownScene` 自有 renderer、input、projectiles、呈現與觀戰控制，**不借用 `Game` 迴圈**。`TownWorld` 管建物、障礙與場景資源；`TownRules` 管居民配置；`TownEquipment` 管可用裝備與拔出狀態（只允許已擁有且有可分配份數者，拔武器狀態不寫進其他模式）；`TownCombat` 管城鎮命中；`CareerTownDialogue` 管和平對話與 rank 選擇。
 - `TownBounds` 定義 Career Town 專用 playable／navigation bounds 與外圍 Bandit Camp 索引；`TownWorld` 在生成 actors 前登記 scene bound，之後所有生成沿用。Campaign／Outpost 保持自己的預設範圍。
-- Loading barrier 只等待當次已宣告的 Initial Roster（TownScene 的 mission／defense batches 與已接受 HR；Game 的初始 `BattleSpawnPlan`、Captain Eagle 名冊與 HR）。Loading 以 `gameplayNpcSpawns.wait` 推進 RAF，**不推進戰鬥或倒數**；成功 registration／checkpoint 後才可操作。本城原地接任務不用 entry barrier；reinforcement、timed wave、dynamic encounter 不納入等待。
+- Loading barrier 只等待當次已宣告的 Initial Roster（TownScene 的 mission／defense batches 與已接受 HR；Game 的初始 `BattleSpawnPlan`、Captain Eagle 名冊與 HR）。Loading 以 `gameplayNpcSpawns.wait` 推進 RAF，**不推進戰鬥或倒數**；`NpcSpawnScheduler` 每個 RAF 時間戳依時間預算連續建立（遊戲中 `NPC_SPAWN_FRAME_BUDGET_MS` 6ms、載入 `NPC_SPAWN_LOADING_FRAME_BUDGET_MS` 24ms，至少一人，失敗即結束該幀）；成功 registration／checkpoint 後才可操作。本城原地接任務不用 entry barrier；reinforcement、timed wave、dynamic encounter 不納入等待。
 
 ## 建築
 

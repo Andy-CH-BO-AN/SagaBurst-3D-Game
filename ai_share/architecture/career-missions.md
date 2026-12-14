@@ -62,7 +62,7 @@
   - 城鎮中心守軍、巨鷹、指揮塔與私兵規則不變；自主守衛（`autonomousActorIds`）包含巨鷹、指揮塔、城垛弓兵、城內預備弓兵與城鎮中心守軍。
 - Town 預載 `commanderFourGateHeroAssetIds` 列出的全部英雄模型（含重騎兵 T4），再排入任何任務部隊。
 - 攻方 920 人（敵方名單 v9）：4 台攻城車 ×（10 名 Crew＋90 人護車龜甲陣），4 個門前龜甲陣 ×75（各 45 劍、30 矛；T5 隊長與 40 名 T4 劍兵全在第 1 塊，其餘皆 T3；`<mission>:south:vanguard:<block>:…`），190 名弓兵（`:south:archer:<n>`），重騎兵隊 30 騎（T5 隊長＋9 名 T4 重騎兵＋20 名 T3 劍騎兵 `:south:heavy-cavalry:t3:<n>`）。
-- 階段：DEPLOYING 等待本城／HR／坐騎 → 保存 PREPARING 後準備 → 零秒保存 SPAWNING 才部署敵軍 → 全部就緒並保存 ATTACKING 才進攻。勝利：消滅全部目標，或有效戰鬥達時限且守方仍有人。時間、傷亡、命令、護航收據與勝利原因都在現行 checkpoint。
+- 階段：DEPLOYING 等待本城／HR／坐騎 → 保存 PREPARING 後準備 → 零秒保存 SPAWNING 才部署敵軍 → 全部就緒並保存 ATTACKING 才進攻。主機進任務的載入畫面會先建好沒有存檔的攻方身體（`prebuildAttackers`，co-op 客端不開），放在場景外：不更新、不繪製、打不到、不進快照。SPAWNING 時 `materializeEnemy` 只把同一副身體放回場景並 `relocateUnspawned` 到規劃點，H 跳過與短準備不必等建模；沒預建到的照常即時建立，預建失敗只記錄、不擋進場。勝利：消滅全部目標，或有效戰鬥達時限且守方仍有人。時間、傷亡、命令、護航收據與勝利原因都在現行 checkpoint。
 - 新任務一律滿編滿血進場：`freshCommanderFourGateDefenseEntry` 不帶入小鎮當下的 Player／坐騎／居民／HR 傷勢。
 - 部署：`CommanderFourGateDefenseDeployment` 依真實 walk surfaces 與實體障礙選站。攻城車以 `COMMANDER_FOUR_GATE_SIEGE_LANES`（南門左右各兩條車道，依 `spread` 偏好沿城牆分散在離門約 40m 與 90m 處，取最接近的合法位置）規劃；`townSiegeLaneMaxLateral` 是規劃與存檔解析共用的離門上限（無 `spread` 65m，有 `spread` 130m）；`FOUR_GATE_SIEGE_ESCORT_CLEARANCE.edgeReserve` 讓車隊集結點離開南方邊界的山賊營地。城牆龜甲陣佔各車接牆口最近的走道；城樓遊俠佔 gatehouse 窗口；城牆弓兵三排（後排只需較遠的射線越過城垛）避開接牆口、樓梯、城樓與牆角後平均散開。
 - 攻方行為：

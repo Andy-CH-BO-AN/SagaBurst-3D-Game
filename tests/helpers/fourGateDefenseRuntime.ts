@@ -10,7 +10,7 @@ import { getTownRampartLayout } from '../../src/town/TownRamparts'
 import { townAuthoredRoster, type TownRole } from '../../src/town/TownRules'
 import { NpcSpawnScheduler } from '../../src/world/NpcSpawnScheduler'
 import { Faction } from '../../src/world/NPC'
-import { ActorDouble, asNpc, asPlayer, MountDouble, PlayerDouble, recordingActorFactory, residentSpec } from './careerActorDoubles'
+import { ActorDouble, asNpc, asPlayer, doubleScene, MountDouble, PlayerDouble, recordingActorFactory, residentSpec } from './careerActorDoubles'
 import { recordingRampFactory, townSiegeWorld } from './townSiegeDoubles'
 
 const SERVICE_ROLES: Record<string, TownRole> = { commander: 'commander', 'hr-officer': 'hr-officer', 'eagle-trainer': 'eagle-trainer' }
@@ -41,6 +41,8 @@ export function fourGateNativeSpecs(mission: ActiveCareerMission) {
 export function fourGateDefenseRuntime(initial: CareerProfile, options: {
   commit?: (next: CareerProfile) => boolean
   autoSave?: boolean
+  /** Build attacker bodies while loading, as Town does for a host. */
+  prebuildAttackers?: boolean
 } = {}) {
   let profile = initial
   const civilians = new Set(initial.activeMission!.civilianActorIds)
@@ -53,12 +55,13 @@ export function fourGateDefenseRuntime(initial: CareerProfile, options: {
   // An open, fully connected Town field: the real cell grid and layered Town navigation, no obstacle rebuild.
   const navigation = { grid: new NavigationGrid(TOWN_NAVIGATION_BOUNDS), townNav: new TownLayeredNavigation(layout, () => true),
     areConnected: () => true, sync: () => false }
-  const factory = recordingActorFactory(), createRamp = recordingRampFactory(), scheduler = new NpcSpawnScheduler(), player = new PlayerDouble()
+  const scene = doubleScene(), factory = recordingActorFactory(scene), createRamp = recordingRampFactory(), scheduler = new NpcSpawnScheduler(), player = new PlayerDouble()
   const controller = new CommanderFourGateDefenseController(factory, residents.map(r => ({ spec: r.spec, npc: asNpc(r.actor) })),
     () => asPlayer(player), () => profile, next => {
       if (options.commit?.(next) === false) return false
       profile = next
       return true
-    }, navigation, { world, createRamp, registerHit: () => {}, unregisterHit: () => {} }, scheduler, options.autoSave)
-  return { controller, player, residents: new Map(residents.map(r => [r.spec.id, r.actor])), profile: () => profile }
+    }, navigation, { world, createRamp, registerHit: () => {}, unregisterHit: () => {}, prebuildAttackers: options.prebuildAttackers },
+    scheduler, options.autoSave)
+  return { controller, player, residents: new Map(residents.map(r => [r.spec.id, r.actor])), profile: () => profile, factory, scheduler, scene }
 }
