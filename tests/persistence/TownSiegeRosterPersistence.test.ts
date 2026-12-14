@@ -6,7 +6,7 @@ import { TownGateBreachPolicy } from '../../src/career/TownGateBreachPolicy'
 import { describe, expect, it } from 'vitest'
 
 import { createActiveCareerMission } from '../../src/career/CareerMissionState'
-import { cloneCareerProfile, createCareerProfile } from '../../src/career/CareerProfile'
+import { cloneCareerProfile, createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
 
 import { captureBorrowedCharacterIdentities, resolveBorrowedCharacterIdentity } from '../../src/career/CareerBorrowedIdentity'
 
@@ -17,6 +17,14 @@ import { townSiege } from '../helpers/townSiegeDoubles'
 import { COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS as survivalSeconds, fourGateSurvivalAllyAlive, parseCommanderFourGateDefenseState } from '../../src/career/CommanderFourGateDefenseState'
 import type { PersonalActorCheckpoint } from '../../src/career/CareerPersonalSquadMission'
 import { commanderFourGateGarrisonSlots } from '../../src/career/CommanderFourGateDefenseRoster'
+
+/** The saved mission fields the defense state parser checks itself against. */
+function defenseParseContext(profile: CareerProfile): Parameters<typeof parseCommanderFourGateDefenseState>[1] {
+  const mission = profile.activeMission!
+  return { missionId: mission.id, faction: profile.faction, phase: mission.phase,
+    targetActorIds: mission.targetActorIds, friendlyActorIds: mission.friendlyActorIds,
+    civilianActorIds: mission.civilianActorIds ?? [], deadTargetActorIds: mission.deadTargetActorIds }
+}
 
 describe('siege checkpoint ownership', () => {
   it('restores a native identity receipt independently of slot equipment and preserves wounds and deaths', () => {
@@ -49,9 +57,7 @@ describe('siege checkpoint ownership', () => {
 
   it('validates a deadline victory reason against the actual living defense', () => {
     const profile = createFourGateDefenseProfile('ATTACKING'), mission = profile.activeMission!, state = mission.fourGateDefense!
-    const context = { missionId: mission.id, faction: profile.faction, phase: mission.phase,
-      targetActorIds: mission.targetActorIds, friendlyActorIds: mission.friendlyActorIds,
-      civilianActorIds: mission.civilianActorIds ?? [], deadTargetActorIds: mission.deadTargetActorIds }
+    const context = defenseParseContext(profile)
     state.combatElapsedSeconds = survivalSeconds; state.victoryReason = 'survival'
     expect(parseCommanderFourGateDefenseState(state, context)?.victoryReason).toBe('survival')
     expect(parseCommanderFourGateDefenseState({ ...state, victoryReason: 'elimination' }, context)).toBeUndefined()
@@ -87,14 +93,14 @@ describe('siege checkpoint ownership', () => {
   })
 
   it('keeps the heavy cavalry charge across a save and refuses it before the attack', () => {
-    const profile = createFourGateDefenseProfile('ATTACKING'), storage = new MemoryStorage(), store = new CareerProfileStore(storage)
-    const state = profile.activeMission!.fourGateDefense!
-    state.heavyCavalryCharged = true
+    const profile = createFourGateDefenseProfile('ATTACKING'), store = new CareerProfileStore(new MemoryStorage())
+    profile.activeMission!.fourGateDefense!.heavyCavalryCharged = true
     expect(store.save(profile)).toBe(true)
     expect(store.load()!.activeMission!.fourGateDefense!.heavyCavalryCharged).toBe(true)
-    const preparing = createFourGateDefenseProfile('PREPARING')
-    preparing.activeMission!.fourGateDefense!.heavyCavalryCharged = true
-    expect(store.save(preparing)).toBe(false)
+    // The refusal is the defense state's own rule; a preparing defense carries no enemy records.
+    const preparing = createFourGateDefenseProfile('PREPARING'), state = preparing.activeMission!.fourGateDefense!
+    expect(parseCommanderFourGateDefenseState(state, defenseParseContext(preparing))?.phase).toBe('PREPARING')
+    expect(parseCommanderFourGateDefenseState({ ...state, heavyCavalryCharged: true }, defenseParseContext(preparing))).toBeUndefined()
   })
 
   it('fails closed on a same-size forged Commander target roster without deleting the corrupt saved mission', () => {
