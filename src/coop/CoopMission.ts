@@ -27,7 +27,7 @@ import { MAX_SKILL_LEVEL } from '../rpg/SkillManager'
 import { isSkillProgressionTarget } from '../rpg/CombatSkillProgression'
 import type { CharacterTier } from '../combat/CharacterIdentity'
 import type { UnitTier } from '../battle/UnitPresetCatalog'
-import { Faction } from '../combat/CombatFaction'
+import { combatAllegiancesHostile, Faction } from '../combat/CombatFaction'
 import type { Player } from '../player/Player'
 import type { HpBar } from '../ui/HpBar'
 import { npcCombatDisplayName } from '../ui/CombatTargetDisplayName'
@@ -48,7 +48,7 @@ import type { TacticalOrder } from '../battle/TacticalOrder'
 import { parsePersonalSquad, type CareerPersonalSquadMember } from '../career/CareerPersonalSquad'
 import { preloadPersonalSquadMember, spawnPersonalSquadActor } from '../career/PersonalSquadRuntime'
 import { coopSession, type CoopMessage, type CoopSession } from './CoopLink'
-import { coopGuestLaunchId } from './CoopLaunch'
+import { coopGuestCareerStorage, coopGuestLaunchId } from './CoopLaunch'
 import { commitCoopMissionMerit, emptyCoopStats, parseCoopMissionMerit, recordCoopGuestEvent, type CoopMissionKind } from './CoopMissionMerit'
 import { showCoopToast } from './CoopLobbyUI'
 import { CoopSiegeMirror, coopSiegeStructures, coopSiegeWire, parseCoopSiegeWire, type CoopSiegeGate, type CoopSiegeWorld } from './CoopSiegeMirror'
@@ -92,8 +92,10 @@ export interface CoopGamePort {
   readonly acceptsGuestHit?: (target: NPC | Mount) => boolean
   /** Scenes with their own damage rules (Town hostility) apply the guest's hit themselves; `attacker` is that guest's puppet. */
   readonly applyGuestHit?: (target: NPC | Mount, damage: number, context: CombatDamageContext, attacker: NPC) => void
-  /** Whether the guest's own HR squad joins this scene (battlefield missions only). */
+  /** Whether the guest's own HR squad joins this scene now (battlefields; Town only during a mission). Read each frame. */
   readonly guestSquad?: boolean
+  /** Host: whether a squad member's body fits at this point (no wall, building or prop); default: anywhere. */
+  readonly guestSquadSpotClear?: (x: number, z: number) => boolean
   /** Host: actors the guest's own melee/shots may target in scenes without a faction rule (arena opponent). */
   readonly guestTarget?: (npc: NPC) => boolean
   /**
@@ -251,6 +253,25 @@ function mountState(mount: Mount): CoopMountState {
  * The players never overlap: each computer pushes only its own Player (or the mount it rides) out of
  * the other players' bodies, whose positions their own computers own.
  */
+/**
+ * Where one guest squad member spawns: its rank-and-file spot behind the guest when that is clear, else the nearest
+ * clear point on rings around the guest (who stands somewhere open). Members never share a point.
+ */
+export function guestSquadSpot(wanted: { x: number; z: number }, anchor: { x: number; z: number }, taken: readonly { x: number; z: number }[],
+  clear?: (x: number, z: number) => boolean): { x: number; z: number } {
+  const free = (x: number, z: number): boolean => !taken.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < 1.6 ** 2) && (!clear || clear(x, z))
+  if (free(wanted.x, wanted.z)) return wanted
+  for (let ring = 1; ring <= 18; ring++) {
+    const radius = ring * 2.2, steps = Math.max(8, Math.round(2 * Math.PI * radius / 2.2))
+    for (let i = 0; i < steps; i++) {
+      const angle = i / steps * Math.PI * 2, x = anchor.x + Math.sin(angle) * radius, z = anchor.z + Math.cos(angle) * radius
+      if (free(x, z)) return { x, z }
+    }
+  }
+  // Nothing open within ~40 m: stand with the guest rather than inside a wall.
+  return { x: anchor.x, z: anchor.z }
+}
+
 export function separateLocalPlayerFromPeers(player: Player, peers: readonly NPC[], obstacles: readonly ObstacleData[]): void {
   for (const peer of peers) separateLocalPlayerFromPeer(player, peer, obstacles)
 }
@@ -357,6 +378,21 @@ export class CoopHostMission {
   private readonly unsubscribe: Array<() => void> = []
 
   constructor(private readonly port: CoopGamePort, private readonly link: CoopSession = coopSession()) {
+    // DEV console: `coopHostMission.debugGuests()` shows what this host sees of each guest.
+    if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { coopHostMission?: CoopHostMission }).coopHostMission = this
+    // DEV: a guest's console can ask what this host sees of it (`coopGuestMission.debugHost()`).
+    if (import.meta.env.DEV) this.unsubscribe.push(link.on('debugGuests', (_message, from) => {
+      const targetName = (target: NPC | 'player' | null): string | null => target === null ? null : target === 'player' ? 'host player'
+        : target === this.slots.get(from)?.proxy ? 'YOU' : target.name
+      const npc = (body: NPC | null | undefined) => body ? { pos: [body.combatPosition.x, body.combatPosition.y, body.combatPosition.z].map(n => +n.toFixed(1)),
+        dead: body.dead, hp: body.hp, faction: body.faction, hostileToPlayer: body.hostileToPlayer === true, hasTarget: body.hasLiveCombatTarget, inScene: Boolean(body.group.parent),
+        target: targetName(body.combatTargetForDebug) } : null
+      const proxy = this.slots.get(from)?.proxy
+      const nearest = [...this.port.npcs].filter(other => !other.dead && !other.coopPuppet && (!proxy || combatAllegiancesHostile(other, proxy)))
+        .map(other => ({ other, d: proxy ? other.combatPosition.distanceTo(proxy.combatPosition) : Infinity }))
+        .sort((a, b) => a.d - b.d).slice(0, 3).map(({ other, d }) => ({ ...npc(other), distance: +d.toFixed(1), name: other.name }))
+      link.send({ t: 'debugGuests', guests: this.debugGuests(), nearestToYou: nearest, host: { pos: [this.port.player.position.x, this.port.player.position.z].map(n => +n.toFixed(1)) } }, from)
+    }))
     this.unsubscribe.push(
       link.on('ready', (_message, from) => {
         const slot = this.slotFor(from)
@@ -370,7 +406,8 @@ export class CoopHostMission {
       }),
       link.on('fire', (message, from) => { const slot = this.slots.get(from); if (slot) this.showGuestProjectile(slot, message.f as FireEvent) }),
       link.on('guestSquad', (message, from) => {
-        const slot = port.guestSquad === false ? null : this.slotFor(from)
+        // Kept even while this scene refuses squads: a Town mission that starts later brings them in.
+        const slot = this.slotFor(from)
         if (slot) this.acceptGuestSquad(slot, message.members)
       }),
       link.on('order', (message, from) => { const slot = this.slots.get(from); if (slot) this.applySquadOrder(slot, message.o as SquadOrder) }),
@@ -379,8 +416,27 @@ export class CoopHostMission {
     )
   }
 
+  /** DEV diagnostics: each guest seat's last reported state, its look asset status and the proxy the host fights with. */
+  debugGuests(): Record<string, unknown>[] {
+    const round = (v: { x: number; y: number; z: number }) => [v.x, v.y, v.z].map(n => +n.toFixed(1))
+    return [...this.slots.values()].map(slot => ({
+      seat: slot.seat, peer: this.link.isPeer(slot.seat), ready: slot.ready,
+      reported: slot.state ? round(slot.state) : null, look: slot.state ? this.lookAssets.get(lookKey(slot.state.look)) ?? 'not requested' : null,
+      proxy: slot.proxy ? { pos: round(slot.proxy.combatPosition), dead: slot.proxy.dead, hp: slot.proxy.hp, faction: slot.proxy.faction,
+        inNpcList: this.port.npcs.includes(slot.proxy), inScene: Boolean(slot.proxy.group.parent) } : null,
+      squad: slot.squad.length,
+    }))
+  }
+
   /** The partner of a one-guest scene (Town, arenas): the lowest seat with a puppet. */
   get guestProxy(): NPC | null { return this.primarySlot()?.proxy ?? null }
+
+  /** Every connected guest's own squad member still standing (the host simulates them). */
+  get guestSquadActors(): NPC[] {
+    const out: NPC[] = []
+    for (const slot of this.slots.values()) for (const npc of slot.squad) if (!npc.dead) out.push(npc)
+    return out
+  }
 
   /** Every connected guest's puppet. */
   get guestProxies(): NPC[] {
@@ -523,7 +579,7 @@ export class CoopHostMission {
         this.updatePuppet(slot.proxy, dt, slot.proxy.group.position.distanceTo(this.port.camera.position))
         slot.proxy.fitMountedSeat()
       }
-      if (slot.pendingSquad && slot.proxy) {
+      if (slot.pendingSquad && slot.proxy && this.port.guestSquad !== false) {
         const members = slot.pendingSquad
         slot.pendingSquad = null
         void this.spawnGuestSquad(slot, members)
@@ -836,11 +892,15 @@ export class CoopHostMission {
     if (generation !== slot.squadGeneration || !this.link.isPeer(slot.seat)) return
     const batch = gameplayNpcSpawns.batch()
     slot.squadBatch = batch
+    const taken: { x: number; z: number }[] = []
     members.forEach((member, index) => batch.enqueue(`coop-guest:${slot.seat}:${member.id}`, () => {
       const anchor = slot.proxy?.combatPosition ?? this.port.player.position
       const yaw = slot.proxy?.group.rotation.y ?? 0
       const back = 3 + Math.floor(index / 6) * 2.2, side = (index % 6 - 2.5) * 2.2
-      const placement = { x: anchor.x - Math.sin(yaw) * back + Math.cos(yaw) * side, z: anchor.z - Math.cos(yaw) * back - Math.sin(yaw) * side, yaw }
+      const wanted = { x: anchor.x - Math.sin(yaw) * back + Math.cos(yaw) * side, z: anchor.z - Math.cos(yaw) * back - Math.sin(yaw) * side }
+      const spot = guestSquadSpot(wanted, anchor, taken, this.port.guestSquadSpotClear)
+      taken.push(spot)
+      const placement = { ...spot, yaw }
       const { npc, mount } = spawnPersonalSquadActor(this.port.scene, member, member.characterFaction, placement, this.port.combatEmit)
       // Not the host's 'player-personal' squad: host mission records and commands never claim it.
       npc.combatOwnership = undefined
@@ -978,6 +1038,7 @@ export class CoopGuestMission {
   private siege: CoopSiegeMirror | null = null
 
   constructor(private readonly port: CoopGamePort, private readonly onEnd: (reason: string) => void, private readonly link: CoopSession = coopSession()) {
+    if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { coopGuestMission?: CoopGuestMission }).coopGuestMission = this
     this.unsubscribe.push(
       // The host re-announced the scene this page already mirrors: it got there after this page (the Town
       // return loads on both sides at once), so its new host bridge has not heard this guest yet.
@@ -993,8 +1054,8 @@ export class CoopGuestMission {
         const record = parseCoopMissionMerit(message.record)
         if (!record) return
         // The guest's own award, by the same single-player rules, in its own save.
-        const result = commitCoopMissionMerit(record)
-        showCoopToast('merit' in result ? `任務${record.victory ? '勝利' : '結束'}：你獲得 ${result.merit} 軍功（已存入你自己的生涯存檔）` : result.error)
+        const result = commitCoopMissionMerit(record, coopGuestCareerStorage() ?? localStorage)
+        showCoopToast('merit' in result ? `任務${record.victory ? '勝利' : '結束'}：你獲得 ${result.merit} 軍功（已存入你自己的角色）` : result.error)
       }),
       link.on('structures', message => this.applyStructures(message.hp)),
       link.on('siege', message => this.applySiege(message.siege)),
@@ -1015,6 +1076,13 @@ export class CoopGuestMission {
   private join(): void {
     this.link.send({ t: 'ready' })
     if (this.squadMembers.length) this.link.send({ t: 'guestSquad', members: this.squadMembers })
+  }
+
+  /** DEV console: asks the host what it sees of this guest (its proxy, the enemies nearest to it) and logs the answer. */
+  debugHost(): void {
+    const off = this.link.on('debugGuests', message => { off(); console.log('[coop] host sees', JSON.stringify(message, null, 2)) })
+    this.link.send({ t: 'debugGuests' })
+    console.log('[coop] asked the host; this guest reports', JSON.stringify(playerFeet(this.port.player)))
   }
 
   /** Brings the guest's own HR squad into the host's mission. */

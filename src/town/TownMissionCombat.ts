@@ -79,6 +79,8 @@ interface TownCombatScene {
   airPatrol?(): TownOutskirtsCombatRuntime | undefined
   personalSquad?(): Pick<TownPersonalSquadController, 'actors' | 'mounts' | 'state' | 'owns'> | undefined
   commandActors?(): readonly NPC[]
+  /** Co-op host: guests' own squads fighting in this Town mission; simulated and gridded like command actors. */
+  coopGuestSquads?(): readonly NPC[]
   raceActors?(): readonly NPC[]
   raceMounts?(): readonly Mount[]
   onActorMoved?(npc: NPC): void
@@ -435,7 +437,7 @@ export class TownMissionCombat {
 
   private updateField(dt: number, cameraYaw: number, elapsed: number): void {
     const { field } = this.missions
-    const commandActors = new Set([...(this.town.commandActors?.() ?? []), ...(this.town.raceActors?.() ?? [])])
+    const commandActors = new Set([...(this.town.commandActors?.() ?? []), ...(this.town.raceActors?.() ?? []), ...(this.town.coopGuestSquads?.() ?? [])])
     const veteranField = field.active?.kind === 'veteran-field'
     // Veteran battles have explicit, persistent rosters. Build the two membership
     // sets and shared peer lists once per frame instead of asking the controller
@@ -458,7 +460,8 @@ export class TownMissionCombat {
     const veteranHostileActors = veteranField ? new Set([...field.missionBandits, ...this.enemyTownHostileActors]) : null
     const veteranActors = veteranField ? [...new Set([...field.missionBandits, ...field.friendlies])] : null
     const veteranFriendlyPeers = veteranField ? [...new Set([...field.friendlies, ...field.missionBandits, ...this.externalThreatActors])] : null
-    const veteranEnemyPeers = veteranField ? [...new Set([...field.missionBandits, ...field.friendlies, ...this.externalThreatActors])] : null
+    // Co-op guests fight beside the friendlies: the veteran enemies acquire them like the host's own player.
+    const veteranEnemyPeers = veteranField ? [...new Set([...field.missionBandits, ...field.friendlies, ...this.externalThreatActors, ...this.livingCoopPartners()])] : null
     const veteranMarchingPeers = veteranField ? [...new Set([...field.friendlies, ...this.externalThreatActors])] : null
     const missionActors = new Set(veteranActors ?? field.fieldNpcs)
     for (const actor of commandActors) missionActors.add(actor)
@@ -485,6 +488,11 @@ export class TownMissionCombat {
       if (veteranHostileActors?.has(actor)) this.defenseEnemyGrid.insert(actor)
       else if (veteranFriendlies?.has(actor) || this.externalThreatActors.has(actor) || actor.combatOwnership === 'player-personal') this.defenseTownGrid.insert(actor)
     }
+    // Co-op guests are never updated here, but enemies acquire them and a nearby guest wakes a held squad.
+    for (const partner of this.livingCoopPartners()) {
+      this.grid.insert(partner)
+      if (veteranField) this.defenseTownGrid.insert(partner)
+    }
     if (veteranField) this.veteranEngagedEnemyGrid.clear()
     if (veteranField && !veteranSurvival) {
       for (const squad of field.veteranEnemySquads) {
@@ -494,6 +502,7 @@ export class TownMissionCombat {
           const nearbyFriendly = this.defenseTownGrid.getNearbyInto(sensor.combatPosition, 50, this.neighbors)
             .some(actor => !actor.dead && (veteranFriendlies!.has(actor) || actor.combatOwnership === 'player-personal'))
           const playerNearby = !player.dead && sensor.combatPosition.distanceToSquared(player.combatPosition) <= 50 * 50
+            || this.livingCoopPartners().some(partner => sensor.combatPosition.distanceToSquared(partner.combatPosition) <= 50 * 50)
           const nearbyRoaming = warfareActive && squad.members.some(member => !member.dead
             && this.outskirtsGrid.getNearbyInto(member.combatPosition, 50, this.neighbors)
               .some(actor => !actor.dead && townWartimeHostile(member, actor)))
@@ -1241,6 +1250,7 @@ export class TownMissionCombat {
     commandActors.clear()
     for (const actor of this.town.commandActors?.() ?? []) commandActors.add(actor)
     for (const actor of this.town.raceActors?.() ?? []) commandActors.add(actor)
+    for (const actor of this.town.coopGuestSquads?.() ?? []) commandActors.add(actor)
     defense.updateFlow(dt, cameraYaw)
     this.town.updateCommandCue()
     if (defense.active?.kind === 'commander-four-gate-defense' && !defense.combatEnabled) {

@@ -41,7 +41,9 @@ export function personalMemberLoadout(member: CareerPersonalSquadMember, _factio
   const presets = characterFaction === 'roman'
     ? { melee: 'roman_heavy_infantry', spear: 'roman_spearman', ranged: 'roman_archer', mounted: 'roman_sword_cavalry', mountedRanged: 'roman_horse_archer' } as const
     : { melee: 'viking_berserker', spear: 'viking_spearman', ranged: 'viking_archer', mounted: 'viking_sword_cavalry', mountedRanged: 'viking_horse_archer' } as const
-  const presetId: UnitPresetId = equipment.mount ? equipment.ranged ? presets.mountedRanged : presets.mounted
+  // A Heavy Cavalry hire keeps the Heavy Cavalry preset (lance charge, shield) while it still rides with a melee weapon.
+  const presetId: UnitPresetId = member.heavyCavalry && equipment.mount && !equipment.ranged ? `${characterFaction}_heavy_cavalry`
+    : equipment.mount ? equipment.ranged ? presets.mountedRanged : presets.mounted
     : equipment.ranged ? presets.ranged : primaryWeapon?.combatKind === 'lance' ? presets.spear : presets.melee
   const hero = identity.heroArchetype ? { visualAssetId: identity.visualAssetId!, combatProfileId: identity.combatProfileId!,
     specialCombatProfile: identity.specialCombatProfile } : undefined

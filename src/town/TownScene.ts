@@ -192,6 +192,7 @@ import { applyTownSkillXp } from './TownSkillProgression'
 import { isAutonomousTownGuard, isCommanderFourGateHallTrooper } from './TownNativeGuardIdentity'
 import { TownOutskirtsWarfareController } from './TownOutskirtsWarfareController'
 import { personalMemberLoadout, TownPersonalSquadController } from './TownPersonalSquadController'
+import { preloadPersonalSquadMember } from '../career/PersonalSquadRuntime'
 import { commitTownProfile, type TownProfileChange } from './TownProfileCommit'
 import { TownProjectileObstacles } from './TownProjectileObstacles'
 import { appendPersonalRecruitmentConfigurator } from './TownRecruitmentPanel'
@@ -210,7 +211,7 @@ import { installTownStyles } from './TownUI'
 import { townWartimeHostile } from './TownWartime'
 import { TownWorld } from './TownWorld'
 import { coopSession } from '../coop/CoopLink'
-import { announceCoopScene, coopGuestCharacterAssets, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
+import { announceCoopScene, coopGuestCareerStorage, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
 import { commitCoopRaceAward, parseCoopRaceAward } from '../coop/CoopRaceAward'
 import { formatCoopTownResultNotice, parseCoopTownResult } from '../coop/CoopTownResult'
 import type { CombatDamageContext } from '../combat/CombatAttribution'
@@ -305,6 +306,8 @@ export class TownScene {
   private coopHostHostile = false
   /** Guest with its own Career save: services commit there, character-only (never the host's world). */
   private coopOwnSave = false
+  /** The guest's own career is this tab's co-op character, not a Career save: kept for this co-op only. */
+  private coopSessionCareer = false
   /** Guest: its own arrows in the host's Town; hits are forwarded like its melee. */
   private readonly coopGuestArrows: ArrowProjectile[] = []
   /** Purely visual co-op arrows (host/partner shots on guest, guest shots on host). */
@@ -481,8 +484,12 @@ export class TownScene {
       const playerHero = resolveCareerHeroAsset(profile)
       // Co-op guest: its own character (from its own save) walks in the host's Town.
       const coopCharacter = coopGuestCharacterAssets()
+      // Its own squad joins Town missions too, mirrored from the host: load those bodies, gear and mounts here as well.
+      const coopSquad = coopCharacter ? coopGuestOwnSquad() : []
       const coopPreload = coopCharacter ? [...(coopCharacter.hero ? [HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[coopCharacter.hero].descriptor)] : []),
-        prepareByzantineEquipment(coopCharacter.equipmentIds)] : []
+        prepareByzantineEquipment(coopCharacter.equipmentIds),
+        ...coopSquad.map(member => preloadPersonalSquadMember(member, member.characterFaction)),
+        ...(coopSquad.some(member => member.equipment.mount === 'armored-horse') ? [HorseAssetRegistry.preloadArmored(renderer)] : [])] : []
       const sceneContext = resolveCareerTownSceneContext(profile)
       // Veteran VI includes the opposing native population and may borrow home
       // residents. Resolve their actual civilian styles before queued spawning.
@@ -836,6 +843,7 @@ export class TownScene {
         personalSquad: () => this.personalSquad,
         patrol: () => this.patrol,
         raceActors: () => this.race?.actors ?? [],
+        coopGuestSquads: () => this.coopHost?.guestSquadActors ?? [],
         raceMounts: () => this.race?.allMounts ?? [],
         onActorMoved: npc => this.race?.observeActorMovement(npc),
         commandActors: () => {
@@ -1179,7 +1187,10 @@ export class TownScene {
       // The host reads every live actor in its Town; the guest only holds its mirrors.
       get npcs() { return guest ? town.coopGuestNpcs : NPC.live.collect(npc => inScene(npc.group), hostNpcs) },
       get mounts() { return guest ? town.coopGuestMounts : Mount.live.collect(mount => !mount.disposed && inScene(mount.group), hostMounts) },
-      arrows: this.coopVisualArrows, projectiles: true, selfUpdatesPuppets: true, guestSquad: false,
+      arrows: this.coopVisualArrows, projectiles: true, selfUpdatesPuppets: true,
+      // Guests bring their own squads into the host's Town missions (four-gate defense, field missions), not into peace.
+      get guestSquad() { return town.coopMissionTakesGuestSquads() },
+      guestSquadSpotClear: (x, z) => civilianBodyClear({ x, z }, town.world.obstacles, { radius: 1.1, height: 2.6 }),
       // Host: the four-gate defense, once the host's own claim is saved, by the host's saved result.
       ...(guest ? {} : { missionSettlement: () => {
         const active = town.profile.activeMission
@@ -1282,15 +1293,20 @@ export class TownScene {
     for (const npc of NPC.live.collect(() => true)) npc.group.removeFromParent()
     for (const mount of Mount.live.collect(mount => !own.has(mount))) mount.group.removeFromParent()
     // Services, equipment and mounts now use the guest's own save; the host's copy only built the world.
-    const ownStore = new CareerProfileStore(localStorage), ownProfile = ownStore.loadChecked().profile
+    // Without a Career save, this tab's co-op character (quick start) is the guest's own career for these services.
+    const ownStorage = coopGuestCareerStorage() ?? localStorage
+    const ownStore = new CareerProfileStore(ownStorage), ownProfile = ownStore.loadChecked().profile
     if (ownProfile) { this.store = ownStore; this.profile = ownProfile; this.coopPlayerSource = null; this.coopOwnSave = true }
+    this.coopSessionCareer = Boolean(ownProfile) && ownStorage !== localStorage
     // Stand beside the host instead of inside it.
     if (this.player.currentMount) { this.player.currentMount.group.position.x += 2.5; this.player.syncMountTransform() }
     else this.player.group.position.x += 2.5
     this.coopGuest = new CoopGuestMission(this.coopPort(true), reason => showCoopGuestEnd(reason))
+    // The host takes the squad only while it runs a Town mission; this guest commands it there like on a battlefield.
+    this.coopGuest.deploySquad(coopGuestOwnSquad())
+    this.bindCoopGuestCommands(this.coopGuest)
     // The host simulates the siege; this page's own vehicles give way to the host's mirror.
     if (this.defense instanceof CommanderFourGateDefenseController) this.defense.releaseForCoopGuest()
-    this.personalCommandUI?.setEnabled(false)
     this.player.onFireArrow = event => {
       const arrow = ArrowProjectile.acquire(this.scene, event.origin, event.direction, event.speed, event.damage, Faction.PLAYER, true, event.visualKind,
         { source: createPlayerCombatActorRef(this.player), weaponId: this.inventory.equippedRanged.id })
@@ -1327,13 +1343,43 @@ export class TownScene {
         const award = parseCoopRaceAward(message.award)
         if (!award) return
         // The one write to the guest's own save in co-op: this race's win.
-        const result = commitCoopRaceAward(award)
+        const result = commitCoopRaceAward(award, coopGuestCareerStorage() ?? localStorage)
         this.reloadCoopGuestProfile()
         this.coopGuestRaceText = 'merit' in result ? `你贏得賽馬！軍功 +${result.merit}（已存入你自己的生涯存檔）` : result.error
       }),
     )
     this.careerHud.clear()
     this.start()
+  }
+
+  /**
+   * Guest: the command menu drives only this guest's own squad mirrors; each order is forwarded to the host,
+   * which applies it to the real members (as on a battlefield, `Game._bindCoopGuestCommands`).
+   */
+  private bindCoopGuestCommands(guest: CoopGuestMission): void {
+    const faction = this.player.characterFaction
+    this.personalCommands?.close()
+    this.commandSelectionMarker?.dispose()
+    const formation = new FormationController(this.scene, this.camera, guest.ownSquad, this.world.terrainMesh,
+      this.world.obstacles, this.navigation, TOWN_NAVIGATION_BOUNDS)
+    formation.setBattleFormationLeader(() => this.player)
+    this.personalFormation = formation
+    this.personalCommandUI ??= new ArmyCommandUI(faction, this.hud)
+    const enabled = (): boolean => !this.player.dead && !this.panel && !this.equipment.visible
+    this.personalCommands = new ArmyCommandController(guest.ownSquad, faction, this.input, this.personalCommandUI, formation,
+      (order, _target, issued) => {
+        const voice = commanderCommandVoice(order, issued)
+        if (voice) sound?.playCommanderCommand(faction, voice)
+      },
+      'follow', enabled, this.inventory, 'squad', true, {
+        enabled,
+        issue: order => {
+          const accepted = order === 'follow' && guest.requestFollow()
+          if (accepted) sound?.playCareerMissionVoice(faction, 'follow')
+          return accepted
+        },
+      })
+    this.commandSelectionMarker = new ArmyCommandSelectionMarker(this.scene, this.personalCommands)
   }
 
   /** Guest: the host went into the tutorial; services stay open on the guest's own save until it returns. */
@@ -1383,6 +1429,10 @@ export class TownScene {
 
   /** Guest frame: own walking/riding and the host's mirrored Town; no services, combat or mission rules. */
   private updateCoopGuestTown(dt: number): void {
+    // The guest's own clock: mount impact cooldowns read it (the host's ready frame never runs here).
+    this.elapsed += dt
+    // Q / backquote: orders for this guest's own squad, once the host's Town mission brought it in.
+    if (!this.panel && !this.equipment.visible && !this.player.dead && this.personalCommands?.update()) this.player.clearTownAction()
     if (!this.panel && !this.equipment.visible) {
       this.orbit.update(this.input, dt, this.world.obstacles)
       if (!this.player.dead) this.player.update(dt, this.input, this.orbit.cameraYaw, this.orbit.getAimPoint(new THREE.Vector3()),
@@ -1394,6 +1444,7 @@ export class TownScene {
     this.keepCoopBorrowedMount()
     this.careerMounts.update(dt)
     this.coopGuest!.updateWorld(dt)
+    this.personalCommands?.postUpdate()
     this.updateCoopAwayStandIns(dt)
     this.syncCoopServiceMarkers()
     this.updateCoopGuestCombat(dt)
@@ -1445,6 +1496,12 @@ export class TownScene {
       && !this.spawnErrorShown && !this.deploymentFailed && !this.profile.activeRace && !this.retirementFinale?.active)
   }
 
+  /** Host: a Town mission is running, so guests' own squads fight in it. */
+  private coopMissionTakesGuestSquads(): boolean {
+    const active = this.profile.activeMission
+    return Boolean(this.defense?.active || active && !active.result)
+  }
+
   /** Host: the guests' living proxies, targets and fighters in a hostile Town. */
   private get coopPartners(): NPC[] {
     return this.coopHost?.guestProxies.filter(proxy => !proxy.dead) ?? []
@@ -1479,6 +1536,9 @@ export class TownScene {
     }
     if (this.defense?.active || this.isProtectedTownAlly(target) || !this.prepareDamage()) return
     const result = target instanceof NPC ? damageNpc(target, amount, context) : damageMount(target, amount, context)
+    // A guest's charge throws the resident back from the guest's own mount, as the host's charge does from its own.
+    if (context.method === 'mount-impact' && target instanceof NPC && result.hitSuccess && !result.isMountHit && partner.mount)
+      applyMountImpactKnockback(partner.mount, target, { obstacles: this.world.obstacles, worldBound: getScenePlayableWorldBound(this.scene) })
     if (result.appliedDamage > 0) this.damageNumbers.spawn(result.appliedDamage, (target instanceof NPC ? target.combatPosition : target.group.position).clone())
     this.activateHostility(); this.persistCasualties()
   }
@@ -1527,6 +1587,18 @@ export class TownScene {
     const shieldBashLanded = player.consumeShieldBashImpact()
     if (player.dead) { player.consumeFistStrikes(); return }
     const source = createPlayerCombatActorRef(player)
+    // A charge tramples like the host's own: the hit goes to the host, which applies it under the Town's rules.
+    const playerMount = player.currentMount
+    if (playerMount && !playerMount.dead) for (const target of targets) {
+      if (!checkMountImpact(playerMount, target.combatPosition, .5)) continue
+      applyMountImpactDamage(playerMount, target, target.combatPosition, this.elapsed, amount => {
+        const result = damageNpc(target, Math.round(amount * this.skills.getMountedImpactMultiplier()),
+          { source, method: 'mount-impact', contact: { kind: 'body', time: 0, target } })
+        if (!result.hitSuccess || result.appliedDamage <= 0) return
+        this.damageNumbers.spawn(result.appliedDamage, target.combatPosition.clone().add(new THREE.Vector3(0, 1, 0)))
+        sound?.playHorseImpact(target.currentLod, true, target.combatPosition)
+      })
+    }
     // The host owns these soldiers' guard; the guest's shove only sends its damage.
     if (shieldBashLanded) resolveShieldBash(player.combatPosition, player.facingYaw, targets, {
       canBreakGuard: false,
@@ -4827,7 +4899,7 @@ export class TownScene {
    * captured into it, unlike the ordinary Town commit.
    */
   private commitCoopGuestProfile(profile: CareerProfile): boolean {
-    if (!this.coopOwnSave) { this.notice = '這台電腦沒有生涯存檔，合作時不能用城鎮服務。'; return false }
+    if (!this.coopOwnSave) { this.notice = '這台電腦沒有生涯存檔，也還沒選出征身分，合作時不能用城鎮服務。'; return false }
     const latest = this.store.loadChecked()
     if (latest.error || !latest.profile || latest.profile.tutorial?.careerId !== this.profile.tutorial?.careerId
       || profile.tutorial?.careerId !== this.profile.tutorial?.careerId) {
@@ -5240,18 +5312,22 @@ export class TownScene {
             : { tone: 'info', title: 'Q / 反引號 指揮部隊' },
       })
     } else if (this.coopGuest) {
-      // The co-op guest sees no host ranks, merit or command lines it cannot use.
+      // The co-op guest sees its own character, never the host's rank or merit (this.profile is the host's
+      // world without a save of the guest's own), and no command lines it cannot use.
+      const own = this.coopOwnSave ? this.profile : this.coopPlayerSource?.read() ?? this.profile
       this.careerHud.render({
         mode: 'coop',
         hidden: compactDefense,
         faction,
         location: '合作模式 · 主機城鎮',
-        rankLabel: CAREER_RANK_LABELS[this.profile.rank],
-        availableMerit: this.profile.availableMerit,
-        totalMerit: this.profile.totalMerit,
+        rankLabel: CAREER_RANK_LABELS[own.rank],
+        availableMerit: own.availableMerit,
+        totalMerit: own.totalMerit,
         banner: this.coopHostHostile
           ? { tone: 'alert', title: '全鎮追擊中 · 服務暫停' }
-          : { tone: 'info', title: '可使用商店、坐騎、HR 與晉升', detail: '任務由主機接取' },
+          : this.coopOwnSave ? { tone: 'info', title: '可使用商店、坐騎、HR 與晉升',
+            detail: this.coopSessionCareer ? '這次合作的角色，離開分頁後不保留 · 任務由主機接取' : '任務由主機接取' }
+            : { tone: 'info', title: '沒有生涯存檔：城鎮服務不開放', detail: 'Tab 背包照常可用 · 任務由主機接取' },
       })
     } else {
       const squads: TownCareerHudSquad[] = []

@@ -20,7 +20,7 @@
 
 ## 角色與模擬
 
-- 客機 Player 由 `coopGuestPlayerSource` 從**客機自己的存檔**建立（外觀、英雄／Tier、HP、技能、裝備、坐騎），並帶入主機目前任務／賽馬狀態；客機沒有可讀的生涯存檔時改用主機陣營的全新新兵（進度只留在本頁），絕不沿用主機角色。場景內換裝或換坐騎只存在這一頁記憶體；技能以 `commitCoopGuestSkills` 只寫回 `skills`（逐項保留較高進度，存檔已換成別的生涯就不寫）。
+- 客機 Player 由 `coopGuestPlayerSource` 從**客機自己的存檔**建立（外觀、英雄／Tier、HP、技能、裝備、坐騎），並帶入主機目前任務／賽馬狀態；客機沒有可讀的生涯存檔時，等待畫面先讓客機選出征身分（`CoopGuestQuickStart`：文明、滿等指揮官、每種武器與盾牌的最強款（`strongestItemIds`）與全部坐騎進背包、私兵階級／兵種／重騎／人數），選擇只存在本分頁 session（`COOP_GUEST_QUICK_START_KEY`，launch 切換 session 時保留），由 `buildCoopGuestQuickStartProfile` 建出角色與私兵，存成本分頁的 session 生涯（`COOP_GUEST_SESSION_CAREER_KEY`，經 `coopGuestSessionCareerStorage` 以 `CareerProfileStore` 讀寫），城鎮服務、軍功、賽馬獎勵與技能都寫進它（`coopGuestCareerStorage`），跨場景保留、離開分頁即消失，不寫任何生涯存檔；選定前收到的主機 launch 先暫停（`listenForCoopLaunch`），選定後才跟上。沒有選擇時才退回主機陣營的全新新兵。絕不沿用主機角色。場景內換裝或換坐騎只存在這一頁記憶體；技能以 `commitCoopGuestSkills` 只寫回 `skills`（逐項保留較高進度，存檔已換成別的生涯就不寫）。
 - 主機先載入客機英雄與裝備再建傀儡（`lookReady`），傀儡最大 HP 用客機實際值（`applyCoopMaxHp`）；各場景以 `coopGuestCharacterAssets` 預載。
 - `CoopHostMission`：每個 NPC／坐騎分配 wire ID，生成訊息帶 `NPC.networkDescriptor` 與目前武裝，武裝改變時重送。每個客機座位一個 slot（傀儡、坐騎、私兵、戰績、已送出的 actor／建物 HP），生成與快照逐座位送出，快照的客機 HP 是該座位自己的。每位客機另外收到**其他客機**的傀儡與坐騎（`partner`，只供顯示與碰撞，命中不受理）與其他客機的投射物。敵軍照一般規則鎖定並傷害傀儡。客機的命中由主機以該座位的傀儡為來源經 `damageNpc`／`damageMount` 套用。客機斷線只移除它的傀儡與私兵，戰績留著供重連。場景以 `guestProxies`／`seatOf`／`proxyOf` 取得各座位傀儡；`applyGuestHit`／`applyGuestStructureHit` 帶出手的傀儡。
 - `CoopGuestMission`：建出場景後移除本機 NPC 與坐騎（只留自己的坐騎），略過生成排程、任務規則、`battleController` 與 AI，由 `updateWorld` 套用快照。`NPC.updateCoopPuppet`／`Mount.updateCoopPuppet` 只負責呈現。`DamageRouter.setDamageInterceptor` 把客機 Player 的命中轉給主機，回傳結果只用於畫面回饋。客機 HP 以主機為準，**只有墜落傷害**在本機先扣再同步。投射物只用顯示用的 `ArrowProjectile`。
@@ -35,7 +35,7 @@
 ## 指揮權
 
 - 任務屬於主機：主機照單人規則指揮正式部隊與自己的 HR；客機只能指揮自己的 HR 私兵。
-- 客機私兵來自客機存檔（`coopGuestOwnSquad`，唯讀），由主機以 `spawnPersonalSquadActor` 生成並模擬；不帶 `player-personal` ownership，`ArmyCommandController._acceptsNpc` 一律拒絕，主機選單碰不到。客機用只操作 `CoopGuestMission.ownSquad` 鏡像的指揮控制器，命令轉送主機套用；Follow 改為跟隨主機上的客機傀儡。客機列陣 command ID 依座位加偏移（`guestFormationId`），避免與主機及其他客機衝突。
+- 客機私兵來自客機存檔或本分頁的出征身分（`coopGuestOwnSquad`，唯讀），由主機以 `spawnPersonalSquadActor` 生成並模擬（主機先收下名單，場景的 `guestSquad` 允許時才生成：戰場隨時、城鎮只在任務期間；生成點用 `guestSquadSpot` 在客機身後找 `guestSquadSpotClear` 判定的空位，城鎮以 `civilianBodyClear` 判定；城鎮任務中由 `TownMissionCombat` 的 `coopGuestSquads` 當指揮部隊模擬）；不帶 `player-personal` ownership，`ArmyCommandController._acceptsNpc` 一律拒絕，主機選單碰不到。客機用只操作 `CoopGuestMission.ownSquad` 鏡像的指揮控制器，命令轉送主機套用；Follow 改為跟隨主機上的客機傀儡。客機列陣 command ID 依座位加偏移（`guestFormationId`），避免與主機及其他客機衝突。
 
 ## 城鎮
 
@@ -43,7 +43,7 @@
 - 客機在城鎮不能接任務、使用 Tab／Q 或指揮。可騎自己或本頁的馬（`keepCoopBorrowedMount`）；借馬廄馬時以 `stable:<index>` 回報，主機 `syncCoopLentHorse` 把每位客機借走的馬移出場景，歸還後放回；`townState.lent` 告知各客機哪些馬已被其他隊友借走，那些馬不能再借（同一匹以低座位優先）。
 - 主機開選單時，隊友在線且無結果、賽馬或退休終局，`coopWorldKeepsRunning` 讓城鎮照常模擬、只暫停主機操作；結算與返城仍等選單關閉。
 - 城鎮敵對（同進退）：客機命中由 `coopGuestHitsTown` 依主機出手的同一分流處理——敵方 NPC／坐騎走 `hitFieldNpc`／`hitBattlefieldMount`，居民與城鎮動物走 `prepareDamage` → 傷害 → `activateHostility` → `persistCasualties`，所以任一方打居民都觸發全鎮追擊。`combatAllegiancesHostile` 把傀儡視為玩家方；`TownMissionCombat` 把所有活傀儡（`coopPartners`）加入名冊、grid 與敵方對手清單，命中經 `damageCoopPartner`（帶被打的傀儡）。`coopTeamDown`：所有玩家都倒下才 `player_defeated`。主機結算後送 `townResult`，客機僅以 `formatCoopTownResultNotice` 顯示結果通知，不寫入或強制叛變客機自己的單人存檔。
-- 客機服務：`TownScene` 的 `store`／`profile` 換成客機自己的，商店、坐騎、HR、晉升、Tab 裝備照原規則，但改走 `commitCoopGuestProfile`——**只寫角色與技能，不寫城鎮世界**（指揮隊、巡邏、巨鷹駐軍、私兵部署、任務）。接任務、教學、劇情與退役對客機關閉；敵對時服務暫停（`townState`）；找服務 NPC 用主機鏡像位置（`servicePoint`），服務問號也移到對應的鏡像 NPC 上、依客機的 `serviceAvailable` 顯示。主機離席（`hostAway`）時城鎮視為和平、服務全開；主機沒鏡像過的服務居民由客機本頁的居民原地待命代替。沒有生涯存檔的客機不開放服務。
+- 客機服務：`TownScene` 的 `store`／`profile` 換成客機自己的，商店、坐騎、HR、晉升、Tab 裝備照原規則，但改走 `commitCoopGuestProfile`——**只寫角色與技能，不寫城鎮世界**（指揮隊、巡邏、巨鷹駐軍、私兵部署、任務）。接任務、教學、劇情與退役對客機關閉；敵對時服務暫停（`townState`）；找服務 NPC 用主機鏡像位置（`servicePoint`），服務問號也移到對應的鏡像 NPC 上、依客機的 `serviceAvailable` 顯示。主機離席（`hostAway`）時城鎮視為和平、服務全開；主機沒鏡像過的服務居民由客機本頁的居民原地待命代替。沒有生涯存檔、也沒選出征身分的客機不開放服務；選了出征身分的客機以本分頁的 session 生涯使用服務。
 
 ## 客機軍功（各算各的）
 

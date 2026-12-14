@@ -1292,7 +1292,8 @@ export class CareerArenaCombatScene {
     const guest = this.coopGuest!
     guest.updateWorld(dt)
     this.resolveBodies()
-    separateLocalPlayerFromPeers(this.player, guest.peerBodies, this.arena.obstacles)
+    // The host's opponents are solid too: the guest only moves itself out of them.
+    separateLocalPlayerFromPeers(this.player, [...guest.peerBodies, ...guest.targets], this.arena.obstacles)
     this.melee()
     this.mountImpacts()
     // A sword pickup is a request; the host claims it and the next prison state arms this Player.
