@@ -243,7 +243,7 @@ export class TownMissionBoard {
       const availability = getTieredFourGateDefenseAvailability(this.host.profile, definition.id)
       const roleNote = definition.leadsAssignedSquad
         ? `可從全部 ${definition.selectableSquadIds.length} 支守城部隊中擇一領導，並可攜帶 HR 私兵；備戰 ${definition.preparationSeconds} 秒。`
-        : `可從 ${definition.selectableSquadIds.length} 支守城部隊中擇一加入，無指揮權；開局直接部署在該部隊旁，備戰 ${definition.preparationSeconds} 秒。`
+        : `可從 ${definition.selectableSquadIds.length} 支守城部隊中擇一加入，不指揮守軍（有 HR 私兵會一同參戰）；開局直接部署在該部隊旁，備戰 ${definition.preparationSeconds} 秒。`
       const row = missionCard(
         this.host.profile.faction,
         definition.name,
@@ -268,7 +268,7 @@ export class TownMissionBoard {
     const summary = document.createElement('p'); summary.className = 'town-summary'
     summary.textContent = definition.leadsAssignedSquad
       ? `開局將直接部署在你所選部隊旁（備戰 ${definition.preparationSeconds} 秒，可按 H 跳過）。按 Q 只能指揮所選部隊與你的 HR 私兵，其餘部隊交由守城 AI 作戰。`
-      : `開局將直接部署在你所選部隊旁（備戰 ${definition.preparationSeconds} 秒，可按 H 跳過）。此身分無指揮權，戰死後可繼續觀戰。`
+      : `開局將直接部署在你所選部隊旁（備戰 ${definition.preparationSeconds} 秒，可按 H 跳過）。此身分不指揮守軍；若有 HR 私兵，可按 Q 指揮私兵。戰死後可繼續觀戰。`
     panel.append(summary)
     const list = document.createElement('div'); list.className = 'town-products'; panel.append(list)
     for (const option of selectableFourGateSquadOptions(definition.id)) {

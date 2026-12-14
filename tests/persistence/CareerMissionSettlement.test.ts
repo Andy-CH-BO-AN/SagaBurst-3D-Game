@@ -136,7 +136,7 @@ describe('Town mission settlement transactions', () => {
     expect(stored.personalSquad?.members).toHaveLength(30)
   })
 
-  it('lets a Commander with private HR soldiers accept the commandless Soldier four-gate and leaves the squad home', () => {
+  it('lets a Commander accept the Soldier four-gate through the real town save with the private HR squad joining', () => {
     const h = fixture()
     const peaceful = cloneCareerProfile(h.read())
     delete peaceful.activeMission
@@ -154,8 +154,8 @@ describe('Town mission settlement transactions', () => {
 
     const stored = h.store.loadChecked().profile!
     expect(stored.activeMission?.templateId).toBe(SOLDIER_FOUR_GATE_DEFENSE_ID)
-    expect(stored.activeMission?.personalSquad).toBeUndefined()
-    expect(stored.personalSquad?.members.map(member => member.id)).toEqual(['personal:hr-1'])
+    expect(stored.activeMission?.personalSquad?.memberIds).toEqual(['personal:hr-1'])
+    expect(stored.activeMission?.officialSquad).toBeUndefined()
   })
 
   it('saves the accepted native body before a field transition and publishes nothing on a rejected write', () => {
