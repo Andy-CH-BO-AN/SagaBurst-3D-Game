@@ -164,6 +164,14 @@ const MOUNT_NAMES: Partial<Record<string, string>> = { 'armored-horse': '重甲�
 const ROLE_NAMES: Record<PersonalRecruitmentRole, string> = { archer: '弓兵', swordsman: '劍兵', javelin: '標槍兵', axeman: '斧兵', spearman: '槍兵' }
 const SQUAD_TIER_NAMES: Record<CharacterTier, string> = { 1: '新兵', 2: '士兵', 3: '老兵', 4: '隊長', 5: '統帥（最強）' }
 
+/** Every civilization's strongest gear goes in the pack; only what is worn at the start follows the faction. */
+function bestGearLine(roman: boolean): string {
+  const ids = strongestItemIds()
+  const tier = (id: string): number => (WEAPONS[id] ?? ARMORS[id])?.tier ?? 0
+  const lower = ids.filter(id => tier(id) < 5).map(id => `T${tier(id)} ${(WEAPONS[id] ?? ARMORS[id])!.name.split(' ')[0]}`)
+  return `不分文明，T5 武器與盾牌全部 ${ids.length - lower.length} 件${lower.length ? `，加上沒有 T5 的${lower.join('、')}` : ''}；先裝上${roman ? '帝國終誓與月桂聖壁' : '戰貓裂爪斧與戰貓怒嚎盾'}`
+}
+
 /** One line per part of the start, for the guest's roster card. */
 export function describeCoopGuestQuickStart(choice: CoopGuestQuickStart): { label: string; value: string }[] {
   const roman = choice.faction === 'roman'
@@ -171,7 +179,7 @@ export function describeCoopGuestQuickStart(choice: CoopGuestQuickStart): { labe
   const kit = squad?.heavyCavalry ? resolvePersonalRecruitment(choice.faction, quickStartRecruitmentChoice(choice.faction, squad))?.equipment : undefined
   return [
     { label: '身分', value: `${roman ? '羅馬' : '維京'} · ${choice.maxLevel ? '指揮官 · 技能全滿' : '新兵 · 技能從頭練'}` },
-    { label: '背包裝備', value: choice.bestGear ? `每種武器與盾牌的最強款（${strongestItemIds().length} 件），已裝上 ${roman ? '帝國終誓與月桂聖壁' : '戰貓裂爪斧與戰貓怒嚎盾'}` : '沒有' },
+    { label: '背包裝備', value: choice.bestGear ? bestGearLine(roman) : '沒有' },
     { label: '背包坐騎', value: choice.allMounts ? `全部 ${PLAYER_MOUNT_IDS.length} 種，騎著${roman ? '重甲戰馬' : '雪豹'}出發` : '沒有' },
     { label: '私兵', value: !squad ? '沒有'
       : `${squad.count} 名 T${squad.tier}${squad.tier === 5 ? '（最強）' : ''} ${squad.heavyCavalry ? `重騎兵（${kit?.mount ? MOUNT_NAMES[kit.mount] ?? '戰馬' : '戰馬'}・騎槍・盾）` : `${SQUAD_TIER_NAMES[squad.tier]}・${ROLE_NAMES[squad.role]}`}` },

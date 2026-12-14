@@ -441,7 +441,7 @@ function quickStartPicker(): { node: HTMLElement, dispose: () => void } {
       row('文明', '你的外觀與兵種；跟主機不同陣營也能並肩作戰。',
         segmented('文明', [['roman', '羅馬'], ['viking', '維京']] as const, draft.faction, faction => update({ faction }))),
       row('滿等指揮官', '直接任命為指揮官，所有兵種職業解鎖、技能全滿。', yesNo('滿等指揮官', draft.maxLevel, maxLevel => update({ maxLevel }))),
-      row('全部最強裝備', '每種武器與盾牌的最強款都放進背包，進場後按 Tab 自己挑。', yesNo('全部最強裝備', draft.bestGear, bestGear => update({ bestGear }))),
+      row('全部最強裝備', '不分文明，所有 T5 武器與盾牌都放進背包（標槍沒有 T5，給最強的一把），進場後按 Tab 自己挑。', yesNo('全部最強裝備', draft.bestGear, bestGear => update({ bestGear }))),
       row('全部坐騎', '每種坐騎都放進背包，進場後按 Tab → 坐騎自己挑。', yesNo('全部坐騎', draft.allMounts, allMounts => update({ allMounts }))),
       row('私兵', '只有你能指揮的私兵，裝備照兵種預設。',
         yesNo('私兵', Boolean(squad), on => update({ squad: on ? fullQuickStart(draft.faction).squad : null })), squadSub))
