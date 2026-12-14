@@ -1301,11 +1301,11 @@ export class TownScene {
     if (this.player.currentMount) { this.player.currentMount.group.position.x += 2.5; this.player.syncMountTransform() }
     else this.player.group.position.x += 2.5
     this.coopGuest = new CoopGuestMission(this.coopPort(true), reason => showCoopGuestEnd(reason))
-    // The host takes the squad only while it runs a Town mission; it follows this guest there.
+    // The host takes the squad only while it runs a Town mission; this guest commands it there like on a battlefield.
     this.coopGuest.deploySquad(coopGuestOwnSquad())
+    this.bindCoopGuestCommands(this.coopGuest)
     // The host simulates the siege; this page's own vehicles give way to the host's mirror.
     if (this.defense instanceof CommanderFourGateDefenseController) this.defense.releaseForCoopGuest()
-    this.personalCommandUI?.setEnabled(false)
     this.player.onFireArrow = event => {
       const arrow = ArrowProjectile.acquire(this.scene, event.origin, event.direction, event.speed, event.damage, Faction.PLAYER, true, event.visualKind,
         { source: createPlayerCombatActorRef(this.player), weaponId: this.inventory.equippedRanged.id })
@@ -1349,6 +1349,36 @@ export class TownScene {
     )
     this.careerHud.clear()
     this.start()
+  }
+
+  /**
+   * Guest: the command menu drives only this guest's own squad mirrors; each order is forwarded to the host,
+   * which applies it to the real members (as on a battlefield, `Game._bindCoopGuestCommands`).
+   */
+  private bindCoopGuestCommands(guest: CoopGuestMission): void {
+    const faction = this.player.characterFaction
+    this.personalCommands?.close()
+    this.commandSelectionMarker?.dispose()
+    const formation = new FormationController(this.scene, this.camera, guest.ownSquad, this.world.terrainMesh,
+      this.world.obstacles, this.navigation, TOWN_NAVIGATION_BOUNDS)
+    formation.setBattleFormationLeader(() => this.player)
+    this.personalFormation = formation
+    this.personalCommandUI ??= new ArmyCommandUI(faction, this.hud)
+    const enabled = (): boolean => !this.player.dead && !this.panel && !this.equipment.visible
+    this.personalCommands = new ArmyCommandController(guest.ownSquad, faction, this.input, this.personalCommandUI, formation,
+      (order, _target, issued) => {
+        const voice = commanderCommandVoice(order, issued)
+        if (voice) sound?.playCommanderCommand(faction, voice)
+      },
+      'follow', enabled, this.inventory, 'squad', true, {
+        enabled,
+        issue: order => {
+          const accepted = order === 'follow' && guest.requestFollow()
+          if (accepted) sound?.playCareerMissionVoice(faction, 'follow')
+          return accepted
+        },
+      })
+    this.commandSelectionMarker = new ArmyCommandSelectionMarker(this.scene, this.personalCommands)
   }
 
   /** Guest: the host went into the tutorial; services stay open on the guest's own save until it returns. */
@@ -1400,6 +1430,8 @@ export class TownScene {
   private updateCoopGuestTown(dt: number): void {
     // The guest's own clock: mount impact cooldowns read it (the host's ready frame never runs here).
     this.elapsed += dt
+    // Q / backquote: orders for this guest's own squad, once the host's Town mission brought it in.
+    if (!this.panel && !this.equipment.visible && !this.player.dead && this.personalCommands?.update()) this.player.clearTownAction()
     if (!this.panel && !this.equipment.visible) {
       this.orbit.update(this.input, dt, this.world.obstacles)
       if (!this.player.dead) this.player.update(dt, this.input, this.orbit.cameraYaw, this.orbit.getAimPoint(new THREE.Vector3()),
@@ -1411,6 +1443,7 @@ export class TownScene {
     this.keepCoopBorrowedMount()
     this.careerMounts.update(dt)
     this.coopGuest!.updateWorld(dt)
+    this.personalCommands?.postUpdate()
     this.updateCoopAwayStandIns(dt)
     this.syncCoopServiceMarkers()
     this.updateCoopGuestCombat(dt)
