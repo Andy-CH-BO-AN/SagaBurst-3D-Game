@@ -3,14 +3,14 @@ import { Vector3 } from 'three'
 import { allocateTownSiegeCrews, createTownSiegeCrewSlots, townSiegeFrame, TOWN_FOUR_GATE_SIEGE_LANES, TOWN_SOUTH_GATE_SIEGE_LANES, type TownSiegeRampAssignment } from '../../src/career/TownFourGateSiegePolicy'
 import { parseTownFourGateSiegeCheckpoint, type TownFourGateSiegeCheckpoint } from '../../src/career/TownFourGateSiegeCheckpoint'
 import { TownGateBreachPolicy } from '../../src/career/TownGateBreachPolicy'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { createActiveCareerMission } from '../../src/career/CareerMissionState'
 import { cloneCareerProfile, createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
 
 import { captureBorrowedCharacterIdentities, resolveBorrowedCharacterIdentity } from '../../src/career/CareerBorrowedIdentity'
 
-import { CAREER_STORAGE_KEY, CareerProfileStore } from '../../src/career/CareerProfileStore'
+import { CAREER_STORAGE_KEY, CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
 import { MemoryStorage } from '../helpers/memoryStorage'
 import { createFourGateDefenseProfile } from '../helpers/commanderFourGateDefenseFixture'
 import { townSiege } from '../helpers/townSiegeDoubles'
@@ -101,6 +101,31 @@ describe('siege checkpoint ownership', () => {
     const preparing = createFourGateDefenseProfile('PREPARING'), state = preparing.activeMission!.fourGateDefense!
     expect(parseCommanderFourGateDefenseState(state, defenseParseContext(preparing))?.phase).toBe('PREPARING')
     expect(parseCommanderFourGateDefenseState({ ...state, heavyCavalryCharged: true }, defenseParseContext(preparing))).toBeUndefined()
+  })
+
+  it('writes a Commander V save once, unchanged, and serves the next save and load without parsing it again', () => {
+    const profile = createFourGateDefenseProfile('PREPARING'), storage = new MemoryStorage(), store = new CareerProfileStore(storage)
+    expect(store.save(profile)).toBe(true)
+    const bytes = storage.getItem(CAREER_STORAGE_KEY)!
+    // Byte for byte what the former parse, clone and stringify path wrote.
+    expect(bytes).toBe(JSON.stringify(cloneCareerProfile(parseCareerProfile(profile)!)))
+    // The remembered profile owns its objects: rewriting every object the caller still holds changes nothing.
+    const seen = new Set<object>(), visit = (value: unknown): void => {
+      if (!value || typeof value !== 'object' || seen.has(value)) return
+      seen.add(value)
+      for (const child of Object.values(value)) visit(child)
+      if (Array.isArray(value)) value.push('caller-edit')
+      else (value as Record<string, unknown>).callerEdit = true
+    }
+    visit(profile)
+    const parse = vi.spyOn(JSON, 'parse')
+    const loaded = store.load()
+    expect(store.save(loaded!)).toBe(true)
+    expect(parse).not.toHaveBeenCalled()
+    parse.mockRestore()
+    expect(storage.getItem(CAREER_STORAGE_KEY)).toBe(bytes)
+    // A cold reader of the same bytes sees exactly the profile the store answered with.
+    expect(loaded).toStrictEqual(new CareerProfileStore(new MemoryStorage({ initialValues: [[CAREER_STORAGE_KEY, bytes]] })).load())
   })
 
   it('fails closed on a same-size forged Commander target roster without deleting the corrupt saved mission', () => {

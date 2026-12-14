@@ -391,7 +391,8 @@ export function careerWithoutRejectedFourGateMission(value: unknown): CareerProf
 }
 
 /** Last stored bytes parsed per Storage. parseCareerProfile is a pure function of the bytes, so
- * identical bytes reuse its result; the cached profile is never handed out or mutated. */
+ * identical bytes reuse its result; save() records the profile it just wrote the same way. The
+ * cached profile is never handed out or mutated. */
 const parsedStoredBytes = new WeakMap<Storage, { bytes: string; profile: CareerProfile | null }>()
 
 /** Throws like JSON.parse for unreadable bytes; a rejected profile is null. */
@@ -480,23 +481,25 @@ export class CareerProfileStore {
         && !parsed.activeOutpostMission?.officialSquad) return false
       if ((profile.activeMission?.kind === HEAVY_FIELD_KIND || (typeof profile.activeMission?.templateId === 'string' && isHeavyFieldMissionId(profile.activeMission.templateId)))
         && !parsed.activeMission) return false
-      const cloneStart = devTelemetry ? performance.now() : 0
-      const cloned = cloneCareerProfile(parsed)
-      const cloneMs = devTelemetry ? performance.now() - cloneStart : 0
+      // parseCareerProfile already returns a fresh profile with no object shared with the caller,
+      // so it is serialized as is. Rereading these bytes yields this same profile, so it becomes the
+      // cached parse and the next save or load skips parsing them again.
       const stringifyStart = devTelemetry ? performance.now() : 0
-      const serialized = JSON.stringify(cloned)
+      const serialized = JSON.stringify(parsed)
       const stringifyMs = devTelemetry ? performance.now() - stringifyStart : 0
       const setItemStart = devTelemetry ? performance.now() : 0
       this.storage.setItem(
         CAREER_STORAGE_KEY,
         serialized,
       )
+      parsedStoredBytes.set(this.storage, { bytes: serialized, profile: parsed })
       if (devTelemetry) {
         const now = performance.now()
         recordDevCareerSaveTelemetry({
           atMs: now,
           parseMs,
-          cloneMs,
+          // Kept for benchmark comparisons with older runs; save no longer clones.
+          cloneMs: 0,
           stringifyMs,
           setItemMs: now - setItemStart,
           totalMs: now - totalStart,
