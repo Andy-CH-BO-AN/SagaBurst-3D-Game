@@ -629,6 +629,13 @@ export class Mount {
     this.eagleAttack?.cancel()
   }
 
+  /** A body built ahead of its spawn and never yet updated takes the point it would have been built at. */
+  relocateUnspawned(x: number, z: number, y?: number): void {
+    this.group.position.set(x, y ?? getTerrainHeight(x, z), z)
+    this.previousPosition.copy(this.group.position)
+    this._pickWanderTarget()
+  }
+
   /** `y` keeps a mount on a raised floor (e.g. inside a hall); omitted, it stands on the terrain. */
   restoreForTown(x: number, z: number, yaw: number, y?: number): void {
     this.riderNpc = null

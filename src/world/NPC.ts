@@ -252,6 +252,13 @@ const BATTLE_RIDER_TURN_RATE = 2.5
 const BATTLE_RANGED_SEAT_LEASH_SQ = 2.5 * 2.5
 export const NPC_NEIGHBOR_QUERY_RADIUS = 2.0
 
+/** Spawn point (on the terrain unless placed on a floor) and the two patrol points beside it. */
+function npcSpawnWaypoints(x: number, z: number, y?: number): THREE.Vector3[] {
+  return [new THREE.Vector3(x, y ?? getTerrainHeight(x, z), z),
+    new THREE.Vector3(x - 10, getTerrainHeight(x - 10, z - 8), z - 8),
+    new THREE.Vector3(x + 8, getTerrainHeight(x + 8, z - 12), z - 12)]
+}
+
 export function computeDeterministicPhase(spawnX: number, spawnZ: number, name: string): number {
   let hash = 2166136261 >>> 0
   for (let i = 0; i < name.length; i++) {
@@ -721,7 +728,7 @@ export class NPC {
   private _cachedTargetNpc: NPC | null = null
   private _targetAcquisitionInitialized: boolean = false
   private readonly targetReacquire = new TargetReacquireSchedule()
-  private readonly _initialStaggerPhase: number
+  private _initialStaggerPhase: number
   private readonly _detourWaypoint = new THREE.Vector3()
   private readonly _detourProgressAnchor = new THREE.Vector3()
   private _detourActive = false
@@ -1164,13 +1171,7 @@ export class NPC {
     this.rangedActive = Boolean(this.rangedWeaponId)
     this._syncActiveMeleeEquipment()
 
-    // Calibrate waypoints to terrain height
-    const baseTerrainY = spawnPlacement?.y ?? getTerrainHeight(spawnX, spawnZ)
-    const basePos = new THREE.Vector3(spawnX, baseTerrainY, spawnZ)
-
-    const wp1 = new THREE.Vector3(spawnX - 10, getTerrainHeight(spawnX - 10, spawnZ - 8), spawnZ - 8)
-    const wp2 = new THREE.Vector3(spawnX + 8, getTerrainHeight(spawnX + 8, spawnZ - 12), spawnZ - 12)
-    this.waypoints = [basePos.clone(), wp1, wp2]
+    this.waypoints = npcSpawnWaypoints(spawnX, spawnZ, spawnPlacement?.y)
 
     this.group = new THREE.Group()
     NPC.live.add(this)
@@ -1276,8 +1277,18 @@ export class NPC {
     this.alertSprite.visible = false
     this.group.add(this.alertSprite)
 
-    this.group.position.copy(basePos)
+    this.group.position.copy(this.waypoints[0])
     scene.add(this.group)
+  }
+
+  /** A body built ahead of its spawn and never yet updated takes the spawn point it would have been built at. */
+  relocateUnspawned(x: number, z: number, y?: number): void {
+    this.spawnX = x
+    this.spawnZ = z
+    this.networkDescriptor.x = x; this.networkDescriptor.z = z; this.networkDescriptor.y = y
+    this._initialStaggerPhase = computeDeterministicPhase(x, z, this.name)
+    this.waypoints = npcSpawnWaypoints(x, z, y)
+    this.group.position.copy(this.waypoints[0])
   }
 
   private townArmed = false

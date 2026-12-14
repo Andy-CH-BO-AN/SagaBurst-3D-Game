@@ -1,4 +1,4 @@
-/** A batch owns identities and cancellation; the renderer's RAF timestamp owns the budget. */
+/** A batch owns identities and cancellation; the renderer's RAF timestamp and a per-frame time budget own the pace. */
 export type SpawnStatus = 'pending' | 'complete' | 'cancelled' | 'failed'
 export type ActorSpawnStatus = 'queued' | 'spawning' | 'spawned' | 'cancelled' | 'failed'
 interface SpawnJob { batch: NpcSpawnBatch; id: string; create(): void }
@@ -54,35 +54,55 @@ export class NpcSpawnBatch {
   }
 }
 
+/** A gameplay frame keeps materializing queued actors until it has spent this long (at least one actor). */
+export const NPC_SPAWN_FRAME_BUDGET_MS = 6
+/** A loading frame runs no simulation, so it may spend longer before the loading screen redraws. */
+export const NPC_SPAWN_LOADING_FRAME_BUDGET_MS = 24
+
 export class NpcSpawnScheduler {
   private jobs: SpawnJob[] = []
   private lastFrame: number | undefined
+  /** A budget of 0 materializes exactly one actor per frame. */
+  constructor(private readonly frameBudgetMs = NPC_SPAWN_FRAME_BUDGET_MS,
+    private readonly loadingBudgetMs = NPC_SPAWN_LOADING_FRAME_BUDGET_MS,
+    private readonly now: () => number = () => performance.now()) {}
   get pending(): number { return this.jobs.filter(job => job.batch.status === 'pending' && job.batch.actors.get(job.id) === 'queued').length }
   batch(onFailure?: () => void): NpcSpawnBatch { return new NpcSpawnBatch(this, onFailure) }
   enqueue(job: SpawnJob): void { this.jobs.push(job) }
   /** Call only with the browser RAF timestamp (shared by all callbacks in that render frame). */
-  tick(frame: number): void {
+  tick(frame: number, budgetMs = this.frameBudgetMs): void {
     if (activeDisposables || this.lastFrame !== undefined && frame <= this.lastFrame) return
     // Record even an empty frame: reentrant enqueues cannot reopen this frame's budget.
     this.lastFrame = frame
+    const started = this.now()
+    do {
+      const job = this.nextJob()
+      // A failed actor ends the frame; other owners continue on the next one.
+      if (!job || !this.materialize(job)) return
+    } while (this.now() - started < budgetMs)
+  }
+  private nextJob(): SpawnJob | undefined {
     let job: SpawnJob | undefined
     while ((job = this.jobs.shift())) {
-      if (job.batch.status === 'pending' && job.batch.actors.get(job.id) === 'queued') break
+      if (job.batch.status === 'pending' && job.batch.actors.get(job.id) === 'queued') return job
     }
-    if (!job) return
+    return undefined
+  }
+  private materialize(job: SpawnJob): boolean {
     const resources: Array<{ dispose(): void }> = []
     activeDisposables = resources
     job.batch.actors.set(job.id, 'spawning')
-    try { job.create(); job.batch.succeed(job.id) }
+    try { job.create(); job.batch.succeed(job.id); return true }
     catch (error) {
       for (const resource of resources.reverse()) { try { resource.dispose() } catch { /* Continue rolling back. */ } }
       job.batch.fail(job.id, error)
+      return false
     } finally { activeDisposables = undefined }
   }
   /** Loading runs real RAF frames without running simulation or consuming mission time. */
   async wait(batch: NpcSpawnBatch, progress: (completed: number, total: number) => void = () => {}): Promise<void> {
     while (batch.status === 'pending') {
-      await new Promise<void>(resolve => requestAnimationFrame(frame => { this.tick(frame); resolve() }))
+      await new Promise<void>(resolve => requestAnimationFrame(frame => { this.tick(frame, this.loadingBudgetMs); resolve() }))
       progress(batch.completed, batch.actors.size)
     }
     if (!batch.ready) throw batch.error ?? new Error('NPC spawn batch cancelled')
