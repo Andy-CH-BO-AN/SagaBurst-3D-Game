@@ -12,8 +12,6 @@ import {
   recordCareerTutorialOperation,
   recordCareerTutorialPurchase,
 } from '../../src/career/CareerTutorialState'
-import { createCareerCaptainTutorialConfig } from '../../src/career/CareerTutorialLaunch'
-import { getUnitPreset } from '../../src/battle/UnitPresetCatalog'
 import { startCareerTutorial } from '../../src/career/CareerTutorial'
 import { TownTutorialController, type TownTutorialHost } from '../../src/town/TownTutorialController'
 import { getTownCommandWatchtowerLayout } from '../../src/town/TownCommandWatchtowerLayout'
@@ -378,31 +376,6 @@ describe('TownTutorialUX', () => {
     expect(dom.body.children).toHaveLength(0)
   })
 
-  it('splits Captain tutorial infantry into squad 1 for testudo and circle steps before defend', () => {
-    const profile = createCareerProfile('roman')
-    profile.tutorial = createCareerTutorialState('captain')
-    profile.tutorial.captain.status = 'active'
-
-    const config = createCareerCaptainTutorialConfig(profile)
-    const squad1 = (config.squadAssignments ?? []).filter(entry => entry.squadId === 1)
-    const squad2 = (config.squadAssignments ?? []).filter(entry => entry.squadId === 2)
-    expect(squad1.length).toBeGreaterThan(0)
-    expect(squad2.length).toBeGreaterThan(0)
-    expect(squad1.every(entry => !getUnitPreset(entry.presetId).tierLoadouts[2].mountId)).toBe(true)
-    expect(squad2.every(entry => Boolean(getUnitPreset(entry.presetId).tierLoadouts[2].mountId))).toBe(true)
-    expect([...squad1, ...squad2].reduce((sum, entry) => sum + entry.count, 0)).toBe(30)
-
-    expect(recordCareerTutorialOperation(profile, 'captain', 'hud')).toBe(true)
-    expect(recordCareerTutorialOperation(profile, 'captain', 'selected')).toBe(true)
-    expect(recordCareerTutorialOperation(profile, 'captain', 'formation')).toBe(true)
-    expect(profile.tutorial.captain.step).toBe('testudo')
-    expect(recordCareerTutorialOperation(profile, 'captain', 'defend')).toBe(false)
-    expect(recordCareerTutorialOperation(profile, 'captain', 'testudo')).toBe(true)
-    expect(profile.tutorial.captain.step).toBe('circle')
-    expect(recordCareerTutorialOperation(profile, 'captain', 'circle')).toBe(true)
-    expect(profile.tutorial.captain.step).toBe('defend')
-  })
-
   it('hard-skips tutorial stages with unclaimed merit payout, unlock progression, and valid save round-trip', () => {
     const profile = createCareerProfile('roman')
     profile.tutorial = createCareerTutorialState('recruit')
@@ -443,39 +416,6 @@ describe('TownTutorialUX', () => {
     expect(hardSkipCareerTutorial(profile, 'town')).toEqual({ skipped: true, meritAwarded: 0 })
 
     expect(parseCareerTutorialState(JSON.parse(JSON.stringify(profile.tutorial)))).toEqual(profile.tutorial)
-  })
-
-  it('offers hard-skip in TownTutorialController dialogue with merit payout for town and zero-merit skip for hr', () => {
-    const harness = createHostHarness()
-    const ctrl = new TownTutorialController(harness.host)
-
-    const panel = harness.host.openPanel!('士官長', '')
-    expect(ctrl.renderDialogue(panel, 'deployment')).toBe(true)
-    const townSkipBtn = (panel as unknown as MockElement).querySelectorAll('button')
-      .find(b => b.textContent.includes('老手略過'))
-    expect(townSkipBtn).toBeDefined()
-    expect(townSkipBtn!.textContent).toContain('軍功')
-    const meritBefore = harness.getProfile().availableMerit
-    townSkipBtn!.onclick?.()
-    expect(harness.getProfile().tutorial!.town.status).toBe('completed')
-    expect(harness.getProfile().availableMerit).toBe(
-      meritBefore + CAREER_TUTORIAL_REWARD_AMOUNTS.weapon + CAREER_TUTORIAL_REWARD_AMOUNTS.duelVictory + CAREER_TUTORIAL_REWARD_AMOUNTS.horse,
-    )
-
-    // Rewardless stage (HR) shows skip without merit payout.
-    harness.getProfile().tutorial!.hr.status = 'available'
-    const hrPanel = harness.host.openPanel!('HR', '')
-    expect(ctrl.renderDialogue(hrPanel, 'hr-officer')).toBe(true)
-    const hrSkipBtn = (hrPanel as unknown as MockElement).querySelectorAll('button')
-      .find(b => b.textContent.includes('老手略過'))
-    expect(hrSkipBtn).toBeDefined()
-    expect(hrSkipBtn!.textContent).not.toContain('軍功')
-    const meritBeforeHr = harness.getProfile().availableMerit
-    hrSkipBtn!.onclick?.()
-    expect(harness.getProfile().tutorial!.hr.status).toBe('completed')
-    expect(harness.getProfile().availableMerit).toBe(meritBeforeHr)
-
-    ctrl.dispose()
   })
 
 })

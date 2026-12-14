@@ -65,6 +65,10 @@ const PRESENTATION_ONLY_MODULES = [
   '/src/world/XongkoroRenderBounds',
   '/src/world/QuadrupedMountAnimation',
   '/src/ui/VitalHud',
+  '/src/world/CharacterLODPolicy',
+  '/src/world/HeldItemDrop',
+  '/src/combat/BodyReactions',
+  '/src/audio/UiSounds',
 ]
 // A save-format conversion case: the current schema never reads, converts or rewrites history.
 const HISTORICAL_MIGRATION_TITLE = /\bmigrat(?:es?|ion|ing)\b|遷移|\b(?:adapts?|converts?|upgrades?)\b[^,.;]{0,40}\b(?:legacy|old|historical)\b/i
@@ -78,7 +82,6 @@ const CAREER_PROFILE_STORE_METHODS = new Set(['load', 'loadChecked', 'save'])
 // instanceof, vi.spyOn and Object.getPrototypeOf comparisons. A file warns once it exceeds its count, and a
 // lower count asks for the entry to shrink. That re-baseline was one-time; never raise or add entries.
 const PROTOTYPE_HARNESS_BASELINE = new Map([
-  ['tests/actors/MountDeathPresentation.test.ts', 5],
   ['tests/actors/NPCEquipmentLifecycle.test.ts', 1],
   ['tests/combat/CombatAttribution.test.ts', 7],
   ['tests/combat/CombatBalance.test.ts', 1],
