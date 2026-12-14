@@ -94,16 +94,22 @@ describe('Siege deployment and shared rule ownership', () => {
       && Math.abs(Math.atan2(Math.sin(post.yaw - Math.atan2(gate.x - post.x, gate.z - post.z)), Math.cos(post.yaw - Math.atan2(gate.x - post.x, gate.z - post.z)))) < .4).length))
       .toEqual([50, 50, 50, 50])
     // The 200 plaza riders: four compact companies of 50 under the walls, one per gate, no horse on top of another post.
-    const riders = [...deployment.stations.values()].filter(post => post.kind === 'reserve')
+    const stations = [...deployment.stations.values()], riders = stations.filter(post => post.kind === 'reserve')
     const companies = TOWN_GATES.map((_, g) => riders.filter((__, i) => i % 4 === g))
-    const centre = (posts: typeof riders) => ({ x: posts.reduce((t, p) => t + p.x, 0) / posts.length, z: posts.reduce((t, p) => t + p.z, 0) / posts.length })
+    const centres = companies.map(posts => ({ x: posts.reduce((t, p) => t + p.x, 0) / posts.length, z: posts.reduce((t, p) => t + p.z, 0) / posts.length }))
     expect(companies.map((posts, g) => posts.filter(p => Math.hypot(p.x - TOWN_GATES[g].x, p.z - TOWN_GATES[g].z) < 160
-      && Math.hypot(p.x - centre(posts).x, p.z - centre(posts).z) < 25).length)).toEqual([50, 50, 50, 50])
-    expect(companies.every((a, i) => companies.every((b, j) => i === j || Math.hypot(centre(a).x - centre(b).x, centre(a).z - centre(b).z) > 60))).toBe(true)
-    const others = [...deployment.stations.values()].filter(post => post.kind !== 'reserve' && post.kind !== 'hall')
-    // (The wall walk above them is a separate level.)
-    const ground = [...riders, ...others]
-    expect(riders.filter(r => ground.some(p => p !== r && Math.abs(p.x - r.x) < 1.5 && Math.abs(p.z - r.z) < 1.5 && Math.abs(p.y - r.y) < 2 && Math.hypot(p.x - r.x, p.z - r.z) < 1.5)).length).toBe(0)
+      && Math.hypot(p.x - centres[g].x, p.z - centres[g].z) < 25).length)).toEqual([50, 50, 50, 50])
+    expect(centres.every((a, i) => centres.every((b, j) => i === j || Math.hypot(a.x - b.x, a.z - b.z) > 60))).toBe(true)
+    // No other post except the hall testudo within 1.5m of a horse (the wall walk above them is a separate level).
+    // Posts are bucketed in 1.5m cells, so every post that close is in a rider's own or a neighbouring cell.
+    const cells = new Map<string, Array<typeof riders[number]>>()
+    for (const post of stations) if (post.kind !== 'hall') {
+      const key = `${Math.floor(post.x / 1.5)},${Math.floor(post.z / 1.5)}`
+      cells.set(key, [...cells.get(key) ?? [], post])
+    }
+    const crowded = riders.filter(r => [-1, 0, 1].some(dx => [-1, 0, 1].some(dz => (cells.get(`${Math.floor(r.x / 1.5) + dx},${Math.floor(r.z / 1.5) + dz}`) ?? [])
+      .some(p => p !== r && Math.abs(p.y - r.y) < 2 && Math.hypot(p.x - r.x, p.z - r.z) < 1.5))))
+    expect(crowded).toEqual([])
     // Every south arc post sees the gateway past the house.
     const arc = [...deployment.seats.values()].filter(seat => seat.gateId === 'south' && (seat.post === 'arc-front' || seat.post === 'arc-rear'))
     const hidden = arc.map(seat => deployment.stations.get(seat.actorId)!).filter(post => Array.from({ length: 200 }, (_, i) => i / 200)

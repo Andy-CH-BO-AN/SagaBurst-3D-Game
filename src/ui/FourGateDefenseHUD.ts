@@ -37,6 +37,7 @@ export class FourGateDefenseHUD {
   private readonly objectiveRoot: HTMLElement
   private readonly objectiveLabel: HTMLElement
   private readonly objectiveSummary: HTMLElement
+  private readonly sizeObserver?: ResizeObserver
   private last = ''
   private disposed = false
 
@@ -98,6 +99,13 @@ export class FourGateDefenseHUD {
     this.objectiveSummary = root.querySelector('[data-objective-summary]')!
     parent.append(root)
     document.body.classList.add('four-gate-hud-active')
+    // 比分板高度隨受攻城門數（四門一排或 2×2）與任務目標改變；把下緣交給 CSS，讓敵方目標條排在羅盤下方而不被蓋住。
+    if (typeof ResizeObserver !== 'undefined') {
+      this.sizeObserver = new ResizeObserver(() => {
+        document.body.style.setProperty('--four-gate-hud-bottom', `${Math.ceil(root.getBoundingClientRect().bottom)}px`)
+      })
+      this.sizeObserver.observe(root, { box: 'border-box' })
+    }
   }
 
   update(source: FourGateHudSource): void { this.render(buildFourGateHudView(source)) }
@@ -160,7 +168,9 @@ export class FourGateDefenseHUD {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.sizeObserver?.disconnect()
     this.element.remove()
+    document.body.style.removeProperty('--four-gate-hud-bottom')
     document.body.classList.remove('four-gate-hud-active', 'four-gate-hud-has-objective')
   }
 }

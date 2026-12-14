@@ -1,4 +1,4 @@
-/* 四門守城戰比分板：置中、緊湊低高度，不攔截輸入；版面為固定格，數字變化不改變尺寸。 */
+/* 四門守城戰比分板：置中、緊湊低高度，不攔截輸入；每列固定行高且不換行，數字變化不改變尺寸，高度只隨受攻城門數與任務目標改變。 */
 #four-gate-defense-hud {
   --fg-blue: #5fb0ff;
   --fg-red: #ff5d4f;
@@ -11,8 +11,7 @@
   box-sizing: border-box;
   width: clamp(320px, calc(100vw - 640px), 420px);
   max-width: calc(100vw - 16px);
-  height: 158px;
-  padding: 5px 9px 6px;
+  padding: 5px 9px 7px;
   background: rgba(24, 21, 17, 0.82);
   border: 1px solid rgba(170, 146, 112, 0.65);
   border-radius: 5px;
@@ -47,7 +46,7 @@
 #four-gate-defense-hud .fg-balance i { display: block; height: 100%; width: 50%; background: var(--fg-blue); }
 #four-gate-defense-hud .fg-gates { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
 #four-gate-defense-hud .fg-gate {
-  box-sizing: border-box; height: 38px; padding: 3px 6px; min-width: 0;
+  box-sizing: border-box; min-height: 38px; padding: 3px 6px; min-width: 0; container-type: inline-size;
   background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(170, 146, 112, 0.28); border-radius: 3px;
 }
 #four-gate-defense-hud .fg-gate-head { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
@@ -55,9 +54,11 @@
 #four-gate-defense-hud .fg-gate-caption { font-size: 10px; color: #bfb194; white-space: nowrap; }
 #four-gate-defense-hud .fg-gate-bar { height: 3px; margin: 2px 0; background: rgba(0, 0, 0, 0.55); border-radius: 2px; overflow: hidden; }
 #four-gate-defense-hud .fg-gate-bar i { display: block; height: 100%; width: 100%; background: #c9a35a; }
-#four-gate-defense-hud .fg-groups { display: grid; gap: 1px; margin-top: 3px; }
+#four-gate-defense-hud .fg-groups { display: grid; gap: 2px; margin-top: 5px; }
+/* 名稱與人數欄至少容納「登城部隊」與四位數「1589/1600」，更大的數字只撐開自己那一列，不會壓到血條；說明欄固定寬度，各列血條等長。 */
 #four-gate-defense-hud .fg-group {
-  display: grid; grid-template-columns: 58px 46px minmax(48px, 1fr) minmax(0, 1.4fr); align-items: center; gap: 5px; height: 13px;
+  display: grid; grid-template-columns: minmax(4.6em, max-content) minmax(9.5ch, max-content) minmax(32px, 1fr) 11em;
+  align-items: center; gap: 6px; height: 14px; line-height: 14px;
 }
 #four-gate-defense-hud .fg-group-name { font-weight: 700; color: #ffb3a8; white-space: nowrap; }
 #four-gate-defense-hud .fg-group-count { text-align: right; color: #d9ccae; white-space: nowrap; }
@@ -66,7 +67,7 @@
 #four-gate-defense-hud .fg-group-bar s { position: absolute; top: -2px; width: 2px; height: 7px; margin-left: -1px; background: #fff4d0; }
 #four-gate-defense-hud .fg-group-note { font-size: 10px; color: #cdbf9f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #four-gate-defense-hud .fg-group[data-triggered="true"] .fg-group-note { color: #ffd37a; font-weight: 700; }
-#four-gate-defense-hud .fg-gate-foot { display: flex; justify-content: space-between; align-items: center; height: 13px; }
+#four-gate-defense-hud .fg-gate-foot { display: flex; justify-content: space-between; align-items: center; gap: 4px; height: 13px; }
 #four-gate-defense-hud .fg-gate-status { font-size: 10.5px; font-weight: 700; white-space: nowrap; color: #c9d8c0; }
 #four-gate-defense-hud .fg-gate[data-status="damaged"] .fg-gate-status { color: #f0c05a; }
 #four-gate-defense-hud .fg-gate[data-status="open"] { border-color: rgba(240, 192, 90, 0.7); }
@@ -94,11 +95,8 @@
 #four-gate-defense-hud .fg-ramp[data-ramp-status="docked"] b { color: #ff5d4f; }
 #four-gate-defense-hud .fg-ramp[data-ramp-status="destroyed"] b { color: #ff5d4f; }
 
-/* 敵方目標條排在比分板與羅盤下方；坐騎條固定在左下角，不再佔用上方空間。 */
-body.four-gate-hud-active #enemy-hud { top: 204px; }
-body.four-gate-hud-active.four-gate-hud-has-objective #enemy-hud { top: 230px; }
-
-#four-gate-defense-hud[data-has-objective="true"] { height: auto; }
+/* 敵方目標條排在比分板與羅盤下方（羅盤在比分板下緣 +12px，高 22px）；比分板高度由 FourGateDefenseHUD 寫入 --four-gate-hud-bottom。坐騎條固定在左下角，不佔用上方空間。 */
+body.four-gate-hud-active #enemy-hud { top: calc(var(--four-gate-hud-bottom, 150px) + 46px); }
 #four-gate-defense-hud .fg-objective {
   display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
   margin-top: 4px; padding: 3px 7px; border-radius: 4px;
@@ -115,22 +113,20 @@ body.four-gate-hud-active.four-gate-hud-has-objective #enemy-hud { top: 230px; }
 
 /* 多門守城（四門全開）：扁寬版面，城門一排並列，攻方四組排成兩欄；左右讓出生涯面板與小地圖。 */
 #four-gate-defense-hud:is([data-gate-count="2"], [data-gate-count="3"], [data-gate-count="4"]) {
-  width: clamp(560px, calc(100vw - 600px), 760px);
-  height: 130px;
+  width: clamp(640px, calc(100vw - 600px), 760px);
 }
 #four-gate-defense-hud[data-gate-count="2"] .fg-gates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #four-gate-defense-hud[data-gate-count="3"] .fg-gates { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #four-gate-defense-hud[data-gate-count="4"] .fg-gates { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 #four-gate-defense-hud:is([data-gate-count="2"], [data-gate-count="3"], [data-gate-count="4"]) .fg-groups {
-  grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px;
 }
-#four-gate-defense-hud:is([data-gate-count="2"], [data-gate-count="3"], [data-gate-count="4"])[data-has-objective="true"] { height: auto; }
 
-/* 窄螢幕放不下四門一排時改 2×2，攻方四組回到單欄；高度跟內容走，仍在敵方目標條上方。 */
-@media (max-width: 1160px) {
-  #four-gate-defense-hud:is([data-gate-count="3"], [data-gate-count="4"]) { width: clamp(420px, calc(100vw - 560px), 560px); height: auto; }
+/* 窄螢幕放不下扁寬版面（比分板窄於 640px）時，三、四門改 2×2，攻方四組回到單欄；敵方目標條跟著比分板下緣往下排。 */
+@media (max-width: 1240px) {
+  #four-gate-defense-hud:is([data-gate-count="2"], [data-gate-count="3"], [data-gate-count="4"]) { width: clamp(420px, calc(100vw - 560px), 560px); }
   #four-gate-defense-hud:is([data-gate-count="3"], [data-gate-count="4"]) .fg-gates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #four-gate-defense-hud:is([data-gate-count="3"], [data-gate-count="4"]) .fg-groups { grid-template-columns: minmax(0, 1fr); }
+  #four-gate-defense-hud:is([data-gate-count="2"], [data-gate-count="3"], [data-gate-count="4"]) .fg-groups { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* 較窄的畫面縮小攻城車圖示與間距。 */
@@ -149,4 +145,11 @@ body.four-gate-hud-active.four-gate-hud-has-objective #enemy-hud { top: 230px; }
   #four-gate-defense-hud { width: calc(100vw - 16px); }
   #four-gate-defense-hud .fg-side strong { font-size: 28px; }
   #four-gate-defense-hud .fg-gate-name { font-size: 12px; }
+}
+
+/* 城門卡變窄時（四門一排的較小視窗）縮小攻城車圖示，讓「已攻破」不壓到攻城車；放在檔尾，蓋過上面依視窗寬度的設定。 */
+@container (max-width: 160px) {
+  #four-gate-defense-hud .fg-ramps { gap: 2px; }
+  #four-gate-defense-hud .fg-ramp svg { width: 13px; height: 8px; }
+  #four-gate-defense-hud .fg-ramp b { width: 5px; font-size: 8px; }
 }
