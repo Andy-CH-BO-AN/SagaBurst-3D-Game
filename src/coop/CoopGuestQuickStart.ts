@@ -33,8 +33,8 @@ export interface CoopGuestQuickStart {
   faction: CharacterFaction
   /** Appointed Commander with every class of the faction unlocked and every skill at its cap. */
   maxLevel: boolean
-  /** One of every Tier 5 weapon and shield in the pack (a sword or axe and the faction shield equipped). */
-  allTier5Gear: boolean
+  /** One of the strongest item of every weapon kind and of shields, in the pack (a sword or axe and the faction shield equipped). */
+  bestGear: boolean
   /** One of every mount in the pack. */
   allMounts: boolean
   squad: CoopGuestSquadChoice | null
@@ -42,12 +42,12 @@ export interface CoopGuestQuickStart {
 
 /** What a guest starts with when it picks nothing: the same fresh recruit as before this choice existed. */
 export function recruitQuickStart(faction: CharacterFaction): CoopGuestQuickStart {
-  return { version: 1, faction, maxLevel: false, allTier5Gear: false, allMounts: false, squad: null }
+  return { version: 1, faction, maxLevel: false, bestGear: false, allMounts: false, squad: null }
 }
 
 /** The "everything" preset: Commander, all Tier 5 gear and mounts, a full squad of Tier 5 Heavy Cavalry. */
 export function fullQuickStart(faction: CharacterFaction): CoopGuestQuickStart {
-  return { version: 1, faction, maxLevel: true, allTier5Gear: true, allMounts: true,
+  return { version: 1, faction, maxLevel: true, bestGear: true, allMounts: true,
     squad: { tier: 5, role: 'spearman', heavyCavalry: true, count: PERSONAL_SQUAD_LIMIT } }
 }
 
@@ -67,7 +67,7 @@ export function parseCoopGuestQuickStart(value: unknown): CoopGuestQuickStart | 
   if (!value || typeof value !== 'object') return null
   const v = value as Partial<CoopGuestQuickStart>
   if (v.version !== 1 || v.faction !== 'roman' && v.faction !== 'viking') return null
-  if (typeof v.maxLevel !== 'boolean' || typeof v.allTier5Gear !== 'boolean' || typeof v.allMounts !== 'boolean') return null
+  if (typeof v.maxLevel !== 'boolean' || typeof v.bestGear !== 'boolean' || typeof v.allMounts !== 'boolean') return null
   let squad: CoopGuestSquadChoice | null = null
   if (v.squad !== null) {
     const s = v.squad as Partial<CoopGuestSquadChoice> | undefined
@@ -77,12 +77,23 @@ export function parseCoopGuestQuickStart(value: unknown): CoopGuestQuickStart | 
     squad = { tier: s.tier as CharacterTier, role: s.role as PersonalRecruitmentRole, heavyCavalry: s.heavyCavalry, count: s.count! }
     if (!resolvePersonalRecruitment(v.faction, quickStartRecruitmentChoice(v.faction, squad))) return null
   }
-  return { version: 1, faction: v.faction, maxLevel: v.maxLevel, allTier5Gear: v.allTier5Gear, allMounts: v.allMounts, squad }
+  return { version: 1, faction: v.faction, maxLevel: v.maxLevel, bestGear: v.bestGear, allMounts: v.allMounts, squad }
 }
 
-/** Every Tier 5 weapon and shield, read from the item catalogs so a new Tier 5 item is included without edits here. */
-export function tier5ItemIds(): string[] {
-  return [...Object.values(WEAPONS), ...Object.values(ARMORS)].filter(item => item.tier === 5).map(item => item.id)
+/**
+ * The strongest gear: within each weapon kind (lance, sword, axe, bow, javelin…) and among shields, every item of
+ * that kind's highest tier. Read from the item catalogs, so a stronger item is picked up without edits here.
+ */
+export function strongestItemIds(): string[] {
+  const kinds = new Map<string, { tier: number; ids: string[] }>()
+  const add = (kind: string, id: string, tier: number): void => {
+    const best = kinds.get(kind)
+    if (!best || tier > best.tier) kinds.set(kind, { tier, ids: [id] })
+    else if (tier === best.tier) best.ids.push(id)
+  }
+  for (const weapon of Object.values(WEAPONS)) add(`${weapon.type}:${weapon.combatKind}:${weapon.animationKind}`, weapon.id, weapon.tier)
+  for (const armor of Object.values(ARMORS)) add(`armor:${armor.type}`, armor.id, armor.tier)
+  return [...kinds.values()].flatMap(kind => kind.ids)
 }
 
 function ensureOwned(profile: CareerProfile, id: string): void {
@@ -108,8 +119,8 @@ export function buildCoopGuestQuickStartProfile(choice: CoopGuestQuickStart): Ca
     profile.skills = createDefaultSkillState()
     for (const skill of Object.values(profile.skills)) skill.level = MAX_SKILL_LEVEL
   }
-  if (choice.allTier5Gear) {
-    for (const id of tier5ItemIds()) ensureOwned(profile, id)
+  if (choice.bestGear) {
+    for (const id of strongestItemIds()) ensureOwned(profile, id)
     const melee = faction === 'roman' ? 'sword_t5' : 'axe_t5'
     // A shield and a bow cannot be carried together: the faction shield goes on, the bow waits in the pack.
     profile.equipment = { melee, shield: faction === 'roman' ? 'commander_shield_t5' : 'viking_berserker_shield_t5' }
@@ -151,7 +162,7 @@ export function writeCoopGuestQuickStart(storage: Pick<Storage, 'setItem'>, choi
 
 const MOUNT_NAMES: Partial<Record<string, string>> = { 'armored-horse': '重甲戰馬', 'snow-leopard': '雪豹' }
 const ROLE_NAMES: Record<PersonalRecruitmentRole, string> = { archer: '弓兵', swordsman: '劍兵', javelin: '標槍兵', axeman: '斧兵', spearman: '槍兵' }
-const SQUAD_TIER_NAMES: Record<CharacterTier, string> = { 1: '新兵', 2: '士兵', 3: '老兵', 4: '隊長', 5: '統帥' }
+const SQUAD_TIER_NAMES: Record<CharacterTier, string> = { 1: '新兵', 2: '士兵', 3: '老兵', 4: '隊長', 5: '統帥（最強）' }
 
 /** One line per part of the start, for the guest's roster card. */
 export function describeCoopGuestQuickStart(choice: CoopGuestQuickStart): { label: string; value: string }[] {
@@ -160,9 +171,9 @@ export function describeCoopGuestQuickStart(choice: CoopGuestQuickStart): { labe
   const kit = squad?.heavyCavalry ? resolvePersonalRecruitment(choice.faction, quickStartRecruitmentChoice(choice.faction, squad))?.equipment : undefined
   return [
     { label: '身分', value: `${roman ? '羅馬' : '維京'} · ${choice.maxLevel ? '指揮官 · 技能全滿' : '新兵 · 技能從頭練'}` },
-    { label: '背包裝備', value: choice.allTier5Gear ? `全部 T5 武器與盾牌（${tier5ItemIds().length} 件），已裝上 ${roman ? '帝國終誓與月桂聖壁' : '戰貓裂爪斧與戰貓怒嚎盾'}` : '沒有' },
+    { label: '背包裝備', value: choice.bestGear ? `每種武器與盾牌的最強款（${strongestItemIds().length} 件），已裝上 ${roman ? '帝國終誓與月桂聖壁' : '戰貓裂爪斧與戰貓怒嚎盾'}` : '沒有' },
     { label: '背包坐騎', value: choice.allMounts ? `全部 ${PLAYER_MOUNT_IDS.length} 種，騎著${roman ? '重甲戰馬' : '雪豹'}出發` : '沒有' },
     { label: '私兵', value: !squad ? '沒有'
-      : `${squad.count} 名 T${squad.tier} ${squad.heavyCavalry ? `重騎兵（${kit?.mount ? MOUNT_NAMES[kit.mount] ?? '戰馬' : '戰馬'}・騎槍・盾）` : `${SQUAD_TIER_NAMES[squad.tier]}・${ROLE_NAMES[squad.role]}`}` },
+      : `${squad.count} 名 T${squad.tier}${squad.tier === 5 ? '（最強）' : ''} ${squad.heavyCavalry ? `重騎兵（${kit?.mount ? MOUNT_NAMES[kit.mount] ?? '戰馬' : '戰馬'}・騎槍・盾）` : `${SQUAD_TIER_NAMES[squad.tier]}・${ROLE_NAMES[squad.role]}`}` },
   ]
 }

@@ -420,7 +420,9 @@ function quickStartPicker(): { node: HTMLElement, dispose: () => void } {
     const squad = draft.squad
     const squadSub = squad ? el('div', { className: 'coop-qs-sub' },
       el('span', { textContent: '階級' }),
-      segmented('私兵階級', ([1, 2, 3, 4, 5] as const).map(tier => [tier, `T${tier}`] as const), squad.tier, tier => updateSquad({ tier: tier as CharacterTier })),
+      el('div', { className: 'coop-seg' },
+        segmented('私兵階級（T1 最弱，T5 最強）', ([1, 2, 3, 4, 5] as const).map(tier => [tier, tier === 5 ? 'T5 最強' : `T${tier}`] as const), squad.tier, tier => updateSquad({ tier: tier as CharacterTier })),
+        el('span', { className: 'coop-muted', textContent: 'T1 最弱 → T5 最強' })),
       el('span', { textContent: '重騎' }),
       segmented('私兵重騎', [[false, '不要'], [true, `要（${roman ? '重甲戰馬' : '雪豹'}・騎槍・盾）`]] as const, squad.heavyCavalry, heavyCavalry => updateSquad({ heavyCavalry })),
       ...(squad.heavyCavalry ? [] : [el('span', { textContent: '兵種' }),
@@ -439,7 +441,7 @@ function quickStartPicker(): { node: HTMLElement, dispose: () => void } {
       row('文明', '你的外觀與兵種；跟主機不同陣營也能並肩作戰。',
         segmented('文明', [['roman', '羅馬'], ['viking', '維京']] as const, draft.faction, faction => update({ faction }))),
       row('滿等指揮官', '直接任命為指揮官，所有兵種職業解鎖、技能全滿。', yesNo('滿等指揮官', draft.maxLevel, maxLevel => update({ maxLevel }))),
-      row('全部 T5 裝備', 'T5 武器與盾牌全部放進背包，進場後按 Tab 自己挑。', yesNo('全部 T5 裝備', draft.allTier5Gear, allTier5Gear => update({ allTier5Gear }))),
+      row('全部最強裝備', '每種武器與盾牌的最強款都放進背包，進場後按 Tab 自己挑。', yesNo('全部最強裝備', draft.bestGear, bestGear => update({ bestGear }))),
       row('全部坐騎', '每種坐騎都放進背包，進場後按 Tab → 坐騎自己挑。', yesNo('全部坐騎', draft.allMounts, allMounts => update({ allMounts }))),
       row('私兵', '只有你能指揮的私兵，裝備照兵種預設。',
         yesNo('私兵', Boolean(squad), on => update({ squad: on ? fullQuickStart(draft.faction).squad : null })), squadSub))
@@ -464,7 +466,7 @@ function quickStartPicker(): { node: HTMLElement, dispose: () => void } {
     root.replaceChildren(
       el('div', { className: 'coop-qs-presets' },
         presetButton('bare', '新兵起步', '新兵、背包空、沒有私兵', bare),
-        presetButton('full', '全副武裝', '滿等指揮官、全 T5 與全坐騎、30 名 T5 重騎', full),
+        presetButton('full', '全副武裝', '滿等指揮官、全部最強裝備與坐騎、30 名 T5（最強）重騎', full),
         presetButton('custom', '自訂', preset === 'custom' ? '目前是自訂配置' : '改下面任一項就會切到這裡')),
       choices, roll)
   }

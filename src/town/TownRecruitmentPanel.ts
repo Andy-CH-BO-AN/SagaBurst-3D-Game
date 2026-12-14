@@ -68,7 +68,7 @@ export function appendPersonalRecruitmentConfigurator(parent: HTMLElement, optio
     label.append(caption, input); form.append(label); return { label, input }
   }
   const faction = options.readProfile().faction
-  const tier = select('士兵等級', [1, 2, 3, 4, 5].map(value => [String(value), `T${value}`]))
+  const tier = select('士兵等級', [1, 2, 3, 4, 5].map(value => [String(value), value === 1 ? 'T1（最弱）' : value === 5 ? 'T5（最強）' : `T${value}`]))
   // Heavy Cavalry fixes the role and, at T4/T5, the elite heavy body: those controls hide while it is on.
   const heavy = select('重騎兵', [['no', '否'], ['yes', '是（重騎兵預設裝備）']])
   // Each hero control lists only the recruiting faction's own classes; the tier decides which one is shown.
