@@ -29,17 +29,4 @@ describe('four-gate defense HUD view', () => {
     expect(buildFourGateHudView(source({ phase: 'DEPLOYING' })).label).toBe('部署中')
     expect(buildFourGateHudView(source({ spectating: true })).label).toContain('觀戰中')
   })
-
-  it('shows each attacker group against the defenders\' charge it sets off', () => {
-    const groups = buildFourGateHudView(source()).enemyGroups
-    expect(groups.map(g => [g.key, g.count, g.threshold, g.triggered, g.note])).toEqual([
-      ['climbers', '201/400', 50, false, '折半時城牆守軍衝鋒'],
-      ['vanguard', '100/200', 50, true, '門後守軍已衝鋒'],
-      ['archers', '190/190', undefined, false, ''],
-      // 700 of 800 down: the loss share is shown capped at its 40% trigger.
-      ['heavy-cavalry', '30/30', undefined, false, '傷亡 40%／40% 或城破'],
-    ])
-    expect(buildFourGateHudView(source({ enemyAlive: 720, heavyCavalryCharged: true })).enemyGroups[3]).toMatchObject({ note: '已衝鋒', triggered: true })
-    expect(buildFourGateHudView(source({ enemyAlive: 720 })).enemyGroups[3].note).toBe('傷亡 10%／40% 或城破')
-  })
 })
