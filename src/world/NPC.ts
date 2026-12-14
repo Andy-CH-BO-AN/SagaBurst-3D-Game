@@ -956,6 +956,12 @@ export class NPC {
   /** Upper torso bone: a projectile stuck in the body rides it, including the death fall. */
   get torsoAnchor(): THREE.Object3D | undefined { return this.rig.upperChest ?? this.rig.spine ?? this.rig.pelvis }
 
+  /** Diagnostics only: whom this actor's combat AI is currently after (the mission target wins). */
+  get combatTargetForDebug(): NPC | 'player' | null {
+    const target = this.missionCombatTarget !== undefined ? this.missionCombatTarget : this._cachedTargetNpc ?? (this._cachedTargetIsPlayer ? 'player' : null)
+    return target instanceof NPC || target === 'player' || target === null ? target : 'player'
+  }
+
   /** Native travel can use CHASE animation/state without an enemy. Service callers need actual targets. */
   get hasLiveCombatTarget(): boolean {
     if (this.missionCombatTarget !== undefined) return Boolean(this.missionCombatTarget && !this.missionCombatTarget.dead)
@@ -4032,7 +4038,9 @@ export class NPC {
       return true
     }
     if (this.duelUnarmed && this.duelHostile) {
-      this.updateUnarmedDuel(dt, player, obstacles, cameraDistance, onHitEntity, navigationWorld)
+      // A co-op duel aims the opponent at the nearest living partner (setMissionCombatTarget); else the player.
+      const partner = this.missionCombatTarget instanceof NPC && !this.missionCombatTarget.dead ? this.missionCombatTarget : null
+      this.updateUnarmedDuel(dt, partner ?? player, obstacles, cameraDistance, onHitEntity, navigationWorld)
       return true
     }
 

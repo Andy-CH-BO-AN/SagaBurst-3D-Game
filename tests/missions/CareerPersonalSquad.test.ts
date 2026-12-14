@@ -6,6 +6,7 @@ import { cloneCareerProfile, createCareerProfile, type CareerRank } from '../../
 import { MemoryStorage } from '../helpers/memoryStorage'
 import { CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
 import { careerItemAllocated, careerItemTotal } from '../../src/career/CareerInventory'
+import { heavyCavalryRecruitmentChoice } from '../../src/career/CareerRecruitmentCatalog'
 function profile(rank: CareerRank = 'captain') { return { ...createCareerProfile('roman'), ...careerRankFixture('roman', rank), rank, totalMerit: 60000, availableMerit: 60000 } }
 describe('Personal Squad recruitment and durable identity', () => {
   it('shares the thirty-member cap across Soldier, Captain, Ranger and Commander without spending on member 31', () => {
@@ -64,5 +65,16 @@ describe('Personal Squad recruitment and durable identity', () => {
     const afterCareerFactionChange = parseCareerProfile({ ...loaded, ...careerRankFixture('roman', loaded.rank), faction: 'roman' })!
     expect(afterCareerFactionChange.personalSquad).toEqual(loaded.personalSquad)
     expect(afterCareerFactionChange.inventory).toEqual(loaded.inventory)
+  })
+  it('hires a T2 soldier as Heavy Cavalry with the lance, shield and armored mount, and a reload keeps it heavy; a heavy archer is refused', () => {
+    const current = profile(), store = new CareerProfileStore(new MemoryStorage())
+    const forged = { ...heavyCavalryRecruitmentChoice('roman', 2), recruitmentRole: 'archer' as const }
+    expect(recruitPersonalSquadMember(current, forged, next => store.save(next)).reason).toBe('invalid-product')
+    const result = recruitPersonalSquadMember(current, heavyCavalryRecruitmentChoice('roman', 2), next => store.save(next), () => 'personal:heavy')
+    expect(result.recruited).toBe(true)
+    const [member] = store.load()!.personalSquad!.members
+    expect(member).toMatchObject({ id: 'personal:heavy', type: 'soldier', characterTier: 2, heavyCavalry: true, originalHirePrice: 200,
+      equipment: { melee: 'steel_lance', ranged: null, shield: 'scutum_t2', mount: 'armored-horse' } })
+    expect(member.heroArchetype).toBeUndefined()
   })
 })
