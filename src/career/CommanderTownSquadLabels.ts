@@ -9,17 +9,18 @@ import {
 } from '../battle/CommandTarget'
 import { FOUR_GATE_RESERVE_SQUAD } from './CommanderFourGateDefenseRoster'
 import { FOUR_GATE_HALL_SQUAD } from './FourGateSiegeAssignment'
+import { isCommanderFullSiegeMission } from './CommanderFullSiegeId'
 import type { OfficialCommandAuthority } from './CareerCommandAuthority'
 
 /** Accepted authority, including legacy Captain grants, owns display semantics. */
 export function officialCommandHudLabel(
   authority?: OfficialCommandAuthority,
   assignedFourGateSquadId?: number,
-): string | typeof resolveCommanderTownTargetLabel | typeof resolveCommanderFourGateTargetLabel | undefined {
+): string | typeof resolveCommanderTownTargetLabel | typeof resolveCommanderFourGateTargetLabel | typeof resolveCommanderFullSiegeTargetLabel | undefined {
   if (!authority) return undefined
   if (authority.type === 'mission-official') {
     if (authority.squads?.some(squad => squad.squadId === FOUR_GATE_RESERVE_SQUAD && squad.actorIds.some(id => id.includes(':reserve:lancer:')))) {
-      return resolveCommanderFourGateTargetLabel
+      return authority.missionId && isCommanderFullSiegeMission(authority.missionId) ? resolveCommanderFullSiegeTargetLabel : resolveCommanderFourGateTargetLabel
     }
     if (assignedFourGateSquadId !== undefined) {
       return commanderFourGateSquadLabel(assignedFourGateSquadId) ?? 'Mission Squad · 任務部隊'
@@ -43,6 +44,17 @@ export function resolveCommanderFourGateTargetLabel(target: ArmyCommandTarget | 
   const id = squadIdFromCommandTarget(target)
   if (typeof id === 'number') return commanderFourGateSquadLabel(id) ?? commanderTownSquadLabel(id)
   return commanderTownSquadLabel(id)
+}
+
+/** Full siege: each gate's wall half and gate half, north, south, east, west. */
+const COMMANDER_FULL_SIEGE_SQUAD_LABELS = (['北門', '南門', '東門', '西門'] as const)
+  .flatMap(gate => [`${gate}城牆守軍`, `${gate}門後守軍`])
+
+export function resolveCommanderFullSiegeTargetLabel(target: ArmyCommandTarget | null | undefined): string | undefined {
+  if (!target || !isSquadCommandTarget(target)) return undefined
+  const id = squadIdFromCommandTarget(target)
+  if (typeof id === 'number' && id >= 1 && id <= 8) return COMMANDER_FULL_SIEGE_SQUAD_LABELS[id - 1]
+  return resolveCommanderFourGateTargetLabel(target)
 }
 
 /** Commander V: every gate squad holds the south gate. */
