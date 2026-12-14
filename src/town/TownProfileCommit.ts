@@ -17,6 +17,7 @@ import { isTownCommandRevokedByRetirement } from '../career/CareerRetirementComm
 import { freshCommanderFourGateDefenseEntry, healFourGateEagleGarrison } from '../career/CommanderFourGateDefenseEntry'
 import { buildCommanderAuthorityForMission } from '../career/CommanderMissionAcceptance'
 import type { CommanderTownMissionController } from '../career/CommanderTownMissionController'
+import { fourGateExcludesPersonalSquad } from '../career/FourGateSiegeAssignment'
 import { townDefenseCommanderIds } from '../career/TownDefenseRoster'
 import { emptyPersonalContribution } from '../combat/CommandMerit'
 import type { Player } from '../player/Player'
@@ -261,7 +262,9 @@ export function commitTownProfile(runtime: TownProfileCommitRuntime, profile: Ca
   const active = next.activeMission ?? next.activeOutpostMission
   // An Arena Squad Trial never uses the private squad: it stays exactly as the Town last saved it.
   const arenaTrial = next.activeMission?.kind === 'arena-squad-trial'
-  if ((newMission || newOutpost) && next.activeMission?.kind !== 'duel' && !arenaTrial) {
+  // Soldier / Veteran four-gate roles carry no command, so even a Captain or Commander leaves the private squad home.
+  const commandlessFourGate = Boolean(next.activeMission && fourGateExcludesPersonalSquad(next.activeMission.templateId))
+  if ((newMission || newOutpost) && next.activeMission?.kind !== 'duel' && !arenaTrial && !commandlessFourGate) {
     const roster = snapshotPersonalMission(next)
     if (roster) active!.personalSquad = runtime.personalSquad?.captureForNewMission(roster) ?? roster
   } else if (active?.personalSquad) {
@@ -272,9 +275,9 @@ export function commitTownProfile(runtime: TownProfileCommitRuntime, profile: Ca
     }
   }
   if (missionFinished && active?.personalSquad) active.personalSquad = followDeployedPersonalMission(active.personalSquad)
-  // A duel or an Arena Squad Trial does not deploy the private squad: keep its Town checkpoint (wounds,
-  // casualties, mounts) so the return restores the same HR standby.
-  if (newMission || newOutpost) next.personalSquadRuntime = next.activeMission?.kind === 'duel' || arenaTrial
+  // A duel, an Arena Squad Trial or a commandless four-gate role does not deploy the private squad: keep its
+  // Town checkpoint (wounds, casualties, mounts) so the return restores the same HR standby.
+  if (newMission || newOutpost) next.personalSquadRuntime = next.activeMission?.kind === 'duel' || arenaTrial || commandlessFourGate
     ? runtime.personalSquad?.checkpoint() ?? next.personalSquadRuntime : undefined
   if (startsDefense && next.activeMission?.kind === 'commander-four-gate-defense') {
     freshCommanderFourGateDefenseEntry(next.activeMission)

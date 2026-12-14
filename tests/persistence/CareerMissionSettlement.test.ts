@@ -24,6 +24,7 @@ import { createFourGateDefenseProfile } from '../helpers/commanderFourGateDefens
 import { COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_DEFENSE_ID } from '../../src/career/CommanderFourGateDefenseRoster'
 import { TOWN_COMMANDER_ID, townCommanderSpec } from '../../src/town/TownCommanderIdentity'
 
+import { acceptTieredFourGateDefenseMission, SOLDIER_FOUR_GATE_DEFENSE_ID } from '../../src/career/FourGateSiegeAssignment'
 import { acceptCommanderMission, COMMANDER_FELINE_CAVALRY_ID, FELINE_ENEMY_TOTAL, FELINE_FRIENDLY_TOTAL } from '../../src/career/CommanderMissionCatalog'
 
 /** Casualty input for settlement; no controller, combat, or result transition is simulated. */
@@ -133,6 +134,28 @@ describe('Town mission settlement transactions', () => {
     expect(stored.activeMission?.personalSquad?.sceneKey).toBe('town-home')
     expect(stored.personalSquad?.members.map(member => member.id)).toEqual(peaceful.personalSquad.members.map(member => member.id))
     expect(stored.personalSquad?.members).toHaveLength(30)
+  })
+
+  it('lets a Commander with private HR soldiers accept the commandless Soldier four-gate and leaves the squad home', () => {
+    const h = fixture()
+    const peaceful = cloneCareerProfile(h.read())
+    delete peaceful.activeMission
+    Object.assign(peaceful, careerRankFixture(peaceful.faction, 'commander'))
+    peaceful.totalMerit = 20_000
+    peaceful.availableMerit = 20_000
+    peaceful.personalSquad = personalSquadFixture(peaceful, [{ id: 'personal:hr-1', type: 'soldier' }])
+    expect(h.store.save(peaceful)).toBe(true)
+    h.publish(peaceful)
+    h.runtime.careerMounts = { checkpoint: () => undefined }
+    Object.assign(h.player.shield, { reset: vi.fn() })
+
+    const next = acceptTieredFourGateDefenseMission(peaceful, SOLDIER_FOUR_GATE_DEFENSE_ID, 4, 'test:cmd-soldier-fg')!
+    expect(h.commit(next)).toBe(true)
+
+    const stored = h.store.loadChecked().profile!
+    expect(stored.activeMission?.templateId).toBe(SOLDIER_FOUR_GATE_DEFENSE_ID)
+    expect(stored.activeMission?.personalSquad).toBeUndefined()
+    expect(stored.personalSquad?.members.map(member => member.id)).toEqual(['personal:hr-1'])
   })
 
   it('saves the accepted native body before a field transition and publishes nothing on a rejected write', () => {

@@ -151,6 +151,13 @@ export function getTieredFourGateDefenseDefinition(id: string): TieredFourGateDe
   return TIERED_FOUR_GATE_DEFENSE_CATALOG.find(entry => entry.id === id) ?? null
 }
 
+/** Soldier / Veteran four-gate roles join a squad without command: the HR private squad never deploys with them,
+ * whatever the player's current rank. */
+export function fourGateExcludesPersonalSquad(templateId: string): boolean {
+  const definition = getTieredFourGateDefenseDefinition(templateId)
+  return Boolean(definition && !definition.leadsAssignedSquad)
+}
+
 export function fourGatePreparationSeconds(templateId: string): number {
   return getTieredFourGateDefenseDefinition(templateId)?.preparationSeconds ?? COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS
 }
