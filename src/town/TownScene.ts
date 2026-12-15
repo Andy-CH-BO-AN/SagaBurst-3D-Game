@@ -180,7 +180,7 @@ import { TownEquipment } from './TownEquipment'
 import { applyTownEquipmentRuntime, findTownNativeMount, registerTownNativeMount } from './TownEquipmentRuntime'
 import { townDefenseThreatResponse, townExternalThreatAlertRange, townStationSpec } from './TownGarrison'
 import { townConquestRoster } from './TownHRLayout'
-import { TOWN_LAYOUT_VERSION } from './TownLayout'
+import { TOWN_GATES, TOWN_LAYOUT_VERSION } from './TownLayout'
 import { townMerchantLoadout } from './TownMerchantEquipment'
 import { TownMissionBoard, type MissionBoardHost, type MissionBoardRequest } from './TownMissionBoard'
 import { TownMissionCombat, type TownCombatResident as Resident } from './TownMissionCombat'
@@ -876,6 +876,13 @@ export class TownScene {
         damagePlayer: (source, damage, method) => this.damagePlayerFromNpc(source, damage, method),
         coopPartners: () => this.coopPartners,
         isInFrustum: (position, radius = 6) => this.isPointInFrustum(position, radius),
+        gateBreachedMask: () => {
+          let mask = 0
+          for (let i = 0; i < TOWN_GATES.length; i++) {
+            if (this.world.gates.get(TOWN_GATES[i].id)?.state !== 'closed') mask |= (1 << i)
+          }
+          return mask
+        },
         fireNpc: (origin, direction, kind, source, lifecycle) => this.fire(origin, direction, source.rangedProjectileSpeed, source.rangedDamage, false, false, kind, source, lifecycle),
         ...(import.meta.env.DEV && this.devProfiler ? { devProfiler: this.devProfiler } : {}),
       },
@@ -5484,7 +5491,7 @@ export class TownScene {
     if (quiverHud) quiverHud.style.display = ''
     this.temporaryMounts.cleanup()
     setAllegianceRimTownAllied(false)
-    this.disposed = true; cancelAnimationFrame(this.raf); this.listeners.abort(); this.input?.dispose(); this.panel?.remove(); this.equipment?.close(); this.careerHud.dispose(); this.fourGateHud?.dispose(); this.fourGateHud = undefined; this.hint?.remove(); this.pointerPrompt?.remove(); this.careerMounts?.dispose(); this.mission?.dispose(); this.defense?.dispose(); this.duel?.dispose(); this.player?.dispose(); document.getElementById('mount-hud')?.classList.remove('visible'); document.getElementById('enemy-hud')?.classList.remove('visible'); this.ambientLabel?.remove(); this.damageNumbers.update(100, this.camera); this.combatFeedback?.dispose(); this.combatFeedback = undefined; this.releaseDefensePresentation?.(); this.releaseCorpseRetention?.(); this.residents.forEach(r => r.npc.dispose()); this.mounts.forEach(m => m.dispose()); this.shots.forEach(s => s.arrow.destroy()); this.coopGuestArrows.forEach(a => a.destroy()); this.coopVisualArrows.forEach(a => a.destroy()); ProjectileInstanceBatch.dispose(this.scene); this.lod2EquipmentBatcher.dispose(); this.world.dispose(); this.renderer.dispose(); this.renderer.domElement.remove()
+    this.disposed = true; cancelAnimationFrame(this.raf); this.listeners.abort(); this.input?.dispose(); this.panel?.remove(); this.equipment?.close(); this.careerHud.dispose(); this.fourGateHud?.dispose(); this.fourGateHud = undefined; this.hint?.remove(); this.pointerPrompt?.remove(); this.careerMounts?.dispose(); this.missionCombat?.dispose(); this.mission?.dispose(); this.defense?.dispose(); this.duel?.dispose(); this.player?.dispose(); document.getElementById('mount-hud')?.classList.remove('visible'); document.getElementById('enemy-hud')?.classList.remove('visible'); this.ambientLabel?.remove(); this.damageNumbers.update(100, this.camera); this.combatFeedback?.dispose(); this.combatFeedback = undefined; this.releaseDefensePresentation?.(); this.releaseCorpseRetention?.(); this.residents.forEach(r => r.npc.dispose()); this.mounts.forEach(m => m.dispose()); this.shots.forEach(s => s.arrow.destroy()); this.coopGuestArrows.forEach(a => a.destroy()); this.coopVisualArrows.forEach(a => a.destroy()); ProjectileInstanceBatch.dispose(this.scene); this.lod2EquipmentBatcher.dispose(); this.world.dispose(); this.renderer.dispose(); this.renderer.domElement.remove()
     if (!preservePointerLock) document.exitPointerLock?.()
   }
 
