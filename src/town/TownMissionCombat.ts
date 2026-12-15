@@ -7,6 +7,7 @@ import type { CombatDamageMethod, CombatEvent } from '../combat/CombatAttributio
 import { COMBAT_BALANCE } from '../combat/CombatBalance'
 import { combatAllegiancesHostile } from '../combat/CombatFaction'
 import { CombatTargetWorkerPool, isWorkerTargetSearchEnabled } from '../combat/worker/CombatTargetWorkerPool'
+import { EntityCollisionWorkerClient, isWorkerCollisionEnabled } from '../combat/worker/EntityCollisionWorkerClient'
 import { applyMountImpactDamage, checkMountImpact } from '../combat/MountImpact'
 import type { ProjectileFlightBudget } from '../combat/ProjectileBallistics'
 import type { NavigationWorld } from '../navigation/NavigationWorld'
@@ -150,10 +151,14 @@ export class TownMissionCombat {
   private readonly bodyCollisionPrevZ: number[] = []
   private targetWorkerPool: CombatTargetWorkerPool | null = null
   private targetWorkerPoolFailed = false
+  private collisionWorker: EntityCollisionWorkerClient | null = null
+  private collisionWorkerFailed = false
 
   dispose(): void {
     this.targetWorkerPool?.dispose()
     this.targetWorkerPool = null
+    this.collisionWorker?.dispose()
+    this.collisionWorker = null
   }
   private readonly outskirtsParticipantsSet = new Set<NPC>()
   private readonly outskirtsParticipantsList: NPC[] = []
@@ -1544,7 +1549,22 @@ export class TownMissionCombat {
       this.publishPopulation(devProf, phases, actorMs, otherParts)
     }
     const tCol = devProf ? performance.now() : 0
-    this.resolveCombatActorCollisions(actors)
+    if (isFourGateCombat && !externalWarfare && !this.collisionWorkerFailed && isWorkerCollisionEnabled()) {
+      if (!this.collisionWorker) {
+        try {
+          this.collisionWorker = new EntityCollisionWorkerClient()
+        } catch {
+          this.collisionWorkerFailed = true
+        }
+      }
+      if (this.collisionWorker && this.town.obstacles) {
+        this.collisionWorker.step(actors, this.town.obstacles)
+      } else {
+        this.resolveCombatActorCollisions(actors)
+      }
+    } else {
+      this.resolveCombatActorCollisions(actors)
+    }
     if (devProf) devProf.add('collisionMs', performance.now() - tCol)
     for (const enemy of defense.waitingEnemies) {
       if (enemy.dead) continue

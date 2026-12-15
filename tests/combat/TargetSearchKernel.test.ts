@@ -1,6 +1,11 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import {
+  EntityCollisionKernel,
+  packStaticCollisionWalls,
+  type EntityCollisionWorkerRequest,
+} from '../../src/combat/worker/EntityCollisionKernel'
+import {
   packDynamicObstacles,
   packStaticObstacles,
   type DynamicObstaclePack,
@@ -185,5 +190,34 @@ describe('TargetSearchKernel (Web Worker targeting & ballistic LOS)', () => {
     // After gate 0 breaches (mask bit 0), interior defender 1 becomes targetable (priority 0/1)
     kernel.solveSlice(makeReq(1), outTargets, outNearest, outSight, outVisible)
     expect(outTargets[0]).toBe(1)
+  })
+
+  it('resolves entity overlap in EntityCollisionKernel while anchoring bodies against solid walls', () => {
+    const wall: ObstacleData = {
+      box: new THREE.Box3(new THREE.Vector3(-2, 0, -2), new THREE.Vector3(-0.6, 4, 2)),
+      isBarricade: false,
+    }
+    const kernel = new EntityCollisionKernel()
+    kernel.syncWalls(packStaticCollisionWalls([wall], 1))
+
+    // Body 0 at (0, 0, 0) backed up against wall at x = -0.6; Body 1 overlaps at (0.4, 0, 0)
+    const count = 2
+    const req: EntityCollisionWorkerRequest = {
+      type: 'resolve',
+      epoch: 1,
+      count,
+      dynWallCount: 0,
+      posXYZ: new Float32Array([0, 0, 0, 0.4, 0, 0]),
+      bodyDims: new Float32Array([0.5, 2.3, 1.0, 0.5, 2.3, 1.0]),
+      bodyFlags: new Uint8Array([0, 0]),
+      formationIds: new Int32Array([-1, -1]),
+      dynWallBounds: new Float32Array(0),
+    }
+    const deltaXZ = new Float32Array(count * 2)
+    kernel.resolve(req, deltaXZ)
+
+    // Body 0 cannot be pushed left into the wall, so Body 1 absorbs the full 0.6m push right
+    expect(deltaXZ[0]).toBeCloseTo(0, 4)
+    expect(deltaXZ[2]).toBeCloseTo(0.6, 4)
   })
 })
