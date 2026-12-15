@@ -1,6 +1,11 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import {
+  ArrowBroadPhaseKernel,
+  packStaticArrowWorld,
+  type ArrowBroadPhaseWorkerRequest,
+} from '../../src/combat/worker/ArrowBroadPhaseKernel'
+import {
   EntityCollisionKernel,
   packStaticCollisionWalls,
   type EntityCollisionWorkerRequest,
@@ -229,5 +234,40 @@ describe('TargetSearchKernel (Web Worker targeting & ballistic LOS)', () => {
     expect(nearObstacle[3]).toBe(0)
     expect(deltaXZ[4]).toBeCloseTo(-0.3, 4)
     expect(deltaXZ[6]).toBeCloseTo(0.3, 4)
+  })
+
+  it('classifies high-air unobstructed arrows as clear while keeping arrows near walls, terrain, or actors for exact checks', () => {
+    const wall: ObstacleData = {
+      box: new THREE.Box3(new THREE.Vector3(-2, 0, 9), new THREE.Vector3(2, 12, 11)),
+      isBarricade: false,
+    }
+    const kernel = new ArrowBroadPhaseKernel()
+    kernel.syncWorld(packStaticArrowWorld([wall], [], 1))
+
+    // Arrow 0: high in open air at y=20, flying along +Z -> clear (1)
+    // Arrow 1: at (0, 5, 8) flying into wall at z=9 -> must check (0)
+    // Arrow 2: at (40, 1.5, 40) passing near actor at (40, 0, 41) -> must check (0)
+    const req: ArrowBroadPhaseWorkerRequest = {
+      type: 'classify',
+      epoch: 1,
+      obstacleRevision: 1,
+      arrowCount: 3,
+      targetCount: 1,
+      dynObstacleCount: 0,
+      arrowPosVel: new Float32Array([
+        0, 20, 0, 0, 2, 30,
+        0, 5, 8, 0, 0, 35,
+        40, 1.5, 40, 0, 0, 30,
+      ]),
+      arrowFlightIds: new Uint32Array([101, 102, 103]),
+      targetXYZR: new Float32Array([40, 0, 41, 0.8]),
+      dynObstacleBounds: new Float32Array(0),
+    }
+    const clearMask = new Uint8Array(3)
+    kernel.classify(req, clearMask)
+
+    expect(clearMask[0]).toBe(1)
+    expect(clearMask[1]).toBe(0)
+    expect(clearMask[2]).toBe(0)
   })
 })

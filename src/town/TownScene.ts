@@ -100,6 +100,7 @@ import { calculatePlayerMeleeDamage } from '../combat/PlayerMeleeDamage'
 import { ProjectileAdmission } from '../combat/ProjectileAdmission'
 import { playerEagleProjectileBudget, type ProjectileFlightBudget } from '../combat/ProjectileBallistics'
 import { ProjectileContactQuery, ProjectileTargetIndex } from '../combat/ProjectileContactQuery'
+import { ArrowBroadPhaseWorkerClient, isWorkerArrowBroadPhaseEnabled } from '../combat/worker/ArrowBroadPhaseWorkerClient'
 import { SHIELD_CONFIG, type CombatContact } from '../combat/ShieldBlocking'
 import { traceFistStrike, unarmedDamage } from '../combat/UnarmedCombat'
 import { XONGKORO } from '../movement/XongkoroConfig'
@@ -4413,6 +4414,21 @@ export class TownScene {
     }
     this.shotRuntimeActorsFlag = Boolean(runtimeActors)
     this.shotExternalDefenders = externalDefenders
+    const useArrowWorker = Boolean(
+      runtimeActors
+      && this.profile.activeMission?.kind === 'commander-four-gate-defense'
+      && !this.arrowWorkerFailed
+      && isWorkerArrowBroadPhaseEnabled(),
+    )
+    if (useArrowWorker && !this.arrowBroadPhaseWorker) {
+      try {
+        this.arrowBroadPhaseWorker = new ArrowBroadPhaseWorkerClient()
+      } catch {
+        this.arrowWorkerFailed = true
+      }
+    }
+    const arrowWorker = useArrowWorker ? this.arrowBroadPhaseWorker : null
+    arrowWorker?.beginFrame(obstacleTopologyRevision(this.world.obstacles), dt)
     let write = 0
     for (let i = 0; i < this.shots.length; i++) {
       const s = this.shots[i]
@@ -4429,6 +4445,10 @@ export class TownScene {
       if (s.training) {
         if (s.age > .3) s.arrow.destroy()
         if (s.arrow.isAlive) this.shots[write++] = s
+        continue
+      }
+      if (arrowWorker && arrowWorker.isArrowGuaranteedClear(s.arrow.flightId)) {
+        this.shots[write++] = s
         continue
       }
       this.activeShot = s
@@ -4482,8 +4502,13 @@ export class TownScene {
     }
     this.activeShot = null
     this.shots.length = write
+    if (arrowWorker && runtimeActors) {
+      arrowWorker.dispatch(this.shots, runtimeActors, this.player, this.coopPartners, this.combatMounts, this.world.obstacles, this.world.targets)
+    }
     if (devProf) devProf.add('shotsMs', performance.now() - tShots)
   }
+  private arrowBroadPhaseWorker: ArrowBroadPhaseWorkerClient | null = null
+  private arrowWorkerFailed = false
   private readonly shotPlayerTarget: (Player | NPC)[] = []
   private readonly shotTargetGroups: (readonly (Player | NPC | Mount)[])[] = [this.shotPlayerTarget, [], []]
   private readonly shotTargetIndex = new ProjectileTargetIndex<Player | NPC | Mount>()
@@ -5491,7 +5516,7 @@ export class TownScene {
     if (quiverHud) quiverHud.style.display = ''
     this.temporaryMounts.cleanup()
     setAllegianceRimTownAllied(false)
-    this.disposed = true; cancelAnimationFrame(this.raf); this.listeners.abort(); this.input?.dispose(); this.panel?.remove(); this.equipment?.close(); this.careerHud.dispose(); this.fourGateHud?.dispose(); this.fourGateHud = undefined; this.hint?.remove(); this.pointerPrompt?.remove(); this.careerMounts?.dispose(); this.missionCombat?.dispose(); this.mission?.dispose(); this.defense?.dispose(); this.duel?.dispose(); this.player?.dispose(); document.getElementById('mount-hud')?.classList.remove('visible'); document.getElementById('enemy-hud')?.classList.remove('visible'); this.ambientLabel?.remove(); this.damageNumbers.update(100, this.camera); this.combatFeedback?.dispose(); this.combatFeedback = undefined; this.releaseDefensePresentation?.(); this.releaseCorpseRetention?.(); this.residents.forEach(r => r.npc.dispose()); this.mounts.forEach(m => m.dispose()); this.shots.forEach(s => s.arrow.destroy()); this.coopGuestArrows.forEach(a => a.destroy()); this.coopVisualArrows.forEach(a => a.destroy()); ProjectileInstanceBatch.dispose(this.scene); this.lod2EquipmentBatcher.dispose(); this.world.dispose(); this.renderer.dispose(); this.renderer.domElement.remove()
+    this.disposed = true; cancelAnimationFrame(this.raf); this.listeners.abort(); this.input?.dispose(); this.panel?.remove(); this.equipment?.close(); this.careerHud.dispose(); this.fourGateHud?.dispose(); this.fourGateHud = undefined; this.hint?.remove(); this.pointerPrompt?.remove(); this.careerMounts?.dispose(); this.missionCombat?.dispose(); this.arrowBroadPhaseWorker?.dispose(); this.arrowBroadPhaseWorker = null; this.mission?.dispose(); this.defense?.dispose(); this.duel?.dispose(); this.player?.dispose(); document.getElementById('mount-hud')?.classList.remove('visible'); document.getElementById('enemy-hud')?.classList.remove('visible'); this.ambientLabel?.remove(); this.damageNumbers.update(100, this.camera); this.combatFeedback?.dispose(); this.combatFeedback = undefined; this.releaseDefensePresentation?.(); this.releaseCorpseRetention?.(); this.residents.forEach(r => r.npc.dispose()); this.mounts.forEach(m => m.dispose()); this.shots.forEach(s => s.arrow.destroy()); this.coopGuestArrows.forEach(a => a.destroy()); this.coopVisualArrows.forEach(a => a.destroy()); ProjectileInstanceBatch.dispose(this.scene); this.lod2EquipmentBatcher.dispose(); this.world.dispose(); this.renderer.dispose(); this.renderer.domElement.remove()
     if (!preservePointerLock) document.exitPointerLock?.()
   }
 
