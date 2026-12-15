@@ -257,12 +257,13 @@ export function claimCareerMission(
     profile.lifetimeStats.structureDamage += Math.max(0, stats.structureDamage)
     profile.lifetimeStats.breaches += Math.max(0, Math.floor(stats.gateBreaches))
   }
+  // The profile clone above already holds its own copy of the mission (a four-gate battle's every
+  // soldier record); settle that copy instead of cloning the caller's records a second time.
+  const settled = profile.activeMission!
   profile.activeMission = {
-    ...active,
+    ...settled,
     phase: 'RESULT',
-    ...(active.fourGateDefense ? { fourGateDefense: { ...structuredClone(active.fourGateDefense), phase: 'RESULT' as const } } : {}),
-    targetActorIds: [...active.targetActorIds],
-    friendlyActorIds: [...active.friendlyActorIds],
+    ...(settled.fourGateDefense ? { fourGateDefense: { ...settled.fourGateDefense, phase: 'RESULT' as const } } : {}),
     result: { outcome, stats: { ...stats }, merit, claimed: true,
       ...(active.personalSquad || active.officialSquad ? { meritStats: contribution } : {}),
       ...(objectiveEval ? { objective: { achieved: objectiveEval.achieved, merit: objectiveMerit, summary: objectiveEval.summary } } : {}) },
@@ -271,15 +272,15 @@ export function claimCareerMission(
 }
 
 export function clearCareerMission(current: CareerProfile, missionId: string): CareerProfile {
-  const profile = cloneCareerProfile(current)
-  if (profile.activeMission?.id === missionId) {
-    const home = profile.activeMission.duelTier === 5 ? profile.activeMission.duelCommanderHome : undefined
-    if (home) profile.townCommanderRecovery = { ...home, faction: profile.faction }
-    const duel = profile.activeMission
-    if (duel.duelMode === 'unarmed' && duel.duelTier !== 5 && duel.duelCommanderHome && duel.duelOpponentActorId)
-      profile.townDuelResidentRecovery = { ...duel.duelCommanderHome, faction: profile.faction, actorId: duel.duelOpponentActorId }
-    delete profile.activeMission
-  }
+  const duel = current.activeMission
+  if (duel?.id !== missionId) return cloneCareerProfile(current)
+  // The cleared mission is dropped, so its records (a four-gate battle holds every soldier's) are never copied.
+  const profile = cloneCareerProfile({ ...current, activeMission: undefined })
+  delete profile.activeMission
+  const home = duel.duelTier === 5 ? duel.duelCommanderHome : undefined
+  if (home) profile.townCommanderRecovery = { ...home, faction: profile.faction }
+  if (duel.duelMode === 'unarmed' && duel.duelTier !== 5 && duel.duelCommanderHome && duel.duelOpponentActorId)
+    profile.townDuelResidentRecovery = { ...duel.duelCommanderHome, faction: profile.faction, actorId: duel.duelOpponentActorId }
   return profile
 }
 
