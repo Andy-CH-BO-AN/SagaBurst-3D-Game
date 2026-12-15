@@ -103,6 +103,8 @@ rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/full-sieg
 - **戰況是否改變，以破門、靠牆、登城、進城的時間點為主**，雙方存活為輔，傷害與放箭數只作旁證。`--compare` 列出兩邊各場的最小–最大值；標示「不重疊」的項目要重跑或解釋，場數少時只是線索。
 - 以遊戲時間對齊，不以實際秒數：`dt` 上限 0.05 秒，低於 20 FPS 時遊戲會變慢。同一場內輪流開關新舊邏輯會混入戰況推進，不能當 A/B；新舊要各跑完整場次。
 - 每場約 3–4 分鐘。先各跑 1 場確認方向，要下結論再加到各 2–3 場；每場結束即寫檔，可提早停止。量測中不要改 `src/`，Vite 重新載入會中斷該場。
+- **Web Worker／非同步分流須以 0–40s `TownDevProfiler` 分段驗證淨收益**：無 `SharedArrayBuffer` 時，主執行緒每幀打包大量 TypedArray 座標或因 `pending` 回退本地邏輯都可能抵銷多核心收益甚至偏移戰況（如箭矢寬階段 Worker 退步、A* `pending` 導致 40s 傷亡偏移）；若目標分段未見明確淨下降或時間軸異常，應直接放棄或 revert，不保留負效益管線。
+- **撰寫 `scene.updateMatrixWorld()` 或 `FarCrowd` 診斷探針時，須掛在實戰 dirty 路徑**：探針必須先按 `KeyH` 進入 `defense.phase === 'ATTACKING' && attackersReady`（取 25–35s 混戰期），並掛在 `Lod2EquipmentBatcher.syncActors` 呼叫 `scene.updateMatrixWorld()` 之前量測；在 `PREPARING` 階段或幀末 dirty flag 已清除後量測會嚴重低估實際矩陣走訪成本。
 
 ### 分段補洞、actor 子段、人數與 renderer.info
 

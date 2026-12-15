@@ -25,6 +25,8 @@
 - 凡涉及 `[0] 平民 / 商人` 的歸屬、避難或狀態恢復，一律使用 `TownRules.isCivilian(role)`（涵蓋 `'civilian'` 與 `'merchant'`），避免只比對 `role === 'civilian'` 而遺漏武器商人。
 - 修改正式任務的開局滿狀態／隔離契約時，須同步檢查 `TownScene` 載入順序中的所有城鎮層級 `restore()`（`townCommand`、`civilianCommand`、`eagleGarrison`、`restoreTownCasualties`），避免先前城鎮的死亡或站位在任務控制器接手前被寫回。
 - 在不升級存檔版本／key 的前提下增減 `ActiveMissionParser` 的名單檢核（如 `civilianActorIds`）時，必須明確評估對現行進行中存檔的影響，並以 `parseCareerProfile` 測試覆蓋（相容舊名單或明確升級版本隔離）。
+- 修改屍體矩陣凍結、`DeathFadeController` 或 `NPC` 死亡動畫節流時，須等 `isDeathSettled() === true` 後才可凍結 `characterVisualGroup` 或停止 `animator.update()`，且不得縮短 `deathPresentationComplete` 的 3.0s（`DEATH_DESPAWN_DELAY_SECONDS`）呈現／城鎮回收契約；變更後須於實戰 Playwright 檢查已結算屍體的凍結 `head.matrixWorld`，確認無 LOD2 站姿死亡回歸（參考 PR #641）。
+- 擴充 `FarCrowd` 或修改 `NPC.group.updateMatrixWorld` 快速路徑時，不可將近戰揮砍（`meleeHitActive` 期間依賴 `WeaponSweep` 即時骨架座標）納入 `FarCrowd`；且 `farCrowdDrawn` 仍須更新 `group.matrixWorld` 本身（僅跳過子樹遞迴），供 `FarCrowd.place()` 讀取最新位置。
 
 ## 任務相關流程
 
