@@ -1,0 +1,4 @@
+interface:
+  display_name: "Test Inventory"
+  short_description: "Inventory and trim low-value logic tests"
+  default_prompt: "Use $test-inventory to inventory the logic tests, remove low-value cases and open a PR."
