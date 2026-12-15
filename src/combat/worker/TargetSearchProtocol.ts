@@ -1,15 +1,25 @@
 import { TOWN_CITY, TOWN_GATES, type TownGateId } from '../../town/TownLayout'
+import type { StaticObstacleSnapshot } from './ObstacleSnapshot'
 
 /** No hostile target exists for this actor in the snapshot. */
 export const TARGET_RESULT_NONE = -1
 /** Actor must fall back to the main-thread exact target search. */
 export const TARGET_RESULT_FALLBACK = -2
 
+/** Precomputed ballistic LOS result for an archer's current target. */
+export const SightState = {
+  UNKNOWN: 0,
+  CLEAR: 1,
+  BLOCKED: 2,
+} as const
+
 /** Matches `TownFourGateSiege.LOCAL_INTERCEPT_RANGE` and `NPC.PRIORITY_SEARCH_MARGIN`. */
 export const WORKER_LOCAL_INTERCEPT_RANGE = 64
 export const WORKER_PRIORITY_SEARCH_MARGIN = 1
 export const WORKER_CROSS_SECTOR_OVERLAP_RANGE = 20
 export const WORKER_GRID_CELL_SIZE = 8
+/** Matches `ReversibleWeaponMode.RANGED_ATTACK_MIN`. */
+export const WORKER_RANGED_ATTACK_MIN = 6
 
 export const ActorFlag = {
   ALIVE: 1 << 0,
@@ -24,6 +34,8 @@ export const ActorFlag = {
   QUERY_TARGET: 1 << 9,
   RAMPART_GARRISON: 1 << 10,
   QUERY_NEAREST_HOSTILE: 1 << 11,
+  MOUNTED_HIGH: 1 << 12,
+  HOLDS_RAMPART_FIRE: 1 << 13,
 } as const
 
 export const GATE_INDEX_NONE = 0x0f
@@ -68,18 +80,37 @@ export function unpackAssignedGate(packed: number): number {
   return (packed >> 4) & 0x0f
 }
 
+export interface SyncObstaclesWorkerMessage {
+  readonly type: 'syncObstacles'
+  readonly snapshot: StaticObstacleSnapshot
+}
+
 export interface TargetSearchWorkerRequest {
+  readonly type: 'solve'
   readonly epoch: number
   readonly workerIndex: number
   readonly count: number
   readonly startIndex: number
   readonly endIndex: number
   readonly gateBreachedMask: number
+  readonly obstacleRevision: number
+  readonly dynObstacleCount: number
   readonly posXYZ: Float32Array
   readonly flags: Uint32Array
   readonly sectorAndGate: Uint8Array
   readonly alertRange: Float32Array
+  readonly currentTargetIdx: Int32Array
+  readonly rangedSpeed: Float32Array
+  readonly rangedMaxDist: Float32Array
+  readonly dynBounds: Float32Array
+  readonly dynSubBoxStart: Int32Array
+  readonly dynSubBoxCount: Int32Array
+  readonly dynSubBoxes: Float32Array
+  readonly dynMatrixIndex: Int32Array
+  readonly dynMatrices: Float32Array
 }
+
+export type TargetSearchWorkerMessage = SyncObstaclesWorkerMessage | TargetSearchWorkerRequest
 
 export interface TargetSearchWorkerResponse {
   readonly epoch: number
@@ -88,9 +119,22 @@ export interface TargetSearchWorkerResponse {
   readonly endIndex: number
   readonly targetIndices: Int32Array
   readonly nearestHostileDistSq: Float32Array
+  /** Per-actor ballistic LOS state for `currentTargetIdx` (`SightState`). */
+  readonly currentTargetSight: Uint8Array
+  /** Precomputed nearest unobstructed hostile index for ranged units whose target is blocked. */
+  readonly visibleRangedTargets: Int32Array
   /** Input buffers returned for zero-GC transfer reuse on the main thread. */
   readonly posXYZ: Float32Array
   readonly flags: Uint32Array
   readonly sectorAndGate: Uint8Array
   readonly alertRange: Float32Array
+  readonly currentTargetIdx: Int32Array
+  readonly rangedSpeed: Float32Array
+  readonly rangedMaxDist: Float32Array
+  readonly dynBounds: Float32Array
+  readonly dynSubBoxStart: Int32Array
+  readonly dynSubBoxCount: Int32Array
+  readonly dynSubBoxes: Float32Array
+  readonly dynMatrixIndex: Int32Array
+  readonly dynMatrices: Float32Array
 }

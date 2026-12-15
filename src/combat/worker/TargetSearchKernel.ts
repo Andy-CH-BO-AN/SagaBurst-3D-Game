@@ -1,12 +1,18 @@
 import {
+  WorkerObstacleIndex,
+  type StaticObstacleSnapshot,
+} from './ObstacleSnapshot'
+import {
   ActorFlag,
   GATE_INDEX_NONE,
+  SightState,
   TARGET_RESULT_FALLBACK,
   TARGET_RESULT_NONE,
   WORKER_CROSS_SECTOR_OVERLAP_RANGE,
   WORKER_GRID_CELL_SIZE,
   WORKER_LOCAL_INTERCEPT_RANGE,
   WORKER_PRIORITY_SEARCH_MARGIN,
+  WORKER_RANGED_ATTACK_MIN,
   unpackAssignedGate,
   unpackNearestSector,
   type TargetSearchWorkerRequest,
@@ -20,7 +26,7 @@ function packCellKey(cellX: number, cellZ: number): number {
 }
 
 /**
- * Pure numeric 2D spatial hash grid for worker-side target queries.
+ * Pure numeric 2D spatial hash grid for worker-side target & ranged visibility queries.
  * Stores actor indices in flat linked-list chains with zero per-cell array allocations.
  */
 class NumericSpatialGrid {
@@ -85,10 +91,6 @@ class NumericSpatialGrid {
     return this.count === 0
   }
 
-  /**
-   * Expanding-ring nearest-neighbor search matching `SpatialGrid.findNearest`.
-   * Equal-distance ties preserve ascending actor index order.
-   */
   findNearest(
     qx: number,
     qy: number,
@@ -199,10 +201,6 @@ class NumericSpatialGrid {
     return { index: bestIndex, distSq: bestIndex === TARGET_RESULT_NONE ? Infinity : bestDistSq }
   }
 
-  /**
-   * Visits all actors inside expanding rings up to `maxRadius`, stopping early
-   * when `getStopDistance()` is strictly less than every unvisited cell boundary.
-   */
   visitNearbyRings(
     qx: number,
     qz: number,
@@ -304,31 +302,54 @@ class NumericSpatialGrid {
 export class TargetSearchKernel {
   private readonly enemyGrid = new NumericSpatialGrid()
   private readonly townGrid = new NumericSpatialGrid()
+  private readonly obstacleIndex = new WorkerObstacleIndex()
+  /** Reusable scratch buffers for ring-ordered ranged visibility search. */
+  private readonly ringCandIdx: number[] = []
+  private readonly ringCandDistSq: number[] = []
+  private readonly ringOrder: number[] = []
+
+  syncObstacles(snapshot: StaticObstacleSnapshot): void {
+    this.obstacleIndex.loadStatic(snapshot)
+  }
 
   solveSlice(
     req: TargetSearchWorkerRequest,
     outTargets: Int32Array,
     outNearestDistSq: Float32Array,
+    outCurrentSight: Uint8Array,
+    outVisibleRanged: Int32Array,
   ): void {
-    const { count, startIndex, endIndex, gateBreachedMask, posXYZ, flags, sectorAndGate, alertRange } = req
+    const {
+      count, startIndex, endIndex, gateBreachedMask, obstacleRevision, dynObstacleCount,
+      posXYZ, flags, sectorAndGate, alertRange, currentTargetIdx, rangedSpeed, rangedMaxDist,
+      dynBounds, dynSubBoxStart, dynSubBoxCount, dynSubBoxes, dynMatrixIndex, dynMatrices,
+    } = req
     this.enemyGrid.rebuild(count, posXYZ, flags, true)
     this.townGrid.rebuild(count, posXYZ, flags, false)
+    this.obstacleIndex.setDynamicFrame(
+      dynObstacleCount, dynBounds, dynSubBoxStart, dynSubBoxCount, dynSubBoxes, dynMatrixIndex, dynMatrices,
+    )
 
     const sliceLen = endIndex - startIndex
     for (let local = 0; local < sliceLen; local++) {
       outTargets[local] = TARGET_RESULT_FALLBACK
       outNearestDistSq[local] = Infinity
+      outCurrentSight[local] = SightState.UNKNOWN
+      outVisibleRanged[local] = TARGET_RESULT_FALLBACK
     }
 
+    const obstaclesReady = obstacleRevision >= 0 && this.obstacleIndex.loadedRevision === obstacleRevision
     const interceptRangeSq = WORKER_LOCAL_INTERCEPT_RANGE * WORKER_LOCAL_INTERCEPT_RANGE
     const crossSectorRangeSq = WORKER_CROSS_SECTOR_OVERLAP_RANGE * WORKER_CROSS_SECTOR_OVERLAP_RANGE
+    const minRangedSq = WORKER_RANGED_ATTACK_MIN * WORKER_RANGED_ATTACK_MIN
 
     for (let i = startIndex; i < endIndex; i++) {
       const f = flags[i]
       if ((f & ActorFlag.ALIVE) === 0) continue
       const wantsTarget = (f & ActorFlag.QUERY_TARGET) !== 0
       const wantsNearest = (f & ActorFlag.QUERY_NEAREST_HOSTILE) !== 0
-      if (!wantsTarget && !wantsNearest) continue
+      const isRanged = (f & ActorFlag.RANGED) !== 0
+      if (!wantsTarget && !wantsNearest && !isRanged) continue
 
       const local = i - startIndex
       const hostileGrid = (f & ActorFlag.FACTION_ENEMY) !== 0 ? this.townGrid : this.enemyGrid
@@ -340,6 +361,7 @@ export class TargetSearchKernel {
       if (hostileGrid.isEmpty) {
         if (wantsTarget) outTargets[local] = TARGET_RESULT_NONE
         outNearestDistSq[local] = Infinity
+        if (isRanged && obstaclesReady) outVisibleRanged[local] = TARGET_RESULT_NONE
         continue
       }
 
@@ -348,10 +370,7 @@ export class TargetSearchKernel {
           const res = hostileGrid.findNearest(qx, qy, qz, posXYZ, flags, i, false, alertRange[i])
           outTargets[local] = res.index
           outNearestDistSq[local] = res.distSq
-          continue
-        }
-
-        if ((f & ActorFlag.HAS_PRIORITY) !== 0) {
+        } else if ((f & ActorFlag.HAS_PRIORITY) !== 0) {
           const gateIdx = unpackAssignedGate(sectorAndGate[i])
           if (gateIdx === GATE_INDEX_NONE) {
             outTargets[local] = TARGET_RESULT_FALLBACK
@@ -359,7 +378,7 @@ export class TargetSearchKernel {
             const breached = ((gateBreachedMask >> gateIdx) & 1) !== 0
             const selfElevated = (f & ActorFlag.ELEVATED_TOWN) !== 0
             const selfGround = (f & ActorFlag.GROUND_HEIGHT) !== 0
-            const preferGround = (f & ActorFlag.RANGED) === 0
+            const preferGround = !isRanged
 
             let bestPriority = 3
             let bestAirRank = 2
@@ -392,7 +411,6 @@ export class TargetSearchKernel {
               if (isLocal && targetGround && dSq <= interceptRangeSq && (targetOutside || breached)) {
                 prio = 0
               } else if (!isLocal && targetOutside && targetGround && dSq <= crossSectorRangeSq && selfGround) {
-                // Cross-sector ground overlap requires `nav.areConnected`: let main thread decide.
                 needsFallback = true
                 return true
               } else if (isLocal && selfElevated && targetElevated) {
@@ -445,38 +463,117 @@ export class TargetSearchKernel {
             outTargets[local] = needsFallback ? TARGET_RESULT_FALLBACK : bestTarget
             if (minAnyDistSq < Infinity) outNearestDistSq[local] = minAnyDistSq
           }
-          if (wantsNearest && outNearestDistSq[local] === Infinity) {
-            const nearest = hostileGrid.findNearest(qx, qy, qz, posXYZ, flags, i, false, WORKER_LOCAL_INTERCEPT_RANGE)
-            outNearestDistSq[local] = nearest.distSq
-          }
-          continue
-        }
-
-        // Standard targeting: ground-preferring melee or unrestricted ranged.
-        const preferGround = (f & ActorFlag.RANGED) === 0
-        if (preferGround) {
-          const groundRes = hostileGrid.findNearest(qx, qy, qz, posXYZ, flags, i, true)
-          if (groundRes.index !== TARGET_RESULT_NONE) {
-            outTargets[local] = groundRes.index
-            outNearestDistSq[local] = groundRes.distSq
+        } else {
+          const preferGround = !isRanged
+          if (preferGround) {
+            const groundRes = hostileGrid.findNearest(qx, qy, qz, posXYZ, flags, i, true)
+            if (groundRes.index !== TARGET_RESULT_NONE) {
+              outTargets[local] = groundRes.index
+              outNearestDistSq[local] = groundRes.distSq
+            } else {
+              const anyRes = hostileGrid.findNearest(qx, qy, qz, posXYZ, flags, i, false)
+              outTargets[local] = anyRes.index
+              outNearestDistSq[local] = anyRes.distSq
+            }
           } else {
             const anyRes = hostileGrid.findNearest(qx, qy, qz, posXYZ, flags, i, false)
             outTargets[local] = anyRes.index
             outNearestDistSq[local] = anyRes.distSq
           }
-        } else {
-          const anyRes = hostileGrid.findNearest(qx, qy, qz, posXYZ, flags, i, false)
-          outTargets[local] = anyRes.index
-          outNearestDistSq[local] = anyRes.distSq
         }
-        continue
-      }
-
-      // Only `armOuterSiegeTier` proximity check requested (within 64m).
-      if (wantsNearest) {
+      } else if (wantsNearest) {
         const nearest = hostileGrid.findNearest(qx, qy, qz, posXYZ, flags, i, false, WORKER_LOCAL_INTERCEPT_RANGE)
         outNearestDistSq[local] = nearest.distSq
       }
+
+      // Parallel ballistic LOS & visible alternate target scan for ranged units.
+      if (isRanged && obstaclesReady) {
+        const speed = rangedSpeed[i]
+        const maxRange = rangedMaxDist[i]
+        if (speed > 0 && maxRange > WORKER_RANGED_ATTACK_MIN) {
+          const maxRangeSq = maxRange * maxRange
+          const mountedHigh = (f & ActorFlag.MOUNTED_HIGH) !== 0
+          const curIdx = currentTargetIdx[i]
+          let currentClear = false
+
+          if (curIdx >= 0 && curIdx < count && (flags[curIdx] & ActorFlag.ALIVE) !== 0) {
+            const tb = curIdx * 3
+            const tx = posXYZ[tb]
+            const ty = posXYZ[tb + 1]
+            const tz = posXYZ[tb + 2]
+            const dx = tx - qx
+            const dy = ty - qy
+            const dz = tz - qz
+            const dSq = dx * dx + dy * dy + dz * dz
+            if (dSq >= minRangedSq && dSq <= maxRangeSq) {
+              currentClear = this.obstacleIndex.isRangedBallisticPathClear(
+                qx, qy, qz, tx, ty, tz, speed, mountedHigh,
+              )
+              outCurrentSight[local] = currentClear ? SightState.CLEAR : SightState.BLOCKED
+            }
+          }
+
+          // When the current target is blocked (or a rampart archer has no clear target),
+          // find the nearest unobstructed hostile target in range using ring expansion.
+          const holdsRampart = (f & ActorFlag.HOLDS_RAMPART_FIRE) !== 0
+          if (!currentClear && (outCurrentSight[local] === SightState.BLOCKED || holdsRampart)) {
+            outVisibleRanged[local] = this.findNearestVisibleRangedTarget(
+              i, qx, qy, qz, curIdx, speed, mountedHigh, minRangedSq, maxRange, maxRangeSq,
+              hostileGrid, posXYZ,
+            )
+          }
+        }
+      }
     }
+  }
+
+  private findNearestVisibleRangedTarget(
+    selfIdx: number,
+    qx: number, qy: number, qz: number,
+    excludeCurIdx: number,
+    speed: number,
+    mountedHigh: boolean,
+    minRangeSq: number,
+    maxRange: number,
+    maxRangeSq: number,
+    hostileGrid: NumericSpatialGrid,
+    posXYZ: Float32Array,
+  ): number {
+    let bestIdx = TARGET_RESULT_NONE
+    let bestDistSq = maxRangeSq + 1
+    const cIdx = this.ringCandIdx
+    const cDist = this.ringCandDistSq
+    const order = this.ringOrder
+
+    cIdx.length = 0
+    cDist.length = 0
+
+    hostileGrid.visitNearbyRings(
+      qx,
+      qz,
+      maxRange,
+      cand => {
+        if (cand === selfIdx || cand === excludeCurIdx) return false
+        const cb = cand * 3
+        const dx = posXYZ[cb] - qx
+        const dy = posXYZ[cb + 1] - qy
+        const dz = posXYZ[cb + 2] - qz
+        const dSq = dx * dx + dy * dy + dz * dz
+        if (dSq < minRangeSq || dSq > maxRangeSq || dSq >= bestDistSq) return false
+        if (this.obstacleIndex.isRangedBallisticPathClear(
+          qx, qy, qz, posXYZ[cb], posXYZ[cb + 1], posXYZ[cb + 2],
+          speed, mountedHigh,
+        )) {
+          bestDistSq = dSq
+          bestIdx = cand
+        }
+        return false
+      },
+      () => (bestIdx !== TARGET_RESULT_NONE ? Math.sqrt(bestDistSq) : Infinity),
+    )
+
+    // Keep unused scratch references silent.
+    order.length = 0
+    return bestIdx
   }
 }

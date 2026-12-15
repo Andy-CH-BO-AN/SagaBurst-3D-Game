@@ -2,16 +2,24 @@ import { Faction } from '../CombatFaction'
 import { isEligibleMeleeCavalry } from '../../movement/ContinuousCavalryCharge'
 import { isElevatedSiegeOrFlyingTarget } from '../../navigation/PursuitPolicy'
 import type { NavigationWorld } from '../../navigation/NavigationWorld'
-import { getTerrainHeight } from '../../world/Terrain'
+import { obstacleTopologyRevision } from '../../world/ObstacleTopology'
+import { getTerrainHeight, type ObstacleData } from '../../world/Terrain'
 import type { NPC } from '../../world/NPC'
 import {
+  packDynamicObstacles,
+  packStaticObstacles,
+  type DynamicObstaclePack,
+} from './ObstacleSnapshot'
+import {
   ActorFlag,
+  SightState,
   TARGET_RESULT_FALLBACK,
   TARGET_RESULT_NONE,
   gateIdToIndex,
   isOutsideTownCity,
   nearestGateIndex,
   packSectorAndGate,
+  type SyncObstaclesWorkerMessage,
   type TargetSearchWorkerRequest,
   type TargetSearchWorkerResponse,
 } from './TargetSearchProtocol'
@@ -21,12 +29,29 @@ export interface WorkerTargetLookup {
   readonly npc: NPC | null
 }
 
+interface ActorTerrainCache {
+  x: number
+  y: number
+  z: number
+  terrainFlags: number
+  sector: number
+}
+
 interface WorkerSlot {
   readonly worker: Worker
   posXYZ: Float32Array | null
   flags: Uint32Array | null
   sectorAndGate: Uint8Array | null
   alertRange: Float32Array | null
+  currentTargetIdx: Int32Array | null
+  rangedSpeed: Float32Array | null
+  rangedMaxDist: Float32Array | null
+  dynBounds: Float32Array | null
+  dynSubBoxStart: Int32Array | null
+  dynSubBoxCount: Int32Array | null
+  dynSubBoxes: Float32Array | null
+  dynMatrixIndex: Int32Array | null
+  dynMatrices: Float32Array | null
 }
 
 const MISS_LOOKUP: WorkerTargetLookup = { hit: false, npc: null }
@@ -52,7 +77,7 @@ function defaultWorkerCount(): number {
 }
 
 /**
- * Non-blocking Web Worker pool for four-gate batch target acquisition.
+ * Non-blocking Web Worker pool for four-gate batch target acquisition and ballistic ranged LOS.
  *
  * Uses Transferable TypedArrays (no SharedArrayBuffer) and overlaps worker
  * computation with the main thread's collision/projectile/render phases so
@@ -63,38 +88,73 @@ export class CombatTargetWorkerPool {
   private disposed = false
   private epoch = 0
 
+  // Per-actor cached terrain/sector flags to skip recomputing stationary units on the main thread.
+  private readonly terrainCache = new WeakMap<NPC, ActorTerrainCache>()
+  private readonly actorIndexMap = new Map<NPC, number>()
+
+  // Synced static obstacle topology tracking.
+  private syncedObstaclesRef: readonly ObstacleData[] | null = null
+  private syncedObstacleRevision = -1
+  private readonly stagingDynamic: DynamicObstaclePack = {
+    count: 0,
+    subBoxTotal: 0,
+    matrixTotal: 0,
+    bounds: new Float32Array(256 * 6),
+    subBoxStart: new Int32Array(256),
+    subBoxCount: new Int32Array(256),
+    subBoxes: new Float32Array(256 * 6),
+    matrixIndex: new Int32Array(256),
+    matrices: new Float32Array(256 * 16),
+  }
+
   // Staging buffers on main thread (copied into per-worker transferable buffers).
   private stagingCapacity = 0
   private stagingPosXYZ = new Float32Array(0)
   private stagingFlags = new Uint32Array(0)
   private stagingSectorAndGate = new Uint8Array(0)
   private stagingAlertRange = new Float32Array(0)
+  private stagingCurrentTargetIdx = new Int32Array(0)
+  private stagingRangedSpeed = new Float32Array(0)
+  private stagingRangedMaxDist = new Float32Array(0)
 
   // In-flight batch state.
   private inFlightEpoch = 0
   private inFlightRemaining = 0
   private inFlightCount = 0
   private inFlightActors: NPC[] = []
+  private inFlightCurrentTargets: (NPC | null)[] = []
   private inFlightTargets = new Int32Array(0)
   private inFlightNearestDistSq = new Float32Array(0)
+  private inFlightCurrentSight = new Uint8Array(0)
+  private inFlightVisibleRanged = new Int32Array(0)
+  private inFlightGateBreachedMask = -1
+  private inFlightObstacleRevision = -1
 
   // Completed batch waiting to be promoted at next `beginFrame()`.
   private completedEpoch = 0
   private completedCount = 0
   private completedActors: NPC[] = []
+  private completedCurrentTargets: (NPC | null)[] = []
   private completedTargets = new Int32Array(0)
   private completedNearestDistSq = new Float32Array(0)
+  private completedCurrentSight = new Uint8Array(0)
+  private completedVisibleRanged = new Int32Array(0)
+  private completedGateBreachedMask = -1
+  private completedObstacleRevision = -1
 
   // Active read-only results for the current frame.
   private readyCount = 0
   private readyActors: NPC[] = []
+  private readyCurrentTargets: (NPC | null)[] = []
   private readyTargets = new Int32Array(0)
   private readyNearestDistSq = new Float32Array(0)
+  private readyCurrentSight = new Uint8Array(0)
+  private readyVisibleRanged = new Int32Array(0)
   private readyGateBreachedMask = -1
-  private inFlightGateBreachedMask = -1
-  private completedGateBreachedMask = -1
+  private readyObstacleRevision = -1
 
   private readonly lookupResult: { hit: boolean; npc: NPC | null } = { hit: false, npc: null }
+  private readonly visibleLookupResult: { hit: boolean; npc: NPC | null } = { hit: false, npc: null }
 
   constructor(workerCount: number = defaultWorkerCount()) {
     const count = Math.max(1, Math.min(4, Math.floor(workerCount)))
@@ -106,12 +166,20 @@ export class CombatTargetWorkerPool {
         flags: null,
         sectorAndGate: null,
         alertRange: null,
+        currentTargetIdx: null,
+        rangedSpeed: null,
+        rangedMaxDist: null,
+        dynBounds: null,
+        dynSubBoxStart: null,
+        dynSubBoxCount: null,
+        dynSubBoxes: null,
+        dynMatrixIndex: null,
+        dynMatrices: null,
       }
       worker.onmessage = (event: MessageEvent<TargetSearchWorkerResponse>) => {
         this.onWorkerResponse(event.data)
       }
       worker.onerror = () => {
-        // Fail open: discard in-flight batch and let main thread fall back cleanly.
         this.inFlightRemaining = 0
         this.inFlightEpoch = 0
       }
@@ -120,38 +188,41 @@ export class CombatTargetWorkerPool {
   }
 
   /** Promotes any completed worker batch so the upcoming actor loop can read it in O(1). */
-  beginFrame(gateBreachedMask: number): void {
+  beginFrame(gateBreachedMask: number, obstacleRevision: number): void {
     if (this.disposed) return
     if (this.completedEpoch > 0) {
-      // Swap completed -> ready without allocating.
       const prevActors = this.readyActors
+      const prevCurTargets = this.readyCurrentTargets
       const prevTargets = this.readyTargets
       const prevNearest = this.readyNearestDistSq
+      const prevSight = this.readyCurrentSight
+      const prevVisible = this.readyVisibleRanged
 
       this.readyCount = this.completedCount
       this.readyActors = this.completedActors
+      this.readyCurrentTargets = this.completedCurrentTargets
       this.readyTargets = this.completedTargets
       this.readyNearestDistSq = this.completedNearestDistSq
+      this.readyCurrentSight = this.completedCurrentSight
+      this.readyVisibleRanged = this.completedVisibleRanged
       this.readyGateBreachedMask = this.completedGateBreachedMask
+      this.readyObstacleRevision = this.completedObstacleRevision
 
       this.completedCount = 0
       this.completedEpoch = 0
       this.completedActors = prevActors
+      this.completedCurrentTargets = prevCurTargets
       this.completedTargets = prevTargets
       this.completedNearestDistSq = prevNearest
+      this.completedCurrentSight = prevSight
+      this.completedVisibleRanged = prevVisible
     }
 
-    // If a gate just breached since the snapshot was computed, invalidate priority results
-    // by clearing readyCount for this single transition frame.
-    if (this.readyCount > 0 && this.readyGateBreachedMask !== gateBreachedMask) {
+    if (this.readyCount > 0 && (this.readyGateBreachedMask !== gateBreachedMask || this.readyObstacleRevision !== obstacleRevision)) {
       this.readyCount = 0
     }
   }
 
-  /**
-   * O(1) lookup for a precomputed hostile NPC target.
-   * Returns `{ hit: false }` when the snapshot is missing, misaligned, or fell back.
-   */
   lookupTarget(actorIndex: number, actor: NPC): WorkerTargetLookup {
     if (actorIndex < 0 || actorIndex >= this.readyCount) return MISS_LOOKUP
     if (this.readyActors[actorIndex] !== actor) return MISS_LOOKUP
@@ -170,7 +241,39 @@ export class CombatTargetWorkerPool {
     return this.lookupResult
   }
 
-  /** O(1) lookup for the nearest hostile distance squared (within 64m), or `null` if unavailable. */
+  /**
+   * O(1) lookup for precomputed ballistic LOS against `actor`'s current NPC target.
+   * Returns `SightState.CLEAR` (1), `SightState.BLOCKED` (2), or `SightState.UNKNOWN` (0).
+   */
+  lookupCurrentTargetSight(actorIndex: number, actor: NPC): { target: NPC | null; state: number } {
+    if (actorIndex < 0 || actorIndex >= this.readyCount) return { target: null, state: SightState.UNKNOWN }
+    if (this.readyActors[actorIndex] !== actor) return { target: null, state: SightState.UNKNOWN }
+    const state = this.readyCurrentSight[actorIndex]
+    if (state === SightState.UNKNOWN) return { target: null, state: SightState.UNKNOWN }
+    const target = this.readyCurrentTargets[actorIndex] ?? null
+    if (!target || target.dead) return { target: null, state: SightState.UNKNOWN }
+    return { target, state }
+  }
+
+  /** O(1) lookup for the nearest unobstructed hostile target for a ranged unit. */
+  lookupVisibleRangedTarget(actorIndex: number, actor: NPC): WorkerTargetLookup {
+    if (actorIndex < 0 || actorIndex >= this.readyCount) return MISS_LOOKUP
+    if (this.readyActors[actorIndex] !== actor) return MISS_LOOKUP
+    const visIdx = this.readyVisibleRanged[actorIndex]
+    if (visIdx === TARGET_RESULT_FALLBACK) return MISS_LOOKUP
+    if (visIdx === TARGET_RESULT_NONE) {
+      this.visibleLookupResult.hit = true
+      this.visibleLookupResult.npc = null
+      return this.visibleLookupResult
+    }
+    if (visIdx < 0 || visIdx >= this.readyCount) return MISS_LOOKUP
+    const targetNpc = this.readyActors[visIdx]
+    if (!targetNpc || targetNpc.dead) return MISS_LOOKUP
+    this.visibleLookupResult.hit = true
+    this.visibleLookupResult.npc = targetNpc
+    return this.visibleLookupResult
+  }
+
   lookupNearestHostileDistSq(actorIndex: number, actor: NPC): number | null {
     if (actorIndex < 0 || actorIndex >= this.readyCount) return null
     if (this.readyActors[actorIndex] !== actor) return null
@@ -179,19 +282,33 @@ export class CombatTargetWorkerPool {
   }
 
   /**
-   * Packs the live actor snapshot and dispatches slices to all workers.
-   * Call right after the actor update loop so workers run in parallel with
-   * collision, projectiles, scene matrix gather, and WebGL submission.
+   * Packs the live actor snapshot (plus obstacle delta) and dispatches slices to all workers.
    */
   dispatch(
     actors: readonly NPC[],
     gateBreachedMask: number,
     navigation: NavigationWorld,
+    obstacles: readonly ObstacleData[],
   ): void {
     if (this.disposed || this.slots.length === 0) return
-    if (this.inFlightRemaining > 0) return // Previous batch still running; never queue up.
+    if (this.inFlightRemaining > 0) return
     const count = actors.length
     if (count < 64) return
+
+    const obsRevision = obstacleTopologyRevision(obstacles)
+    if (this.syncedObstaclesRef !== obstacles || this.syncedObstacleRevision !== obsRevision) {
+      const staticSnap = packStaticObstacles(obstacles, obsRevision)
+      for (let w = 0; w < this.slots.length; w++) {
+        const msg: SyncObstaclesWorkerMessage = { type: 'syncObstacles', snapshot: staticSnap }
+        this.slots[w].worker.postMessage(msg)
+      }
+      this.syncedObstaclesRef = obstacles
+      this.syncedObstacleRevision = obsRevision
+    }
+
+    packDynamicObstacles(obstacles, this.stagingDynamic)
+    const dynCount = this.stagingDynamic.count
+    const effectiveObsRev = obsRevision
 
     this.ensureCapacity(count)
 
@@ -199,14 +316,28 @@ export class CombatTargetWorkerPool {
     const flags = this.stagingFlags
     const sectorAndGate = this.stagingSectorAndGate
     const alertRange = this.stagingAlertRange
+    const currentTargetIdx = this.stagingCurrentTargetIdx
+    const rangedSpeed = this.stagingRangedSpeed
+    const rangedMaxDist = this.stagingRangedMaxDist
     const townNav = navigation.townNav
 
+    const indexMap = this.actorIndexMap
+    indexMap.clear()
     this.inFlightActors.length = count
+    this.inFlightCurrentTargets.length = count
+
     for (let i = 0; i < count; i++) {
       const actor = actors[i]
       this.inFlightActors[i] = actor
+      if (!actor.dead) indexMap.set(actor, i)
+    }
+
+    for (let i = 0; i < count; i++) {
+      const actor = actors[i]
       if (actor.dead) {
         flags[i] = 0
+        currentTargetIdx[i] = -1
+        this.inFlightCurrentTargets[i] = null
         continue
       }
 
@@ -216,16 +347,48 @@ export class CombatTargetWorkerPool {
       posXYZ[base + 1] = p.y
       posXYZ[base + 2] = p.z
 
-      let f = ActorFlag.ALIVE
+      // Reuse terrain/sector flags whenever the actor has not moved since the last dispatch.
+      let cached = this.terrainCache.get(actor)
+      if (!cached || cached.x !== p.x || cached.y !== p.y || cached.z !== p.z) {
+        let tf = 0
+        if (townNav?.isElevated(p)) tf |= ActorFlag.ELEVATED_TOWN
+        if (Math.abs(p.y - getTerrainHeight(p.x, p.z)) < 1.1) tf |= ActorFlag.GROUND_HEIGHT
+        if (isOutsideTownCity(p.x, p.z)) tf |= ActorFlag.OUTSIDE_CITY
+        const sector = nearestGateIndex(p.x, p.z)
+        if (!cached) {
+          cached = { x: p.x, y: p.y, z: p.z, terrainFlags: tf, sector }
+          this.terrainCache.set(actor, cached)
+        } else {
+          cached.x = p.x; cached.y = p.y; cached.z = p.z
+          cached.terrainFlags = tf; cached.sector = sector
+        }
+      }
+
+      let f = ActorFlag.ALIVE | cached.terrainFlags
       if (actor.faction === Faction.ENEMY) f |= ActorFlag.FACTION_ENEMY
       const isFlying = Boolean(actor.mount?.isFlyingMount)
       if (isFlying) f |= ActorFlag.FLYING
       if (isElevatedSiegeOrFlyingTarget(actor)) f |= ActorFlag.ELEVATED_OR_FLYING
       const isRanged = actor.hasActiveRangedWeapon
-      if (isRanged) f |= ActorFlag.RANGED
-      if (townNav?.isElevated(p)) f |= ActorFlag.ELEVATED_TOWN
-      if (Math.abs(p.y - getTerrainHeight(p.x, p.z)) < 1.1) f |= ActorFlag.GROUND_HEIGHT
-      if (isOutsideTownCity(p.x, p.z)) f |= ActorFlag.OUTSIDE_CITY
+      if (isRanged) {
+        f |= ActorFlag.RANGED
+        rangedSpeed[i] = actor.rangedProjectileSpeed
+        rangedMaxDist[i] = actor.maxRangedAttackDistance
+        if (actor.isMountedTownRampartGarrisonEnabled && actor.isMounted) f |= ActorFlag.MOUNTED_HIGH
+        if (actor.holdsRampartFirePosition) f |= ActorFlag.HOLDS_RAMPART_FIRE
+        const curTarget = actor.cachedTargetNpc
+        if (curTarget && !curTarget.dead) {
+          const tIdx = indexMap.get(curTarget)
+          currentTargetIdx[i] = tIdx !== undefined ? tIdx : -1
+          this.inFlightCurrentTargets[i] = tIdx !== undefined ? curTarget : null
+        } else {
+          currentTargetIdx[i] = -1
+          this.inFlightCurrentTargets[i] = null
+        }
+      } else {
+        currentTargetIdx[i] = -1
+        this.inFlightCurrentTargets[i] = null
+      }
 
       const hasPriority = Boolean(actor.combatTargetPriority)
       if (hasPriority) f |= ActorFlag.HAS_PRIORITY
@@ -253,7 +416,7 @@ export class CombatTargetWorkerPool {
 
       flags[i] = f
       sectorAndGate[i] = packSectorAndGate(
-        nearestGateIndex(p.x, p.z),
+        cached.sector,
         hasPriority ? gateIdToIndex(actor.townSiegeGateId) : 0x0f,
       )
     }
@@ -262,9 +425,13 @@ export class CombatTargetWorkerPool {
     this.inFlightEpoch = nextEpoch
     this.inFlightCount = count
     this.inFlightGateBreachedMask = gateBreachedMask
+    this.inFlightObstacleRevision = effectiveObsRev
 
     const workerCount = this.slots.length
     const chunkSize = Math.ceil(count / workerCount)
+    const dynFloats = dynCount * 6
+    const dynSubFloats = this.stagingDynamic.subBoxTotal * 6
+    const dynMatFloats = this.stagingDynamic.matrixTotal * 16
     let dispatched = 0
 
     for (let w = 0; w < workerCount; w++) {
@@ -277,27 +444,68 @@ export class CombatTargetWorkerPool {
       const wFlags = this.acquireUint32(slot.flags, count)
       const wSector = this.acquireUint8(slot.sectorAndGate, count)
       const wAlert = this.acquireFloat32(slot.alertRange, count)
+      const wCurTarget = this.acquireInt32(slot.currentTargetIdx, count)
+      const wSpeed = this.acquireFloat32(slot.rangedSpeed, count)
+      const wMaxDist = this.acquireFloat32(slot.rangedMaxDist, count)
+      const wDynBounds = this.acquireFloat32(slot.dynBounds, Math.max(dynFloats, 64 * 6))
+      const wDynSubStart = this.acquireInt32(slot.dynSubBoxStart, Math.max(dynCount, 64))
+      const wDynSubCount = this.acquireInt32(slot.dynSubBoxCount, Math.max(dynCount, 64))
+      const wDynSubBoxes = this.acquireFloat32(slot.dynSubBoxes, Math.max(dynSubFloats, 64 * 6))
+      const wDynMatIdx = this.acquireInt32(slot.dynMatrixIndex, Math.max(dynCount, 64))
+      const wDynMatrices = this.acquireFloat32(slot.dynMatrices, Math.max(dynMatFloats, 64 * 16))
       slot.posXYZ = null
       slot.flags = null
       slot.sectorAndGate = null
       slot.alertRange = null
+      slot.currentTargetIdx = null
+      slot.rangedSpeed = null
+      slot.rangedMaxDist = null
+      slot.dynBounds = null
+      slot.dynSubBoxStart = null
+      slot.dynSubBoxCount = null
+      slot.dynSubBoxes = null
+      slot.dynMatrixIndex = null
+      slot.dynMatrices = null
 
       wPos.set(posXYZ.subarray(0, count * 3))
       wFlags.set(flags.subarray(0, count))
       wSector.set(sectorAndGate.subarray(0, count))
       wAlert.set(alertRange.subarray(0, count))
+      wCurTarget.set(currentTargetIdx.subarray(0, count))
+      wSpeed.set(rangedSpeed.subarray(0, count))
+      wMaxDist.set(rangedMaxDist.subarray(0, count))
+      if (dynCount > 0) {
+        wDynBounds.set(this.stagingDynamic.bounds.subarray(0, dynFloats))
+        wDynSubStart.set(this.stagingDynamic.subBoxStart.subarray(0, dynCount))
+        wDynSubCount.set(this.stagingDynamic.subBoxCount.subarray(0, dynCount))
+        wDynMatIdx.set(this.stagingDynamic.matrixIndex.subarray(0, dynCount))
+        if (dynSubFloats > 0) wDynSubBoxes.set(this.stagingDynamic.subBoxes.subarray(0, dynSubFloats))
+        if (dynMatFloats > 0) wDynMatrices.set(this.stagingDynamic.matrices.subarray(0, dynMatFloats))
+      }
 
       const req: TargetSearchWorkerRequest = {
+        type: 'solve',
         epoch: nextEpoch,
         workerIndex: w,
         count,
         startIndex,
         endIndex,
         gateBreachedMask,
+        obstacleRevision: effectiveObsRev,
+        dynObstacleCount: dynCount,
         posXYZ: wPos,
         flags: wFlags,
         sectorAndGate: wSector,
         alertRange: wAlert,
+        currentTargetIdx: wCurTarget,
+        rangedSpeed: wSpeed,
+        rangedMaxDist: wMaxDist,
+        dynBounds: wDynBounds,
+        dynSubBoxStart: wDynSubStart,
+        dynSubBoxCount: wDynSubCount,
+        dynSubBoxes: wDynSubBoxes,
+        dynMatrixIndex: wDynMatIdx,
+        dynMatrices: wDynMatrices,
       }
 
       slot.worker.postMessage(req, [
@@ -305,6 +513,15 @@ export class CombatTargetWorkerPool {
         wFlags.buffer,
         wSector.buffer,
         wAlert.buffer,
+        wCurTarget.buffer,
+        wSpeed.buffer,
+        wMaxDist.buffer,
+        wDynBounds.buffer,
+        wDynSubStart.buffer,
+        wDynSubCount.buffer,
+        wDynSubBoxes.buffer,
+        wDynMatIdx.buffer,
+        wDynMatrices.buffer,
       ])
       dispatched++
     }
@@ -320,8 +537,12 @@ export class CombatTargetWorkerPool {
     }
     this.slots.length = 0
     this.inFlightActors.length = 0
+    this.inFlightCurrentTargets.length = 0
     this.completedActors.length = 0
+    this.completedCurrentTargets.length = 0
     this.readyActors.length = 0
+    this.readyCurrentTargets.length = 0
+    this.actorIndexMap.clear()
     this.readyCount = 0
     this.completedCount = 0
     this.inFlightRemaining = 0
@@ -329,37 +550,56 @@ export class CombatTargetWorkerPool {
 
   private onWorkerResponse(res: TargetSearchWorkerResponse): void {
     if (this.disposed) return
-    // Always reclaim returned input buffers for future frames.
     const slot = this.slots[res.workerIndex]
     if (slot) {
       slot.posXYZ = res.posXYZ
       slot.flags = res.flags
       slot.sectorAndGate = res.sectorAndGate
       slot.alertRange = res.alertRange
+      slot.currentTargetIdx = res.currentTargetIdx
+      slot.rangedSpeed = res.rangedSpeed
+      slot.rangedMaxDist = res.rangedMaxDist
+      slot.dynBounds = res.dynBounds
+      slot.dynSubBoxStart = res.dynSubBoxStart
+      slot.dynSubBoxCount = res.dynSubBoxCount
+      slot.dynSubBoxes = res.dynSubBoxes
+      slot.dynMatrixIndex = res.dynMatrixIndex
+      slot.dynMatrices = res.dynMatrices
     }
 
     if (res.epoch !== this.inFlightEpoch || this.inFlightRemaining <= 0) return
 
     this.inFlightTargets.set(res.targetIndices, res.startIndex)
     this.inFlightNearestDistSq.set(res.nearestHostileDistSq, res.startIndex)
+    this.inFlightCurrentSight.set(res.currentTargetSight, res.startIndex)
+    this.inFlightVisibleRanged.set(res.visibleRangedTargets, res.startIndex)
     this.inFlightRemaining--
 
     if (this.inFlightRemaining === 0) {
-      // Promote inFlight -> completed (buffers swapped without allocating).
       const prevActors = this.completedActors
+      const prevCurTargets = this.completedCurrentTargets
       const prevTargets = this.completedTargets
       const prevNearest = this.completedNearestDistSq
+      const prevSight = this.completedCurrentSight
+      const prevVisible = this.completedVisibleRanged
 
       this.completedEpoch = this.inFlightEpoch
       this.completedCount = this.inFlightCount
       this.completedGateBreachedMask = this.inFlightGateBreachedMask
+      this.completedObstacleRevision = this.inFlightObstacleRevision
       this.completedActors = this.inFlightActors
+      this.completedCurrentTargets = this.inFlightCurrentTargets
       this.completedTargets = this.inFlightTargets
       this.completedNearestDistSq = this.inFlightNearestDistSq
+      this.completedCurrentSight = this.inFlightCurrentSight
+      this.completedVisibleRanged = this.inFlightVisibleRanged
 
       this.inFlightActors = prevActors
+      this.inFlightCurrentTargets = prevCurTargets
       this.inFlightTargets = prevTargets
       this.inFlightNearestDistSq = prevNearest
+      this.inFlightCurrentSight = prevSight
+      this.inFlightVisibleRanged = prevVisible
     }
   }
 
@@ -371,17 +611,27 @@ export class CombatTargetWorkerPool {
       this.stagingFlags = new Uint32Array(cap)
       this.stagingSectorAndGate = new Uint8Array(cap)
       this.stagingAlertRange = new Float32Array(cap)
+      this.stagingCurrentTargetIdx = new Int32Array(cap)
+      this.stagingRangedSpeed = new Float32Array(cap)
+      this.stagingRangedMaxDist = new Float32Array(cap)
     }
     if (this.inFlightTargets.length < count) {
       const cap = Math.max(count, 1024)
       this.inFlightTargets = new Int32Array(cap)
       this.inFlightNearestDistSq = new Float32Array(cap)
+      this.inFlightCurrentSight = new Uint8Array(cap)
+      this.inFlightVisibleRanged = new Int32Array(cap)
     }
   }
 
   private acquireFloat32(existing: Float32Array | null, len: number): Float32Array {
     if (existing && existing.length >= len) return existing
     return new Float32Array(Math.max(len, 1024))
+  }
+
+  private acquireInt32(existing: Int32Array | null, len: number): Int32Array {
+    if (existing && existing.length >= len) return existing
+    return new Int32Array(Math.max(len, 1024))
   }
 
   private acquireUint32(existing: Uint32Array | null, len: number): Uint32Array {

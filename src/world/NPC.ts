@@ -245,6 +245,26 @@ const RANGED_TRAJECTORY_MAX_SEGMENTS = 16
 export const RANGED_AI_LAUNCH_HEIGHT = 1.25
 const RANGED_AI_TARGET_HEIGHT = 1.4
 
+let cachedSiegeRampSource: readonly ObstacleData[] | null = null
+let cachedSiegeRampRevision = -1
+let cachedSiegeRampCount = -1
+const cachedSiegeRamps: ObstacleData[] = []
+
+function getCachedSiegeRampObstacles(obstacles: readonly ObstacleData[]): readonly ObstacleData[] {
+  const rev = obstacleTopologyRevision(obstacles)
+  if (cachedSiegeRampSource === obstacles && cachedSiegeRampRevision === rev && cachedSiegeRampCount === obstacles.length) {
+    return cachedSiegeRamps
+  }
+  cachedSiegeRampSource = obstacles
+  cachedSiegeRampRevision = rev
+  cachedSiegeRampCount = obstacles.length
+  cachedSiegeRamps.length = 0
+  for (let i = 0; i < obstacles.length; i++) {
+    if (obstacles[i].damageable?.kind === 'siege_ramp') cachedSiegeRamps.push(obstacles[i])
+  }
+  return cachedSiegeRamps
+}
+
 export const NPC_SEPARATION_RADIUS = 1.2
 /** Seat speed² (m²/s²) above which a battle-formation seat counts as marching. */
 const BATTLE_SEAT_MARCHING_SQ = .15 * .15
@@ -3029,6 +3049,32 @@ export class NPC {
       }
     }
 
+    // Fast-path: consume worker-precomputed nearest unobstructed hostile target.
+    if (this._precomputedVisibleRangedReady && hostileNpcGrid) {
+      const pre = this._precomputedVisibleRangedNpc
+      const preValid = pre === null
+        || (pre !== this && pre !== this._cachedTargetNpc && !pre.dead
+          && combatAllegiancesHostile(this, pre) && this.combatTargetAllowed?.(pre) !== false)
+      if (preValid) {
+        if (pre !== null) {
+          const dSq = this.combatPosition.distanceToSquared(pre.combatPosition)
+          if (dSq >= minRangeSq && dSq <= maxRangeSq && dSq < bestDistSq) {
+            bestIsPlayer = false
+            bestNpc = pre
+            bestDistSq = dSq
+          }
+        }
+        if (!bestIsPlayer && bestNpc === null) return false
+        this._cachedTargetIsPlayer = bestIsPlayer
+        this._cachedTargetNpc = bestNpc
+        this._rangedVisibleTargetHoldFrames = NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES
+        this._clearObstacleDetour()
+        this._clearNavigationPath()
+        this._clearSiegeFallback()
+        return true
+      }
+    }
+
     // Eligible candidates are traced nearest-first (ties in scan order), so the
     // first clear one is exactly the closest clear target the scan would keep.
     const eligible = this._rangedTargetEligible, eligibleDistSq = this._rangedTargetEligibleDistSq
@@ -3589,12 +3635,39 @@ export class NPC {
 
   private _precomputedTargetReady = false
   private _precomputedTargetNpc: NPC | null = null
+  private _precomputedSightTarget: NPC | null = null
+  private _precomputedSightState = 0
+  private _precomputedVisibleRangedReady = false
+  private _precomputedVisibleRangedNpc: NPC | null = null
 
   get hasMissionCombatTargetOverride(): boolean { return this.missionCombatTarget !== undefined }
+  get cachedTargetNpc(): NPC | null { return this._cachedTargetNpc }
 
-  setPrecomputedHostileTarget(ready: boolean, npc: NPC | null): void {
+  setPrecomputedHostileTarget(
+    ready: boolean,
+    npc: NPC | null,
+    sightTarget: NPC | null = null,
+    sightState: number = 0,
+    visibleRangedReady: boolean = false,
+    visibleRangedNpc: NPC | null = null,
+  ): void {
     this._precomputedTargetReady = ready
     this._precomputedTargetNpc = ready ? npc : null
+    this._precomputedSightTarget = sightState !== 0 ? sightTarget : null
+    this._precomputedSightState = sightState
+    this._precomputedVisibleRangedReady = visibleRangedReady
+    this._precomputedVisibleRangedNpc = visibleRangedReady ? visibleRangedNpc : null
+  }
+
+  private _isTargetTrajectoryClear(
+    target: NPC | Player | null,
+    targetPosition: THREE.Vector3,
+    obstacles: ObstacleData[],
+  ): boolean {
+    if (target !== null && target === this._precomputedSightTarget && this._precomputedSightState !== 0) {
+      return this._precomputedSightState === 1
+    }
+    return this._findRangedTrajectoryBlocker(targetPosition, obstacles) === null
   }
 
   get suppressesMissionTargetAcquisition(): boolean { return this.missionCombatTarget === null }
@@ -3968,11 +4041,12 @@ export class NPC {
       // Elevated defenders retain their position. Expensive alternate acquisition is
       // bounded, while a cached moving tower's aim point is refreshed every frame.
       if (this.holdsRampartFirePosition && this.hasActiveRangedWeapon) {
+        const rampartTargetObj = targetInfo ? (targetInfo.isPlayer ? player : targetInfo.npc ?? null) : null
         const shootable = targetInfo && !targetInfo.isDead
           && this._isTargetInDefendRange(targetInfo.position, targetInfo.isPlayer ? playerBodyBaseOffset : 0)
-          && this._rampartSight.isClear(this._sightClock, targetInfo.isPlayer ? player : targetInfo.npc ?? null,
+          && this._rampartSight.isClear(this._sightClock, rampartTargetObj,
             this.combatPosition, targetInfo.position, obstacles,
-            () => this._findRangedTrajectoryBlocker(targetInfo!.position, obstacles) === null, this._sightReuseScale)
+            () => this._isTargetTrajectoryClear(rampartTargetObj, targetInfo!.position, obstacles), this._sightReuseScale)
         if (shootable) {
           this.rampartThreat = null
           this._rangedVisibleTargetHoldFrames = NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES
@@ -3985,33 +4059,37 @@ export class NPC {
             } else {
               this.rampartScanFrames = NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES
             }
-            this.rampartThreat = null
             if (this._trySwitchToVisibleRangedTarget(player, allNPCs, hostileNpcGrid, obstacles)) {
+              this.rampartThreat = null
               targetInfo = this._getTarget(dt, player, allNPCs, hostileNpcGrid, chaseTargetCoordinator)
             } else {
-              // The nearest hittable enemy carrier (ties keep source order), traced nearest-first
-              // so the first acceptable one ends the scan instead of tracing every closer record.
-              const ramps = this._rampScanCandidates, distances = this._rampScanDistances, order = this._rampScanOrder
-              ramps.length = 0; distances.length = 0
-              for (const obstacle of obstacles) {
-                const damageable = obstacle.damageable
-                if (!damageable || damageable.kind !== 'siege_ramp' || damageable.destroyed
-                  || damageable.ownerFaction === this.characterFaction) continue
-                const distance = this._rangedObstacleDistance(this._getObstacleAttackPoint(obstacle, this._tmpSiegeTarget)) ** 2
-                if (distance > DETECTION_RADIUS ** 2) continue
-                ramps.push(obstacle); distances.push(distance)
+              if (this.rampartThreat?.damageable?.destroyed) this.rampartThreat = null
+              if (!this.rampartThreat) {
+                // The nearest hittable enemy carrier (ties keep source order), traced nearest-first
+                // so the first acceptable one ends the scan instead of tracing every closer record.
+                const ramps = this._rampScanCandidates, distances = this._rampScanDistances, order = this._rampScanOrder
+                ramps.length = 0; distances.length = 0
+                const siegeRamps = getCachedSiegeRampObstacles(obstacles)
+                for (let ri = 0; ri < siegeRamps.length; ri++) {
+                  const obstacle = siegeRamps[ri]
+                  const damageable = obstacle.damageable
+                  if (!damageable || damageable.destroyed || damageable.ownerFaction === this.characterFaction) continue
+                  const distance = this._rangedObstacleDistance(this._getObstacleAttackPoint(obstacle, this._tmpSiegeTarget)) ** 2
+                  if (distance > DETECTION_RADIUS ** 2) continue
+                  ramps.push(obstacle); distances.push(distance)
+                }
+                order.length = ramps.length
+                for (let i = 0; i < order.length; i++) order[i] = i
+                order.sort((a, b) => distances[a] - distances[b] || a - b)
+                for (const i of order) {
+                  const point = this._getObstacleAttackPoint(ramps[i], this._tmpSiegeTarget)
+                  const blocker = this._findRangedTrajectoryBlocker(point, obstacles)
+                  if (blocker && blocker.damageable !== ramps[i].damageable) continue
+                  this.rampartThreat = ramps[i]
+                  break
+                }
+                ramps.length = 0
               }
-              order.length = ramps.length
-              for (let i = 0; i < order.length; i++) order[i] = i
-              order.sort((a, b) => distances[a] - distances[b] || a - b)
-              for (const i of order) {
-                const point = this._getObstacleAttackPoint(ramps[i], this._tmpSiegeTarget)
-                const blocker = this._findRangedTrajectoryBlocker(point, obstacles)
-                if (blocker && blocker.damageable !== ramps[i].damageable) continue
-                this.rampartThreat = ramps[i]
-                break
-              }
-              ramps.length = 0
               targetInfo = null
             }
           } else targetInfo = null
@@ -4029,8 +4107,11 @@ export class NPC {
           }
         }
         if (!targetInfo && !recoveringBow) {
-          this.animator.cancel()
-          this.state = this.isTownRampartGarrisonActive ? AIState.IDLE : AIState.ALERT
+          const idleState = this.isTownRampartGarrisonActive ? AIState.IDLE : AIState.ALERT
+          if (this.animator.busy || this.state !== idleState) {
+            this.animator.cancel()
+            this.state = idleState
+          }
         }
       }
       if (targetInfo && this.holdsRampartPosition && !this.hasActiveRangedWeapon
@@ -4854,15 +4935,16 @@ export class NPC {
 
     // A human that becomes blocked again is no longer a viable shot.
     if (rtAtk) { rtAtkStart = performance.now(); rtAtkCovered = _collector?.coveredMs ?? 0 }
+    const attackTargetObj = targetInfo.isPlayer ? player : targetInfo.npc ?? null
     const rangedSightBlocked = !siegeObstacle
       && this.hasActiveRangedWeapon
       && !this._attackSight.isClear(
         this._sightClock,
-        targetInfo.isPlayer ? player : targetInfo.npc ?? null,
+        attackTargetObj,
         this.combatPosition,
         targetInfo.position,
         obstacles,
-        () => this._findRangedTrajectoryBlocker(targetInfo.position, obstacles) === null,
+        () => this._isTargetTrajectoryClear(attackTargetObj, targetInfo.position, obstacles),
         this._sightReuseScale,
       )
     if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackSightMs', rtAtkStart, rtAtkCovered, _collector)

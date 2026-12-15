@@ -17,6 +17,7 @@ import type { TownDevProfiler } from '../debug/TownDevProfiler'
 import type { Player } from '../player/Player'
 import type { HpBar } from '../ui/HpBar'
 import { EntityCollisionBroadPhase } from '../world/EntityCollisionBroadPhase'
+import { obstacleTopologyRevision } from '../world/ObstacleTopology'
 import type { Mount } from '../world/Mount'
 import { AIState, Faction, type NPC } from '../world/NPC'
 import { SpatialGrid } from '../world/SpatialGrid'
@@ -1392,7 +1393,8 @@ export class TownMissionCombat {
       }
     }
     const workerPool = useWorkerTargeting ? this.targetWorkerPool : null
-    workerPool?.beginFrame(gateBreachedMask)
+    const obstacleRevision = workerPool ? obstacleTopologyRevision(this.town.obstacles) : -1
+    workerPool?.beginFrame(gateBreachedMask, obstacleRevision)
     this.escortTurn = 0
     // A co-op partner looks from elsewhere: bodies off this camera may be in plain view there.
     this.offscreenSiegeSteps = isFourGateCombat && this.livingCoopPartners().length === 0
@@ -1480,7 +1482,9 @@ export class TownMissionCombat {
       const obstacles = this.actorObstacles(actor)
       if (workerPool && typeof actor.setPrecomputedHostileTarget === 'function') {
         const lookup = workerPool.lookupTarget(actorIndex, actor)
-        actor.setPrecomputedHostileTarget(lookup.hit, lookup.npc)
+        const sight = workerPool.lookupCurrentTargetSight(actorIndex, actor)
+        const visible = workerPool.lookupVisibleRangedTarget(actorIndex, actor)
+        actor.setPrecomputedHostileTarget(lookup.hit, lookup.npc, sight.target, sight.state, visible.hit, visible.npc)
       }
       if (import.meta.env.DEV && otherParts) {
         chargeLoopBlock(otherParts, 'loopPrepMs', prepMark, prepCovered, collector)
@@ -1531,7 +1535,7 @@ export class TownMissionCombat {
       }
     }
     this.activeDefenseActor = null
-    workerPool?.dispatch(actors, gateBreachedMask, this.town.navigation)
+    workerPool?.dispatch(actors, gateBreachedMask, this.town.navigation, this.town.obstacles)
     if (import.meta.env.DEV && otherParts) setActorOtherProbe(null)
     const phases = collector?.publishAndReset()
     const actorMs = devProf ? performance.now() - tActors : 0
