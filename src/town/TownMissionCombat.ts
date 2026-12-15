@@ -6,6 +6,7 @@ import type { CommanderTownMissionController } from '../career/CommanderTownMiss
 import type { CombatDamageMethod, CombatEvent } from '../combat/CombatAttribution'
 import { COMBAT_BALANCE } from '../combat/CombatBalance'
 import { combatAllegiancesHostile } from '../combat/CombatFaction'
+import { CombatTargetWorkerPool, isWorkerTargetSearchEnabled } from '../combat/worker/CombatTargetWorkerPool'
 import { applyMountImpactDamage, checkMountImpact } from '../combat/MountImpact'
 import type { ProjectileFlightBudget } from '../combat/ProjectileBallistics'
 import type { NavigationWorld } from '../navigation/NavigationWorld'
@@ -98,6 +99,8 @@ interface TownCombatScene {
   /** Co-op host: the guests' bodies, targets for whoever is hostile to them; never updated here. */
   coopPartners?(): readonly NPC[]
   isInFrustum?(position: THREE.Vector3, radius?: number): boolean
+  /** 4-bit mask of breached town gates (bit i = TOWN_GATES[i].state !== 'closed'). */
+  gateBreachedMask?(): number
   /** DEV-only segmented profiler; never populated in production builds. */
   devProfiler?: Pick<TownDevProfiler, 'isEnabled' | 'add' | 'addActorSubphases' | 'setPopulation'>
 }
@@ -144,6 +147,13 @@ export class TownMissionCombat {
   private readonly bodyCollisionActors: NPC[] = []
   private readonly bodyCollisionPrevX: number[] = []
   private readonly bodyCollisionPrevZ: number[] = []
+  private targetWorkerPool: CombatTargetWorkerPool | null = null
+  private targetWorkerPoolFailed = false
+
+  dispose(): void {
+    this.targetWorkerPool?.dispose()
+    this.targetWorkerPool = null
+  }
   private readonly outskirtsParticipantsSet = new Set<NPC>()
   private readonly outskirtsParticipantsList: NPC[] = []
   private readonly previousOutskirtsSet = new Set<NPC>()
@@ -1372,6 +1382,17 @@ export class TownMissionCombat {
     if (devProf) resetPopulation(this.population)
     const isFourGateCombat = defense.active?.kind === 'commander-four-gate-defense' && Boolean(defense.combatEnabled)
     if (isFourGateCombat) this.fourGateTierParity = (this.fourGateTierParity + 1) % 12
+    const useWorkerTargeting = isFourGateCombat && !externalWarfare && !this.targetWorkerPoolFailed && isWorkerTargetSearchEnabled()
+    const gateBreachedMask = useWorkerTargeting ? (this.town.gateBreachedMask?.() ?? 0) : 0
+    if (useWorkerTargeting && !this.targetWorkerPool) {
+      try {
+        this.targetWorkerPool = new CombatTargetWorkerPool()
+      } catch {
+        this.targetWorkerPoolFailed = true
+      }
+    }
+    const workerPool = useWorkerTargeting ? this.targetWorkerPool : null
+    workerPool?.beginFrame(gateBreachedMask)
     this.escortTurn = 0
     // A co-op partner looks from elsewhere: bodies off this camera may be in plain view there.
     this.offscreenSiegeSteps = isFourGateCombat && this.livingCoopPartners().length === 0
@@ -1457,6 +1478,10 @@ export class TownMissionCombat {
       this.activeDefenseActor = actor
       const peers = warfareActive ? this.runtimeActors : defense.peersFor(actor)
       const obstacles = this.actorObstacles(actor)
+      if (workerPool && typeof actor.setPrecomputedHostileTarget === 'function') {
+        const lookup = workerPool.lookupTarget(actorIndex, actor)
+        actor.setPrecomputedHostileTarget(lookup.hit, lookup.npc)
+      }
       if (import.meta.env.DEV && otherParts) {
         chargeLoopBlock(otherParts, 'loopPrepMs', prepMark, prepCovered, collector)
         beginRuntimeUpdate(otherParts, collector)
@@ -1464,11 +1489,16 @@ export class TownMissionCombat {
           actor.update(step, playerRef, peers, nearby, obstacles, this.town.hp, this.onDefenseMeleeHit, this.onDefenseFire,
             false, distance, collector, hostileGrid, this.town.navigation, null, inFrustum)
         } finally {
+          actor.setPrecomputedHostileTarget?.(false, null)
           endRuntimeUpdate(otherParts, collector)
         }
       } else {
-        actor.update(step, playerRef, peers, nearby, obstacles, this.town.hp, this.onDefenseMeleeHit, this.onDefenseFire,
-          false, distance, collector, hostileGrid, this.town.navigation, null, inFrustum)
+        try {
+          actor.update(step, playerRef, peers, nearby, obstacles, this.town.hp, this.onDefenseMeleeHit, this.onDefenseFire,
+            false, distance, collector, hostileGrid, this.town.navigation, null, inFrustum)
+        } finally {
+          actor.setPrecomputedHostileTarget?.(false, null)
+        }
       }
       if (travelOrder && !actor.dead) actor.tacticalOrder = travelOrder
       if (isFourGateCombat && typeof actor.armOuterSiegeTier === 'function') {
@@ -1483,9 +1513,16 @@ export class TownMissionCombat {
             const checkRadius = actor.hasActiveRangedWeapon
               ? Math.min(64, actor.maxRangedAttackDistance + 6)
               : 26
-            const playerTooClose = playerAlive && actor.combatPosition.distanceToSquared(playerPos) <= checkRadius * checkRadius
-            if (!playerTooClose && hostileGrid.getNearbyInto(actor.combatPosition, checkRadius, this.neighbors).length === 0) {
-              safeFrames = actor.currentState === AIState.IDLE ? 3 : 2
+            const checkRadiusSq = checkRadius * checkRadius
+            const playerTooClose = playerAlive && actor.combatPosition.distanceToSquared(playerPos) <= checkRadiusSq
+            if (!playerTooClose) {
+              const preNearestSq = workerPool ? workerPool.lookupNearestHostileDistSq(actorIndex, actor) : null
+              const clearOfHostiles = preNearestSq !== null
+                ? preNearestSq > checkRadiusSq
+                : hostileGrid.getNearbyInto(actor.combatPosition, checkRadius, this.neighbors).length === 0
+              if (clearOfHostiles) {
+                safeFrames = actor.currentState === AIState.IDLE ? 3 : 2
+              }
             }
           }
         }
@@ -1494,6 +1531,7 @@ export class TownMissionCombat {
       }
     }
     this.activeDefenseActor = null
+    workerPool?.dispatch(actors, gateBreachedMask, this.town.navigation)
     if (import.meta.env.DEV && otherParts) setActorOtherProbe(null)
     const phases = collector?.publishAndReset()
     const actorMs = devProf ? performance.now() - tActors : 0

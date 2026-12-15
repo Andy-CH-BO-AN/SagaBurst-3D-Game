@@ -3382,6 +3382,15 @@ export class NPC {
         const position = this._getPlayerPosition(player, this._tmpTargetPosition), d = this.combatPosition.distanceToSquared(position)
         if (d <= distance) { distance = d; nearest = { position, isDead: false, isPlayer: true } }
       }
+      if (this._precomputedTargetReady && hostileNpcGrid) {
+        const pre = this._precomputedTargetNpc
+        if (pre === null) return nearest
+        if (pre !== this && !pre.dead && combatAllegiancesHostile(this, pre) && this.combatTargetAllowed?.(pre) !== false) {
+          const d = this.combatPosition.distanceToSquared(pre.combatPosition)
+          if (d <= distance) { distance = d; nearest = { position: pre.combatPosition, isDead: false, isPlayer: false, npc: pre } }
+          return nearest
+        }
+      }
       const candidates = hostileNpcGrid?.getNearbyInto(this.combatPosition, range, this.eagleRangedCandidates) ?? allNPCs
       for (const npc of candidates) {
         if (npc === this || npc.dead || !combatAllegiancesHostile(this, npc) || this.combatTargetAllowed?.(npc) === false) continue
@@ -3491,6 +3500,14 @@ export class NPC {
       }
 
       if (hostileNpcGrid) {
+        if (this._precomputedTargetReady && this.pursuitBlockedTargets.size === 0) {
+          const pre = this._precomputedTargetNpc
+          if (pre === null) return bestTarget
+          if (pre !== this && !pre.dead && combatAllegiancesHostile(this, pre) && this.combatTargetAllowed?.(pre) !== false) {
+            considerCandidate(pre, 0)
+            return bestTarget
+          }
+        }
         const reach = this.combatTargetPriorityReach?.()
         if (reach) {
           // Nearest first: no farther target can outrank a top-priority one already in hand.
@@ -3503,6 +3520,32 @@ export class NPC {
         for (let i = 0; i < allNPCs.length; i++) considerCandidate(allNPCs[i], i)
       }
       return bestTarget
+    }
+    if (this._precomputedTargetReady && hostileNpcGrid && this.pursuitBlockedTargets.size === 0) {
+      const pre = this._precomputedTargetNpc
+      const preValid = pre === null
+        || (pre !== this && !pre.dead && combatAllegiancesHostile(this, pre) && this.combatTargetAllowed?.(pre) !== false)
+      if (preValid) {
+        let bestTarget: { position: THREE.Vector3; isDead: boolean; isPlayer: boolean; npc?: NPC } | null = null
+        let bestAirRank = 2
+        let bestDistSq = Infinity
+        if (this.targetsPlayer && player.targetable && !player.dead && this.combatTargetAllowed?.(player) !== false) {
+          const playerPos = this._getPlayerPosition(player, this._tmpTargetPosition)
+          const airRank = preferGroundTargets && player.currentMount?.isFlyingMount ? 1 : 0
+          if (this.playerHitFocus > 0 && airRank === 0) return { position: playerPos, isDead: false, isPlayer: true }
+          bestAirRank = airRank
+          bestDistSq = this.playerHitFocus > 0 ? -1 : this.combatPosition.distanceToSquared(playerPos)
+          bestTarget = { position: playerPos, isDead: false, isPlayer: true }
+        }
+        if (pre !== null) {
+          const airRank = preferGroundTargets && isElevatedSiegeOrFlyingTarget(pre) ? 1 : 0
+          const dSq = this.combatPosition.distanceToSquared(pre.combatPosition)
+          if (airRank < bestAirRank || (airRank === bestAirRank && dSq < bestDistSq)) {
+            bestTarget = { position: pre.combatPosition, isDead: false, isPlayer: false, npc: pre }
+          }
+        }
+        return bestTarget
+      }
     }
     return (preferGroundTargets ? findNearest(true) : null) ?? findNearest(false)
   }
@@ -3542,6 +3585,16 @@ export class NPC {
       for (const mesh of batchedMeshes) if (mesh.visible && mesh.parent?.visible !== false) look += `+${mesh.geometry.id}:${(mesh.material as THREE.Material).id}`
     }
     return look
+  }
+
+  private _precomputedTargetReady = false
+  private _precomputedTargetNpc: NPC | null = null
+
+  get hasMissionCombatTargetOverride(): boolean { return this.missionCombatTarget !== undefined }
+
+  setPrecomputedHostileTarget(ready: boolean, npc: NPC | null): void {
+    this._precomputedTargetReady = ready
+    this._precomputedTargetNpc = ready ? npc : null
   }
 
   get suppressesMissionTargetAcquisition(): boolean { return this.missionCombatTarget === null }
