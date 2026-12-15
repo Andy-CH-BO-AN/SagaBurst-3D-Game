@@ -142,6 +142,10 @@ export class CharacterCombatAnimator {
     return this.elapsed >= (timing?.activeStart ?? p.windup) && this.elapsed <= (timing?.activeEnd ?? p.windup + p.active)
   }
   get currentOwnership(): 'clip' | 'procedural' { return this.ownership }
+  /** Far off with no weapon action playing: the pose only changes when the animation is sampled. */
+  get isFarAndIdle(): boolean {
+    return this.action === 'idle' && this.cameraDistance > OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE && !this.hasCanceledAxePose
+  }
   get busy(): boolean { return this.action !== 'idle' && this.action !== 'bowAim' }
 
   /** Freezes this character's animation clock on impact; see HitStopClock. */

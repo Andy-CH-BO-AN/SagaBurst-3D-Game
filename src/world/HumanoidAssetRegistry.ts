@@ -11,6 +11,7 @@ import { stopBoneEulerSync } from './BoneEulerSync'
 import { hideBoneOnlySubtrees } from './BoneRenderTraversal'
 import { installCachedSkeletonUpdate } from './CachedSkeletonUpdate'
 import { skipMatrixWorldWhenHidden } from './DeathFade'
+import { FAR_CROWD_DISTANCE, FAR_CROWD_RETURN_DISTANCE, farCrowdPoseIndex, type FarCrowd, type FarCrowdPose } from './FarCrowd'
 import { prepareSelectedHumanoidSource, type SelectedHumanoidSource } from './SelectedHumanoidSource'
 import { shareSelectedLodPose, shareIdenticalSkinSkeletons, validateSelectedLodAnimations, optimizeSelectedAnimationClips } from './SelectedLodPose'
 import { publicAssetUrl } from '../assets/publicAssetUrl'
@@ -744,7 +745,52 @@ export class MixerController implements HumanoidAnimationController {
   private restoreEquipment(all = false): void {
     this.equipmentLayers.forEach((layer, index) => { if (all || this.needsLevel(index)) layer.restore() })
   }
+  crowd?: FarCrowd
+  crowdLook?: () => string | null
+  sharedPose: FarCrowdPose | null = null
+  missingPoseKey: string | null = null
+  /** The equipment look this body's own bones were last posed in. */
+  private posedLook: string | null = null
+  /** The bones lag the clip clock (it ran on under a shared pose), so the next update must sample. */
+  private posesBehind = false
+
+  /**
+   * Far, settled locomotion shows the crowd's recorded pose instead of evaluating this body: only the
+   * clip's own clock runs on. A changed look is still posed here once, so shields and weapons that
+   * combat reads from the bones never keep an outdated guard.
+   */
+  private holdSharedPose(dt: number, cameraDistance: number): boolean {
+    const held = this.sharedPose !== null
+    this.sharedPose = null
+    this.missingPoseKey = null
+    const state = this.current
+    if (!this.crowd?.enabled || cameraDistance < (held ? FAR_CROWD_RETURN_DISTANCE : FAR_CROWD_DISTANCE)
+      || state !== 'idle' && state !== 'walk' && state !== 'run' || this.mixers.length !== 1
+      || this.transitionRemaining > 0 || this.bowLegState !== null || !this.poseLayersEnabled
+      || this.inertialTransitions.some(transition => transition.active)
+      || this.hitReactions.some(action => action.isRunning())) return false
+    const action = this.actions.get(state)?.[0], body = this.crowdLook?.()
+    if (!action || !body || action.paused || action.getEffectiveWeight() < 1) return false
+    const s = this.equipmentState
+    if (!s.alive || s.mounted || s.action !== 'idle' || s.punchClip) return false
+    const look = `${body}|${s.shield}${s.shieldRaised}${s.shieldPose}${s.lance}${s.actualSword}${s.carryWeapon}${s.continuousAxeAction}${s.rightGrip}${s.leftGrip}${this.swordHandEnabled}`
+    const duration = action.getClip().duration
+    const time = THREE.MathUtils.euclideanModulo(action.time + dt * action.timeScale, duration)
+    const key = `${look}|${state}${farCrowdPoseIndex(time, duration)}`
+    const pose = this.crowd.pose(key)
+    if (!pose || look !== this.posedLook) {
+      if (pose === undefined) this.missingPoseKey = key
+      this.posedLook = look
+      return false
+    }
+    action.time = time
+    this.sharedPose = pose
+    this.posesBehind = true
+    return true
+  }
+
   private finishPose(all = false): void {
+    this.sharedPose = null
     for (let index = 0; index < this.inertialTransitions.length; index++) {
       if (all || this.needsLevel(index)) this.inertialTransitions[index].apply()
     }
@@ -839,6 +885,7 @@ export class MixerController implements HumanoidAnimationController {
   onPoseEvaluated?: (primaryPoseCurrent?: boolean) => void
   onSkeletonDirty?: () => void
   markSkeletonDirty(): void { this.onSkeletonDirty?.() }
+  isSkeletonDirty?: () => boolean
   private poseLayersEnabled = true
   private readonly bowLegActions = new Map<string, THREE.AnimationAction[]>()
   private bowLegState: string | null = null
@@ -1163,11 +1210,14 @@ export class MixerController implements HumanoidAnimationController {
     if (dt === 0) { this.flushDeferredSeek(); this.restoreEquipment(); this.finishPose(); return }
     this.seekPending += dt
     const settlingDeath = this.current === 'death' && !this.isDeathSettled()
-    const interval = enteredFrustum || settlingDeath ? 0 : humanoidPoseInterval(cameraDistance, inFrustum)
+    const returning = this.posesBehind && (this.sharedPose === null || cameraDistance < FAR_CROWD_RETURN_DISTANCE)
+    const interval = enteredFrustum || settlingDeath || returning ? 0 : humanoidPoseInterval(cameraDistance, inFrustum, this.current === 'idle')
     const step = this.farCadence.advance(dt, interval)
     if (step === null) { this.flushDeferredSeek(); return }
     // Returning near must consume the pending far time once, too.
     dt = step
+    if (this.holdSharedPose(dt, cameraDistance)) return
+    this.posesBehind = false
     // This evaluation supersedes a deferred seek sample (see seek).
     this.deferredSeek = false
     this.restoreEquipment()
@@ -1698,6 +1748,7 @@ export class HumanoidAssetRegistry {
     hideBoneOnlySubtrees(root)
     const skeletonCache = installCachedSkeletonUpdate(root)
     animation.onSkeletonDirty = () => skeletonCache.markDirty()
+    animation.isSkeletonDirty = () => skeletonCache.dirty
     // THREE.LOD switches levels inside renderer.render, after the scene's matrix walk. Sync the
     // newly chosen level here so even a switch between throttled ticks renders the right pose.
     // A level skipped while hidden (skipMatrixWorldWhenHidden) still holds the matrices of the

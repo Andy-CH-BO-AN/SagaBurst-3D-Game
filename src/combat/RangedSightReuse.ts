@@ -27,12 +27,13 @@ export class RangedValueReuse<V> {
   private readonly shooterAt = { x: 0, y: 0, z: 0 }
   private readonly targetAt = { x: 0, y: 0, z: 0 }
 
-  getOrCompute(now: number, target: object | null, shooter: Point, targetPosition: Point, obstacles: object, compute: () => V): V {
+  /** `scale` stretches both windows (a far shooter may act on an older answer). */
+  getOrCompute(now: number, target: object | null, shooter: Point, targetPosition: Point, obstacles: object, compute: () => V, scale = 1): V {
     const revision = obstacleTopologyRevision(obstacles)
     if (target !== null && target === this.target && obstacles === this.obstacles && revision === this.revision
-      && now - this.tracedAt < RANGED_SIGHT_REUSE_SECONDS && now >= this.tracedAt
-      && distanceSq(shooter, this.shooterAt) <= RANGED_SIGHT_REUSE_MOVE ** 2
-      && distanceSq(targetPosition, this.targetAt) <= RANGED_SIGHT_REUSE_MOVE ** 2) return this.value
+      && now - this.tracedAt < RANGED_SIGHT_REUSE_SECONDS * scale && now >= this.tracedAt
+      && distanceSq(shooter, this.shooterAt) <= (RANGED_SIGHT_REUSE_MOVE * scale) ** 2
+      && distanceSq(targetPosition, this.targetAt) <= (RANGED_SIGHT_REUSE_MOVE * scale) ** 2) return this.value
     const value = compute()
     this.value = value
     this.target = target
@@ -48,8 +49,8 @@ export class RangedValueReuse<V> {
 export class RangedSightReuse {
   private readonly inner = new RangedValueReuse<boolean>()
 
-  isClear(now: number, target: object | null, shooter: Point, targetPosition: Point, obstacles: object, trace: () => boolean): boolean {
-    return this.inner.getOrCompute(now, target, shooter, targetPosition, obstacles, trace)
+  isClear(now: number, target: object | null, shooter: Point, targetPosition: Point, obstacles: object, trace: () => boolean, scale = 1): boolean {
+    return this.inner.getOrCompute(now, target, shooter, targetPosition, obstacles, trace, scale)
   }
 }
 

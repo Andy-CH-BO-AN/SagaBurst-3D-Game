@@ -21,9 +21,12 @@ import { applyEquipmentAttachment } from './EquipmentAttachmentContract'
 import * as THREE from 'three'
 import { ShieldState, ShieldCollider, WeaponSweep } from '../combat/ShieldBlocking'
 import { DeathFadeController, skipHiddenCorpseMatrices, skipMatrixWorldWhenHidden } from './DeathFade'
+import { BOW_RELEASE_WINDUP, FAR_SIGHT_REUSE_SCALE, FAR_THOUGHT_DISTANCE, farThoughtInterval } from '../combat/FarThought'
+import { farBodyLook, type FarCrowdAnimation } from './FarCrowd'
+import { carryRigidVisual } from './RigidVisualCarry'
 import { HeldItemDrop } from './HeldItemDrop'
 import { SKIP_HIDDEN_MATRIX_SUBTREES } from './RenderExperiments'
-import { OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE } from './CharacterLODPolicy'
+import { FarAnimationCadence, OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE, OFFSCREEN_SIEGE_STEP_DISTANCE, OFFSCREEN_SIEGE_STEP_INTERVAL } from './CharacterLODPolicy'
 import type { Player } from '../player/Player'
 import type { SpatialGrid } from './SpatialGrid'
 import type { HpBar } from '../ui/HpBar'
@@ -231,6 +234,8 @@ const NPC_DETOUR_MOUNTED_PROGRESS_DISTANCE = 0.45
 const NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES = 24
 /** A blocked melee pursuit first takes a hostile it can walk straight to within this reach. */
 const NPC_ADJACENT_RETARGET_RANGE = 8
+/** Grid buckets hold frame-start positions; search this much wider so a body that just crossed a cell is not missed. */
+const PRIORITY_SEARCH_MARGIN = 2
 /** Same-floor tolerance; anyone higher or lower than this is the layered route's problem. */
 const NPC_ADJACENT_RETARGET_MAX_RISE = 1.2
 /** Chase frames between adjacent scans while a blocked pursuit keeps hacking a structure. */
@@ -287,6 +292,12 @@ interface CombatEquipmentSnapshot {
   rangedActive: boolean
 }
 
+/** Every rank-0 target lies within `topPriorityRange`; `ranksBeyond` is false when nothing farther ranks at all. */
+export interface CombatTargetPriorityReach {
+  readonly topPriorityRange: number
+  readonly ranksBeyond: boolean
+}
+
 /** Co-op: the serializable construction arguments a peer needs to build the same-looking actor. */
 export interface NpcNetworkDescriptor {
   x: number
@@ -340,6 +351,8 @@ const blockerMemo = {
 
 export class NPC {
   private offFrustumVisualSleep = false
+  /** This far body is drawn from a shared pose; its own meshes are out of the scene. */
+  farCrowdDrawn = false
   private mountedOrbitActive = false
   private mountedBowCircling = false
   private readonly mountedBowAim = { yaw: 0, pitch: 0 }
@@ -786,6 +799,9 @@ export class NPC {
   combatTargetAllowed?: (target: NPC | Player) => boolean | 'defend'
   /** Mission-owned priority; null excludes a target without changing allegiance. */
   combatTargetPriority?: (target: NPC | Player) => number | null
+  /** Where combatTargetPriority can currently rank a target, so acquisition need not rank the whole
+   * army; null when it promises nothing. Set and cleared together with combatTargetPriority. */
+  combatTargetPriorityReach?: () => CombatTargetPriorityReach | null
   private priorityCombatTarget: NPC | Player | null = null
   private layeredCombatMovement = false
   private readonly pursuitBlockedTargets = new PursuitBlockList<NPC | Player>()
@@ -853,6 +869,10 @@ export class NPC {
   private _lastControlledDirX = 0
   private _lastControlledDirZ = 0
   private _lastControlledSpeed = 0
+  private readonly _offscreenSiegeCadence = new FarAnimationCadence()
+  /** Seconds saved up since this actor last ran its update. */
+  private _savedStepSeconds = 0
+  private _sightReuseScale = 1
   private _outerSiegeTierSafeFrames = 0
   private readonly _rampScanCandidates: ObstacleData[] = []
   private readonly _rampScanDistances: number[] = []
@@ -1182,11 +1202,11 @@ export class NPC {
     this.group = new THREE.Group()
     NPC.live.add(this)
     this.group.name = `npc_${faction}_${aiType}`
-    skipHiddenCorpseMatrices(this.group, () => this.deathPresentationComplete)
+    skipHiddenCorpseMatrices(this.group, () => this.deathPresentationComplete || this.offFrustumVisualSleep)
 
     this.characterVisualGroup = new THREE.Group()
     this.characterVisualGroup.rotation.y = 0 // Shared +Z gameplay heading; no per-faction flip.
-    skipHiddenCorpseMatrices(this.characterVisualGroup, () => this.offFrustumVisualSleep)
+    skipHiddenCorpseMatrices(this.characterVisualGroup, () => this.offFrustumVisualSleep || this.farCrowdDrawn)
     this.group.add(this.characterVisualGroup)
 
     this.aimCollider = new THREE.Mesh(npcAimGeometry ??= new THREE.CylinderGeometry(0.45, 0.45, 1.85, 8),
@@ -1282,6 +1302,15 @@ export class NPC {
     this.alertSprite.position.set(0, 2.3, 0)
     this.alertSprite.visible = false
     this.group.add(this.alertSprite)
+
+    carryRigidVisual(this.characterVisualGroup, {
+      active: () => !this.dead && !this.mount && !this.offFrustumVisualSleep && !this.farCrowdDrawn && this.animator.isFarAndIdle
+        && this.rig.animation?.isSkeletonDirty !== undefined,
+      posed: () => this.rig.animation!.isSkeletonDirty!(),
+      pivots: [this.swordPivot, this.bowPivot, this.shieldPivot],
+      // Axes and hammers are rolled about the grip by the attachment contract on every animator update.
+      live: () => this.swordPivot.visible && this.swordPivot.userData.axeVisual ? this.swordPivot : null,
+    })
 
     this.group.position.copy(this.waypoints[0])
     scene.add(this.group)
@@ -3445,9 +3474,10 @@ export class NPC {
 
       const considerCandidate = (candidate: NPC, order: number): void => {
         if (candidate === this || candidate.dead || !combatAllegiancesHostile(this, candidate)
-          || this.combatTargetAllowed?.(candidate) === false || !this._pursuitTargetAllowed(candidate)) return
+          || this.combatTargetAllowed?.(candidate) === false) return
         const prio = this.combatTargetPriority!(candidate)
-        if (prio === null || prio > bestPriority) return
+        if (prio === null || prio > bestPriority
+          || !this.pursuitBlockedTargets.allows(candidate, this.combatPosition, this._activeNavigationWorld)) return
         const airRank = preferGroundTargets && isElevatedSiegeOrFlyingTarget(candidate) ? 1 : 0
         if (prio === bestPriority && airRank > bestAirRank) return
         const dSq = this.combatPosition.distanceToSquared(candidate.combatPosition)
@@ -3461,6 +3491,13 @@ export class NPC {
       }
 
       if (hostileNpcGrid) {
+        const reach = this.combatTargetPriorityReach?.()
+        if (reach) {
+          // Nearest first: no farther target can outrank a top-priority one already in hand.
+          hostileNpcGrid.visitNearbyRings(this.combatPosition, reach.topPriorityRange + PRIORITY_SEARCH_MARGIN, considerCandidate,
+            () => bestPriority === 0 && bestAirRank === 0 ? Math.sqrt(Math.max(0, bestDistSq)) + PRIORITY_SEARCH_MARGIN : Infinity)
+          if (bestPriority === 0 || !reach.ranksBeyond) return bestTarget
+        }
         hostileNpcGrid.forEach(considerCandidate)
       } else {
         for (let i = 0; i < allNPCs.length; i++) considerCandidate(allNPCs[i], i)
@@ -3476,7 +3513,35 @@ export class NPC {
     if (sleep === this.offFrustumVisualSleep) return
     this.offFrustumVisualSleep = sleep
     this.animator.setVisualSleep?.(sleep)
+    this.farCrowdDrawn = false
     if (this.characterVisualGroup) this.characterVisualGroup.visible = !sleep
+  }
+
+  get farCrowdVisual(): THREE.Object3D { return this.characterVisualGroup }
+
+  /** Only a living soldier on foot who is in view may be drawn from a shared pose. */
+  get farCrowdAnimation(): FarCrowdAnimation | null {
+    const animation = this.rig.animation
+    if (animation?.sharedPose === undefined || this.offFrustumVisualSleep) return null
+    animation.crowdLook ??= () => this.farCrowdLook()
+    return animation as FarCrowdAnimation
+  }
+
+  setFarCrowdDrawn(shared: boolean): void {
+    if (shared === this.farCrowdDrawn) return
+    this.farCrowdDrawn = shared
+    this.characterVisualGroup.visible = !shared && !this.offFrustumVisualSleep
+  }
+
+  private farCrowdLook(): string | null {
+    if (this.dead || this.mount || this.pendingFall.active || this.offFrustumVisualSleep || this.currentLod !== 2) return null
+    let look = farBodyLook(this.bodyMesh)
+    if (look === null) return null
+    for (const { root, batchedMeshes } of this.equipmentVisualLOD.lod2BatchEntries) {
+      if (!root.visible || root.parent?.visible === false) continue
+      for (const mesh of batchedMeshes) if (mesh.visible && mesh.parent?.visible !== false) look += `+${mesh.geometry.id}:${(mesh.material as THREE.Material).id}`
+    }
+    return look
   }
 
   get suppressesMissionTargetAcquisition(): boolean { return this.missionCombatTarget === null }
@@ -3500,15 +3565,67 @@ export class NPC {
     const stationaryDefendEligible = this.state === AIState.IDLE
       && this.tacticalOrder === 'defend'
       && (!this.formationTarget || this.formationTarget.reached)
-    return chaseEligible || escortMarchEligible || stationaryDefendEligible
+    // A battle-formation seat is steered by its block, and a garrison archer on alert waits for a target in range.
+    const seatEligible = Boolean(this.battleFormation && !this.battleFormation.contact)
+      && this.tacticalOrder === 'formation' && (this.state === AIState.IDLE || this.state === AIState.CHASE)
+    const alertGarrisonEligible = this.state === AIState.ALERT && this.tacticalOrder === 'defend' && this.hasActiveRangedWeapon
+    return chaseEligible || escortMarchEligible || stationaryDefendEligible || seatEligible || alertGarrisonEligible
   }
 
   armOuterSiegeTier(frames: number): void {
     this._outerSiegeTierSafeFrames = frames
   }
 
+  /**
+   * Seconds to simulate this frame: null while an off-camera or far soldier saves
+   * up its next step, then the whole saved time at once. Returns `dt` (plus anything saved) as soon as the actor must run every frame.
+   */
+  takeOffscreenSiegeStep(dt: number, cameraDistance: number, inFrustum: boolean): number | null {
+    const defer = !inFrustum && cameraDistance > OFFSCREEN_SIEGE_STEP_DISTANCE
+      && this._outerSiegeTierSafeFrames > 0 && !this.mount && this.onGround && this.currentHp > 0 && this.canArmOuterSiegeTier
+    this._sightReuseScale = cameraDistance > FAR_THOUGHT_DISTANCE ? FAR_SIGHT_REUSE_SCALE : 1
+    const interval = defer ? OFFSCREEN_SIEGE_STEP_INTERVAL
+      : this._farThoughtInterval(cameraDistance, inFrustum, this._savedStepSeconds + dt)
+    const step = this._offscreenSiegeCadence.advance(dt, interval)
+    if (step === null) {
+      this._savedStepSeconds += dt
+      // Scan waits are counted in frames; a skipped frame still counts.
+      if (this.rampartScanFrames > 1) this.rampartScanFrames -= 1
+      if (this._rangedVisibleTargetHoldFrames > 1) this._rangedVisibleTargetHoldFrames -= 1
+      if (this._chaseRangedScanFrames > 1) this._chaseRangedScanFrames -= 1
+      this.setOffFrustumVisualSleep(!inFrustum)
+    } else this._savedStepSeconds = 0
+    return step
+  }
+
+  private get _rangedCooldown(): number {
+    return getRangedCooldown(this.rangedCombatKind ?? 'bow') / (getHeroCombatModifiers(this.combatProfileId)?.attackSpeedMultiplier ?? 1)
+  }
+
+  /**
+   * Seconds a far soldier on foot may go between two thoughts; 0 keeps him on every frame. Swings, releases,
+   * stairs and anything falling or riding are never stepped, nor is a visible body that is walking.
+   */
+  private _farThoughtInterval(cameraDistance: number, inFrustum: boolean, savedSeconds: number): number {
+    if (cameraDistance <= FAR_THOUGHT_DISTANCE || inFrustum && this._lastControlledSpeed !== 0
+      || this.mount || !this.onGround || this.dead || this.currentHp <= 0 || this.isFalling || this.pendingFall.active
+      || this.siegeTransport || this.siegeEvacuation || this.layeredCombatMovement || this.animator.busy
+      || this.missionCombatTarget && typeof this.missionCombatTarget === 'object'
+      || this._cachedTargetNpc?.dead || this._battleTargetNpc?.dead) return 0
+    if (this.state !== AIState.ATTACK) return farThoughtInterval(Infinity, savedSeconds)
+    if (!this.hasActiveRangedWeapon) return farThoughtInterval(this.attackTimer, savedSeconds)
+    return this.rangedCombatKind === 'bow'
+      ? farThoughtInterval(this._rangedCooldown - BOW_RELEASE_WINDUP - this.attackTimer, savedSeconds) : 0
+  }
+
+  /** In view and walking far off: carried along between thoughts even with enemies about. */
+  private _isFarChaser(cameraDistance: number): boolean {
+    return cameraDistance > FAR_THOUGHT_DISTANCE && this.state === AIState.CHASE && !this.mount && this.onGround
+      && !this._cachedTargetNpc?.dead
+  }
+
   canTierOuterSiegeStep(cameraDistance: number, inFrustum: boolean): boolean {
-    return this._outerSiegeTierSafeFrames > 0
+    return (this._outerSiegeTierSafeFrames > 0 || this._isFarChaser(cameraDistance))
       && ((!inFrustum && cameraDistance > 48) || cameraDistance > 64)
       && this.currentHp > 0
       && this.canArmOuterSiegeTier
@@ -3522,6 +3639,7 @@ export class NPC {
     if (Number.isFinite(dt) && dt > 0) this._sightClock += dt
     this.playerHitFocus = Math.max(0, this.playerHitFocus - dt)
     if (this.cavalryPassthroughTimer > 0) this.cavalryPassthroughTimer = Math.max(0, this.cavalryPassthroughTimer - dt)
+    if (this.state === AIState.ALERT) this.alertTimer -= dt
     if (!this.hasActiveRangedWeapon) this.attackTimer = Math.max(0, this.attackTimer - dt)
     if (this._rangedVisibleTargetHoldFrames > 0) this._rangedVisibleTargetHoldFrames -= 1
     if (this._chaseRangedScanFrames > 0) this._chaseRangedScanFrames -= 1
@@ -3550,6 +3668,11 @@ export class NPC {
     }
   }
 
+  private get _seatIsStill(): boolean {
+    const velocity = this.battleFormation?.velocity
+    return Boolean(velocity && velocity.x ** 2 + velocity.z ** 2 <= BATTLE_SEAT_MARCHING_SQ)
+  }
+
   canSkipHeldStationaryFrame(cameraDistance: number, inFrustum: boolean): boolean {
     return this._outerSiegeTierSafeFrames > 0
       && ((!inFrustum && cameraDistance > 42) || cameraDistance > 64)
@@ -3562,7 +3685,7 @@ export class NPC {
       && !this.siegeEvacuation
       && !this.animator.busy
       && this.state === AIState.IDLE
-      && this.tacticalOrder === 'defend'
+      && (this.tacticalOrder === 'defend' || this.tacticalOrder === 'formation' && this._seatIsStill)
       && (!this.formationTarget || this.formationTarget.reached)
       && !(this.missionCombatTarget && typeof this.missionCombatTarget === 'object')
       && this._lastControlledSpeed === 0
@@ -3740,7 +3863,7 @@ export class NPC {
       && (this.hasActiveRangedWeapon ? this.combatPosition.distanceToSquared(missionTarget.position) <= missionRangedRange ** 2 : this._isTargetInDefendRange(missionTarget.position, missionTarget.isPlayer ? playerBodyBaseOffset : 0))
       && this._missionSight.isClear(this._sightClock, missionTarget.isPlayer ? player : missionTarget.npc ?? null,
         this.combatPosition, missionTarget.position, obstacles,
-        () => this._findRangedTrajectoryBlocker(missionTarget.position, obstacles) === null)
+        () => this._findRangedTrajectoryBlocker(missionTarget.position, obstacles) === null, this._sightReuseScale)
     if (missionContact) {
       this.tacticalOrder = 'defend'
       if (this.state !== AIState.ATTACK) this.state = AIState.ATTACK
@@ -3796,7 +3919,7 @@ export class NPC {
           && this._isTargetInDefendRange(targetInfo.position, targetInfo.isPlayer ? playerBodyBaseOffset : 0)
           && this._rampartSight.isClear(this._sightClock, targetInfo.isPlayer ? player : targetInfo.npc ?? null,
             this.combatPosition, targetInfo.position, obstacles,
-            () => this._findRangedTrajectoryBlocker(targetInfo!.position, obstacles) === null)
+            () => this._findRangedTrajectoryBlocker(targetInfo!.position, obstacles) === null, this._sightReuseScale)
         if (shootable) {
           this.rampartThreat = null
           this._rangedVisibleTargetHoldFrames = NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES
@@ -4687,6 +4810,7 @@ export class NPC {
         targetInfo.position,
         obstacles,
         () => this._findRangedTrajectoryBlocker(targetInfo.position, obstacles) === null,
+        this._sightReuseScale,
       )
     if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackSightMs', rtAtkStart, rtAtkCovered, _collector)
     if (rangedSightBlocked) {
@@ -4759,9 +4883,9 @@ export class NPC {
     if (import.meta.env.DEV && _collector) { var _tCombat = performance.now() }
     if (this.hasActiveRangedWeapon) {
       const rangedKind = this.rangedCombatKind ?? 'bow'
-      const cooldown = getRangedCooldown(rangedKind) / (getHeroCombatModifiers(this.combatProfileId)?.attackSpeedMultiplier ?? 1)
+      const cooldown = this._rangedCooldown
       const isBow = rangedKind === 'bow'
-      const windup = isBow ? 0.04 : (this.rig.animation?.getDuration('pilumThrow') ?? 0.45)
+      const windup = isBow ? BOW_RELEASE_WINDUP : (this.rig.animation?.getDuration('pilumThrow') ?? 0.45)
 
       this.attackTimer += dt
       const progress = Math.min(1, this.attackTimer / cooldown)

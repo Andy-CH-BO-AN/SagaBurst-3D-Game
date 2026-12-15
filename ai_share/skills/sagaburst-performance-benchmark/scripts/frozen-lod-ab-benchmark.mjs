@@ -22,7 +22,7 @@ const settleMs = Number(arg('settle-ms', 5000)), windowMs = Number(arg('window-m
 const out = arg('out', `output/local-diagnostics/dense-${scenario}.json`)
 const toggle = arg('toggle', '')
 const forceLod = arg('force-lod', '')
-const browser = await chromium.launch({ headless: false, executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' })
+const browser = await chromium.launch({ headless: false, args: ['--mute-audio'], executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' })
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
 const page = await context.newPage()
 const errors = []

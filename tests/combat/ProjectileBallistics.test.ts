@@ -4,6 +4,7 @@ import { BallisticIntercept, projectileTerrainContactTime } from '../../src/comb
 import { ProjectileAdmission, projectileAmmoAfterLaunch } from '../../src/combat/ProjectileAdmission'
 import { getTerrainHeight, type ObstacleData } from '../../src/world/Terrain'
 import { ProjectileContactQuery, ProjectileTargetIndex } from '../../src/combat/ProjectileContactQuery'
+import { farThoughtInterval } from '../../src/combat/FarThought'
 import { RANGED_SIGHT_REUSE_SECONDS, RangedSightReuse } from '../../src/combat/RangedSightReuse'
 import { markObstacleTopologyChanged } from '../../src/world/ObstacleTopology'
 import type { PhysicalCombatTarget } from '../../src/combat/ShieldBlocking'
@@ -118,6 +119,26 @@ describe('ranged sight reuse', () => {
     expect(ask(.4, other, { x: 0, y: 5, z: .6 })).toBe(false); expect(traces).toBe(5)
     // Position-only targets are never reused.
     expect(ask(.4, null)).toBe(false); expect(ask(.4, null)).toBe(false); expect(traces).toBe(7)
+  })
+})
+
+describe('far archer holding his draw', () => {
+  it('thinks less often yet is awake on the very frame his arrow would leave when thinking every frame', () => {
+    for (const dt of [1 / 60, 1 / 30, .05]) for (const phase of [0, .4, .95]) {
+      const cooldown = 1.7
+      const dueFrame = Math.ceil((cooldown - .04) / dt - 1e-6)
+      // `elapsed` starts part-way through an interval, as soldiers are staggered.
+      let drawn = 0, saved = 0, elapsed = phase * farThoughtInterval(Infinity, 0), thoughts = 0, frame = 0
+      while (drawn < cooldown - .04 - 1e-9 && frame < 1000) {
+        frame++
+        saved += dt; elapsed += dt
+        if (elapsed < farThoughtInterval(cooldown - .04 - drawn, saved)) continue
+        drawn += saved; saved = 0; elapsed = 0; thoughts++
+      }
+      expect(frame).toBe(dueFrame)
+      expect(thoughts).toBeLessThan(frame)
+      expect(drawn).toBeCloseTo(frame * dt)
+    }
   })
 })
 

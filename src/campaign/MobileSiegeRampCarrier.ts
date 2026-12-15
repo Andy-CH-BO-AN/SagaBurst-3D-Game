@@ -108,6 +108,8 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
   private readonly scratch = new THREE.Vector3()
   private readonly sweptBox = new THREE.Box3()
   private readonly ownObstacles = new Set<ObstacleData>(this.obstacles)
+  /** Widest half-breadth and fore/aft reach of every part and wheel about the root, in carrier space. */
+  private readonly envelope = { lateral: 0, rear: 0, front: 0 }
   private readonly bodyScratch: EntityCollisionBody = { position: new THREE.Vector3(), radius: 0.5, height: 2.3, bottomOffset: 0 }
   private readonly rootMatrix = new THREE.Matrix4()
   private readonly euler = new THREE.Euler()
@@ -317,7 +319,7 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
     }
     for (let i = 0; i < this.shared.length; i++) {
       const obstacle = this.shared[i]
-      if (!this.ownObstacles.has(obstacle) && !obstacle.walkSurface && obstacle.box.intersectsBox(swept)) return false
+      if (!obstacle.walkSurface && obstacle.box.intersectsBox(swept) && !this.ownObstacles.has(obstacle)) return false
     }
     const body = this.bodyScratch
     for (let i = 0; i < actors.length; i++) {
@@ -336,6 +338,7 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
   }
 
   private intersectsSweptEnvelope(body: EntityCollisionBody, maxTravel: number, stepX: number, stepZ: number): boolean {
+    if (this.isClearOfEnvelope(body, maxTravel)) return false
     if (intersectsSiegeRampUnderfill(body, this.surface, maxTravel)) return true
     for (let i = 0; i < this.parts.length; i++) {
       const part = this.parts[i]
@@ -346,6 +349,40 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
       if (intersectsSweptPart(body, wheel.box, wheel.worldToLocal, stepZ, stepX)) return true
     }
     return false
+  }
+
+  /**
+   * True only where every part, wheel and underfill test below would miss. Boards turn about the
+   * carrier's lateral axis alone, so breadth separates all of them at once; fore and aft, a tilted
+   * board's test reaches at most sqrt(2) body extents past its ends.
+   */
+  private isClearOfEnvelope(body: EntityCollisionBody, maxTravel: number): boolean {
+    const dirX = this.placement.dirX ?? 0, dirZ = this.placement.dirZ
+    const dx = body.position.x - this.position.x, dz = body.position.z - this.position.z
+    if (Math.abs(dx * dirZ - dz * dirX) > this.envelope.lateral + body.radius) return true
+    const along = dx * dirX + dz * dirZ
+    const reach = 1.5 * (body.radius + body.height / 2 + maxTravel)
+    return along < this.envelope.rear - reach || along > this.envelope.front + reach
+  }
+
+  private updateEnvelope(): void {
+    let lateral = SIEGE_RAMP.halfWidth + .2
+    let rear = -this.surface.length - this.surface.landing, front = 0
+    for (const { position, localBox, scale, rotationX } of this.parts) {
+      lateral = Math.max(lateral, Math.abs(position.x) + localBox.max.x * scale.x)
+      const reach = localBox.max.z * scale.z + (rotationX === 0 ? 0 : localBox.max.y * scale.y)
+      rear = Math.min(rear, position.z - reach)
+      front = Math.max(front, position.z + reach)
+    }
+    for (const { position, box } of this.wheels) {
+      const reach = Math.max(box.max.x, box.max.y, box.max.z)
+      lateral = Math.max(lateral, Math.abs(position.x) + reach)
+      rear = Math.min(rear, position.z - reach)
+      front = Math.max(front, position.z + reach)
+    }
+    this.envelope.lateral = lateral + .01
+    this.envelope.rear = rear
+    this.envelope.front = front
   }
 
   /** Lays out every part, derives collision from those transforms, then lets the render side mirror them. */
@@ -434,6 +471,7 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
       }
     }
     this.composeWorldTransforms()
+    this.updateEnvelope()
     this.collisionGroup.bounds.makeEmpty()
     for (const part of this.parts) {
       part.obstacle.box.copy(part.localBox).applyMatrix4(part.world)

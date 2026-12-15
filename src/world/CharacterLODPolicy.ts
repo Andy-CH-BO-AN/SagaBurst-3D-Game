@@ -10,16 +10,24 @@ export const HUMANOID_FAR_ANIMATION_INTERVAL = 1 / 8 * FAR_POSE_CADENCE_SCALE
  * melee contact poses are never throttled (callers pass distance 0). */
 export const VERY_FAR_ANIMATION_DISTANCE = 55
 export const VERY_FAR_ANIMATION_INTERVAL = 1 / 4 * FAR_POSE_CADENCE_SCALE
+/** A soldier standing idle this far away only sways; two samples a second are enough. */
+export const DISTANT_IDLE_ANIMATION_DISTANCE = 100
+export const DISTANT_IDLE_ANIMATION_INTERVAL = 1 / 2 * FAR_POSE_CADENCE_SCALE
 /** Off-frustum visual sleep applies strictly past LOD2 (30m), where castShadow is already off. */
 export const OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE = 35
 /** Off-frustum actors in 12m–35m advance pose mixers at 2 Hz; >35m visual sleep pauses until frustum entry. */
 export const OFF_FRUSTUM_ANIMATION_DISTANCE = 12
 export const OFF_FRUSTUM_ANIMATION_INTERVAL = 1 / 2
+/** Four-gate siege: soldiers on foot past this distance, off camera and clear of any enemy, simulate
+ * in accumulated steps of this many seconds instead of every frame. */
+export const OFFSCREEN_SIEGE_STEP_DISTANCE = 48
+export const OFFSCREEN_SIEGE_STEP_INTERVAL = .25
 
 /** Seconds between humanoid pose samples at this camera distance (0 = every frame). */
-export function humanoidPoseInterval(cameraDistance: number, inFrustum = true): number {
+export function humanoidPoseInterval(cameraDistance: number, inFrustum = true, idle = false): number {
   if (!inFrustum && cameraDistance > OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE) return Infinity
   if (!inFrustum && cameraDistance > OFF_FRUSTUM_ANIMATION_DISTANCE) return OFF_FRUSTUM_ANIMATION_INTERVAL
+  if (idle && cameraDistance > DISTANT_IDLE_ANIMATION_DISTANCE) return DISTANT_IDLE_ANIMATION_INTERVAL
   return cameraDistance > VERY_FAR_ANIMATION_DISTANCE ? VERY_FAR_ANIMATION_INTERVAL
     : cameraDistance > HUMANOID_ANIMATION_THROTTLE_DISTANCE ? HUMANOID_FAR_ANIMATION_INTERVAL : 0
 }

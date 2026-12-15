@@ -2,6 +2,8 @@ import * as THREE from 'three'
 
 export interface CachedSkeletonController {
   markDirty(): void
+  /** A pose change has not been rendered into every skeleton yet. */
+  readonly dirty: boolean
 }
 
 const IDENTITY_MATRIX = new THREE.Matrix4()
@@ -201,6 +203,7 @@ export function installCachedSkeletonUpdate(root: THREE.Object3D): CachedSkeleto
   }
 
   return {
+    get dirty() { return anyDirty },
     markDirty: () => {
       for (let i = 0; i < skeletonStates.length; i++) skeletonStates[i].markDirty()
       anyDirty = true

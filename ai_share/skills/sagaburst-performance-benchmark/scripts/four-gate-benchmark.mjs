@@ -78,7 +78,7 @@ const readGitCommit = () => {
   }
 }
 
-const browser = await chromium.launch({ headless: false, executablePath: chromePath })
+const browser = await chromium.launch({ headless: false, args: ['--mute-audio'], executablePath: chromePath })
 let context, page
 const instrument = () => {
   // Every rAF callback's synchronous duration; the game loop is one rAF chain.

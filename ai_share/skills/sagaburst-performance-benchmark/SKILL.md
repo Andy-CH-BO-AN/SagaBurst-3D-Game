@@ -156,7 +156,7 @@ rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/four-gate
 - `npcTotal`：該幀 actor 更新名單（戰場是做了既有 frustum 測試的 NPC）。
 - `inCamera` / `outOfCamera`：既有球體測試，半徑 6（`TownScene.isPointInFrustum` 與 `Game._loop` 的 `_frustumSphere`）。
 - `engaged` / `notEngaged`：未死亡，且 `currentState === ATTACK` 或 `hasLiveCombatTarget`。死亡算未交戰。
-- `outerRingSkip` = `heldStationarySkip` + `tieredOuterSkip`：只計數走進 `canSkipHeldStationaryFrame` → `stepHeldStationaryFrame` 或 `canTierOuterSiegeStep` → `stepTieredOuterSiege` 的呼叫。條件與這兩個函式本體不改。戰場沒有這條路徑，JSON 不含這三鍵。
+- `outerRingSkip` = `heldStationarySkip` + `tieredOuterSkip`：只計數走進 `canSkipHeldStationaryFrame` → `stepHeldStationaryFrame` 或 `canTierOuterSiegeStep` → `stepTieredOuterSiege` 的呼叫；`tieredOuterSkip` 另含鏡頭外累積時間、當幀不更新的士兵（`takeOffscreenSiegeStep` 回傳 null，含護車隊）。條件與這兩個函式本體不改。戰場沒有這條路徑，JSON 不含這三鍵。
 - `lod0` / `lod1` / `lod2`：既有 `currentLod`。
 - `animEveryFrame` / `animFar12Hz` / `animVeryFar6Hz` / `animOffFrustum2Hz` / `animVisualSleep`：`humanoidPoseInterval(distance, inFrustum)` 的既有回傳值。鍵名沿用舊頻率以便比較舊 JSON；目前 `animFar12Hz` 對應 8 Hz、`animVeryFar6Hz` 對應 4 Hz（坐騎遠距 10 Hz）。DEV 網址 `farPoseScale=0.6667` 可還原舊節奏、`hiddenMatrixSkip=0` 可還原隱藏子樹矩陣更新，搭配 `four-gate-benchmark.mjs --query=` 做配對 A/B。坐騎 mixer 的 `mountAnimationInterval` 是另一套門檻，不計入這裡。
 

@@ -3,10 +3,11 @@ import { describe, expect, it } from 'vitest'
 import { Box3, Vector3, type Object3D, type Scene } from 'three'
 import { campaignInitialOrder } from '../../src/campaign/CampaignInitialOrder'
 import { createDefaultDefensePlayerLoadout, type DefenseCampaignLaunchConfig } from '../../src/campaign/DefenseCampaignLaunch'
-import { siegeRampDeckHeightAt, SIEGE_RAMP } from '../../src/campaign/MobileSiegeRampPolicy'
+import { intersectsSiegeRampUnderfill, siegeRampDeckHeightAt, SIEGE_RAMP } from '../../src/campaign/MobileSiegeRampPolicy'
 import { MobileSiegeRamp } from '../../src/campaign/MobileSiegeRamp'
 import { MobileSiegeRampController, type MobileSiegeRampState } from '../../src/campaign/MobileSiegeRampController'
 import { bodyAhead, createCrewDouble, createSiegeCarrier, crewAssignment, rampPlacement, type CrewDouble } from '../helpers/siegeRampCarrierHarness'
+import { intersectsSweptPart } from '../../src/movement/SweptBodyCollision'
 import { evacuateAbandonedRamp } from '../../src/campaign/SiegeConvoy'
 import type { SiegeRampAssignment } from '../../src/campaign/MobileSiegeRampPolicy'
 import { allocateTownSiegeCrews, createTownSiegeCrewSlots } from '../../src/career/TownFourGateSiegePolicy'
@@ -134,6 +135,25 @@ describe('shared siege crew and vehicle lifecycle', () => {
     expect(restoredGuard.tacticalOrder).toBe('defend')
     expect(restoredBreach.trigger()).toBe(false)
     expect(dispatches).toBe(1)
+  })
+
+  it('stops for exactly the bystanders that touch a part, wheel or the hull, wherever they stand around a diagonal carrier', () => {
+    const assignment = crewAssignment('siege-ramp-left'), dirX = Math.SQRT1_2, dirZ = -Math.SQRT1_2
+    const placement = rampPlacement({ id: assignment.id, start: new Vector3(0, 8, 26), travel: 100, length: 20, dirX, dirZ })
+    const { carrier } = createSiegeCarrier({ placement, assignment })
+    const travel = SIEGE_RAMP.speed * .1
+    let stopped = 0
+    const wrong: number[][] = []
+    for (const mounted of [false, true]) for (let ahead = -34; ahead <= 10; ahead += .7) for (let lateral = -5; lateral <= 5; lateral += .45) {
+      const body = { ...bodyAhead(carrier.position, dirX, dirZ, ahead, lateral), ...(mounted ? { radius: 1, height: 2.6 } : {}) }
+      const touches = intersectsSiegeRampUnderfill(body, carrier.surface, travel)
+        || carrier.parts.some(part => intersectsSweptPart(body, part.localBox, part.obstacle.projectileWorldToLocal!, travel * dirZ, travel * dirX))
+        || carrier.wheels.some(wheel => intersectsSweptPart(body, wheel.box, wheel.worldToLocal, travel * dirZ, travel * dirX))
+      if (touches) stopped++
+      if (carrier.canMove(.1, [], [body]) === touches) wrong.push([ahead, lateral])
+    }
+    expect(stopped).toBeGreaterThan(0)
+    expect(wrong).toEqual([])
   })
 
   it('abandons a fully deployed carrier after immobile simulation seconds, resetting observation across checkpoint restore', () => {

@@ -572,7 +572,7 @@ export class TownScene {
     return NPC.live.collect(npc => {
       if (!npc.group.visible || npc.group.parent === null) return false
       const visual = (npc as unknown as { characterVisualGroup?: { visible: boolean } }).characterVisualGroup
-      if (visual && !visual.visible) return false
+      if (visual && !visual.visible && !npc.farCrowdDrawn) return false
       for (let node: THREE.Object3D | null = npc.group; node; node = node.parent) {
         if (node === scene) return true
       }

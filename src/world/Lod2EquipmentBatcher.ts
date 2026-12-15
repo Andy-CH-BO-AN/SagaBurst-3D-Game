@@ -1,10 +1,11 @@
 import * as THREE from 'three'
 import type { EquipmentVisualLODController } from './EquipmentVisualLODController'
+import { FarCrowd, type FarCrowdActor } from './FarCrowd'
 
 export const LOD2_BATCHED_SOURCE_LAYER = 31
 const INITIAL_POOL_CAPACITY = 64
 
-export interface Lod2EquipmentBatchActor {
+export interface Lod2EquipmentBatchActor extends FarCrowdActor {
   readonly group: THREE.Object3D
   readonly characterVisualGroup?: { readonly visible: boolean }
   readonly equipmentVisualLOD: EquipmentVisualLODController
@@ -79,7 +80,12 @@ export class Lod2EquipmentBatcher {
     return this.lod1Enabled
   }
 
+  /** Soldiers beyond the LOD2 range who only walk or stand, drawn from shared poses. */
+  readonly crowd: FarCrowd
+  private readonly placeCrowdGear = (proxy: THREE.Mesh, world: THREE.Matrix4): void => this.pushLod2(proxy, world)
+
   constructor(private readonly scene: THREE.Scene) {
+    this.crowd = new FarCrowd(scene)
     this.root.name = 'lod2-equipment-batcher'
     this.root.userData.lod2EquipmentBatchRoot = true
     this.scene.add(this.root)
@@ -100,6 +106,13 @@ export class Lod2EquipmentBatcher {
     }
     proxy.userData._lod2Pool = pool
     return pool
+  }
+
+  private pushLod2(proxy: THREE.Mesh, world: THREE.Matrix4): void {
+    const pool = this.getOrCreatePool(proxy)
+    if (pool.count >= pool.capacity) this.growPool(pool)
+    world.toArray(pool.mesh.instanceMatrix.array, pool.count * 16)
+    pool.count += 1
   }
 
   private getOrCreateLod1Pool(source: THREE.Mesh): Lod1BatchPool {
@@ -180,6 +193,7 @@ export class Lod2EquipmentBatcher {
   syncActors(camera: THREE.Camera, actors: readonly Lod2EquipmentBatchActor[], timing?: Lod2SyncTiming | null): void {
     const record = import.meta.env.DEV && timing ? timing : null
     let markedAt = 0
+    this.crowd.select(actors)
     if (record) markedAt = performance.now()
     if (this.scene.matrixWorldAutoUpdate) this.scene.updateMatrixWorld()
     if (camera.parent === null && camera.matrixWorldAutoUpdate) camera.updateMatrixWorld()
@@ -201,6 +215,7 @@ export class Lod2EquipmentBatcher {
     if (record) markedAt = performance.now()
     for (let i = 0; i < actors.length; i++) {
       const actor = actors[i]
+      if (actor.group.visible && actor.group.parent !== null && this.crowd.place(actor, this.placeCrowdGear)) continue
       if (!actor.group.visible || actor.group.parent === null || actor.characterVisualGroup?.visible === false) {
         actor.equipmentVisualLOD.restoreLod1Layers()
         continue
@@ -214,6 +229,7 @@ export class Lod2EquipmentBatcher {
       }
       controller.restoreLod1Layers()
       if (controller.currentLevel !== 2) continue
+      this.crowd.record(actor)
       const entries = controller.lod2BatchEntries
       for (let e = 0; e < entries.length; e++) {
         const entry = entries[e]
@@ -223,14 +239,12 @@ export class Lod2EquipmentBatcher {
         for (let j = 0; j < proxies.length; j++) {
           const proxy = proxies[j]
           if (!proxy.visible || (proxy.parent !== null && !proxy.parent.visible)) continue
-          const pool = this.getOrCreatePool(proxy)
-          if (pool.count >= pool.capacity) this.growPool(pool)
-          proxy.matrixWorld.toArray(pool.mesh.instanceMatrix.array, pool.count * 16)
-          pool.count += 1
+          this.pushLod2(proxy, proxy.matrixWorld)
         }
       }
     }
 
+    this.crowd.flush()
     for (const pool of this.pools.values()) {
       pool.mesh.count = pool.count
       pool.mesh.visible = pool.count > 0
@@ -324,6 +338,7 @@ export class Lod2EquipmentBatcher {
   }
 
   dispose(): void {
+    this.crowd.dispose()
     for (const pool of this.pools.values()) {
       pool.disposed = true
       this.root.remove(pool.mesh)
