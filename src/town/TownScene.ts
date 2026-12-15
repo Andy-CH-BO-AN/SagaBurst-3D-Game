@@ -1112,7 +1112,7 @@ export class TownScene {
         if (hallCivilian) loadout = fourGateHallCivilianLoadout(residentArmyFaction)
         else if (hallMerchant) loadout = townMerchantLoadout()
         else if (reserveRider) {
-          if (recruit) loadout = fourGateReserveTrooperLoadout(residentArmyFaction)
+          if (recruit) loadout = fourGateReserveTrooperLoadout(residentArmyFaction, fourGate?.id)
           else {
             const nativeMount = loadout.mountId ?? (spec.role === 'ranger' ? 'black-cat' : hero?.mountOverride)
             loadout = { ...loadout, mountId: nativeMount && nativeMount !== 'xongkoro' ? nativeMount : 'horse' }

@@ -331,10 +331,16 @@ export function commanderFourGateReserveRiderIds(missionId: string): string[] {
   return Array.from({ length: FULL_SIEGE_RESERVE_RIDERS }, (_, i) => `${missionId}:reserve:rider:${i + 1}`)
 }
 
+/** The heavy cavalry's own mount: the Roman armoured horse, the Viking snow leopard. */
+function fourGateHeavyCavalryMount(faction: CharacterFaction) {
+  const presetId: UnitPresetId = `${faction}_heavy_cavalry`
+  return resolveT4UnitLoadout(presetId).mountId ?? UNIT_PRESETS[presetId].tierLoadouts[3].mountId
+}
+
 export function createCommanderFourGateReserveRiders(missionId: string, faction: CharacterFaction): NpcSpawnSpec[] {
   const presetId: UnitPresetId = `${faction}_heavy_cavalry`
   const heavy = resolveT4UnitLoadout(presetId), hero = T4_UNIT_PROFILES[presetId]!
-  const mountId = heavy.mountId ?? UNIT_PRESETS[presetId].tierLoadouts[3].mountId
+  const mountId = fourGateHeavyCavalryMount(faction)
   return commanderFourGateReserveRiderIds(missionId).map(actorId => ({ actorId, x: TOWN_CENTER.x, z: TOWN_CENTER.z,
     faction: Faction.TOWN, characterFaction: faction, aiType: AIType.MELEE, name: 'Plaza Heavy Cavalry T4', tier: 4, characterTier: 4,
     heroArchetype: 'captain' as const, cavalry: true, respawnEnabled: false, presetId, loadout: { ...heavy, mountId },
@@ -412,11 +418,13 @@ export function fourGateReserveOfficerShield(combatProfileId: string | undefined
   return undefined
 }
 
-/** Plaza T3 lancers: the faction lancer's T3 horse with the T4 spear and the heavy-class shield. */
-export function fourGateReserveTrooperLoadout(faction: CharacterFaction) {
+/** Plaza T3 lancers: the faction lancer's T3 horse with the T4 spear and the heavy-class shield. In the full
+ * siege they ride the heavy cavalry's mount, like the T4 plaza riders beside them. */
+export function fourGateReserveTrooperLoadout(faction: CharacterFaction, missionId?: string) {
   const lancer = UNIT_PRESETS[`${faction}_lancer`].tierLoadouts[3]
   return { ...lancer, meleeWeaponId: resolveT4UnitLoadout(`${faction}_lancer`).meleeWeaponId,
-    shieldId: resolveT4UnitLoadout(`${faction}_heavy_cavalry`).shieldId }
+    shieldId: resolveT4UnitLoadout(`${faction}_heavy_cavalry`).shieldId,
+    ...(missionId && isCommanderFullSiegeMission(missionId) ? { mountId: fourGateHeavyCavalryMount(faction) } : {}) }
 }
 
 /** A civilian keeps that T4 spear and heavy shield, on foot, and adds the T4 bow. */
