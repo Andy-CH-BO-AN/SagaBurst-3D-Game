@@ -103,6 +103,8 @@ interface TownCombatScene {
 }
 
 const EXTERNAL_GARRISON_RETURN_ID = -4401
+/** Bodies this close to a co-op partner count as in view: the host's frame skipping never freezes them. */
+const COOP_PARTNER_VIEW_RANGE = 64
 
 /** Owns mission actor selection and simulation order; each mission retains its own phase rules.
  * NPC callbacks run synchronously and carry the actual actor to TownScene's damage/projectile routing.
@@ -152,6 +154,11 @@ export class TownMissionCombat {
   private fourGateTierParity = 0
   private escortTurn = 0
   private offscreenSiegeSteps = false
+  /** Living co-op partners' bodies this frame: what stands near them is in plain view on their screens. */
+  private coopViewPoints: readonly THREE.Vector3[] = []
+  /** setTierView's answer: the nearest player view of the actor, for frame skipping only. */
+  private tierDistance = 0
+  private tierInFrustum = false
   private readonly defenseCommandActors = new Set<NPC>()
   private readonly defensePeaceExcluded = new Set<NPC>()
   private readonly defensePatrolActors = new Set<NPC>()
@@ -812,19 +819,37 @@ export class TownMissionCombat {
       return
     }
     const turn = this.fourGateTierParity + this.escortTurn++
-    if (step === dt && (turn & 3) !== 0 && actor.canSkipHeldStationaryFrame(distance, inFrustum)) {
+    this.setTierView(actor.group.position, distance, inFrustum)
+    const { tierDistance, tierInFrustum } = this
+    if (step === dt && (turn & 3) !== 0 && actor.canSkipHeldStationaryFrame(tierDistance, tierInFrustum)) {
       if (import.meta.env.DEV) this.population.heldStationarySkip++
-      actor.stepHeldStationaryFrame(dt, distance, inFrustum)
+      actor.stepHeldStationaryFrame(dt, tierDistance, tierInFrustum)
       return
     }
-    if (step === dt && turn % 3 !== 0 && actor.canTierOuterSiegeStep(distance, inFrustum)) {
+    if (step === dt && turn % 3 !== 0 && actor.canTierOuterSiegeStep(tierDistance, tierInFrustum)) {
       if (import.meta.env.DEV) this.population.tieredOuterSkip++
-      actor.stepTieredOuterSiege(dt, this.actorObstacles(actor), distance, inFrustum)
+      actor.stepTieredOuterSiege(dt, this.actorObstacles(actor), tierDistance, tierInFrustum)
       return
     }
     actor.updateTownTravel(step, distance, this.grid.getNearbyInto(actor.combatPosition, 8, this.neighbors), this.actorObstacles(actor),
       this.town.navigation, undefined, inFrustum)
     actor.armOuterSiegeTier(3)
+  }
+
+  /**
+   * The view that decides whether an actor may skip or coast this frame: the host camera, tightened by
+   * any co-op partner within COOP_PARTNER_VIEW_RANGE. Rendering LOD still uses the host camera alone.
+   */
+  private setTierView(position: THREE.Vector3, distance: number, inFrustum: boolean): void {
+    let nearest = distance
+    let seen = inFrustum
+    for (const point of this.coopViewPoints) {
+      const partnerDistance = position.distanceTo(point)
+      if (partnerDistance < nearest) nearest = partnerDistance
+      if (partnerDistance <= COOP_PARTNER_VIEW_RANGE) seen = true
+    }
+    this.tierDistance = nearest
+    this.tierInFrustum = seen
   }
 
   private livingCoopPartners(): NPC[] {
@@ -1374,7 +1399,10 @@ export class TownMissionCombat {
     if (isFourGateCombat) this.fourGateTierParity = (this.fourGateTierParity + 1) % 12
     this.escortTurn = 0
     // A co-op partner looks from elsewhere: bodies off this camera may be in plain view there.
-    this.offscreenSiegeSteps = isFourGateCombat && this.livingCoopPartners().length === 0
+    const coopPartners = this.livingCoopPartners()
+    this.offscreenSiegeSteps = isFourGateCombat && coopPartners.length === 0
+    // Their bodies also keep the frame skipping below from freezing what they are looking at.
+    this.coopViewPoints = coopPartners.map(partner => partner.combatPosition)
     const playerRef = this.town.player()
     const cameraPos = this.town.cameraPosition
     const playerPos = playerRef.combatPosition
@@ -1413,12 +1441,14 @@ export class TownMissionCombat {
         }
         step = due
       }
+      if (isFourGateCombat) this.setTierView(actor.group.position, distance, inFrustum)
+      const { tierDistance, tierInFrustum } = this
       if (isFourGateCombat && !travelOrder && step === dt) {
         if (((this.fourGateTierParity + actorIndex) & 3) !== 0) {
           const skipStarted = import.meta.env.DEV && otherParts ? performance.now() : 0
-          if (actor.canSkipHeldStationaryFrame?.(distance, inFrustum)) {
+          if (actor.canSkipHeldStationaryFrame?.(tierDistance, tierInFrustum)) {
             if (devProf) this.population.heldStationarySkip++
-            actor.stepHeldStationaryFrame?.(dt, distance, inFrustum)
+            actor.stepHeldStationaryFrame?.(dt, tierDistance, tierInFrustum)
             if (import.meta.env.DEV && otherParts) otherParts.outerSkipMs += performance.now() - skipStarted
             continue
           }
@@ -1426,9 +1456,9 @@ export class TownMissionCombat {
         }
         if (((this.fourGateTierParity + actorIndex) % 3) !== 0) {
           const skipStarted = import.meta.env.DEV && otherParts ? performance.now() : 0
-          if (actor.canTierOuterSiegeStep?.(distance, inFrustum)) {
+          if (actor.canTierOuterSiegeStep?.(tierDistance, tierInFrustum)) {
             if (devProf) this.population.tieredOuterSkip++
-            actor.stepTieredOuterSiege?.(dt, this.actorObstacles(actor), distance, inFrustum)
+            actor.stepTieredOuterSiege?.(dt, this.actorObstacles(actor), tierDistance, tierInFrustum)
             if (import.meta.env.DEV && otherParts) otherParts.outerSkipMs += performance.now() - skipStarted
             continue
           }
@@ -1474,7 +1504,7 @@ export class TownMissionCombat {
       if (isFourGateCombat && typeof actor.armOuterSiegeTier === 'function') {
         if (import.meta.env.DEV && otherParts) { prepMark = performance.now(); prepCovered = collector?.coveredMs ?? 0 }
         let safeFrames = 0
-        if (((!inFrustum && distance > 42) || distance > 64)
+        if (((!tierInFrustum && tierDistance > 42) || tierDistance > 64)
           && !actor.dead && !actor.isFalling && !actor.mount?.isFlyingMount
           && actor.canArmOuterSiegeTier) {
           if (actor.suppressesMissionTargetAcquisition) {

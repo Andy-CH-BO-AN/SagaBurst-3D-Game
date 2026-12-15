@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three'
 import { CoopGuestMission, CoopHostMission, coopSkillXpFromEvent, type CoopGamePort } from '../../src/coop/CoopMission'
-import { decodeSnapshot, encodeSnapshot, parseCoopRimUpdates } from '../../src/coop/CoopProtocol'
+import { decodeSnapshot, encodeSnapshot, parseCoopRimUpdates, parseCoopSpareUpdates } from '../../src/coop/CoopProtocol'
 import { Faction } from '../../src/combat/CombatFaction'
 import type { CombatEvent } from '../../src/combat/CombatAttribution'
 import { damageNpc, damagePlayer } from '../../src/combat/DamageRouter'
@@ -69,6 +69,36 @@ describe('Co-op host mission seats', () => {
       host.update(0.1)
       expect(rimSent().at(-1)).toEqual({ to: 1, a: [[id, 'hostile']] })
       expect(rimSent()).toHaveLength(2)
+    } finally { host.dispose(false) }
+  })
+
+  it("tells a guest which world actors its own hits pass through, by the host's rule, once per change", async () => {
+    const { session, sent, receive } = await connectedCoopSession('host', [1])
+    // An armed defender of the host's Town in the four-gate siege: the host refuses the guest's hits on it.
+    const defender = {
+      coopPuppet: false, dead: false, hp: 100, faction: Faction.TOWN, hostileToPlayer: false,
+      group: { position: new Vector3(2, 0, 3), rotation: { y: 0 }, visible: true },
+      networkEquipment: { melee: 'sword_t1', ranged: null, shield: null }, networkDescriptor: { loadout: {} },
+      combatAnimationAction: 'idle', hasActiveRangedWeapon: false, shield: { shieldRaised: false }, sprinting: false,
+      isMounted: false, mount: null, networkMovementSpeed: 0,
+    }
+    let defending = true
+    const port = { ...battlefield(), guestMayHit: () => (npc: unknown) => !(defending && npc === defender) } as CoopGamePort
+    port.npcs.push(defender as never)
+    const host = new CoopHostMission(port, session)
+    const spareSent = () => sent.filter(frame => frame.message?.t === 'spare').map(frame => ({ to: frame.to, a: parseCoopSpareUpdates(frame.message!.a) }))
+    try {
+      receive(1, { t: 'ready' })
+      host.update(1.1)
+      const spawned = sent.find(frame => frame.message?.t === 'spawn')!.message!.actors as Array<{ id: number; avatar?: boolean }>
+      const id = spawned.find(actor => !actor.avatar)!.id
+      expect(spareSent()).toEqual([{ to: 1, a: [[id, 1]] }])
+      host.update(0.1)
+      expect(spareSent()).toHaveLength(1)
+      // The siege is over: the guest may strike that resident again (and start the Town's hostility).
+      defending = false
+      host.update(0.1)
+      expect(spareSent()).toEqual([{ to: 1, a: [[id, 1]] }, { to: 1, a: [[id, 0]] }])
     } finally { host.dispose(false) }
   })
 

@@ -57,7 +57,7 @@ import type { MobileSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import type { PrisonBattleId } from '../career/CareerPrisonBreak'
 import {
   ACTOR_DEAD, ACTOR_HIDDEN, ACTOR_MELEE_STOWED, ACTOR_RANGED, ACTOR_SHIELD_STOWED, ACTOR_SHIELD, ACTOR_SPRINT, COOP_NO_ID, COOP_SNAPSHOT_HZ, CoopIdRegistry, MOUNT_AIRBORNE, MOUNT_DEAD, MOUNT_HIDDEN,
-  angleDelta, decodeSnapshot, encodeRimAttitude, encodeSnapshot, parseCoopRimUpdates, type CoopActorFrame, type CoopMountFrame, type CoopRimUpdate,
+  angleDelta, decodeSnapshot, encodeRimAttitude, encodeSnapshot, parseCoopRimUpdates, parseCoopSpareUpdates, type CoopActorFrame, type CoopMountFrame, type CoopRimUpdate, type CoopSpareUpdate,
 } from './CoopProtocol'
 import { allegianceRimAttitude, type AllegianceRimAttitude } from '../rendering/AllegianceRimLight'
 import type { CombatAction } from '../world/CharacterCombatAnimator'
@@ -98,6 +98,13 @@ export interface CoopGamePort {
   readonly guestSquadSpotClear?: (x: number, z: number) => boolean
   /** Host: actors the guest's own melee/shots may target in scenes without a faction rule (arena opponent). */
   readonly guestTarget?: (npc: NPC) => boolean
+  /**
+   * Host: once per snapshot, the rule for which world actors the guest's own blade, arrows, fists and
+   * charge may strike (Town: enemies, or residents only where the host would start the hostility). Actors
+   * it refuses are sent as spared, so the guest's swing passes through them like the host's own does.
+   * Default: none are spared.
+   */
+  readonly guestMayHit?: () => (npc: NPC) => boolean
   /**
    * Other breakable structures both pages built the same way (palisades, towers), by a key both agree
    * on. With the siege vehicles and gates, the guest's hits on them go to the host and HP comes back.
@@ -326,6 +333,8 @@ class CoopGuestSlot {
   readonly sentNpcs = new Map<number, { npc: NPC; key: string }>()
   /** Allegiance rim attitude code last sent to this guest, by wire id. */
   readonly sentRim = new Map<number, number>()
+  /** Whether each world actor was last sent to this guest as spared from its hits (1) or not (0), by wire id. */
+  readonly sentSpare = new Map<number, number>()
   readonly sentMounts = new Map<number, Mount>()
   /** The other guests' puppets (by wire id, with their look key) and mounts this guest shows. */
   readonly sentPartners = new Map<number, string>()
@@ -340,6 +349,7 @@ class CoopGuestSlot {
   resetSent(): void {
     this.sentNpcs.clear()
     this.sentRim.clear()
+    this.sentSpare.clear()
     this.sentMounts.clear()
     this.sentPartners.clear()
     this.sentPartnerMounts.clear()
@@ -351,7 +361,8 @@ class CoopGuestSlot {
 /** This tick's shared view of the host world, built once and sent to every ready guest. */
 interface HostWorldView {
   /** `rim`: the host's allegiance rim attitude code for the actor (see encodeRimAttitude). */
-  npcs: Array<{ id: number; npc: NPC; key: string; rim: number }>
+  /** `spare`: 1 when the host refuses the guest's hits on the actor (see CoopGamePort.guestMayHit). */
+  npcs: Array<{ id: number; npc: NPC; key: string; rim: number; spare: number }>
   mounts: Array<{ id: number; mount: Mount }>
   actorFrames: CoopActorFrame[]
   mountFrames: CoopMountFrame[]
@@ -599,6 +610,7 @@ export class CoopHostMission {
     for (const slot of ready) {
       this.sendSpawns(slot, world)
       this.sendRim(slot, world)
+      this.sendSpare(slot, world)
       this.sendSnapshot(slot, world)
       this.sendStructures(slot, structures)
       if (siege) this.link.send({ t: 'siege', siege }, slot.seat)
@@ -719,11 +731,13 @@ export class CoopHostMission {
       view.mountFrames.push({ id, x: p.x, y: p.y, z: p.z, yaw: mount.group.rotation.y, pitch: mount.group.rotation.x, speed: mount.movementSpeed,
         flags: (mount.dead ? MOUNT_DEAD : 0) | (mount.isAirborne ? MOUNT_AIRBORNE : 0) | (mount.group.visible || mount.dead ? 0 : MOUNT_HIDDEN), hp: mount.currentHp })
     }
+    const mayHit = this.port.guestMayHit?.()
     for (const npc of this.port.npcs) {
       if (npc.coopPuppet) continue
       const { id } = this.npcIds.ensure(npc)
       const eq = npc.networkEquipment
-      view.npcs.push({ id, npc, key: `${eq.melee ?? ''}|${eq.ranged ?? ''}|${eq.shield ?? ''}`, rim: encodeRimAttitude(allegianceRimAttitude(npc)) })
+      view.npcs.push({ id, npc, key: `${eq.melee ?? ''}|${eq.ranged ?? ''}|${eq.shield ?? ''}`, rim: encodeRimAttitude(allegianceRimAttitude(npc)),
+        spare: mayHit && !mayHit(npc) ? 1 : 0 })
       const p = npc.group.position
       const action = npc.combatAnimationAction
       let flags = 0
@@ -819,6 +833,21 @@ export class CoopHostMission {
     }
     for (const id of slot.sentRim.keys()) if (!live.has(id)) slot.sentRim.delete(id)
     if (updates.length) this.link.send({ t: 'rim', a: updates }, slot.seat)
+  }
+
+  /**
+   * Which world actors the guest's own hits must pass through, sent when that changes: the host's Town
+   * protection rules live only on the host, so without this the guest's blade stops on the first ally.
+   */
+  private sendSpare(slot: CoopGuestSlot, world: HostWorldView): void {
+    const updates: CoopSpareUpdate[] = []
+    for (const { id, spare } of world.npcs) {
+      if ((slot.sentSpare.get(id) ?? 0) === spare) continue
+      slot.sentSpare.set(id, spare)
+      updates.push([id, spare])
+    }
+    for (const id of slot.sentSpare.keys()) if (!slot.sentNpcs.has(id)) slot.sentSpare.delete(id)
+    if (updates.length) this.link.send({ t: 'spare', a: updates }, slot.seat)
   }
 
   private sendSnapshot(slot: CoopGuestSlot, world: HostWorldView): void {
@@ -1016,6 +1045,8 @@ export class CoopGuestMission {
   private readonly actorIdOf = new WeakMap<NPC, number>()
   /** The host's rim attitude per wire id; outlives a mirror rebuilt for new equipment. */
   private readonly rimAttitudes = new Map<number, AllegianceRimAttitude>()
+  /** Wire ids the host spares from this guest's own hits (its protected allies); outlives a rebuilt mirror. */
+  private readonly spared = new Set<number>()
   private sendTimer = 0
   private lastPos = new THREE.Vector3()
   private speed = 0
@@ -1048,6 +1079,7 @@ export class CoopGuestMission {
       }),
       link.on('spawn', message => this.applySpawns(message)),
       link.on('rim', message => this.applyRim(message.a)),
+      link.on('spare', message => this.applySpare(message.a)),
       link.on('ev', message => this.applyEvents(message)),
       link.on('end', () => this.end('主機已結束任務')),
       link.on('missionMerit', message => {
@@ -1202,7 +1234,7 @@ export class CoopGuestMission {
   }
 
   private applySpawns(message: CoopMessage): void {
-    for (const id of (message.goneNpcs as number[] | undefined) ?? []) { this.removeActor(id); this.rimAttitudes.delete(id) }
+    for (const id of (message.goneNpcs as number[] | undefined) ?? []) { this.removeActor(id); this.rimAttitudes.delete(id); this.spared.delete(id) }
     for (const id of (message.goneMounts as number[] | undefined) ?? []) this.removeMount(id)
     for (const spawn of (message.mounts as SpawnMount[] | undefined) ?? []) {
       if (this.mountsById.has(spawn.id)) continue
@@ -1248,6 +1280,19 @@ export class CoopGuestMission {
       const npc = this.actors.get(id)?.npc
       if (npc && npc.coopRimAttitude) npc.coopRimAttitude = attitude
     }
+  }
+
+  private applySpare(value: unknown): void {
+    for (const [id, spare] of parseCoopSpareUpdates(value)) {
+      if (spare) this.spared.add(id)
+      else this.spared.delete(id)
+    }
+  }
+
+  /** Whether this guest's own blade, arrows, fists and charge may strike this mirror (the host's Town rules). */
+  canHit(npc: NPC): boolean {
+    const id = this.actorIdOf.get(npc)
+    return id === undefined || !this.spared.has(id)
   }
 
   private removeActor(id: number): void {

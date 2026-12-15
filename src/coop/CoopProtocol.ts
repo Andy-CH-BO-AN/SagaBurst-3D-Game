@@ -161,6 +161,23 @@ export function parseCoopRimUpdates(value: unknown): Array<[number, AllegianceRi
   return updates
 }
 
+/**
+ * Whether the host spares a world actor from the guest's own hits (1) or not (0). Sent as a JSON
+ * `spare` message of `[wireId, flag]` pairs when it changes; an actor never named is not spared.
+ */
+export type CoopSpareUpdate = [id: number, spare: number]
+/** Valid `[id, flag]` pairs of a `spare` message; anything malformed is dropped. */
+export function parseCoopSpareUpdates(value: unknown): CoopSpareUpdate[] {
+  if (!Array.isArray(value)) return []
+  const updates: CoopSpareUpdate[] = []
+  for (const entry of value) {
+    if (!Array.isArray(entry) || entry.length !== 2) continue
+    const [id, spare] = entry
+    if (Number.isInteger(id) && id > 0 && id < COOP_NO_ID && (spare === 0 || spare === 1)) updates.push([id as number, spare])
+  }
+  return updates
+}
+
 /** Shortest signed turn from `from` to `to`. */
 export function angleDelta(from: number, to: number): number {
   return wrapAngle(to - from)

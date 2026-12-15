@@ -25,6 +25,7 @@
 - `CoopHostMission`：每個 NPC／坐騎分配 wire ID，生成訊息帶 `NPC.networkDescriptor` 與目前武裝，武裝改變時重送。每個客機座位一個 slot（傀儡、坐騎、私兵、戰績、已送出的 actor／建物 HP），生成與快照逐座位送出，快照的客機 HP 是該座位自己的。每位客機另外收到**其他客機**的傀儡與坐騎（`partner`，只供顯示與碰撞，命中不受理）與其他客機的投射物。敵軍照一般規則鎖定並傷害傀儡。客機的命中由主機以該座位的傀儡為來源經 `damageNpc`／`damageMount` 套用。客機斷線只移除它的傀儡與私兵，戰績留著供重連。場景以 `guestProxies`／`seatOf`／`proxyOf` 取得各座位傀儡；`applyGuestHit`／`applyGuestStructureHit` 帶出手的傀儡。
 - `CoopGuestMission`：建出場景後移除本機 NPC 與坐騎（只留自己的坐騎），略過生成排程、任務規則、`battleController` 與 AI，由 `updateWorld` 套用快照。`NPC.updateCoopPuppet`／`Mount.updateCoopPuppet` 只負責呈現。`DamageRouter.setDamageInterceptor` 把客機 Player 的命中轉給主機，回傳結果只用於畫面回饋。客機 HP 以主機為準，**只有墜落傷害**在本機先扣再同步。投射物只用顯示用的 `ArrowProjectile`。
 - 敵我光暈：城鎮反擊、決鬥、指揮權與四門守城只存在主機，所以主機對每個世界 NPC 算 `allegianceRimAttitude`，只在改變時以 `rim` 訊息（`[wire id, 代碼]`）逐座位送出，客機重建場景時全部重送。客機把它存進鏡像的 `NPC.coopRimAttitude`（收到前為中立，換裝重建沿用），**只供光暈顯示**，`hostileToPlayer`、AI 與命中都不讀。主機身體與其他客機不帶此值，照傀儡規則顯示為友軍。
+- 可命中名單：場景可提供 `guestMayHit`（每次快照建一次判斷式），主機把不受理客機命中的世界 NPC 標為 spared，只在改變時以 `spare` 訊息（`[wire id, 0|1]`）逐座位送出；客機以 `CoopGuestMission.canHit` 讀取，沒收到時一律可打（戰場、競技場不提供）。城鎮用 `coopGuestMayHitRule`，與 `coopGuestHitsTown` 同規則：敵方一律可打，居民只在主機自己出手也會引發敵對時可打，四門守軍、受保護居民與私兵一律 spared，客機的刀、箭、拳與衝撞穿過它們，不會卡在友軍身上、打不到後面的敵人。
 - 玩家之間的碰撞：各場景在本機碰撞後呼叫 `separateLocalPlayerFromPeer`（戰場用 `separateLocalPlayerFromPeers`，主機對所有傀儡、客機對 `peerBodies`），只推自己（騎乘時連同坐騎），把其他玩家視為固定，避免互相拉扯。
 
 ## 攻城車、城門與可破壞建物
@@ -42,7 +43,7 @@
 - 主機的 `TownScene.start` 建立 `CoopHostMission` 並宣告 `town`；客機以 `startCoopGuest` 移出本機 actor、顯示主機鏡像。主機快照經 `NPC.live`／`Mount.live`（`LiveActorRegistry`，弱參照）收集所有 actor，不需各控制器回報；隱藏狀態以 `ACTOR_HIDDEN`／`MOUNT_HIDDEN` 同步。
 - 客機在城鎮不能接任務、使用 Tab／Q 或指揮。可騎自己或本頁的馬（`keepCoopBorrowedMount`）；借馬廄馬時以 `stable:<index>` 回報，主機 `syncCoopLentHorse` 把每位客機借走的馬移出場景，歸還後放回；`townState.lent` 告知各客機哪些馬已被其他隊友借走，那些馬不能再借（同一匹以低座位優先）。
 - 主機開選單時，隊友在線且無結果、賽馬或退休終局，`coopWorldKeepsRunning` 讓城鎮照常模擬、只暫停主機操作；結算與返城仍等選單關閉。
-- 城鎮敵對（同進退）：客機命中由 `coopGuestHitsTown` 依主機出手的同一分流處理——敵方 NPC／坐騎走 `hitFieldNpc`／`hitBattlefieldMount`，居民與城鎮動物走 `prepareDamage` → 傷害 → `activateHostility` → `persistCasualties`，所以任一方打居民都觸發全鎮追擊。`combatAllegiancesHostile` 把傀儡視為玩家方；`TownMissionCombat` 把所有活傀儡（`coopPartners`）加入名冊、grid 與敵方對手清單，命中經 `damageCoopPartner`（帶被打的傀儡）。`coopTeamDown`：所有玩家都倒下才 `player_defeated`。主機結算後送 `townResult`，客機僅以 `formatCoopTownResultNotice` 顯示結果通知，不寫入或強制叛變客機自己的單人存檔。
+- 城鎮敵對（同進退）：客機命中由 `coopGuestHitsTown` 依主機出手的同一分流處理——敵方 NPC／坐騎走 `hitFieldNpc`／`hitBattlefieldMount`，居民與城鎮動物走 `prepareDamage` → 傷害 → `activateHostility` → `persistCasualties`，所以任一方打居民都觸發全鎮追擊。`combatAllegiancesHostile` 把傀儡視為玩家方；`TownMissionCombat` 把所有活傀儡（`coopPartners`）加入名冊、grid 與敵方對手清單，命中經 `damageCoopPartner`（帶被打的傀儡）。`coopTeamDown`：所有玩家都倒下才 `player_defeated`。四門守城的省略計算（靜止跳幀、遠處外推）以主機鏡頭和每位活傀儡中較近者判斷，隊友 64 m 內的 actor 視為在畫面內，不會在客機眼前凍住或滑行；渲染 LOD 仍只看主機鏡頭。主機結算後送 `townResult`，客機僅以 `formatCoopTownResultNotice` 顯示結果通知，不寫入或強制叛變客機自己的單人存檔。
 - 客機服務：`TownScene` 的 `store`／`profile` 換成客機自己的，商店、坐騎、HR、晉升、Tab 裝備照原規則，但改走 `commitCoopGuestProfile`——**只寫角色與技能，不寫城鎮世界**（指揮隊、巡邏、巨鷹駐軍、私兵部署、任務）。接任務、教學、劇情與退役對客機關閉；敵對時服務暫停（`townState`）；找服務 NPC 用主機鏡像位置（`servicePoint`），服務問號也移到對應的鏡像 NPC 上、依客機的 `serviceAvailable` 顯示。主機離席（`hostAway`）時城鎮視為和平、服務全開；主機沒鏡像過的服務居民由客機本頁的居民原地待命代替。沒有生涯存檔、也沒選出征身分的客機不開放服務；選了出征身分的客機以本分頁的 session 生涯使用服務。
 
 ## 客機軍功（各算各的）
