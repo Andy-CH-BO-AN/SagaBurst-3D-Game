@@ -228,6 +228,7 @@ export class ArrowProjectile implements ProjectileInstanceSource {
   get shooterFaction(): Faction { return this._shooterFaction }
   get isPlayerFired(): boolean { return this._isPlayerFired }
   get attribution(): ProjectileAttribution | undefined { return this._attribution }
+  get currentVelocity(): THREE.Vector3 { return this.velocity }
   get maxFlightLifetimeSeconds(): number { return this._maxFlightLifetimeSeconds }
   get flightId(): number { return this._flightId }
   get isAlive(): boolean { return this.alive }
