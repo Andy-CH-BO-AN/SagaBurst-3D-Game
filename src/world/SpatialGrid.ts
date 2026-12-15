@@ -148,12 +148,13 @@ export class SpatialGrid<T extends SpatialEntity> {
   /**
    * Visits entities within `maxRadius` in expanding cell rings around `pos`.
    * Calls `getStopDistance()` after each completed ring >= 1 and stops once every
-   * still-unvisited cell is strictly farther than that threshold.
+   * still-unvisited cell is strictly farther than that threshold. `order` is the
+   * insertion order `forEach` reports, for callers that break distance ties with it.
    */
   visitNearbyRings(
     pos: THREE.Vector3,
     maxRadius: number,
-    visitEntity: (entity: T) => void,
+    visitEntity: (entity: T, order: number) => void,
     getStopDistance?: () => number,
   ): void {
     if (this.grid.size === 0 || !Number.isFinite(maxRadius) || maxRadius < 0) return
@@ -190,7 +191,7 @@ export class SpatialGrid<T extends SpatialEntity> {
       for (let i = 0; i < entities.length; i++) {
         const ent = entities[i]
         if (ent.combatPosition.distanceToSquared(pos) <= maxRadiusSq) {
-          visitEntity(ent)
+          visitEntity(ent, bucket.orders[i])
         }
       }
     }

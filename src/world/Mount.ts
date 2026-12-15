@@ -233,7 +233,7 @@ export class Mount {
     this.group = new THREE.Group()
     Mount.live.add(this)
     this.group.name = `mount_${type}`
-    skipHiddenCorpseMatrices(this.group, () => this.deathPresentationComplete)
+    skipHiddenCorpseMatrices(this.group, () => this.deathPresentationComplete || this.offFrustumVisualSleep)
     const stats = mountStats(type)
     this.baseSpeed = stats.kind === 'flying' ? stats.cruiseSpeed : stats.baseSpeed
     this.maxHp = this.currentHp = stats.maxHp

@@ -345,7 +345,7 @@ function aggregate(samples) {
   return metrics
 }
 
-const browser = await chromium.launch({ headless: false, executablePath: chromePath })
+const browser = await chromium.launch({ headless: false, args: ['--mute-audio'], executablePath: chromePath })
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor })
 const page = await context.newPage()
 await page.addInitScript(({ combatTimeoutMs }) => {

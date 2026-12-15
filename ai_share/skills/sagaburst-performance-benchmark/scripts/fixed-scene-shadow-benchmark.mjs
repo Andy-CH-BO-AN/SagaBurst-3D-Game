@@ -70,7 +70,7 @@ function median(values) {
 }
 
 console.log(`[Fixed-Scene Shadow Benchmark] 啟動 headed Chrome (${chromePath})...`)
-const browser = await chromium.launch({ headless: false, executablePath: chromePath })
+const browser = await chromium.launch({ headless: false, args: ['--mute-audio'], executablePath: chromePath })
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
 const page = await context.newPage()
 

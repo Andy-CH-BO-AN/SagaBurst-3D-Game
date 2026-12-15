@@ -76,6 +76,12 @@ export interface HumanoidAnimationController {
   setPoseLayersEnabled?(enabled: boolean): void
   setBowLocomotion?(state: 'idle' | 'walk' | 'run', timeScale: number): void
   markSkeletonDirty?(): void
+  /** Present when the visual caches its skeletons: whether a pose change still waits to be drawn. */
+  isSkeletonDirty?: () => boolean
+  /** Shared far poses, when this visual can be drawn from them. */
+  readonly sharedPose?: import('./FarCrowd').FarCrowdPose | null
+  missingPoseKey?: string | null
+  crowdLook?: () => string | null
   play(state: HumanoidAnimationState, options?: HumanoidAnimationPlayOptions): boolean
   /** `cameraDistance` lets a far repeated sample of the same state keep the last pose.
    * `nextUpdate`: the caller calls `update(dt, cameraDistance)` next in this tick, with no other

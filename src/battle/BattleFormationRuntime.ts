@@ -245,7 +245,7 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
   }
 
   /** False once the formation has dissolved. */
-  update(dt: number, navigation: NavigationWorld | null, obstacles: readonly ObstacleData[], leader: BattleFormationLeader | null): boolean {
+  update(dt: number, navigation: NavigationWorld | null, obstacles: readonly ObstacleData[], leader: BattleFormationLeader | null, survey: GroundSurvey): boolean {
     this.elapsed += dt
     const before = this.members.length
     for (let i = this.members.length - 1; i >= 0; i--) {
@@ -300,13 +300,13 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
       } else {
         if (this.wall) { this.wall = null; this.refillAt = this.elapsed }
         const measured = Math.min(this.maxWidth,
-          measureCorridorWidth(navigation, obstacles, this.anchor, this.heading, speed > 0 ? BATTLE_FORMATION.corridorLookahead : 0))
+          surveyCorridorWidth(survey, this.anchor, this.heading, speed > 0 ? BATTLE_FORMATION.corridorLookahead : 0))
         const columns = this.corridor.update(corridorColumns(this.kind, measured), dt)
         if (columns !== this.columns) { this.columns = columns; this.refillAt = this.elapsed }
       }
     }
     if (this.refillAt !== null && this.elapsed >= this.refillAt) { this.refillAt = null; this.relayout() }
-    this.placeSeats(speed, pace, dt, navigation, obstacles)
+    this.placeSeats(speed, pace, dt, survey)
     return true
   }
 
@@ -730,14 +730,13 @@ class LiveBattleFormation<A extends BattleFormationActor, K extends string = Arm
     })
   }
 
-  private placeSeats(anchorSpeed: number, pace: Pace, dt: number, navigation: NavigationWorld | null,
-    obstacles: readonly ObstacleData[]): void {
+  private placeSeats(anchorSpeed: number, pace: Pace, dt: number, survey: GroundSurvey): void {
     const forward = scratch.forward.set(Math.sin(this.heading), 0, Math.cos(this.heading))
     const right = scratch.right.set(forward.z, 0, -forward.x)
     const front = this.frontOffset()
     const speedLimit = anchorSpeed > 0 ? anchorSpeed + pace.catchUp : pace.hold
     // On open ground a soldier whose seat runs onto a tree steps round it alone; the block keeps its shape.
-    const ground = navigation && !this.wall && raisedFloorHeight(this.anchor) === null ? groundProbe(navigation, obstacles) : null
+    const ground = !this.wall && raisedFloorHeight(this.anchor) === null ? survey.probe : null
     const facings = this.members.map(() => new THREE.Vector3())
     const positions = this.members.map((member, index) => this.seatWorld(member, forward, right, front, facings[index]))
     const lead = anchorSpeed * TREE_STEP_ASIDE_LEAD_SECONDS
@@ -896,18 +895,23 @@ const CORRIDOR_PROBE_HALF_WIDTH = 8
  */
 export function measureCorridorWidth(navigation: NavigationWorld | null, obstacles: readonly ObstacleData[],
   anchor: THREE.Vector3, heading: number, lookahead: number = BATTLE_FORMATION.corridorLookahead): number {
+  return surveyCorridorWidth(new GroundSurvey(navigation, obstacles), anchor, heading, lookahead)
+}
+
+function surveyCorridorWidth(survey: GroundSurvey, anchor: THREE.Vector3, heading: number, lookahead: number): number {
   const forward = { x: Math.sin(heading), z: Math.cos(heading) }
   const right = { x: forward.z, z: -forward.x }
-  const probe = navigation ? groundProbe(navigation, obstacles) : null
+  const { probe } = survey
   let width = Infinity
   for (let along = 0; along <= lookahead; along += 2.5) {
     const point = scratch.point.set(anchor.x + forward.x * along, anchor.y, anchor.z + forward.z * along)
-    width = Math.min(width, builtWidthAt(navigation, obstacles, point) ?? groundWidthAt(probe, point, right))
+    width = Math.min(width, builtWidthAt(survey, point) ?? groundWidthAt(probe, point, right))
   }
   return width
 }
 
-function builtWidthAt(navigation: NavigationWorld | null, obstacles: readonly ObstacleData[], point: THREE.Vector3): number | null {
+function builtWidthAt(survey: GroundSurvey, point: THREE.Vector3): number | null {
+  const { navigation } = survey
   const town = navigation?.townNav
   if (town) {
     const ramp = town.rampAt(point)
@@ -926,9 +930,7 @@ function builtWidthAt(navigation: NavigationWorld | null, obstacles: readonly Ob
       if (deck) return Math.min(deck.slab.max.x - deck.slab.min.x, deck.slab.max.z - deck.slab.min.z)
     }
   }
-  for (const obstacle of obstacles) {
-    const surface = obstacle.walkSurface
-    if (!surface) continue
+  for (const surface of survey.walkSurfaces) {
     const y = getWalkRampHeight(surface, point.x, point.z)
     if (y !== null && Math.abs(y - point.y) < 1.5 && y - getTerrainHeight(point.x, point.z) > .3) return surface.halfWidth * 2
   }
@@ -951,6 +953,30 @@ const TREE_STEP_ASIDE_MIN_RATE = 4
 interface GroundProbe {
   grid: NavigationWorld['grid']
   trees: Set<number>
+}
+
+/**
+ * What the world's obstacles look like to a formation, read once and shared by every formation of
+ * one runtime update: nothing a formation does in that update moves an obstacle.
+ */
+class GroundSurvey {
+  private ground: GroundProbe | null | undefined
+  private surfaces: WalkRampSurface[] | undefined
+
+  constructor(readonly navigation: NavigationWorld | null, private readonly obstacles: readonly ObstacleData[]) {}
+
+  get probe(): GroundProbe | null {
+    return this.ground ??= this.navigation ? groundProbe(this.navigation, this.obstacles) : null
+  }
+
+  /** Walkable tops (vehicle decks, ramps) in obstacle order. */
+  get walkSurfaces(): readonly WalkRampSurface[] {
+    if (!this.surfaces) {
+      this.surfaces = []
+      for (const { walkSurface } of this.obstacles) if (walkSurface) this.surfaces.push(walkSurface)
+    }
+    return this.surfaces
+  }
 }
 
 function groundProbe(navigation: NavigationWorld, obstacles: readonly ObstacleData[]): GroundProbe {
@@ -1049,7 +1075,8 @@ export class BattleFormationRuntime<A extends BattleFormationActor = BattleForma
     for (const { actor, traits } of members) formation.join(actor, traits)
     formation.relayout()
     this.formations.push(formation)
-    formation.update(0, this.navigation(), this.obstacles, this.leaderOf(formation))
+    const navigation = this.navigation()
+    formation.update(0, navigation, this.obstacles, this.leaderOf(formation), new GroundSurvey(navigation, this.obstacles))
   }
 
   /** The seats of `target`'s live formation (empty when it has none). */
@@ -1106,9 +1133,9 @@ export class BattleFormationRuntime<A extends BattleFormationActor = BattleForma
     const step = dt ?? (this.lastUpdate === null ? 0 : Math.min(.1, now - this.lastUpdate))
     this.lastUpdate = now
     if (this.formations.length === 0 || step <= 0) return
-    const navigation = this.navigation()
+    const navigation = this.navigation(), survey = new GroundSurvey(navigation, this.obstacles)
     for (let i = this.formations.length - 1; i >= 0; i--) {
-      if (!this.formations[i].update(step, navigation, this.obstacles, this.leaderOf(this.formations[i]))) this.formations.splice(i, 1)
+      if (!this.formations[i].update(step, navigation, this.obstacles, this.leaderOf(this.formations[i]), survey)) this.formations.splice(i, 1)
     }
   }
 

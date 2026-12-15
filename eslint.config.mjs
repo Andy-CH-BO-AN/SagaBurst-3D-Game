@@ -58,6 +58,7 @@ const CROSS_OWNER_WARNING_PATTERNS = [
 const PRESENTATION_ONLY_MODULES = [
   '/src/rendering/',
   '/src/world/EquipmentVisualLODController',
+  '/src/world/FarCrowd',
   '/src/world/HumanoidLod2Consolidation',
   '/src/world/Lod2EquipmentBatcher',
   '/src/world/MaterialRenderContract',

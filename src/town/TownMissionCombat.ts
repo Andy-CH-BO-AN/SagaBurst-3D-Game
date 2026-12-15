@@ -150,6 +150,8 @@ export class TownMissionCombat {
   private readonly patrolThreatsSet = new Set<NPC>()
   private outskirtsGridPopulated = false
   private fourGateTierParity = 0
+  private escortTurn = 0
+  private offscreenSiegeSteps = false
   private readonly defenseCommandActors = new Set<NPC>()
   private readonly defensePeaceExcluded = new Set<NPC>()
   private readonly defensePatrolActors = new Set<NPC>()
@@ -794,12 +796,35 @@ export class TownMissionCombat {
       case 'outskirts': this.updateOutskirtsActor(actor, outskirts!, dt); break
       case 'peace': this.updatePeaceResident(resident!, dt); break
       case 'escort':
-        actor.updateTownTravel(dt, actor.combatPosition.distanceTo(this.town.cameraPosition),
-          this.grid.getNearbyInto(actor.combatPosition, 8, this.neighbors), this.actorObstacles(actor), this.town.navigation,
-          undefined, this.isActorInFrustum(actor.group.position))
+        this.updateEscortActor(actor, dt)
         break
     }
     return true
+  }
+
+  /** A vehicle's rear guard holds its fire while it marches, so distance alone decides how often it steps. */
+  private updateEscortActor(actor: NPC, dt: number): void {
+    const distance = actor.combatPosition.distanceTo(this.town.cameraPosition)
+    const inFrustum = this.isActorInFrustum(actor.group.position)
+    const step = this.offscreenSiegeSteps ? actor.takeOffscreenSiegeStep(dt, distance, inFrustum) : dt
+    if (step === null) {
+      if (import.meta.env.DEV) this.population.tieredOuterSkip++
+      return
+    }
+    const turn = this.fourGateTierParity + this.escortTurn++
+    if (step === dt && (turn & 3) !== 0 && actor.canSkipHeldStationaryFrame(distance, inFrustum)) {
+      if (import.meta.env.DEV) this.population.heldStationarySkip++
+      actor.stepHeldStationaryFrame(dt, distance, inFrustum)
+      return
+    }
+    if (step === dt && turn % 3 !== 0 && actor.canTierOuterSiegeStep(distance, inFrustum)) {
+      if (import.meta.env.DEV) this.population.tieredOuterSkip++
+      actor.stepTieredOuterSiege(dt, this.actorObstacles(actor), distance, inFrustum)
+      return
+    }
+    actor.updateTownTravel(step, distance, this.grid.getNearbyInto(actor.combatPosition, 8, this.neighbors), this.actorObstacles(actor),
+      this.town.navigation, undefined, inFrustum)
+    actor.armOuterSiegeTier(3)
   }
 
   private livingCoopPartners(): NPC[] {
@@ -1347,6 +1372,9 @@ export class TownMissionCombat {
     if (devProf) resetPopulation(this.population)
     const isFourGateCombat = defense.active?.kind === 'commander-four-gate-defense' && Boolean(defense.combatEnabled)
     if (isFourGateCombat) this.fourGateTierParity = (this.fourGateTierParity + 1) % 12
+    this.escortTurn = 0
+    // A co-op partner looks from elsewhere: bodies off this camera may be in plain view there.
+    this.offscreenSiegeSteps = isFourGateCombat && this.livingCoopPartners().length === 0
     const playerRef = this.town.player()
     const cameraPos = this.town.cameraPosition
     const playerPos = playerRef.combatPosition
@@ -1376,7 +1404,16 @@ export class TownMissionCombat {
       const inFrustum = this.isActorInFrustum(actor.group.position)
       if (devProf) this.noteProfiledActor(actor, distance, inFrustum)
       if (import.meta.env.DEV && otherParts) chargeLoopBlock(otherParts, 'loopPrepMs', prepMark, prepCovered, collector)
-      if (isFourGateCombat && !travelOrder) {
+      let step = dt
+      if (this.offscreenSiegeSteps && !travelOrder && actor.takeOffscreenSiegeStep) {
+        const due = actor.takeOffscreenSiegeStep(dt, distance, inFrustum)
+        if (due === null) {
+          if (devProf) this.population.tieredOuterSkip++
+          continue
+        }
+        step = due
+      }
+      if (isFourGateCombat && !travelOrder && step === dt) {
         if (((this.fourGateTierParity + actorIndex) & 3) !== 0) {
           const skipStarted = import.meta.env.DEV && otherParts ? performance.now() : 0
           if (actor.canSkipHeldStationaryFrame?.(distance, inFrustum)) {
@@ -1424,13 +1461,13 @@ export class TownMissionCombat {
         chargeLoopBlock(otherParts, 'loopPrepMs', prepMark, prepCovered, collector)
         beginRuntimeUpdate(otherParts, collector)
         try {
-          actor.update(dt, playerRef, peers, nearby, obstacles, this.town.hp, this.onDefenseMeleeHit, this.onDefenseFire,
+          actor.update(step, playerRef, peers, nearby, obstacles, this.town.hp, this.onDefenseMeleeHit, this.onDefenseFire,
             false, distance, collector, hostileGrid, this.town.navigation, null, inFrustum)
         } finally {
           endRuntimeUpdate(otherParts, collector)
         }
       } else {
-        actor.update(dt, playerRef, peers, nearby, obstacles, this.town.hp, this.onDefenseMeleeHit, this.onDefenseFire,
+        actor.update(step, playerRef, peers, nearby, obstacles, this.town.hp, this.onDefenseMeleeHit, this.onDefenseFire,
           false, distance, collector, hostileGrid, this.town.navigation, null, inFrustum)
       }
       if (travelOrder && !actor.dead) actor.tacticalOrder = travelOrder

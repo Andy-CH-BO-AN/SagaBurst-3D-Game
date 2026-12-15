@@ -242,7 +242,7 @@ it('四門騎兵先攔截本區城外敵人，清除後恢復攻門，突破後�
     combatantId: 'east:rider', dead: false, siegeTransport: null, tacticalOrder: 'charge', hasFormationTarget: false,
     campaignBreachCompleted: false, campaignEntranceId: null as string | null, characterFaction: 'viking',
     aiType: AIType.MELEE, combatPosition: new Vector3(180, 0, 62), isMounted: true, mount: { isFlyingMount: false },
-    combatTargetPriority: undefined as NPC['combatTargetPriority'], assignedSiegeObstacle: null as unknown,
+    combatTargetPriority: undefined as NPC['combatTargetPriority'], combatTargetPriorityReach: undefined as NPC['combatTargetPriorityReach'], assignedSiegeObstacle: null as unknown,
     faction: Faction.ENEMY, targetsPlayer: false, missionCombatTarget: undefined,
     isTownRampartGarrisonActive: false, holdsRampartPosition: false, hasActiveRangedWeapon: false,
     hasSiegeObstacle: true, _pursuitTargetAllowed: NPC.prototype['_pursuitTargetAllowed'], pursuitBlockedTargets: new PursuitBlockList<NPC>(),
@@ -279,7 +279,8 @@ it('四門騎兵先攔截本區城外敵人，清除後恢復攻門，突破後�
   expect(hasObstacle()).toBe(false)
   const grid = new SpatialGrid<NPC>(20)
   grid.insert(wall); grid.insert(remote); grid.insert(ground)
-  const acquire = () => NPC.prototype['_findTarget'].call(actor as unknown as NPC, { dead: true, targetable: false } as Player, [], grid)
+  const acquire = (from: SpatialGrid<NPC> | null = grid, everyone: NPC[] = []) =>
+    NPC.prototype['_findTarget'].call(actor as unknown as NPC, { dead: true, targetable: false } as Player, everyone, from)
   expect(acquire()?.npc).toBe(ground)
   Object.assign(ground, { dead: true })
   expect(acquire()).toBeNull()
@@ -299,4 +300,32 @@ it('四門騎兵先攔截本區城外敵人，清除後恢復攻門，突破後�
   Object.assign(ground, { dead: false })
   connected = false
   expect(actor.combatTargetPriority!(ground)).toBe(0)
+
+  // The bounded search must pick exactly what ranking the whole army picks: gate closed or
+  // breached, from the ground or the wall, with defenders moving between two searches.
+  let seed = 7
+  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647
+  const placeAt = (p: Vector3) => {
+    p.set(random() < .5 ? 100 + random() * 120 : random() * 400 - 200, 0, random() < .5 ? random() * 80 : random() * 360 - 180)
+    const deck = townRampartHeight(town.layout, p.x, p.z)
+    p.y = deck !== null && random() < .5 ? deck : getTerrainHeight(p.x, p.z)
+  }
+  const army = Array.from({ length: 24 }, () => target(0, 0, 0))
+  const choices = { close: 0, far: 0, none: 0 }
+  for (const state of ['closed', 'destroyed'] as const) {
+    Object.defineProperty(eastGate, 'state', { configurable: true, value: state })
+    for (let round = 0; round < 120; round++) {
+      connected = random() < .5
+      placeAt(actor.combatPosition)
+      for (const npc of army) if (round === 0 || random() < .4) placeAt(npc.combatPosition)
+      const live = army.slice(0, 1 + Math.floor(random() * army.length)), armyGrid = new SpatialGrid<NPC>(8)
+      for (const npc of live) armyGrid.insert(npc)
+      const expected = acquire(null, live)?.npc
+      expect(acquire(armyGrid)?.npc).toBe(expected)
+      if (!expected) choices.none++
+      else if (expected.combatPosition.distanceTo(actor.combatPosition) <= 64) choices.close++
+      else choices.far++
+    }
+  }
+  expect(Math.min(choices.close, choices.far, choices.none)).toBeGreaterThan(5)
 })
