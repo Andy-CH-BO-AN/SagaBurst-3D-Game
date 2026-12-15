@@ -7,7 +7,7 @@ import type { CharacterFaction } from '../world/CharacterVisuals'
 import { rampartHeightIndex, surfaceBox, TOWN_RAMPART, type TownRampartLayout } from '../town/TownRamparts'
 import { COMMANDER_INFANTRY_ESCORT } from './CommanderInfantryEscort'
 import { COMMANDER_FOUR_GATE_ATTACKED_GATE, commanderFourGateAttackedGates, commanderFourGateSiegeLanes, commanderFourGateCurtainArcherIds, commanderFourGateNorthReserveArcherIds, commanderFourGateDefenderSlots, commanderFourGateMissionSquads, fourGateHallDefenderIds, FOUR_GATE_RESERVE_SQUAD, type CommanderFourGateGarrisonSlot, isCommanderFullSiegeMission } from './CommanderFourGateDefenseRoster'
-import { planFourGateHallTestudo, planFourGateRearCavalry } from './FourGateMuster'
+import { fourGateRearCavalryGate, planFourGateHallTestudo, planFourGateRearCavalry } from './FourGateMuster'
 import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import { FOUR_GATE_GROUND_FRONT } from '../town/TownGateBarricades'
 import { GATEHOUSE_SHELL, gatehousePoint } from '../town/TownGatehouse'
@@ -28,6 +28,8 @@ export interface CommanderFourGateDefenseDeployment {
   curtainArcherIds: ReadonlyMap<TownGateId, readonly string[]>
   /** Uncommanded reserve archers in three groups inside the town; they charge once few attackers remain. */
   northReserveArcherIds: readonly string[]
+  /** The gate each plaza rider and town reserve archer answers to: his company's or block's gate, else the attacked gate. */
+  reserveGates: ReadonlyMap<string, TownGateId>
   /** Every gate-squad seat by actor id: its post, kit and (wall testudos) vehicle. */
   seats: ReadonlyMap<string, CommanderFourGateGarrisonSlot>
   /** Each vehicle's wall testudo, keyed by the vehicle whose dock it holds. */
@@ -441,9 +443,11 @@ export function planCommanderFourGateDefenseDeployment(missionId: string, roster
   const reserve = squads.find(squad => squad.squadId === FOUR_GATE_RESERVE_SQUAD)!
   const rear = planFourGateRearCavalry(faction, reserve.actorIds, obstacles)
   const full = isCommanderFullSiegeMission(missionId)
+  const reserveGates = new Map<string, TownGateId>()
   reserve.actorIds.forEach((id, index) => {
     const station: Station = { kind: 'reserve', ...rear[index] }
     stations.set(id, station)
+    reserveGates.set(id, fourGateRearCavalryGate(index, reserve.actorIds.length) ?? COMMANDER_FOUR_GATE_ATTACKED_GATE)
     // The full siege's companies stand beside the gates, so no gate post may be planned on top of a horse.
     if (full) occupied.add(station, MOUNTED_RADIUS)
   })
@@ -467,7 +471,7 @@ export function planCommanderFourGateDefenseDeployment(missionId: string, roster
   const reserveGroups = full ? fullSiegeReserveArcherGroups(reserveIds.length) : townReserveArcherGroups(reserveIds.length)
   for (const group of reserveGroups) {
     const ids = reserveIds.slice(reserveIndex, reserveIndex += group.count), posts = townBlockStations(group, obstacles, group.gateId)
-    for (const id of ids) assign(id, posts, 'town')
+    for (const id of ids) { assign(id, posts, 'town'); reserveGates.set(id, group.gateId) }
   }
   const placements = planTownSiegeRamps(layout, obstacles, isPassageRail, 'world-edge', FOUR_GATE_SIEGE_ESCORT_CLEARANCE, commanderFourGateSiegeLanes(missionId))
   const docks = new Map(placements.map(placement => [placement.id, placement.deckConnection]))
@@ -535,7 +539,7 @@ export function planCommanderFourGateDefenseDeployment(missionId: string, roster
     if ([...wallActorIds, ...cavalryActorIds].some(id => !stations.has(id))) throw new Error(`Incomplete ${gateId} gate deployment`)
     sectors.push({ gateId, wallActorIds, cavalryActorIds })
   }
-  return { sectors, stations, curtainArcherIds, northReserveArcherIds: reserveIds,
+  return { sectors, stations, curtainArcherIds, northReserveArcherIds: reserveIds, reserveGates,
     seats, wallTestudos, docks,
     hall: { actorIds: hallIds, center: hall.center, forward: hall.forward, maxWidth: hall.maxWidth } }
 }

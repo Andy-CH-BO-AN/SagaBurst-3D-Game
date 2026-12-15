@@ -1,6 +1,6 @@
 import { assignBattleFormation, battleFormationRank, corridorColumns } from '../battle/BattleFormation'
 import { architectureLocalToWorld, architectureSpec, type ArchitectureFaction } from '../town/architecture/ArchitectureSpecs'
-import { TOWN_CENTER, TOWN_CENTER_FRAME, TOWN_CITY, TOWN_GATES, townGatePoint } from '../town/TownLayout'
+import { TOWN_CENTER, TOWN_CENTER_FRAME, TOWN_CITY, TOWN_GATES, townGatePoint, type TownGateId } from '../town/TownLayout'
 import { MOUNT_MOVEMENT_RADIUS } from '../world/MountGroundBody'
 import { getTerrainHeight, type ObstacleData } from '../world/Terrain'
 
@@ -131,7 +131,7 @@ function placeHallBlock(actorIds: readonly string[], width: number,
 export function planFourGateRearCavalry(_faction: ArchitectureFaction, actorIds: readonly string[],
   obstacles: readonly ObstacleData[] = []): FourGateMusterPost[] {
   // The full siege's 200 riders split into four companies, one under the wall beside each gate.
-  if (actorIds.length > 50) return planFourGateWallCavalry(actorIds, obstacles)
+  if (splitsIntoWallCompanies(actorIds.length)) return planFourGateWallCavalry(actorIds, obstacles)
   // The full siege's 200 riders stand twenty abreast so the block stays as shallow as the single-gate 50.
   const columns = actorIds.length > 50 ? 20 : 10, rows = Math.ceil(actorIds.length / columns)
   const columnSpacing = 2.6, rowSpacing = 3.6, radius = MOUNT_MOVEMENT_RADIUS + .25
@@ -164,6 +164,16 @@ export function planFourGateRearCavalry(_faction: ArchitectureFaction, actorIds:
   throw new Error('No clear cavalry block behind the town center')
 }
 
+const splitsIntoWallCompanies = (riders: number) => riders > 50
+
+/**
+ * The gate whose company plaza rider `index` of `riders` rides with: rider `i` joins gate `i % 4` once the
+ * plaza cavalry split into wall companies; the single block behind the town center belongs to no one gate.
+ */
+export function fourGateRearCavalryGate(index: number, riders: number): TownGateId | undefined {
+  return splitsIntoWallCompanies(riders) ? TOWN_GATES[index % TOWN_GATES.length].id : undefined
+}
+
 /** How far beside its gate (m) a wall company may stand: clear of the gate's ranged arc, inside the wall's length. */
 const WALL_CAVALRY_LATERAL = { from: 82, to: 150 } as const
 /** How far inside the wall (m) a wall company's first rank may stand. */
@@ -179,7 +189,7 @@ function planFourGateWallCavalry(actorIds: readonly string[], obstacles: readonl
   const ground = obstacles.filter(({ physicalPassable, walkSurface }) => !physicalPassable && !walkSurface)
   const placed: { x: number; z: number }[] = [], posts: FourGateMusterPost[] = new Array(actorIds.length)
   TOWN_GATES.forEach((gate, gateIndex) => {
-    const ids = actorIds.map((_, index) => index).filter(index => index % TOWN_GATES.length === gateIndex)
+    const ids = actorIds.map((_, index) => index).filter(index => fourGateRearCavalryGate(index, actorIds.length) === TOWN_GATES[gateIndex].id)
     const rows = Math.ceil(ids.length / columns), width = (columns - 1) * columnSpacing
     const near = ground.filter(({ box }) => Math.hypot((box.min.x + box.max.x) / 2 - gate.x, (box.min.z + box.max.z) / 2 - gate.z)
       < WALL_CAVALRY_LATERAL.to + WALL_CAVALRY_INWARD.to + 40)

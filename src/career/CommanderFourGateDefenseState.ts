@@ -1,12 +1,13 @@
 import type { BattleStatsSnapshot } from '../combat/BattleStatsTracker'
 import type { CombatEvent } from '../combat/CombatAttribution'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../town/TownBounds'
+import type { TownGateId } from '../town/TownLayout'
 import { isTownEagleRider } from '../town/TownNativeGuardIdentity'
 import { parseCaptainEagleCheckpoint, type CaptainEagleCheckpoint } from './CaptainEagleCheckpoint'
 import { parseCommandActorCheckpoint } from './CareerCommandAuthority'
 import type { CareerMissionOutcome, CareerMissionPhase } from './CareerMissionState'
 import type { PersonalActorCheckpoint, PersonalActorPosition } from './CareerPersonalSquadMission'
-import { COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS, commanderFourGateSiegeLanes, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, fourGateAutonomousActorIds, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENDER_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ENEMY_ROSTER_VERSION, COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS, commanderFourGateAttackedGates, commanderFourGateSiegeLanes, commanderFourGateDefenseSlots, commanderFourGateGarrisonSlots, fourGateAutonomousActorIds, type CommanderEnemyRosterVersion } from './CommanderFourGateDefenseRoster'
 import { parseCommanderInfantryEscort, type CommanderInfantryEscortCheckpoint } from './CommanderInfantryEscort'
 import { parseTownFourGateSiegeCheckpoint, type TownFourGateSiegeCheckpoint } from './TownFourGateSiegeCheckpoint'
 
@@ -40,11 +41,20 @@ export interface CommanderFourGateDefenseState {
   siege?: TownFourGateSiegeCheckpoint
   /** Created with attacker deployment and retained until settlement. */
   infantryEscort?: CommanderInfantryEscortCheckpoint
-  /** The heavy cavalry reserve was ordered to charge (40% attacker losses, or it was attacked). One-shot. */
+  /** Some gate's heavy cavalry were ordered to charge (40% of that gate's attackers lost, that gate down, or they were attacked). One-shot. */
   heavyCavalryCharged?: true
+  /** The gates whose heavy cavalry charged, in attacked-gate order; absent with `heavyCavalryCharged` means every gate's. */
+  heavyCavalryChargedGates?: TownGateId[]
   /** Independent actor and mount HP/flight state; a dead mount does not kill its rider. */
   actors: Record<string, PersonalActorCheckpoint>
   player?: CaptainEagleCheckpoint['player']
+}
+
+/** Whether `gateId`'s heavy cavalry have charged. */
+export function fourGateHeavyCavalryChargedAt(state: Pick<CommanderFourGateDefenseState, 'heavyCavalryCharged' | 'heavyCavalryChargedGates'> | undefined,
+  gateId: TownGateId): boolean {
+  if (!state?.heavyCavalryCharged) return false
+  return state.heavyCavalryChargedGates?.includes(gateId) ?? true
 }
 
 /** Event-only aggregate: no additional scans, actor simulation or command/merit grant. */
@@ -271,6 +281,11 @@ export function parseCommanderFourGateDefenseState(value: unknown,
       || actor && (target.role === 'heavy-cavalry') !== Boolean(actor.mount)) return undefined
   }
   if (raw.heavyCavalryCharged !== undefined && (raw.heavyCavalryCharged !== true || !raw.attackStarted)) return undefined
+  const attackedGates = commanderFourGateAttackedGates(context.missionId)
+  const chargedGates = raw.heavyCavalryChargedGates
+  if (chargedGates !== undefined && (!raw.heavyCavalryCharged || !Array.isArray(chargedGates) || !chargedGates.length
+    || new Set(chargedGates).size !== chargedGates.length || chargedGates.some(gateId => !attackedGates.includes(gateId))
+    || chargedGates.some((gateId, index) => index > 0 && attackedGates.indexOf(chargedGates[index - 1]) > attackedGates.indexOf(gateId)))) return undefined
   const nativeReady = raw.phase !== 'DEPLOYING'
   if (nativeReady && defenders.some(id => !actors[id])) return undefined
   if (garrisonIds.some(id => actors[id] && (actors[id].status !== 'deployed' && actors[id].status !== 'dead' || actors[id].mount))) return undefined
@@ -329,6 +344,7 @@ export function parseCommanderFourGateDefenseState(value: unknown,
     ...(nativeCombatStats ? { nativeCombatStats: { ...nativeCombatStats } } : {}),
     combatElapsedSeconds, ...(raw.victoryReason ? { victoryReason: raw.victoryReason } : {}),
     deploymentComplete: raw.deploymentComplete, attackStarted: raw.attackStarted,
-    registeredTargetActorIds: [...raw.registeredTargetActorIds], ...(raw.heavyCavalryCharged ? { heavyCavalryCharged: true as const } : {}), actors, ...(siege ? { siege } : {}),
+    registeredTargetActorIds: [...raw.registeredTargetActorIds], ...(raw.heavyCavalryCharged ? { heavyCavalryCharged: true as const } : {}),
+    ...(chargedGates ? { heavyCavalryChargedGates: [...chargedGates] } : {}), actors, ...(siege ? { siege } : {}),
     ...(infantryEscort ? { infantryEscort } : {}), ...(player ? { player } : {}) }
 }

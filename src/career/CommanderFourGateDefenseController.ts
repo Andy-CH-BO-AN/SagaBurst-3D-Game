@@ -42,8 +42,8 @@ import { evaluateFourGateObjective, fourGateAssignedSquadActorIds, fourGatePrepa
 import { townGateRoomShortfall, townSiegeFrame, townSiegeRampId, TOWN_SIEGE_DOCK_INWARD } from './TownFourGateSiegePolicy'
 import { SIEGE_RAMP, type TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import type { MobileSiegeRampState } from '../campaign/MobileSiegeRampController'
-import { advanceCommanderFourGateDefenseCombat, advanceCommanderFourGateDefensePreparation, skipCommanderFourGateDefensePreparation, COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS, fourGateRemainingTargets, fourGateTargetsAccounted, recordNativeTownGuardCombat, resolveCommanderFourGateDefenseOutcome } from './CommanderFourGateDefenseState'
-import { FOUR_GATE_DEFENDER_CHARGE, fourGateHalfDown, fourGateHallShouldCharge, fourGateNorthReserveShouldCharge, fourGateReserveArcherOutOfArrows, fourGateHeavyCavalryShouldCharge, fourGateSiegeVehicleDisabled } from './CommanderFourGateDefenderCharge'
+import { advanceCommanderFourGateDefenseCombat, advanceCommanderFourGateDefensePreparation, skipCommanderFourGateDefensePreparation, COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS, fourGateHeavyCavalryChargedAt, fourGateRemainingTargets, fourGateTargetsAccounted, recordNativeTownGuardCombat, resolveCommanderFourGateDefenseOutcome } from './CommanderFourGateDefenseState'
+import { FOUR_GATE_DEFENDER_CHARGE, fourGateGateHeavyCavalryShouldCharge, fourGateGatePlazaShouldCharge, fourGateGateReserveShouldCharge, fourGateGateTallies, fourGateHalfDown, fourGateHallShouldCharge, fourGateReserveArcherOutOfArrows, fourGateSiegeVehicleDisabled, type FourGateGateTally } from './CommanderFourGateDefenderCharge'
 import { advanceCommanderInfantryEscort, COMMANDER_INFANTRY_ESCORT, commanderInfantryEscortAssignments, commanderInfantryEscortTarget, createCommanderInfantryEscort, isCommanderInfantryEscorting, moveCommanderInfantryEscort, type CommanderInfantryEscortRampFrame } from './CommanderInfantryEscort'
 import type { CommanderTownResident } from './CommanderTownMissionController'
 import { TownFourGateSiege, type TownFourGateSiegeOptions, type TownSiegeNavigation, type TownSiegeWorld } from './TownFourGateSiege'
@@ -116,6 +116,7 @@ export function commanderFourGateRearMuster(slot: Pick<CommanderFourGateDefenseS
 }
 /** The heavy cavalry halt in their wedge this far outside the wall (m). */
 const HEAVY_CAVALRY_HOLD_DISTANCE = 100
+const EMPTY_GATE_TALLY: FourGateGateTally = { total: 0, down: 0, climbers: 0, climbersDown: 0, gate: 0, gateDown: 0 }
 /** The heavy cavalry keep to their own lane this far right of the gate, clear of the gate testudos (m). */
 const HEAVY_CAVALRY_LANE = 22
 /**
@@ -1007,32 +1008,49 @@ export class CommanderFourGateDefenseController {
 
   /**
    * The heavy cavalry ride in a wedge on their own lane right of the gate, behind the army, and halt
-   * 100m out. Once the attackers have lost 40%, the gate is down, or anyone strikes the wedge, they charge
-   * (saved once): up the docked vehicle nearest their lane and down the wall's inner stairs, never
-   * through the gate testudos; with no vehicle in, at the closed gate itself, or through the open gate
-   * as a wedge on Attack that charges whatever it meets.
+   * 100m out. Each gate's wedge charges on its own gate's battle (saved once per gate): once that gate's
+   * attackers have lost 40%, that gate is down, or anyone strikes one of its riders. Charging, they go up the
+   * docked vehicle nearest their lane and down the wall's inner stairs, never through the gate testudos; with
+   * no vehicle in, at the closed gate itself, or through the open gate as a wedge on Attack that charges
+   * whatever it meets.
    */
   private updateHeavyCavalry(dt: number): void {
     const roster = this.roster, state = this.state, active = this.active, siege = this.fourGateSiege
     if (!roster || !state || !active || !siege) return
     const riders = roster.heavyCavalry.flatMap(spec => { const npc = this.actorsById.get(spec.actorId!); return npc ? [npc] : [] })
     if (!riders.some(npc => !npc.dead && this.heldAttackers.has(npc.combatantId))) return
-    if (!state.heavyCavalryCharged) {
-      const dead = new Set(active.deadTargetActorIds ?? [])
-      for (const npc of this.enemies) if (npc.dead) dead.add(npc.combatantId)
-      const struck = riders.some(npc => npc.dead || npc.hp < npc.maxHp)
-      // A gate is down: they ride straight in. One saved charge sends every gate's wedge.
-      if (fourGateHeavyCavalryShouldCharge(active.targetActorIds.length, dead.size) || struck
-        || this.attackedGates.some(gateId => !this.gateClosed(gateId))) {
+    const gateOf = (npc: NPC) => roster.slotByActorId.get(npc.combatantId)?.gateId
+    const gates = this.attackedGates
+    if (gates.some(gateId => !fourGateHeavyCavalryChargedAt(state, gateId))) {
+      let tallies: Map<TownGateId, FourGateGateTally> | undefined
+      const charging = gates.filter(gateId => {
+        if (fourGateHeavyCavalryChargedAt(state, gateId)) return false
+        tallies ??= fourGateGateTallies(commanderFourGateDefenseSlots(active.id, this.enemyRosterVersion), this.deadAttackerIds())
+        const struck = riders.some(npc => gateOf(npc) === gateId && (npc.dead || npc.hp < npc.maxHp))
+        return fourGateGateHeavyCavalryShouldCharge(tallies.get(gateId) ?? EMPTY_GATE_TALLY, !this.gateClosed(gateId), struck)
+      })
+      if (charging.length) {
+        const charged = state.heavyCavalryCharged, chargedGates = state.heavyCavalryChargedGates
+        state.heavyCavalryChargedGates = gates.filter(gateId => charging.includes(gateId) || fourGateHeavyCavalryChargedAt(state, gateId))
         state.heavyCavalryCharged = true
-        if (this.autoSave !== false && !this.saveProgress(true)) { delete state.heavyCavalryCharged; return }
+        if (this.autoSave !== false && !this.saveProgress(true)) {
+          if (charged) state.heavyCavalryCharged = charged; else delete state.heavyCavalryCharged
+          if (chargedGates) state.heavyCavalryChargedGates = chargedGates; else delete state.heavyCavalryChargedGates
+          return
+        }
       }
     }
-    for (const gateId of this.attackedGates) {
-      const held = riders.filter(npc => !npc.dead && this.heldAttackers.has(npc.combatantId)
-        && roster.slotByActorId.get(npc.combatantId)?.gateId === gateId)
+    for (const gateId of gates) {
+      const held = riders.filter(npc => !npc.dead && this.heldAttackers.has(npc.combatantId) && gateOf(npc) === gateId)
       if (held.length) this.updateHeavyWedge(gateId, held, dt)
     }
+  }
+
+  /** Attackers down: the saved casualties and anyone killed since. */
+  private deadAttackerIds(): Set<string> {
+    const dead = new Set(this.active?.deadTargetActorIds ?? [])
+    for (const npc of this.enemies) if (npc.dead) dead.add(npc.combatantId)
+    return dead
   }
 
   /** One gate's wedge: wait behind its army, then charge that gate. */
@@ -1052,7 +1070,7 @@ export class CommanderFourGateDefenseController {
       } else formations.dissolve(key)
     }
     const saved = this.heavyWedges.get(gateId), wedge = saved && formations?.has(key) ? saved : undefined
-    if (!state.heavyCavalryCharged) {
+    if (!fourGateHeavyCavalryChargedAt(state, gateId)) {
       if (!wedge) return
       // Behind the army at its pace, never closer than the halt line.
       const muster = musterDepth(gateId, 'heavyCavalry')
@@ -1090,12 +1108,13 @@ export class CommanderFourGateDefenseController {
   private defenderChargeClock = 0
 
   /**
-   * Defenders leave their formations once holding no longer pays (`CommanderFourGateDefenderCharge`):
-   * the whole wall once half the climbers (crews and ramp testudos) are down; the barricade testudo and
-   * the ranged arc once half the gate testudos are down; the cavalry once half the barricade testudo is
-   * down, once anyone reaches them, or once the enemy heavy cavalry charge; each town reserve archer
-   * once his own arrows run out. Every trigger only ever
-   * becomes true, so after a reload the same charges are re-derived here.
+   * Defenders leave their formations once holding no longer pays (`CommanderFourGateDefenderCharge`). Each
+   * gate's defenders answer only to their own gate's battle: its wall once half its climbers (crews and ramp
+   * testudos) are down; its barricade testudo and ranged arc once half its gate testudos are down; its plaza
+   * cavalry once half its barricade testudo is down, once anyone reaches them, or once its enemy heavy cavalry
+   * charge; its town reserve archers once few of its attackers remain, and each of them once his own arrows run
+   * out. The town-center company alone answers to the whole army. Every trigger only ever becomes true, so after
+   * a reload the same charges are re-derived here.
    */
   private updateDefenderCharges(grid: SpatialGrid<NPC>, dt: number): void {
     const siege = this.fourGateSiege, deployment = this.deployment, active = this.active, roster = this.roster
@@ -1103,51 +1122,45 @@ export class CommanderFourGateDefenseController {
     this.defenderChargeClock -= dt
     if (this.defenderChargeClock > 0) return
     this.defenderChargeClock = .5
-    const dead = new Set(active.deadTargetActorIds ?? [])
-    for (const npc of this.enemies) if (npc.dead) dead.add(npc.combatantId)
-    // Each gate's defenders answer to their own gate's attackers.
-    const counts = new Map<TownGateId, { climbers: number; climbersDown: number; gate: number; gateDown: number }>()
-    for (const slot of commanderFourGateDefenseSlots(active.id, this.enemyRosterVersion)) {
-      const down = dead.has(slot.actorId) ? 1 : 0
-      let count = counts.get(slot.gateId)
-      if (!count) counts.set(slot.gateId, count = { climbers: 0, climbersDown: 0, gate: 0, gateDown: 0 })
-      if (slot.role === 'pusher' || slot.role === 'assault' || slot.role === 'infantry') { count.climbers++; count.climbersDown += down }
-      else if (slot.role === 'vanguard') { count.gate++; count.gateDown += down }
-    }
+    const tallies = fourGateGateTallies(commanderFourGateDefenseSlots(active.id, this.enemyRosterVersion), this.deadAttackerIds())
+    const { contactRadius, contactHeight } = FOUR_GATE_DEFENDER_CHARGE
     for (const sector of deployment.sectors) {
-      const count = counts.get(sector.gateId)
-      if (!count) continue
-      if (fourGateHalfDown(count.climbers, count.climbersDown)) {
-        this.chargeDefenders(this.gateKey('wall', sector.gateId), [...sector.wallActorIds, ...deployment.curtainArcherIds.get(sector.gateId) ?? []],
-          [...deployment.wallTestudos.keys()].filter(rampId => rampGateId(rampId) === sector.gateId).map(rampId => `wall:${rampId}`))
+      const gateId = sector.gateId, tally = tallies.get(gateId)
+      if (!tally) continue
+      if (fourGateHalfDown(tally.climbers, tally.climbersDown)) {
+        this.chargeDefenders(this.gateKey('wall', gateId), [...sector.wallActorIds, ...deployment.curtainArcherIds.get(gateId) ?? []],
+          [...deployment.wallTestudos.keys()].filter(rampId => rampGateId(rampId) === gateId).map(rampId => `wall:${rampId}`))
       }
-      if (fourGateHalfDown(count.gate, count.gateDown)) {
-        this.chargeDefenders(this.gateKey('gate', sector.gateId), sector.cavalryActorIds, [`ground:${sector.gateId}`])
+      if (fourGateHalfDown(tally.gate, tally.gateDown)) {
+        this.chargeDefenders(this.gateKey('gate', gateId), sector.cavalryActorIds, [`ground:${gateId}`])
+      }
+      // The gate's reserve archer block goes after the last of its attackers.
+      if (fourGateGateReserveShouldCharge(tally)) {
+        this.chargeDefenders(this.gateKey('north', gateId), deployment.northReserveArcherIds.filter(id => deployment.reserveGates.get(id) === gateId), [])
+      }
+      const plazaKey = this.gateKey('plaza', gateId)
+      if (!this.defenderChargeKeys.has(plazaKey)) {
+        const plaza = [...deployment.stations].flatMap(([id, station]) => station.kind === 'reserve' && deployment.reserveGates.get(id) === gateId ? [id] : [])
+        const barricade = sector.cavalryActorIds.filter(id => deployment.seats.get(id)?.post === 'barricade')
+        const barricadeDown = barricade.filter(id => this.actorsById.get(id)?.dead).length
+        const hit = plaza.some(id => {
+          const npc = this.actorsById.get(id)
+          return npc !== undefined && (npc.dead || !this.isPlayerCommanded(npc)
+            && (npc.hp < npc.maxHp || this.groundContact(npc, grid, contactRadius, contactHeight)))
+        })
+        if (fourGateGatePlazaShouldCharge(hit, barricade.length, barricadeDown, fourGateHeavyCavalryChargedAt(this.state, gateId))) {
+          this.chargeDefenders(plazaKey, plaza, [])
+        }
       }
     }
-    // The town reserve archers go after the last attackers; one whose arrows run out charges before then.
-    if (fourGateNorthReserveShouldCharge(this.remainingEnemies)) this.chargeDefenders('north', deployment.northReserveArcherIds, [])
-    else {
-      for (const id of deployment.northReserveArcherIds) {
-        const npc = this.actorsById.get(id)
-        if (npc && !npc.dead && !this.chargedDefenders.has(id) && fourGateReserveArcherOutOfArrows(npc)) this.chargeDefenders(`north:${id}`, [id], [])
-      }
+    // A town reserve archer whose arrows run out charges before his block does.
+    for (const id of deployment.northReserveArcherIds) {
+      const npc = this.actorsById.get(id)
+      if (npc && !npc.dead && !this.chargedDefenders.has(id) && fourGateReserveArcherOutOfArrows(npc)) this.chargeDefenders(`north:${id}`, [id], [])
     }
     if (fourGateHallShouldCharge(this.remainingEnemies)) {
       // The whole company goes out: heavy infantry, and the armed civilians and merchant with them.
       this.chargeDefenders('hall', deployment.hall.actorIds)
-    }
-    if (!this.defenderChargeKeys.has('plaza')) {
-      const plaza = [...deployment.stations].flatMap(([id, station]) => station.kind === 'reserve' ? [id] : [])
-      const barricade = deployment.sectors.flatMap(sector => sector.cavalryActorIds.filter(id => deployment.seats.get(id)?.post === 'barricade'))
-      const barricadeDown = barricade.filter(id => this.actorsById.get(id)?.dead).length
-      const { contactRadius, contactHeight } = FOUR_GATE_DEFENDER_CHARGE
-      const hit = plaza.some(id => {
-        const npc = this.actorsById.get(id)
-        return npc !== undefined && (npc.dead || !this.isPlayerCommanded(npc)
-          && (npc.hp < npc.maxHp || this.groundContact(npc, grid, contactRadius, contactHeight)))
-      })
-      if (hit || fourGateHalfDown(barricade.length, barricadeDown) || this.state?.heavyCavalryCharged) this.chargeDefenders('plaza', plaza)
     }
   }
 
