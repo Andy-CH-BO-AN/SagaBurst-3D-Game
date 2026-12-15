@@ -465,10 +465,15 @@ export class TownWorld {
       if (leaves) dynamicRoots.add(leaves)
     }
     this.root.updateMatrixWorld(true)
-    const freeze = (node: THREE.Object3D): void => {
-      if (dynamicRoots.has(node)) return
+    const freeze = (node: THREE.Object3D): boolean => {
+      if (dynamicRoots.has(node)) return true
       node.matrixAutoUpdate = false
-      for (const child of node.children) freeze(child)
+      let hasDynamic = false
+      for (const child of node.children) {
+        if (freeze(child)) hasDynamic = true
+      }
+      if (!hasDynamic) node.matrixWorldAutoUpdate = false
+      return hasDynamic
     }
     freeze(this.root)
   }

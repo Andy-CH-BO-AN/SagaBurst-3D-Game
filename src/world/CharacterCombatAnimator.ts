@@ -5,7 +5,7 @@ import type { CharacterRig, HumanoidAnimationState, HumanoidPunchTiming, Humanoi
 import { applyCharacterCrouchPose, setRigRotation } from './CharacterVisuals'
 import { axeCarryWeight, axeRecoveryWeight, setSwordMountedAttachment } from './SwordAttachmentContract'
 import type { EquipmentPoseState } from './CharacterEquipmentPose'
-import { OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE } from './CharacterLODPolicy'
+import { HUMANOID_ANIMATION_THROTTLE_DISTANCE, OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE } from './CharacterLODPolicy'
 import type { WeaponData } from '../rpg/WeaponDatabase'
 import { HitStopClock } from '../combat/HitStop'
 
@@ -145,6 +145,12 @@ export class CharacterCombatAnimator {
   /** Far off with no weapon action playing: the pose only changes when the animation is sampled. */
   get isFarAndIdle(): boolean {
     return this.action === 'idle' && this.cameraDistance > OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE && !this.hasCanceledAxePose
+  }
+  /** Far enough for throttled clip sampling where non-sampled frames keep a rigid visual subtree. */
+  get isFarRigidCarryEligible(): boolean {
+    return this.cameraDistance > HUMANOID_ANIMATION_THROTTLE_DISTANCE
+      && !this.hasCanceledAxePose
+      && (this.action === 'idle' || this.ownership === 'clip')
   }
   get busy(): boolean { return this.action !== 'idle' && this.action !== 'bowAim' }
 

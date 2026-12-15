@@ -31,6 +31,13 @@ export const NAV_SHARED_PATH_CACHE_LIMIT = 2048
 export const NAV_ESCAPE_RADIUS_CELLS = 6
 /** Solids lower than this above the ground at the walker stand in its way. */
 const NAV_ESCAPE_BODY_HEIGHT = 1.8
+const SOLID_FOOTPRINT_CELL_SIZE = 8
+const SOLID_CELL_OFFSET = 0x2000000
+const SOLID_CELL_SPAN = 0x4000000
+
+function packSolidCellKey(cx: number, cz: number): number {
+  return (cx + SOLID_CELL_OFFSET) * SOLID_CELL_SPAN + (cz + SOLID_CELL_OFFSET)
+}
 
 /** A watchtower floor this far above the ground counts as a firing post; its ground floor does not. */
 const WATCHTOWER_FIRE_POST_HEIGHT = 3
@@ -54,6 +61,9 @@ export class NavigationWorld {
   private readonly pendingPathOwners = new Map<object, { start: { x: number; z: number }; goal: { x: number; z: number } }>()
   /** Physically solid ground footprints (walls, posts, props), for the sealed-cell escape. */
   private solidFootprints: readonly THREE.Box3[] = []
+  private readonly solidFootprintCells = new Map<number, number[]>()
+  private solidFootprintSeen = new Uint32Array(0)
+  private solidFootprintStamp = 0
   private readonly escapeCandidates: { x: number; z: number; distSq: number }[] = []
   townNav: TownLayeredNavigation | null = null
   setTownRamparts(layout: TownRampartLayout): void { this.townNav = new TownLayeredNavigation(layout, (a, b) => this.areConnected(a, b)) }
@@ -160,6 +170,30 @@ export class NavigationWorld {
     this.dynamicFootprints.clear()
     this.solidFootprints = obstacles.flatMap(obstacle =>
       obstacle.navigationPassable || obstacle.physicalPassable || obstacle.walkSurface ? [] : [obstacle.box])
+    this.solidFootprintCells.clear()
+    if (this.solidFootprintSeen.length < this.solidFootprints.length) {
+      this.solidFootprintSeen = new Uint32Array(Math.max(this.solidFootprints.length, 256))
+    }
+    this.solidFootprintStamp = 0
+    const invSolidCell = 1 / SOLID_FOOTPRINT_CELL_SIZE
+    for (let i = 0; i < this.solidFootprints.length; i++) {
+      const box = this.solidFootprints[i]
+      const minCX = Math.floor(box.min.x * invSolidCell)
+      const maxCX = Math.floor(box.max.x * invSolidCell)
+      const minCZ = Math.floor(box.min.z * invSolidCell)
+      const maxCZ = Math.floor(box.max.z * invSolidCell)
+      for (let cx = minCX; cx <= maxCX; cx++) {
+        for (let cz = minCZ; cz <= maxCZ; cz++) {
+          const key = packSolidCellKey(cx, cz)
+          let cell = this.solidFootprintCells.get(key)
+          if (!cell) {
+            cell = []
+            this.solidFootprintCells.set(key, cell)
+          }
+          cell.push(i)
+        }
+      }
+    }
     for (const obstacle of obstacles) {
       if (obstacle.navigationPassable) continue
       const box = obstacle.navigationBox ?? obstacle.box
@@ -295,11 +329,33 @@ export class NavigationWorld {
   }
 
   private solidBetween(ax: number, az: number, bx: number, bz: number, ground: number): boolean {
+    if (this.solidFootprints.length === 0) return false
     const minX = Math.min(ax, bx), maxX = Math.max(ax, bx), minZ = Math.min(az, bz), maxZ = Math.max(az, bz)
-    for (const box of this.solidFootprints) {
-      if (box.max.x < minX || box.min.x > maxX || box.max.z < minZ || box.min.z > maxZ) continue
-      if (box.min.y >= ground + NAV_ESCAPE_BODY_HEIGHT || box.max.y <= ground + .2) continue
-      if (segmentCrossesRect(ax, az, bx, bz, box.min.x, box.min.z, box.max.x, box.max.z)) return true
+    const inv = 1 / SOLID_FOOTPRINT_CELL_SIZE
+    const minCX = Math.floor(minX * inv), maxCX = Math.floor(maxX * inv)
+    const minCZ = Math.floor(minZ * inv), maxCZ = Math.floor(maxZ * inv)
+    this.solidFootprintStamp++
+    if (this.solidFootprintStamp === 0) {
+      this.solidFootprintSeen.fill(0)
+      this.solidFootprintStamp = 1
+    }
+    const stamp = this.solidFootprintStamp
+    const footprints = this.solidFootprints
+    const seen = this.solidFootprintSeen
+    for (let cx = minCX; cx <= maxCX; cx++) {
+      for (let cz = minCZ; cz <= maxCZ; cz++) {
+        const cell = this.solidFootprintCells.get(packSolidCellKey(cx, cz))
+        if (!cell) continue
+        for (let k = 0; k < cell.length; k++) {
+          const idx = cell[k]
+          if (seen[idx] === stamp) continue
+          seen[idx] = stamp
+          const box = footprints[idx]
+          if (box.max.x < minX || box.min.x > maxX || box.max.z < minZ || box.min.z > maxZ) continue
+          if (box.min.y >= ground + NAV_ESCAPE_BODY_HEIGHT || box.max.y <= ground + .2) continue
+          if (segmentCrossesRect(ax, az, bx, bz, box.min.x, box.min.z, box.max.x, box.max.z)) return true
+        }
+      }
     }
     return false
   }

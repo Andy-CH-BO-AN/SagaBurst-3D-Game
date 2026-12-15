@@ -753,6 +753,7 @@ export class MixerController implements HumanoidAnimationController {
   private posedLook: string | null = null
   /** The bones lag the clip clock (it ran on under a shared pose), so the next update must sample. */
   private posesBehind = false
+  private lastCameraDistance = 0
 
   /**
    * Far, settled locomotion shows the crowd's recorded pose instead of evaluating this body: only the
@@ -764,18 +765,26 @@ export class MixerController implements HumanoidAnimationController {
     this.sharedPose = null
     this.missingPoseKey = null
     const state = this.current
+    const isLocomotion = state === 'idle' || state === 'walk' || state === 'run'
+    const isRangedClip = state === 'bowLoad' || state === 'bowHold' || state === 'bowRelease' || state === 'pilumThrow'
+    const bowLegAllowed = this.bowLegState === null || (isRangedClip && this.bowLegState === 'idle')
     if (!this.crowd?.enabled || cameraDistance < (held ? FAR_CROWD_RETURN_DISTANCE : FAR_CROWD_DISTANCE)
-      || state !== 'idle' && state !== 'walk' && state !== 'run' || this.mixers.length !== 1
-      || this.transitionRemaining > 0 || this.bowLegState !== null || !this.poseLayersEnabled
+      || (!isLocomotion && !isRangedClip) || this.mixers.length !== 1
+      || this.transitionRemaining > 0 || !bowLegAllowed || !this.poseLayersEnabled
       || this.inertialTransitions.some(transition => transition.active)
       || this.hitReactions.some(action => action.isRunning())) return false
     const action = this.actions.get(state)?.[0], body = this.crowdLook?.()
-    if (!action || !body || action.paused || action.getEffectiveWeight() < 1) return false
+    if (!action || !body || (!isRangedClip && action.paused) || action.getEffectiveWeight() < 1) return false
     const s = this.equipmentState
-    if (!s.alive || s.mounted || s.action !== 'idle' || s.punchClip) return false
-    const look = `${body}|${s.shield}${s.shieldRaised}${s.shieldPose}${s.lance}${s.actualSword}${s.carryWeapon}${s.continuousAxeAction}${s.rightGrip}${s.leftGrip}${this.swordHandEnabled}`
+    const actionAllowed = s.action === 'idle'
+      || (isRangedClip && (s.action === 'bowAim' || s.action === 'bowRelease' || s.action === 'pilumThrow'))
+    if (!s.alive || s.mounted || !actionAllowed || s.punchClip) return false
+    const look = `${body}|${s.action}|${this.bowLegState ?? ''}|${s.shield}${s.shieldRaised}${s.shieldPose}${s.lance}${s.actualSword}${s.carryWeapon}${s.continuousAxeAction}${s.rightGrip}${s.leftGrip}${this.swordHandEnabled}`
     const duration = action.getClip().duration
-    const time = THREE.MathUtils.euclideanModulo(action.time + dt * action.timeScale, duration)
+    const nextTime = action.paused ? action.time : action.time + dt * action.timeScale
+    const time = action.loop === THREE.LoopOnce || action.paused
+      ? Math.min(duration, Math.max(0, nextTime))
+      : THREE.MathUtils.euclideanModulo(nextTime, duration)
     const key = `${look}|${state}${farCrowdPoseIndex(time, duration)}`
     const pose = this.crowd.pose(key)
     if (!pose || look !== this.posedLook) {
@@ -783,7 +792,7 @@ export class MixerController implements HumanoidAnimationController {
       this.posedLook = look
       return false
     }
-    action.time = time
+    if (!action.paused) action.time = time
     this.sharedPose = pose
     this.posesBehind = true
     return true
@@ -1093,9 +1102,12 @@ export class MixerController implements HumanoidAnimationController {
       for (const action of this.bowLegActions.get(this.bowLegState) ?? []) action.stop()
       this.bowLegState = null
     }
-    const fadeSeconds = options.fadeSeconds ?? 0.12
+    const farCrowdSnap = Boolean(this.crowd?.enabled) && this.lastCameraDistance >= FAR_CROWD_DISTANCE
+      && (state === 'idle' || state === 'walk' || state === 'run'
+        || state === 'bowLoad' || state === 'bowHold' || state === 'bowRelease' || state === 'pilumThrow')
     const inertial = this.poseLayersEnabled && this.inertialAxe && (state === 'axeAttack2H' || this.current === 'axeAttack2H'
       || this.inertialTransitions.some(transition => transition.active))
+    const fadeSeconds = farCrowdSnap && !inertial ? 0 : (options.fadeSeconds ?? 0.12)
     if (state === this.current && !(inertial && options.startNormalizedTime !== undefined)) {
       for (const action of next) {
         action.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1)
@@ -1110,7 +1122,7 @@ export class MixerController implements HumanoidAnimationController {
     }
     // New bindings must capture the base. Re-selecting the active locomotion
     // after an NPC update must not erase its completed equipment pose.
-    this.transitionRemaining = Math.max(this.transitionRemaining, fadeSeconds)
+    this.transitionRemaining = fadeSeconds <= 0 ? 0 : Math.max(this.transitionRemaining, fadeSeconds)
     this.restoreEquipment(true)
     const previous = this.current ? bindings.get(this.current) ?? [] : []
     if (inertial) {
@@ -1120,6 +1132,8 @@ export class MixerController implements HumanoidAnimationController {
       // advance the new attack beyond its independently clocked start.
       this.farCadence.reset()
       for (const actions of bindings.values()) for (const action of actions) action.stop()
+    } else if (fadeSeconds <= 0) {
+      for (const action of previous) action.stop()
     } else for (const action of previous) action.fadeOut(fadeSeconds)
     for (const action of next) {
       action.reset().setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1)
@@ -1128,7 +1142,7 @@ export class MixerController implements HumanoidAnimationController {
       if (options.startNormalizedTime !== undefined) {
         action.time = THREE.MathUtils.clamp(options.startNormalizedTime, 0, 1) * action.getClip().duration
       }
-      if (inertial) action.setEffectiveWeight(1).play()
+      if (inertial || fadeSeconds <= 0) action.setEffectiveWeight(1).play()
       else action.fadeIn(fadeSeconds).play()
     }
     if (inertial) for (let index = 0; index < this.mixers.length; index++) {
@@ -1144,6 +1158,7 @@ export class MixerController implements HumanoidAnimationController {
   }
 
   seek(state: HumanoidAnimationState, normalizedTime: number, cameraDistance = 0, nextUpdate?: HumanoidSeekNextUpdate): boolean {
+    this.lastCameraDistance = cameraDistance
     this.flushDeferredSeek()
     // A far repeat keeps the last all-level sample: its paused actions are still
     // bound, and the caller's gameplay clock (draw/throw progress) is unaffected.
@@ -1204,6 +1219,7 @@ export class MixerController implements HumanoidAnimationController {
   }
 
   update(dt: number, cameraDistance = 0, inFrustum = true): void {
+    this.lastCameraDistance = cameraDistance
     if (!Number.isFinite(dt) || dt < 0) { this.flushDeferredSeek(); return }
     const enteredFrustum = !this.wasInFrustum && inFrustum
     this.wasInFrustum = inFrustum
@@ -1213,7 +1229,16 @@ export class MixerController implements HumanoidAnimationController {
     const returning = this.posesBehind && (this.sharedPose === null || cameraDistance < FAR_CROWD_RETURN_DISTANCE)
     const interval = enteredFrustum || settlingDeath || returning ? 0 : humanoidPoseInterval(cameraDistance, inFrustum, this.current === 'idle')
     const step = this.farCadence.advance(dt, interval)
-    if (step === null) { this.flushDeferredSeek(); return }
+    if (step === null) {
+      this.flushDeferredSeek()
+      if (this.sharedPose === null && this.crowd?.enabled && cameraDistance >= FAR_CROWD_DISTANCE && !this.missingPoseKey) {
+        const s = this.current
+        if (s === 'idle' || s === 'walk' || s === 'run' || s === 'bowLoad' || s === 'bowHold' || s === 'bowRelease' || s === 'pilumThrow') {
+          this.holdSharedPose(0, cameraDistance)
+        }
+      }
+      return
+    }
     // Returning near must consume the pending far time once, too.
     dt = step
     if (this.holdSharedPose(dt, cameraDistance)) return
