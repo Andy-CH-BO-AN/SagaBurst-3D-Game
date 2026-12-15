@@ -9,7 +9,7 @@ import { Box3, Vector3 } from 'three'
 import { AvailableBreachEntrances } from '../../src/navigation/AvailableBreachEntrances'
 import { TownGateBreachPolicy } from '../../src/career/TownGateBreachPolicy'
 import { getTownRampartLayout, townRampartHeight } from '../../src/town/TownRamparts'
-import { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FULL_SIEGE_ID, createCommanderFourGateHallTroops, createCommanderFourGateReserveRiders, commanderFourGateDefenderSlots, commanderFourGateDefenseSlots, commanderFourGateNativeSquadIds } from '../../src/career/CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FULL_SIEGE_ID, createCommanderFourGateHallTroops, createCommanderFourGateReserveRiders, fourGateReserveTrooperLoadout, commanderFourGateDefenderSlots, commanderFourGateDefenseSlots, commanderFourGateNativeSquadIds } from '../../src/career/CommanderFourGateDefenseRoster'
 import { fourGateScenePopulation } from '../../src/town/FourGateScenePopulation'
 import { commanderFourGateRearMuster, spawnCommanderGarrisonBody } from '../../src/career/CommanderFourGateDefenseController'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../../src/town/TownBounds'
@@ -117,13 +117,18 @@ describe('Siege deployment and shared rule ownership', () => {
     expect([arc.length > 0, hidden.length]).toEqual([true, 0])
   })
 
-  it('builds the full siege\'s 24 plaza riders in the saddle at their posts, and the foot garrison on foot', () => {
+  it('builds the full siege\'s 24 plaza riders in the saddle at their posts, the foot garrison on foot, and mounts the plaza lancers like the riders', () => {
     const mission = fullSiegeMission(), factory = recordingActorFactory(), post = { x: 80, y: 1, z: -100, yaw: .7 }
     const riders = createCommanderFourGateReserveRiders(mission.id, 'roman'), [foot] = createCommanderFourGateHallTroops(mission.id, 'roman')
     const bodies = [...riders, foot].map(spec => spawnCommanderGarrisonBody(factory, spec, post, () => {}))
     expect(riders).toHaveLength(24)
     expect(bodies.filter(({ npc, mount }) => mount && npc.mount === mount && mount.group.position.x === 80 && mount.group.rotation.y === .7).length).toBe(24)
     expect([bodies[24].mount, bodies[24].npc.mount ?? null]).toEqual([undefined, null])
+    // The plaza's T3 lancers ride the heavy riders' mount in the full siege; the single-gate siege keeps their horse.
+    const single = fullSiegeMission(COMMANDER_FOUR_GATE_DEFENSE_ID).id
+    expect((['roman', 'viking'] as const).map(faction => [fourGateReserveTrooperLoadout(faction, mission.id).mountId,
+      createCommanderFourGateReserveRiders(mission.id, faction)[0].loadout!.mountId, fourGateReserveTrooperLoadout(faction, single).mountId]))
+      .toEqual([['armored-horse', 'armored-horse', 'horse'], ['snow-leopard', 'snow-leopard', 'horse']])
   })
 
   it('routes a mounted reserve rider through the hall aisle before resuming the player order', () => {
