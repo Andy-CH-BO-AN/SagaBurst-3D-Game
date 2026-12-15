@@ -1522,8 +1522,7 @@ export class TownScene {
   private coopGuestHitsTown(target: NPC | Mount, amount: number, context: CombatDamageContext, partner: NPC): void {
     if (this.duel?.active || this.retirementFinale?.active || this.profile.activeRace || this.result) return
     if (partner.dead || target.dead || amount <= 0) return
-    if (target instanceof NPC && (this.outskirts?.owns(target) || this.enemyEaglePatrol?.owns(target)
-      || target.faction === Faction.BANDIT || target.faction === Faction.ENEMY)) {
+    if (target instanceof NPC && this.isCoopGuestFieldTarget(target)) {
       this.hitFieldNpc(target, amount, context.method, partner, context.contact, context.source)
       // Like the host's own hit: the struck camp turns on the players.
       if (target.faction === Faction.BANDIT && !this.isRetirementEvacuating(target)) this.mission.provokeGroupFor(target)
@@ -1554,8 +1553,12 @@ export class TownScene {
     if (this.duel?.active || this.retirementFinale?.active || this.profile.activeRace || this.result) return () => false
     const residents = !this.defense?.active && canStartOrdinaryTownHostility(this.profile)
       ? new Set((this.residents ?? []).map(resident => resident.npc)) : null
-    return npc => this.outskirts?.owns(npc) || this.enemyEaglePatrol?.owns(npc) || npc.faction === Faction.BANDIT || npc.faction === Faction.ENEMY
-      || Boolean(residents?.has(npc) && !this.isProtectedTownAlly(npc))
+    return npc => this.isCoopGuestFieldTarget(npc) || Boolean(residents?.has(npc) && !this.isProtectedTownAlly(npc))
+  }
+
+  /** Host: field enemies (bandits, siege attackers, roaming armies) take a guest's hit as the partner's own. */
+  private isCoopGuestFieldTarget(npc: NPC): boolean {
+    return Boolean(this.outskirts?.owns(npc) || this.enemyEaglePatrol?.owns(npc) || npc.faction === Faction.BANDIT || npc.faction === Faction.ENEMY)
   }
 
   /** Host: a hostile resident's hit on a guest's proxy (melee, arrow or mount). */
