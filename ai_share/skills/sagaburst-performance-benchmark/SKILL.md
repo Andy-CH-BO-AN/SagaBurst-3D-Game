@@ -1,6 +1,6 @@
 ---
 name: sagaburst-performance-benchmark
-description: 用固定瀏覽器、warm-up、取樣窗口與 JSON 輸出，量測 SagaBurst 大型戰鬥的 Mount/NPC Update、Renderer Submit 與陰影成本；適用效能 A/B 與 hotspot 歸因。
+description: 用固定瀏覽器、warm-up、取樣窗口與 JSON 輸出，量測 SagaBurst 大型戰鬥的 Mount/NPC Update、Renderer Submit 與陰影成本，並記錄四門全開守城的整場 FPS 與破門、登城時間軸；適用效能 A/B、hotspot 歸因與戰況是否改變的比對。
 ---
 
 # SagaBurst 效能量測
@@ -13,6 +13,7 @@ description: 用固定瀏覽器、warm-up、取樣窗口與 JSON 輸出，量測
 - macOS 預設 Chrome 路徑為 `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`；其他位置以 `SAGABURST_CHROME_PATH` 指定。不靜默改用 bundled Chromium。
 - 從 repo root 執行，先確認既有 Vite 位址；需要時傳 `--host=HOST:PORT`。runner 預設 `127.0.0.1:5173`，使用 DEV profiler／census hooks，不能把其結果稱為未插樁 production build 量測。
 - 指定 viewport 時 Playwright 的 `deviceScaleFactor` 預設是 1，所以 1280×720 的既有報表是 DPR 1，不是 Retina 的原生 2。`--device-scale-factor=N`（預設 1，允許到 4）覆寫 context。遊戲仍套用場景上限：戰場 `Math.min(devicePixelRatio, 2)`（`BATTLE_SCENE_MAX_PIXEL_RATIO`）；城鎮與四門 `Math.min(devicePixelRatio, 1.5)`（`GAMEPLAY_SCENE_MAX_PIXEL_RATIO`）。因此 `--device-scale-factor=2` 在 H/K/L/M 得到 renderer DPR 2，在四門得到 1.5。報表的 `deviceScaleFactor` 是要求值，`renderSurface.rendererPixelRatio` 與 drawing buffer 是 renderer 實際值。比較時此欄不同會失敗；舊報表缺欄位視為 1。Chrome 的 `--force-device-scale-factor` 不會蓋過 Playwright viewport 的預設 1。
+- 所有 runner 一律以 `--mute-audio` 啟動 Chrome；自寫的診斷腳本也要加，量測不得對使用者的電腦發出遊戲聲音。
 - 每次執行一個 browser process／page，run 間重新導向；baseline/candidate 使用相同硬體、瀏覽器、場景、相機、畫面尺寸與取樣設定，記錄 commit 及插樁差異。配對量測依序跑，不同時跑 Blender bake、測試／build 或其他 browser QA。JSON、截圖與臨時 builds 放 ignored `output/`。
 - 多個 worktree server 共用 `node_modules` 時使用獨立 Vite `cacheDir` 與 port；確認 origin／source commit／資產一致，不能把原 checkout 的 public 目錄誤用成 candidate。
 
@@ -88,6 +89,20 @@ rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/four-gate
 ```
 
 `--skip-preparation` 只量 siege 窗；配對比較兩邊須同設定。插樁不同於 devcombat profiler，數據不可與 D–M 報表直接比較。
+
+### 四門全開：整場時間軸
+
+`?careerQa=commander-v` 是單門守城。四門全開（`commander-full-siege`，約 6,000 人）用 `full-siege-timeline.mjs`，它會自建已接任務的存檔，依**遊戲時間**記錄每 10 秒的 FPS、雙方存活與進城人數，以及破門、攻城車靠牆、登城、進城、守軍折損的時間點。
+
+```sh
+rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/full-siege-timeline.mjs --host=localhost:PORT --runs=2 --tag=baseline --out=output/local-diagnostics/siege-baseline.json
+rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/full-siege-timeline.mjs --compare=output/local-diagnostics/siege-baseline.json,output/local-diagnostics/siege-candidate.json
+```
+
+- **開場 FPS 不代表整場**：破門後近戰、登城與騎兵同時發生，FPS 可降到開場的一半。改善要同時報開場與 20–40 秒；熱點歸因也要在該段取樣。
+- **戰況是否改變，以破門、靠牆、登城、進城的時間點為主**，雙方存活為輔，傷害與放箭數只作旁證。`--compare` 列出兩邊各場的最小–最大值；標示「不重疊」的項目要重跑或解釋，場數少時只是線索。
+- 以遊戲時間對齊，不以實際秒數：`dt` 上限 0.05 秒，低於 20 FPS 時遊戲會變慢。同一場內輪流開關新舊邏輯會混入戰況推進，不能當 A/B；新舊要各跑完整場次。
+- 每場約 3–4 分鐘。先各跑 1 場確認方向，要下結論再加到各 2–3 場；每場結束即寫檔，可提早停止。量測中不要改 `src/`，Vite 重新載入會中斷該場。
 
 ### 分段補洞、actor 子段、人數與 renderer.info
 
