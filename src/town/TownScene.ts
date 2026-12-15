@@ -1199,6 +1199,8 @@ export class TownScene {
       } }),
       // The guest's hits follow the host's own Town rules: hitting a resident starts the shared hostility.
       applyGuestHit: (target, damage, context, attacker) => this.coopGuestHitsTown(target, damage, context, attacker),
+      // The same rules as a per-actor answer, so the guest's swing passes through allies the host would refuse.
+      guestMayHit: () => this.coopGuestMayHitRule(),
       // Four-gate vehicles and the Town gates: the host applies the guest's hit by its own siege rules.
       siegeRamps: () => this.defense instanceof CommanderFourGateDefenseController ? this.defense.fourGateSiege?.ramps.values() ?? [] : [],
       siegeGates: () => this.world.gates,
@@ -1543,6 +1545,19 @@ export class TownScene {
     this.activateHostility(); this.persistCasualties()
   }
 
+  /**
+   * Host: which actors coopGuestHitsTown would take a guest's hit on, built once per snapshot. Field
+   * enemies always; residents only where the host's own hit would start the hostility. Allies the host
+   * refuses (four-gate defenders, protected residents, squads) are sent to the guest as spared.
+   */
+  private coopGuestMayHitRule(): (npc: NPC) => boolean {
+    if (this.duel?.active || this.retirementFinale?.active || this.profile.activeRace || this.result) return () => false
+    const residents = !this.defense?.active && canStartOrdinaryTownHostility(this.profile)
+      ? new Set((this.residents ?? []).map(resident => resident.npc)) : null
+    return npc => this.outskirts?.owns(npc) || this.enemyEaglePatrol?.owns(npc) || npc.faction === Faction.BANDIT || npc.faction === Faction.ENEMY
+      || Boolean(residents?.has(npc) && !this.isProtectedTownAlly(npc))
+  }
+
   /** Host: a hostile resident's hit on a guest's proxy (melee, arrow or mount). */
   private damageCoopPartner(source: NPC, amount: number, method: CombatDamageMethod, contact: CombatContact | undefined, partner: NPC): void {
     contact ??= source.unarmedContact
@@ -1577,8 +1592,12 @@ export class TownScene {
   /** Guest: its own melee, fists and arrows against the host's mirrored Town; the host judges every hit. */
   private updateCoopGuestCombat(dt: number): void {
     const player = this.player
-    const targets = this.coopGuestNpcs.filter(npc => !npc.dead && npc.faction !== Faction.PLAYER && npc.group.visible && npc.group.parent)
-    const mounts = this.coopGuestMounts.filter(mount => !mount.dead && mount.group.visible && mount !== player.currentMount)
+    // Only what the host would take a hit on: the swing passes through allies the host spares (four-gate defenders).
+    const guest = this.coopGuest
+    const targets = this.coopGuestNpcs.filter(npc => !npc.dead && npc.faction !== Faction.PLAYER && npc.group.visible && npc.group.parent && (!guest || guest.canHit(npc)))
+    const sparedMounts = new Set<Mount>()
+    if (guest) for (const npc of this.coopGuestNpcs) if (npc.mount && !guest.canHit(npc)) sparedMounts.add(npc.mount)
+    const mounts = this.coopGuestMounts.filter(mount => !mount.dead && mount.group.visible && mount !== player.currentMount && !sparedMounts.has(mount))
     for (let i = this.coopGuestArrows.length - 1; i >= 0; i--) {
       const arrow = this.coopGuestArrows[i]
       arrow.update(dt, player, targets, this.world.obstacles, () => {}, () => damagePlayer(player, 0, this.hp, null), undefined, false, mounts, [], undefined, undefined, this.world.faction)

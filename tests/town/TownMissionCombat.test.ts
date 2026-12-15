@@ -121,4 +121,40 @@ describe('Town four-gate defense combat', () => {
     coop.frames(20)
     for (const { steps } of coop.all) expect(steps).toHaveLength(20)
   })
+
+  it('runs four-gate soldiers at full rate next to a co-op partner, however far they are from the host camera', () => {
+    const runs: string[] = []
+    // The host's own skip rule: off this camera past 42 m, or past 64 m anywhere.
+    const far = (distance: number, inFrustum: boolean) => (!inFrustum && distance > 42) || distance > 64
+    const soldier = {
+      dead: false, faction: Faction.ENEMY, combatantId: 1, combatPosition: new Vector3(100, 0, 0), group: { position: new Vector3(100, 0, 0) },
+      takeOffscreenSiegeStep: (dt: number) => dt, canSkipHeldStationaryFrame: far, canTierOuterSiegeStep: far,
+      stepHeldStationaryFrame: () => { runs.push('coast') }, stepTieredOuterSiege: () => { runs.push('coast') },
+      armOuterSiegeTier: () => {}, canArmOuterSiegeTier: false, update: () => { runs.push('full') },
+    } as unknown as NPC
+    let partners: NPC[] = []
+    const combat = new TownMissionCombat({
+      field: { fieldNpcs: [], ambientBandits: [], veteranEnemySquads: [] },
+      defense: {
+        active: { kind: 'commander-four-gate-defense', targetActorIds: [] }, combatEnabled: true, phase: 'ATTACKING', isEscorting: () => false,
+        fieldNpcs: [soldier], waitingEnemies: [], enemyMounts: [], garrisonMounts: [], updateFlow: () => {}, updateCivilianOrder: () => {}, peersFor: () => [],
+      },
+      duel: { fieldNpcs: [], isParkedResident: () => false },
+    } as unknown as Inputs[0], {
+      residents: [], obstacles: [], cameraPosition: new Vector3(0, 0, 0), coopPartners: () => partners, isInFrustum: () => false,
+      player: () => ({ dead: true, combatPosition: new Vector3(-100, 0, 100) }),
+      navigation: { resumePathSearches: () => {} }, updateCommandCue: () => {}, careerMounts: { update: () => {} },
+    } as unknown as Inputs[1])
+    const fullRuns = (frames: number) => {
+      runs.length = 0
+      for (let i = 0; i < frames; i++) combat['updateDefense'](.02, 0, 0)
+      return runs.filter(run => run === 'full').length
+    }
+    // A partner far from the soldier too: the host still saves the work.
+    partners = [body(400)]
+    expect(fullRuns(12)).toBeLessThan(6)
+    // A partner standing beside the soldier sees every frame of it.
+    partners = [body(90)]
+    expect(fullRuns(12)).toBe(12)
+  })
 })
