@@ -1226,7 +1226,8 @@ export class NPC {
 
     this.characterVisualGroup = new THREE.Group()
     this.characterVisualGroup.rotation.y = 0 // Shared +Z gameplay heading; no per-faction flip.
-    skipHiddenCorpseMatrices(this.characterVisualGroup, () => this.offFrustumVisualSleep || this.farCrowdDrawn)
+    skipHiddenCorpseMatrices(this.characterVisualGroup, () =>
+      this.offFrustumVisualSleep || this.farCrowdDrawn || (this.dead && (this.rig.animation?.isDeathSettled?.() ?? true)))
     this.group.add(this.characterVisualGroup)
 
     this.aimCollider = new THREE.Mesh(npcAimGeometry ??= new THREE.CylinderGeometry(0.45, 0.45, 1.85, 8),
@@ -1322,9 +1323,28 @@ export class NPC {
     this.alertSprite.position.set(0, 2.3, 0)
     this.alertSprite.visible = false
     this.group.add(this.alertSprite)
+    if (SKIP_HIDDEN_MATRIX_SUBTREES) {
+      const origGroupUpdate = this.group.updateMatrixWorld
+      this.group.updateMatrixWorld = (force?: boolean): void => {
+        if (!force && !this.mount) {
+          if (this.offFrustumVisualSleep) {
+            this.group.matrixWorldNeedsUpdate = true
+            return
+          }
+          if (this.farCrowdDrawn && !this.alertSprite.visible) {
+            if (this.group.matrixAutoUpdate) this.group.updateMatrix()
+            if (this.group.parent === null) this.group.matrixWorld.copy(this.group.matrix)
+            else this.group.matrixWorld.multiplyMatrices(this.group.parent.matrixWorld, this.group.matrix)
+            this.group.matrixWorldNeedsUpdate = false
+            return
+          }
+        }
+        origGroupUpdate.call(this.group, force)
+      }
+    }
 
     carryRigidVisual(this.characterVisualGroup, {
-      active: () => !this.dead && !this.mount && !this.offFrustumVisualSleep && !this.farCrowdDrawn && this.animator.isFarAndIdle
+      active: () => !this.dead && !this.offFrustumVisualSleep && !this.farCrowdDrawn && this.animator.isFarRigidCarryEligible
         && this.rig.animation?.isSkeletonDirty !== undefined,
       posed: () => this.rig.animation!.isSkeletonDirty!(),
       pivots: [this.swordPivot, this.bowPivot, this.shieldPivot],
@@ -4286,8 +4306,8 @@ export class NPC {
       this.setOffFrustumVisualSleep?.(false)
       if (import.meta.env.DEV && _collector) { var _tDead = performance.now() }
       this.heldDrop.update(dt)
-      const hidden = this.deathFade.update(this.group, dt)
-      if (!hidden || this.rig.animation?.isDeathSettled?.() === false) this.animator.update(dt, cameraDistance, inFrustum)
+      this.deathFade.update(this.group, dt)
+      if (this.rig.animation?.isDeathSettled?.() === false) this.animator.update(dt, cameraDistance, inFrustum)
       if (this.respawnEnabled) {
         this.respawnTimer -= dt
         if (this.respawnTimer <= 0) {

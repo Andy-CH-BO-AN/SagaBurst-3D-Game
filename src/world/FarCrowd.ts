@@ -1,9 +1,9 @@
 import * as THREE from 'three'
 
-/** A settled, walking or standing soldier on foot this far from the camera is drawn from a shared pose. */
-export const FAR_CROWD_DISTANCE = 60
+/** A settled, walking, standing, or ranged-firing soldier on foot this far from the camera is drawn from a shared pose. */
+export const FAR_CROWD_DISTANCE = 40
 /** He keeps the shared pose until this close, so a body on the border does not flip every frame. */
-export const FAR_CROWD_RETURN_DISTANCE = 55
+export const FAR_CROWD_RETURN_DISTANCE = 36
 /** Shared poses per second of a locomotion clip; far bodies are sampled at 4 Hz or less anyway. */
 const POSES_PER_SECOND = 8
 const MAX_POSES_PER_CLIP = 16
@@ -11,7 +11,7 @@ const MAX_POSES_PER_CLIP = 16
 const CAPTURES_PER_FRAME = 24
 const INITIAL_INSTANCES = 128
 const INITIAL_ROWS = 64
-const MAX_ROWS = 2048
+const MAX_ROWS = 4096
 /** Batched equipment proxies live on this layer (Lod2EquipmentBatcher's source layer). */
 const BATCHED_LAYER_MASK = (1 << 31) >>> 0
 
