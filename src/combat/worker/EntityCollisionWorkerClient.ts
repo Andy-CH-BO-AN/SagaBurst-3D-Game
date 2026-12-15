@@ -49,7 +49,8 @@ export class EntityCollisionWorkerClient {
   private bodyFlags: Uint8Array | null = null
   private formationIds: Int32Array | null = null
   private dynWallBounds: Float32Array | null = null
-  private readonly stagingDynWalls = { count: 0, bounds: new Float32Array(128 * 6) }
+  private dynIsSolidWall: Uint8Array | null = null
+  private readonly stagingDynWalls = { count: 0, bounds: new Float32Array(128 * 6), isSolidWall: new Uint8Array(128) }
 
   private inFlightEpoch = 0
   private inFlightActors: NPC[] = []
@@ -60,6 +61,7 @@ export class EntityCollisionWorkerClient {
   private completedActors: NPC[] = []
   private completedMounted: Uint8Array = new Uint8Array(0)
   private completedDeltaXZ: Float32Array = new Float32Array(0)
+  private completedNearObstacle: Uint8Array = new Uint8Array(0)
 
   constructor() {
     this.worker = new Worker(new URL('./entityCollision.worker.ts', import.meta.url), { type: 'module' })
@@ -85,6 +87,7 @@ export class EntityCollisionWorkerClient {
       const refs = this.completedActors
       const mountedFlags = this.completedMounted
       const deltaXZ = this.completedDeltaXZ
+      const nearObstacle = this.completedNearObstacle
       this.completedEpoch = 0
       this.completedCount = 0
 
@@ -113,19 +116,21 @@ export class EntityCollisionWorkerClient {
         position.x += dx
         position.z += dz
 
-        const mount = mounted ? actor.mount : null
-        const collision = resolveObstacleCollision(
-          position,
-          position,
-          mount?.velY ?? 0,
-          mount?.onGround ?? true,
-          mounted ? 1.0 : 0.5,
-          mounted ? 2.6 : 2.3,
-          0,
-          obstacles,
-          mounted ? { mountedSurfaces: true } : { walkSurfaces: true },
-        )
-        if (collision.recovered) mount?.applyObstacleRecovery(collision)
+        if (nearObstacle[i] !== 0) {
+          const mount = mounted ? actor.mount : null
+          const collision = resolveObstacleCollision(
+            position,
+            position,
+            mount?.velY ?? 0,
+            mount?.onGround ?? true,
+            mounted ? 1.0 : 0.5,
+            mounted ? 2.6 : 2.3,
+            0,
+            obstacles,
+            mounted ? { mountedSurfaces: true } : { walkSurfaces: true },
+          )
+          if (collision.recovered) mount?.applyObstacleRecovery(collision)
+        }
 
         if (mounted && actor.group?.position) {
           actor.group.position.x += position.x - prevX
@@ -155,11 +160,13 @@ export class EntityCollisionWorkerClient {
     const formationIds = this.acquireInt32(this.formationIds, maxBodies)
     const dynFloats = this.stagingDynWalls.count * 6
     const dynWallBounds = this.acquireFloat32(this.dynWallBounds, Math.max(dynFloats, 64 * 6))
+    const dynIsSolidWall = this.acquireUint8(this.dynIsSolidWall, Math.max(this.stagingDynWalls.count, 64))
     this.posXYZ = null
     this.bodyDims = null
     this.bodyFlags = null
     this.formationIds = null
     this.dynWallBounds = null
+    this.dynIsSolidWall = null
 
     if (this.inFlightMounted.length < maxBodies) {
       this.inFlightMounted = new Uint8Array(Math.max(maxBodies, 1024))
@@ -213,11 +220,13 @@ export class EntityCollisionWorkerClient {
       this.bodyFlags = bodyFlags
       this.formationIds = formationIds
       this.dynWallBounds = dynWallBounds
+      this.dynIsSolidWall = dynIsSolidWall
       return
     }
 
     if (dynFloats > 0) {
       dynWallBounds.set(this.stagingDynWalls.bounds.subarray(0, dynFloats))
+      dynIsSolidWall.set(this.stagingDynWalls.isSolidWall.subarray(0, this.stagingDynWalls.count))
     }
 
     const nextEpoch = ++this.epoch
@@ -234,6 +243,7 @@ export class EntityCollisionWorkerClient {
       bodyFlags,
       formationIds,
       dynWallBounds,
+      dynIsSolidWall,
     }
 
     this.worker.postMessage(req, [
@@ -242,6 +252,7 @@ export class EntityCollisionWorkerClient {
       bodyFlags.buffer,
       formationIds.buffer,
       dynWallBounds.buffer,
+      dynIsSolidWall.buffer,
     ])
   }
 
@@ -263,6 +274,7 @@ export class EntityCollisionWorkerClient {
     this.bodyFlags = res.bodyFlags
     this.formationIds = res.formationIds
     this.dynWallBounds = res.dynWallBounds
+    this.dynIsSolidWall = res.dynIsSolidWall
     this.inFlight = false
 
     if (res.epoch !== this.inFlightEpoch) return
@@ -275,6 +287,7 @@ export class EntityCollisionWorkerClient {
     this.completedActors = this.inFlightActors
     this.completedMounted = this.inFlightMounted
     this.completedDeltaXZ = res.deltaXZ
+    this.completedNearObstacle = res.nearObstacle
 
     this.inFlightActors = prevActors
     this.inFlightMounted = prevMounted

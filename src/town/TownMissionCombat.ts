@@ -1467,11 +1467,22 @@ export class TownMissionCombat {
       const hostileGrid = externalWarfare ? this.warfareGrid : actor.faction === Faction.ENEMY ? this.defenseTownGrid : this.defenseEnemyGrid
       const nearbyGrid = externalWarfare ? this.warfareGrid : this.grid
       const nearbyRadius = externalWarfare ? 8 : 2
-      const needsNearby = actor.currentState === AIState.CHASE
+      const sepLookup = workerPool ? workerPool.lookupSeparation(actorIndex, actor) : null
+      const workerCoversChaseNearby = Boolean(
+        sepLookup?.hit
+        && actor.currentState === AIState.CHASE
+        && actor.tacticalOrder !== 'follow'
+        && !actor.hasFormationTarget
+        && !actor.mount?.isFlyingMount
+        && !actor.hasActiveRangedWeapon,
+      )
+      const needsNearby = !workerCoversChaseNearby && (
+        actor.currentState === AIState.CHASE
         || actor.tacticalOrder === 'follow'
         || actor.hasFormationTarget
         || Boolean(actor.mount?.isFlyingMount)
         || (actor.isMounted && actor.hasActiveRangedWeapon)
+      )
       let nearby: NPC[] = TownMissionCombat.EMPTY_NPCS
       if (needsNearby) {
         if (collector) {
@@ -1489,7 +1500,10 @@ export class TownMissionCombat {
         const lookup = workerPool.lookupTarget(actorIndex, actor)
         const sight = workerPool.lookupCurrentTargetSight(actorIndex, actor)
         const visible = workerPool.lookupVisibleRangedTarget(actorIndex, actor)
-        actor.setPrecomputedHostileTarget(lookup.hit, lookup.npc, sight.target, sight.state, visible.hit, visible.npc)
+        actor.setPrecomputedHostileTarget(
+          lookup.hit, lookup.npc, sight.target, sight.state, visible.hit, visible.npc,
+          Boolean(sepLookup?.hit), sepLookup?.x ?? 0, sepLookup?.z ?? 0,
+        )
       }
       if (import.meta.env.DEV && otherParts) {
         chargeLoopBlock(otherParts, 'loopPrepMs', prepMark, prepCovered, collector)

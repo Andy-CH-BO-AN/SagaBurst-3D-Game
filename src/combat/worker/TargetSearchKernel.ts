@@ -13,6 +13,7 @@ import {
   WORKER_LOCAL_INTERCEPT_RANGE,
   WORKER_PRIORITY_SEARCH_MARGIN,
   WORKER_RANGED_ATTACK_MIN,
+  WORKER_SEPARATION_RADIUS,
   unpackAssignedGate,
   unpackNearestSector,
   type TargetSearchWorkerRequest,
@@ -318,6 +319,7 @@ export class TargetSearchKernel {
     outNearestDistSq: Float32Array,
     outCurrentSight: Uint8Array,
     outVisibleRanged: Int32Array,
+    outSeparationXZ?: Float32Array,
   ): void {
     const {
       count, startIndex, endIndex, gateBreachedMask, obstacleRevision, dynObstacleCount,
@@ -336,12 +338,17 @@ export class TargetSearchKernel {
       outNearestDistSq[local] = Infinity
       outCurrentSight[local] = SightState.UNKNOWN
       outVisibleRanged[local] = TARGET_RESULT_FALLBACK
+      if (outSeparationXZ) {
+        outSeparationXZ[local * 2] = 0
+        outSeparationXZ[local * 2 + 1] = 0
+      }
     }
 
     const obstaclesReady = obstacleRevision >= 0 && this.obstacleIndex.loadedRevision === obstacleRevision
     const interceptRangeSq = WORKER_LOCAL_INTERCEPT_RANGE * WORKER_LOCAL_INTERCEPT_RANGE
     const crossSectorRangeSq = WORKER_CROSS_SECTOR_OVERLAP_RANGE * WORKER_CROSS_SECTOR_OVERLAP_RANGE
     const minRangedSq = WORKER_RANGED_ATTACK_MIN * WORKER_RANGED_ATTACK_MIN
+    const sepRadiusSq = WORKER_SEPARATION_RADIUS * WORKER_SEPARATION_RADIUS
 
     for (let i = startIndex; i < endIndex; i++) {
       const f = flags[i]
@@ -357,6 +364,39 @@ export class TargetSearchKernel {
       const qx = posXYZ[base]
       const qy = posXYZ[base + 1]
       const qz = posXYZ[base + 2]
+
+      // Compute Boids separation vector across all living neighbors within 1.2m.
+      if (outSeparationXZ && (f & ActorFlag.FLYING) === 0) {
+        const excludeTarget = !isRanged ? currentTargetIdx[i] : -1
+        let sepX = 0
+        let sepZ = 0
+        let sepCount = 0
+        const visitNeighbor = (other: number): boolean => {
+          if (other === i || other === excludeTarget) return false
+          const ob = other * 3
+          const dx = qx - posXYZ[ob]
+          const dy = qy - posXYZ[ob + 1]
+          const dz = qz - posXYZ[ob + 2]
+          const dSq = dx * dx + dy * dy + dz * dz
+          if (dSq < sepRadiusSq) {
+            const d = Math.sqrt(dSq)
+            const hSq = dx * dx + dz * dz
+            if (hSq > 1e-12) {
+              const scale = (1.5 / Math.max(0.1, d)) / Math.sqrt(hSq)
+              sepX += dx * scale
+              sepZ += dz * scale
+            }
+            sepCount++
+          }
+          return false
+        }
+        this.enemyGrid.visitNearbyRings(qx, qz, WORKER_SEPARATION_RADIUS, visitNeighbor)
+        this.townGrid.visitNearbyRings(qx, qz, WORKER_SEPARATION_RADIUS, visitNeighbor)
+        if (sepCount > 0) {
+          outSeparationXZ[local * 2] = sepX / sepCount
+          outSeparationXZ[local * 2 + 1] = sepZ / sepCount
+        }
+      }
 
       if (hostileGrid.isEmpty) {
         if (wantsTarget) outTargets[local] = TARGET_RESULT_NONE

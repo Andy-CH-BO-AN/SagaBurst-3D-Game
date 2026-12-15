@@ -19,8 +19,10 @@ export const BodyFlag = {
 export interface StaticCollisionWallSnapshot {
   readonly revision: number
   readonly count: number
-  /** 6 floats per solid non-ramp wall: minX, minY, minZ, maxX, maxY, maxZ. */
+  /** 6 floats per `!physicalPassable` obstacle (walls + walk surfaces): minX, minY, minZ, maxX, maxY, maxZ. */
   readonly bounds: Float32Array
+  /** 1 = solid non-ramp wall (blocks pushes), 0 = walkSurface (ramps/decks/stairs, triggers nearObstacle). */
+  readonly isSolidWall: Uint8Array
 }
 
 export interface EntityCollisionWorkerRequest {
@@ -34,6 +36,7 @@ export interface EntityCollisionWorkerRequest {
   readonly bodyFlags: Uint8Array
   readonly formationIds: Int32Array
   readonly dynWallBounds: Float32Array
+  readonly dynIsSolidWall: Uint8Array
 }
 
 export interface SyncCollisionWallsMessage {
@@ -48,27 +51,32 @@ export interface EntityCollisionWorkerResponse {
   readonly count: number
   /** 2 floats per body: deltaX, deltaZ computed by the broad-phase resolver. */
   readonly deltaXZ: Float32Array
+  /** 1 if the moved body is within obstacle/ramp margin and needs main-thread `resolveObstacleCollision`. */
+  readonly nearObstacle: Uint8Array
   /** Input buffers returned for zero-GC transfer reuse. */
   readonly posXYZ: Float32Array
   readonly bodyDims: Float32Array
   readonly bodyFlags: Uint8Array
   readonly formationIds: Int32Array
   readonly dynWallBounds: Float32Array
+  readonly dynIsSolidWall: Uint8Array
 }
 
 export function packStaticCollisionWalls(
   obstacles: readonly ObstacleData[],
   revision: number,
 ): StaticCollisionWallSnapshot {
-  const walls: ObstacleData[] = []
+  const list: ObstacleData[] = []
   for (let i = 0; i < obstacles.length; i++) {
     const obs = obstacles[i]
-    if (obs.dynamic || obs.physicalPassable || obs.walkSurface) continue
-    walls.push(obs)
+    if (obs.dynamic || obs.physicalPassable) continue
+    list.push(obs)
   }
-  const bounds = new Float32Array(walls.length * 6)
-  for (let i = 0; i < walls.length; i++) {
-    const b = walls[i].box
+  const bounds = new Float32Array(list.length * 6)
+  const isSolidWall = new Uint8Array(list.length)
+  for (let i = 0; i < list.length; i++) {
+    const obs = list[i]
+    const b = obs.box
     const base = i * 6
     bounds[base] = b.min.x
     bounds[base + 1] = b.min.y
@@ -76,23 +84,23 @@ export function packStaticCollisionWalls(
     bounds[base + 3] = b.max.x
     bounds[base + 4] = b.max.y
     bounds[base + 5] = b.max.z
+    isSolidWall[i] = obs.walkSurface ? 0 : 1
   }
-  return { revision, count: walls.length, bounds }
+  return { revision, count: list.length, bounds, isSolidWall }
 }
 
 export function packDynamicCollisionWalls(
   obstacles: readonly ObstacleData[],
-  out: { count: number; bounds: Float32Array },
+  out: { count: number; bounds: Float32Array; isSolidWall: Uint8Array },
 ): void {
   let count = 0
   for (let i = 0; i < obstacles.length; i++) {
     const obs = obstacles[i]
-    if (!obs.dynamic || obs.physicalPassable || obs.walkSurface) continue
-    const need = (count + 1) * 6
-    if (out.bounds.length < need) {
-      const next = new Float32Array(Math.max(need, out.bounds.length * 2, 128 * 6))
-      next.set(out.bounds)
-      out.bounds = next
+    if (!obs.dynamic || obs.physicalPassable) continue
+    if (out.isSolidWall.length <= count) {
+      const cap = Math.max(count + 1, out.isSolidWall.length * 2, 128)
+      const nextBounds = new Float32Array(cap * 6); nextBounds.set(out.bounds); out.bounds = nextBounds
+      const nextSolid = new Uint8Array(cap); nextSolid.set(out.isSolidWall); out.isSolidWall = nextSolid
     }
     const b = obs.box
     const base = count * 6
@@ -102,6 +110,7 @@ export function packDynamicCollisionWalls(
     out.bounds[base + 3] = b.max.x
     out.bounds[base + 4] = b.max.y
     out.bounds[base + 5] = b.max.z
+    out.isSolidWall[count] = obs.walkSurface ? 0 : 1
     count++
   }
   out.count = count
@@ -118,8 +127,9 @@ export class EntityCollisionKernel {
   private bodyCellKeys: number[] = []
   private maxRadius = 0
 
-  // Static solid-wall 8m XZ spatial index for predictive wall anchoring.
+  // Static 8m XZ spatial index for all `!physicalPassable` obstacles (walls + walk surfaces).
   private wallBounds: Float32Array = new Float32Array(0)
+  private wallIsSolid: Uint8Array = new Uint8Array(0)
   private readonly wallCells = new Map<number, number[]>()
 
   // Working positions (copied from input so we can compute exact deltaXZ at the end).
@@ -128,6 +138,7 @@ export class EntityCollisionKernel {
 
   syncWalls(snapshot: StaticCollisionWallSnapshot): void {
     this.wallBounds = snapshot.bounds
+    this.wallIsSolid = snapshot.isSolidWall
     this.wallCells.clear()
     const inv = 1 / COLLISION_WALL_CELL_SIZE
     for (let i = 0; i < snapshot.count; i++) {
@@ -150,10 +161,11 @@ export class EntityCollisionKernel {
     }
   }
 
-  resolve(req: EntityCollisionWorkerRequest, outDeltaXZ: Float32Array): void {
-    const { count, posXYZ, bodyDims, bodyFlags, formationIds, dynWallBounds, dynWallCount } = req
+  resolve(req: EntityCollisionWorkerRequest, outDeltaXZ: Float32Array, outNearObstacle?: Uint8Array): void {
+    const { count, posXYZ, bodyDims, bodyFlags, formationIds, dynWallBounds, dynIsSolidWall, dynWallCount } = req
     if (count < 2) {
       outDeltaXZ.fill(0)
+      outNearObstacle?.fill(0)
       return
     }
 
@@ -234,18 +246,18 @@ export class EntityCollisionKernel {
             const secondPush = pushDistance * (firstWeight / totalWeight)
 
             const firstAnchored = (f1 & BodyFlag.ANCHORED) !== 0
-              || this.isPushBlocked(workX[i] + nx * firstPush, y1, workZ[i] + nz * firstPush, r1, h1, dynWallBounds, dynWallCount)
+              || this.isPushBlocked(workX[i] + nx * firstPush, y1, workZ[i] + nz * firstPush, r1, h1, dynWallBounds, dynIsSolidWall, dynWallCount, true)
             const secondAnchored = (f2 & BodyFlag.ANCHORED) !== 0
-              || this.isPushBlocked(workX[j] - nx * secondPush, y2, workZ[j] - nz * secondPush, r2, h2, dynWallBounds, dynWallCount)
+              || this.isPushBlocked(workX[j] - nx * secondPush, y2, workZ[j] - nz * secondPush, r2, h2, dynWallBounds, dynIsSolidWall, dynWallCount, true)
 
             if (!(firstAnchored && secondAnchored)) {
               if (firstAnchored) {
-                if (!this.isPushBlocked(workX[j] - nx * pushDistance, y2, workZ[j] - nz * pushDistance, r2, h2, dynWallBounds, dynWallCount)) {
+                if (!this.isPushBlocked(workX[j] - nx * pushDistance, y2, workZ[j] - nz * pushDistance, r2, h2, dynWallBounds, dynIsSolidWall, dynWallCount, true)) {
                   workX[j] -= nx * pushDistance
                   workZ[j] -= nz * pushDistance
                 }
               } else if (secondAnchored) {
-                if (!this.isPushBlocked(workX[i] + nx * pushDistance, y1, workZ[i] + nz * pushDistance, r1, h1, dynWallBounds, dynWallCount)) {
+                if (!this.isPushBlocked(workX[i] + nx * pushDistance, y1, workZ[i] + nz * pushDistance, r1, h1, dynWallBounds, dynIsSolidWall, dynWallCount, true)) {
                   workX[i] += nx * pushDistance
                   workZ[i] += nz * pushDistance
                 }
@@ -266,8 +278,21 @@ export class EntityCollisionKernel {
     }
 
     for (let i = 0; i < count; i++) {
-      outDeltaXZ[i * 2] = workX[i] - posXYZ[i * 3]
-      outDeltaXZ[i * 2 + 1] = workZ[i] - posXYZ[i * 3 + 2]
+      const dx = workX[i] - posXYZ[i * 3]
+      const dz = workZ[i] - posXYZ[i * 3 + 2]
+      outDeltaXZ[i * 2] = dx
+      outDeltaXZ[i * 2 + 1] = dz
+      if (outNearObstacle) {
+        if (dx * dx + dz * dz > 1e-8) {
+          // Generous 0.6m XZ / 0.5m Y margin accounts for 1-frame motion before main-thread apply.
+          const r = bodyDims[i * 3] + 0.6
+          const h = bodyDims[i * 3 + 1] + 0.5
+          const y = posXYZ[i * 3 + 1] - 0.5
+          outNearObstacle[i] = this.isPushBlocked(workX[i], y, workZ[i], r, h, dynWallBounds, dynIsSolidWall, dynWallCount, false) ? 1 : 0
+        } else {
+          outNearObstacle[i] = 0
+        }
+      }
     }
   }
 
@@ -340,7 +365,9 @@ export class EntityCollisionKernel {
     radius: number,
     height: number,
     dynBounds: Float32Array,
+    dynSolid: Uint8Array,
     dynCount: number,
+    solidWallsOnly: boolean,
   ): boolean {
     const inv = 1 / COLLISION_WALL_CELL_SIZE
     const minCX = Math.floor((tx - radius) * inv)
@@ -349,13 +376,16 @@ export class EntityCollisionKernel {
     const maxCZ = Math.floor((tz + radius) * inv)
     const topY = feetY + height
     const wb = this.wallBounds
+    const ws = this.wallIsSolid
 
     for (let cx = minCX; cx <= maxCX; cx++) {
       for (let cz = minCZ; cz <= maxCZ; cz++) {
         const cell = this.wallCells.get(packCellKey(cx, cz))
         if (!cell) continue
         for (let k = 0; k < cell.length; k++) {
-          const base = cell[k] * 6
+          const idx = cell[k]
+          if (solidWallsOnly && ws[idx] === 0) continue
+          const base = idx * 6
           if (feetY >= wb[base + 4] - BODY_CONTACT_EPSILON || topY <= wb[base + 1] + BODY_CONTACT_EPSILON) continue
           if (tx > wb[base] - radius && tx < wb[base + 3] + radius
             && tz > wb[base + 2] - radius && tz < wb[base + 5] + radius) {
@@ -366,6 +396,7 @@ export class EntityCollisionKernel {
     }
 
     for (let i = 0; i < dynCount; i++) {
+      if (solidWallsOnly && dynSolid[i] === 0) continue
       const base = i * 6
       if (feetY >= dynBounds[base + 4] - BODY_CONTACT_EPSILON || topY <= dynBounds[base + 1] + BODY_CONTACT_EPSILON) continue
       if (tx > dynBounds[base] - radius && tx < dynBounds[base + 3] + radius

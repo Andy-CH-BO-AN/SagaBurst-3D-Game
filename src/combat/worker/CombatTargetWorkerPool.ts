@@ -127,6 +127,7 @@ export class CombatTargetWorkerPool {
   private inFlightNearestDistSq = new Float32Array(0)
   private inFlightCurrentSight = new Uint8Array(0)
   private inFlightVisibleRanged = new Int32Array(0)
+  private inFlightSeparationXZ = new Float32Array(0)
   private inFlightGateBreachedMask = -1
   private inFlightObstacleRevision = -1
 
@@ -139,6 +140,7 @@ export class CombatTargetWorkerPool {
   private completedNearestDistSq = new Float32Array(0)
   private completedCurrentSight = new Uint8Array(0)
   private completedVisibleRanged = new Int32Array(0)
+  private completedSeparationXZ = new Float32Array(0)
   private completedGateBreachedMask = -1
   private completedObstacleRevision = -1
 
@@ -150,11 +152,13 @@ export class CombatTargetWorkerPool {
   private readyNearestDistSq = new Float32Array(0)
   private readyCurrentSight = new Uint8Array(0)
   private readyVisibleRanged = new Int32Array(0)
+  private readySeparationXZ = new Float32Array(0)
   private readyGateBreachedMask = -1
   private readyObstacleRevision = -1
 
   private readonly lookupResult: { hit: boolean; npc: NPC | null } = { hit: false, npc: null }
   private readonly visibleLookupResult: { hit: boolean; npc: NPC | null } = { hit: false, npc: null }
+  private readonly sepLookupResult: { hit: boolean; x: number; z: number } = { hit: false, x: 0, z: 0 }
 
   constructor(workerCount: number = defaultWorkerCount()) {
     const count = Math.max(1, Math.min(4, Math.floor(workerCount)))
@@ -197,6 +201,7 @@ export class CombatTargetWorkerPool {
       const prevNearest = this.readyNearestDistSq
       const prevSight = this.readyCurrentSight
       const prevVisible = this.readyVisibleRanged
+      const prevSep = this.readySeparationXZ
 
       this.readyCount = this.completedCount
       this.readyActors = this.completedActors
@@ -205,6 +210,7 @@ export class CombatTargetWorkerPool {
       this.readyNearestDistSq = this.completedNearestDistSq
       this.readyCurrentSight = this.completedCurrentSight
       this.readyVisibleRanged = this.completedVisibleRanged
+      this.readySeparationXZ = this.completedSeparationXZ
       this.readyGateBreachedMask = this.completedGateBreachedMask
       this.readyObstacleRevision = this.completedObstacleRevision
 
@@ -216,6 +222,7 @@ export class CombatTargetWorkerPool {
       this.completedNearestDistSq = prevNearest
       this.completedCurrentSight = prevSight
       this.completedVisibleRanged = prevVisible
+      this.completedSeparationXZ = prevSep
     }
 
     if (this.readyCount > 0 && (this.readyGateBreachedMask !== gateBreachedMask || this.readyObstacleRevision !== obstacleRevision)) {
@@ -279,6 +286,18 @@ export class CombatTargetWorkerPool {
     if (this.readyActors[actorIndex] !== actor) return null
     const dSq = this.readyNearestDistSq[actorIndex]
     return Number.isNaN(dSq) ? null : dSq
+  }
+
+  /** O(1) lookup for precomputed Boids horizontal separation vector `(x, z)`. */
+  lookupSeparation(actorIndex: number, actor: NPC): { readonly hit: boolean; readonly x: number; readonly z: number } {
+    if (actorIndex < 0 || actorIndex >= this.readyCount || this.readyActors[actorIndex] !== actor) {
+      this.sepLookupResult.hit = false
+      return this.sepLookupResult
+    }
+    this.sepLookupResult.hit = true
+    this.sepLookupResult.x = this.readySeparationXZ[actorIndex * 2]
+    this.sepLookupResult.z = this.readySeparationXZ[actorIndex * 2 + 1]
+    return this.sepLookupResult
   }
 
   /**
@@ -386,7 +405,9 @@ export class CombatTargetWorkerPool {
           this.inFlightCurrentTargets[i] = null
         }
       } else {
-        currentTargetIdx[i] = -1
+        const curTarget = actor.cachedTargetNpc
+        const tIdx = curTarget && !curTarget.dead ? indexMap.get(curTarget) : undefined
+        currentTargetIdx[i] = tIdx !== undefined ? tIdx : -1
         this.inFlightCurrentTargets[i] = null
       }
 
@@ -573,6 +594,7 @@ export class CombatTargetWorkerPool {
     this.inFlightNearestDistSq.set(res.nearestHostileDistSq, res.startIndex)
     this.inFlightCurrentSight.set(res.currentTargetSight, res.startIndex)
     this.inFlightVisibleRanged.set(res.visibleRangedTargets, res.startIndex)
+    this.inFlightSeparationXZ.set(res.separationXZ, res.startIndex * 2)
     this.inFlightRemaining--
 
     if (this.inFlightRemaining === 0) {
@@ -582,6 +604,7 @@ export class CombatTargetWorkerPool {
       const prevNearest = this.completedNearestDistSq
       const prevSight = this.completedCurrentSight
       const prevVisible = this.completedVisibleRanged
+      const prevSep = this.completedSeparationXZ
 
       this.completedEpoch = this.inFlightEpoch
       this.completedCount = this.inFlightCount
@@ -593,6 +616,7 @@ export class CombatTargetWorkerPool {
       this.completedNearestDistSq = this.inFlightNearestDistSq
       this.completedCurrentSight = this.inFlightCurrentSight
       this.completedVisibleRanged = this.inFlightVisibleRanged
+      this.completedSeparationXZ = this.inFlightSeparationXZ
 
       this.inFlightActors = prevActors
       this.inFlightCurrentTargets = prevCurTargets
@@ -600,6 +624,7 @@ export class CombatTargetWorkerPool {
       this.inFlightNearestDistSq = prevNearest
       this.inFlightCurrentSight = prevSight
       this.inFlightVisibleRanged = prevVisible
+      this.inFlightSeparationXZ = prevSep
     }
   }
 
@@ -621,6 +646,7 @@ export class CombatTargetWorkerPool {
       this.inFlightNearestDistSq = new Float32Array(cap)
       this.inFlightCurrentSight = new Uint8Array(cap)
       this.inFlightVisibleRanged = new Int32Array(cap)
+      this.inFlightSeparationXZ = new Float32Array(cap * 2)
     }
   }
 

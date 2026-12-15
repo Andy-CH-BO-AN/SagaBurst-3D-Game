@@ -111,16 +111,18 @@ describe('TargetSearchKernel (Web Worker targeting & ballistic LOS)', () => {
     const outNearest = new Float32Array(count)
     const outSight = new Uint8Array(count)
     const outVisible = new Int32Array(count)
+    const outSepXZ = new Float32Array(count * 2)
 
-    kernel.solveSlice(req, outTargets, outNearest, outSight, outVisible)
+    kernel.solveSlice(req, outTargets, outNearest, outSight, outVisible, outSepXZ)
 
     expect(outTargets[0]).toBe(1) // Nearest raw hostile is actor 1
     expect(outSight[0]).toBe(SightState.BLOCKED) // Static wall blocks actor 1
     expect(outVisible[0]).toBe(3) // Actor 2 is blocked by rotated ramp, so unobstructed actor 3 wins
+    expect(outSepXZ[0]).toBe(0) // No neighbors within 1.2m
 
     // When aiming directly at unobstructed actor 3, sight reports CLEAR
     currentTargetIdx[0] = 3
-    kernel.solveSlice(req, outTargets, outNearest, outSight, outVisible)
+    kernel.solveSlice(req, outTargets, outNearest, outSight, outVisible, outSepXZ)
     expect(outSight[0]).toBe(SightState.CLEAR)
   })
 
@@ -201,23 +203,31 @@ describe('TargetSearchKernel (Web Worker targeting & ballistic LOS)', () => {
     kernel.syncWalls(packStaticCollisionWalls([wall], 1))
 
     // Body 0 at (0, 0, 0) backed up against wall at x = -0.6; Body 1 overlaps at (0.4, 0, 0)
-    const count = 2
+    // Body 2 & 3 overlap in open space at (50, 0, 50) & (50.4, 0, 50) far from any wall
+    const count = 4
     const req: EntityCollisionWorkerRequest = {
       type: 'resolve',
       epoch: 1,
       count,
       dynWallCount: 0,
-      posXYZ: new Float32Array([0, 0, 0, 0.4, 0, 0]),
-      bodyDims: new Float32Array([0.5, 2.3, 1.0, 0.5, 2.3, 1.0]),
-      bodyFlags: new Uint8Array([0, 0]),
-      formationIds: new Int32Array([-1, -1]),
+      posXYZ: new Float32Array([0, 0, 0, 0.4, 0, 0, 50, 0, 50, 50.4, 0, 50]),
+      bodyDims: new Float32Array([0.5, 2.3, 1.0, 0.5, 2.3, 1.0, 0.5, 2.3, 1.0, 0.5, 2.3, 1.0]),
+      bodyFlags: new Uint8Array([0, 0, 0, 0]),
+      formationIds: new Int32Array([-1, -1, -1, -1]),
       dynWallBounds: new Float32Array(0),
+      dynIsSolidWall: new Uint8Array(0),
     }
     const deltaXZ = new Float32Array(count * 2)
-    kernel.resolve(req, deltaXZ)
+    const nearObstacle = new Uint8Array(count)
+    kernel.resolve(req, deltaXZ, nearObstacle)
 
     // Body 0 cannot be pushed left into the wall, so Body 1 absorbs the full 0.6m push right
     expect(deltaXZ[0]).toBeCloseTo(0, 4)
     expect(deltaXZ[2]).toBeCloseTo(0.6, 4)
+    // Body 1 moved near the wall? (x=1.0, wall maxX=-0.6 -> dist 1.6 > 1.1 -> open); Body 2 & 3 moved in open ground
+    expect(nearObstacle[2]).toBe(0)
+    expect(nearObstacle[3]).toBe(0)
+    expect(deltaXZ[4]).toBeCloseTo(-0.3, 4)
+    expect(deltaXZ[6]).toBeCloseTo(0.3, 4)
   })
 })

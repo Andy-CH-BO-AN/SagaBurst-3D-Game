@@ -20,6 +20,8 @@ export const WORKER_CROSS_SECTOR_OVERLAP_RANGE = 20
 export const WORKER_GRID_CELL_SIZE = 8
 /** Matches `ReversibleWeaponMode.RANGED_ATTACK_MIN`. */
 export const WORKER_RANGED_ATTACK_MIN = 6
+/** Matches `NPC.NPC_SEPARATION_RADIUS`. */
+export const WORKER_SEPARATION_RADIUS = 1.2
 
 export const ActorFlag = {
   ALIVE: 1 << 0,
@@ -123,6 +125,8 @@ export interface TargetSearchWorkerResponse {
   readonly currentTargetSight: Uint8Array
   /** Precomputed nearest unobstructed hostile index for ranged units whose target is blocked. */
   readonly visibleRangedTargets: Int32Array
+  /** Precomputed Boids horizontal separation vector (2 floats per actor: sepX, sepZ). */
+  readonly separationXZ: Float32Array
   /** Input buffers returned for zero-GC transfer reuse on the main thread. */
   readonly posXYZ: Float32Array
   readonly flags: Uint32Array

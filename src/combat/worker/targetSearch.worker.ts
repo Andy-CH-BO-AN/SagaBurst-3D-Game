@@ -15,8 +15,9 @@ self.onmessage = (event: MessageEvent<TargetSearchWorkerMessage>): void => {
   const nearestHostileDistSq = new Float32Array(sliceLen)
   const currentTargetSight = new Uint8Array(sliceLen)
   const visibleRangedTargets = new Int32Array(sliceLen)
+  const separationXZ = new Float32Array(sliceLen * 2)
 
-  kernel.solveSlice(msg, targetIndices, nearestHostileDistSq, currentTargetSight, visibleRangedTargets)
+  kernel.solveSlice(msg, targetIndices, nearestHostileDistSq, currentTargetSight, visibleRangedTargets, separationXZ)
 
   const response: TargetSearchWorkerResponse = {
     epoch: msg.epoch,
@@ -27,6 +28,7 @@ self.onmessage = (event: MessageEvent<TargetSearchWorkerMessage>): void => {
     nearestHostileDistSq,
     currentTargetSight,
     visibleRangedTargets,
+    separationXZ,
     posXYZ: msg.posXYZ,
     flags: msg.flags,
     sectorAndGate: msg.sectorAndGate,
@@ -48,6 +50,7 @@ self.onmessage = (event: MessageEvent<TargetSearchWorkerMessage>): void => {
       nearestHostileDistSq.buffer,
       currentTargetSight.buffer,
       visibleRangedTargets.buffer,
+      separationXZ.buffer,
       msg.posXYZ.buffer,
       msg.flags.buffer,
       msg.sectorAndGate.buffer,

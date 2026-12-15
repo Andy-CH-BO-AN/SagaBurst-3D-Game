@@ -3639,6 +3639,9 @@ export class NPC {
   private _precomputedSightState = 0
   private _precomputedVisibleRangedReady = false
   private _precomputedVisibleRangedNpc: NPC | null = null
+  private _precomputedSepReady = false
+  private _precomputedSepX = 0
+  private _precomputedSepZ = 0
 
   get hasMissionCombatTargetOverride(): boolean { return this.missionCombatTarget !== undefined }
   get cachedTargetNpc(): NPC | null { return this._cachedTargetNpc }
@@ -3650,6 +3653,9 @@ export class NPC {
     sightState: number = 0,
     visibleRangedReady: boolean = false,
     visibleRangedNpc: NPC | null = null,
+    sepReady: boolean = false,
+    sepX: number = 0,
+    sepZ: number = 0,
   ): void {
     this._precomputedTargetReady = ready
     this._precomputedTargetNpc = ready ? npc : null
@@ -3657,6 +3663,9 @@ export class NPC {
     this._precomputedSightState = sightState
     this._precomputedVisibleRangedReady = visibleRangedReady
     this._precomputedVisibleRangedNpc = visibleRangedReady ? visibleRangedNpc : null
+    this._precomputedSepReady = sepReady
+    this._precomputedSepX = sepReady ? sepX : 0
+    this._precomputedSepZ = sepReady ? sepZ : 0
   }
 
   private _isTargetTrajectoryClear(
@@ -4696,29 +4705,37 @@ export class NPC {
       }
 
       if (import.meta.env.DEV && _collector) { var _tSep = performance.now() }
-      this._tmpSep.set(0, 0, 0)
-      let sepCount = 0
-      const sepRadiusSq = NPC_SEPARATION_RADIUS * NPC_SEPARATION_RADIUS
-      for (const other of nearbyNPCs) {
-        if (other === this || other.dead) continue
-        // The physical body solver keeps combatants apart. Boids must not
-        // repel the chosen melee opponent before our weapon can reach them.
-        if (!this.hasActiveRangedWeapon && other === targetInfo.npc) continue
-        const dx = this.group.position.x - other.position.x
-        const dy = this.group.position.y - other.position.y
-        const dz = this.group.position.z - other.position.z
-        const dSq = dx * dx + dy * dy + dz * dz
-        if (dSq < sepRadiusSq) {
-          const d = Math.sqrt(dSq)
-          this._tmpPush.set(dx, 0, dz)
-          this._tmpSep.add(this._tmpPush.normalize().multiplyScalar(1.5 / Math.max(0.1, d)))
-          sepCount++
+      if (this._precomputedSepReady) {
+        if (this._precomputedSepX !== 0 || this._precomputedSepZ !== 0) {
+          this._tmpSep.set(this._precomputedSepX, 0, this._precomputedSepZ)
+          const onTownRamp = Boolean(layeredStep?.confirmedLayeredStep && navigationWorld?.townNav?.rampAt(this.combatPosition))
+          applyTownRampSeparation(moveDir, this._tmpSep, onTownRamp)
         }
-      }
-      if (sepCount > 0) {
-        this._tmpSep.divideScalar(sepCount)
-        const onTownRamp = Boolean(layeredStep?.confirmedLayeredStep && navigationWorld?.townNav?.rampAt(this.combatPosition))
-        applyTownRampSeparation(moveDir, this._tmpSep, onTownRamp)
+      } else {
+        this._tmpSep.set(0, 0, 0)
+        let sepCount = 0
+        const sepRadiusSq = NPC_SEPARATION_RADIUS * NPC_SEPARATION_RADIUS
+        for (const other of nearbyNPCs) {
+          if (other === this || other.dead) continue
+          // The physical body solver keeps combatants apart. Boids must not
+          // repel the chosen melee opponent before our weapon can reach them.
+          if (!this.hasActiveRangedWeapon && other === targetInfo.npc) continue
+          const dx = this.group.position.x - other.position.x
+          const dy = this.group.position.y - other.position.y
+          const dz = this.group.position.z - other.position.z
+          const dSq = dx * dx + dy * dy + dz * dz
+          if (dSq < sepRadiusSq) {
+            const d = Math.sqrt(dSq)
+            this._tmpPush.set(dx, 0, dz)
+            this._tmpSep.add(this._tmpPush.normalize().multiplyScalar(1.5 / Math.max(0.1, d)))
+            sepCount++
+          }
+        }
+        if (sepCount > 0) {
+          this._tmpSep.divideScalar(sepCount)
+          const onTownRamp = Boolean(layeredStep?.confirmedLayeredStep && navigationWorld?.townNav?.rampAt(this.combatPosition))
+          applyTownRampSeparation(moveDir, this._tmpSep, onTownRamp)
+        }
       }
       if (import.meta.env.DEV && _collector) { _collector.endPhase('separation', _tSep!) }
 
