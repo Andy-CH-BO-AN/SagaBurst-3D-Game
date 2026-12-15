@@ -36,6 +36,7 @@
 | 瀏覽器可見的戰鬥／移動修正 | [combat-browser-validation](skills/combat-browser-validation/SKILL.md) |
 | 效能 A/B 或渲染成本歸因 | [sagaburst-performance-benchmark](skills/sagaburst-performance-benchmark/SKILL.md) |
 | 分支、PR 標題與 Commit 訊息規範 | [git-change-conventions](skills/git-change-conventions/SKILL.md) |
+| 測試盤點、精簡與刪除低價值案例 | [test-inventory](skills/test-inventory/SKILL.md) |
 | 依參考圖製作可動人物（服裝、頭盔、靴筒、披風、LOD） | [humanoid-from-reference](skills/humanoid-from-reference/SKILL.md) |
 | 地形、季節環境、樹木、草地與營地物件美化 | [environment-art](skills/environment-art/SKILL.md) |
 | 深層模組介面設計與接縫決策 | [codebase-design](skills/codebase-design/SKILL.md) |

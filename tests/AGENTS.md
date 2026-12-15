@@ -81,6 +81,7 @@
 
 ## 刪除、搬移與防規避
 
+- 整批盤點與精簡的流程、工具與已知陷阱見 [test-inventory skill](../ai_share/skills/test-inventory/SKILL.md)。
 - 可直接刪：低價值 getter／常數、文案／樣式、純外觀、淘汰功能、同 failure mode 重複案例、純歷史格式遷移、已退役 owner 的案例。
 - 搬移／刪除前核對「原案例與 assertions → 保留案例 → production consumer」，不只比名稱或 leaf 數。保留正例及真正不同的權限、原子性、重試、存檔損壞、臨界邊界與正式 Game call path 的唯一 regression；不要為省數量刪近期修復的 regression。把 200 行的 `it` 搬到正確檔案不等於整理完成。
 - 重要邏輯刪改需指出保留的 owner 與測試，沒有等效保護就明列風險；低風險重複以 suite／能力說明取捨即可。
