@@ -77,7 +77,7 @@ describe('TargetSearchKernel (Web Worker targeting & ballistic LOS)', () => {
       ActorFlag.ALIVE | ActorFlag.FACTION_ENEMY,
     ])
     const sectorAndGate = new Uint8Array(count)
-    const alertRange = new Float32Array(count)
+    const queryValue = new Float32Array(count)
     const currentTargetIdx = new Int32Array([1, -1, -1, -1])
     const rangedSpeed = new Float32Array([35, 0, 0, 0])
     const rangedMaxDist = new Float32Array([60, 0, 0, 0])
@@ -95,7 +95,7 @@ describe('TargetSearchKernel (Web Worker targeting & ballistic LOS)', () => {
       posXYZ,
       flags,
       sectorAndGate,
-      alertRange,
+      queryValue,
       currentTargetIdx,
       rangedSpeed,
       rangedMaxDist,
@@ -163,7 +163,7 @@ describe('TargetSearchKernel (Web Worker targeting & ballistic LOS)', () => {
       posXYZ,
       flags,
       sectorAndGate,
-      alertRange: new Float32Array(count),
+      queryValue: new Float32Array(count),
       currentTargetIdx: new Int32Array([-1, -1, -1]),
       rangedSpeed: new Float32Array(count),
       rangedMaxDist: new Float32Array(count),
@@ -192,6 +192,37 @@ describe('TargetSearchKernel (Web Worker targeting & ballistic LOS)', () => {
     // After gate 0 breaches (mask bit 0), interior defender 1 becomes targetable (priority 0/1)
     kernel.solveSlice(makeReq(1), outTargets, outNearest, outSight, outVisible)
     expect(outTargets[0]).toBe(1)
+  })
+
+  it('charges whoever is ahead of a rider, skips those behind once he rides through, and hunts eagles before closer foot', () => {
+    const dyn = createDynamicPack()
+    const enemy = ActorFlag.ALIVE | ActorFlag.FACTION_ENEMY
+    // 0: rider facing +Z; 1: eagle; 2: foot behind at 6 m; 3: foot ahead at 12 m; 4: flying enemy ahead at 30 m
+    const posXYZ = new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, -6, 0, 0, 12, 0, 0, 30])
+    const flags = new Uint32Array([
+      ActorFlag.ALIVE | ActorFlag.QUERY_NEAREST_HOSTILE | ActorFlag.QUERY_CHARGE,
+      ActorFlag.ALIVE | ActorFlag.FLYING | ActorFlag.ELEVATED_OR_FLYING | ActorFlag.AIRBORNE | ActorFlag.QUERY_EAGLE,
+      enemy, enemy, enemy | ActorFlag.FLYING | ActorFlag.ELEVATED_OR_FLYING | ActorFlag.AIRBORNE,
+    ])
+    const count = 5, kernel = new TargetSearchKernel(), queryValue = new Float32Array([0, 80, 0, 0, 0])
+    const solve = (): number[] => {
+      const targets = new Int32Array(count)
+      kernel.solveSlice({
+        type: 'solve', epoch: 1, workerIndex: 0, count, startIndex: 0, endIndex: count, gateBreachedMask: 0,
+        obstacleRevision: -1, dynObstacleCount: 0, posXYZ, flags, sectorAndGate: new Uint8Array(count), queryValue,
+        currentTargetIdx: new Int32Array(count).fill(-1), rangedSpeed: new Float32Array(count), rangedMaxDist: new Float32Array(count),
+        dynBounds: dyn.bounds, dynSubBoxStart: dyn.subBoxStart, dynSubBoxCount: dyn.subBoxCount,
+        dynSubBoxes: dyn.subBoxes, dynMatrixIndex: dyn.matrixIndex, dynMatrices: dyn.matrices,
+      }, targets, new Float32Array(count), new Uint8Array(count), new Int32Array(count))
+      return [targets[0], targets[1]]
+    }
+    // Ahead at 12 m scores 7.2, behind at 6 m scores 33.
+    expect(solve()).toEqual([3, 4])
+    flags[3] = 0
+    expect(solve()[0]).toBe(2)
+    flags[0] |= ActorFlag.PASSTHROUGH
+    queryValue[1] = 20
+    expect(solve()).toEqual([TARGET_RESULT_FALLBACK, 2])
   })
 
   it('resolves entity overlap in EntityCollisionKernel while anchoring bodies against solid walls', () => {

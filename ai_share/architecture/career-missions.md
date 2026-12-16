@@ -93,6 +93,7 @@
 - 戰場控制：各門各自推進、各自計算衝鋒門檻與破門，一門的衝鋒不會帶動別門：該門登城部隊折半時該門城牆守軍衝鋒、門前龜甲折半時該門門後守軍衝鋒；敵方重騎兵依該門攻方傷亡 40%、該門城破或該門騎手被打各自衝鋒（`heavyCavalryChargedGates` 記錄已衝鋒的門）；門旁中央騎兵連依該門拒馬龜甲、該連被打或該門重騎兵衝鋒出擊；預備弓兵在該門攻方剩 100 人時衝鋒。只有城鎮中心守軍看全軍剩餘人數。HUD 顯示所有受攻城門：多門時改成扁寬版面，城門一排並列（窄螢幕 2×2），攻方四組排成兩欄。
 - 玩家看到的文字：任務板說明走 `CommanderMissionCatalog` 的 briefing，士官長台詞與短目標走 `MissionBoardCopy` 的 `commander-full-siege`；指令隊名稱由 `officialCommandHudLabel` 依任務 ID 改用 `resolveCommanderFullSiegeTargetLabel`（1–8 隊為「北門城牆守軍／北門門後守軍」…），不沿用單門的南門隊名。
 - 四門守城（無合作夥伴時）的遠處士兵**不每幀思考**：`NPC.takeOffscreenSiegeStep` 回傳 `null` 表示本幀只累積時間，之後一次以累積的 `dt` 更新。安全且在鏡頭外者每 0.25 秒一次；64 m 外其餘步兵依 `combat/FarThought` 每 0.15 秒一次。**該出手的那一幀必須恢復每幀計算**（放箭與揮砍不得比每幀思考時晚），出手過程、樓梯、墜落與鏡頭內移動者不累積；看不見的近戰揮動例外，只在命中窗口前一幀到窗口結束，以及收招那一幀逐幀計算（`quietSwingSeconds`）；不要拉長追擊間隔，0.3 秒會讓進城變慢；騎兵只在追擊且離目標超過 `FAR_RIDER_CLEARANCE` 時累積，跳過的幀不重複判定衝撞；鏡頭內的遠處追擊者改由 `stepTieredOuterSiege` 在兩次思考之間沿原方向前進。`NPC.update` 內新增以幀計數的等待時，須在跳過的幀一併遞減。
+- 選敵 Worker（`combat/worker/`）：騎兵衝鋒與巨鷹選敵也由 `TargetSearchKernel` 先算，答案晚一幀，主執行緒須用當下位置、敵我與封鎖名單複查，不合格或沒有對象就自行搜尋；騎兵評分公式只放在 `CavalryTargetScore`，兩邊共用。追擊中被擋住的弓兵最多等 3 幀拿 Worker 的可見目標。
 
 ## Game 開場陣形
 
