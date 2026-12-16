@@ -21,6 +21,9 @@ import type { NPC } from '../world/NPC'
  */
 
 const REPORT_SECONDS = .25
+const CAMERA_SYNC_SECONDS = .1
+
+type RelayCameraPose = [px: number, py: number, pz: number, qx: number, qy: number, qz: number, qw: number]
 
 export type RelayPlayerState = CaptainEagleCheckpoint['player'] & {
   mountState?: ActiveCareerMission['mountState']
@@ -88,15 +91,34 @@ export interface CommandRelayHostPort {
 /** Battle side: carries out the page's commands and reports the army back. */
 export class CommandRelayHost {
   private readonly queue: RelayCommand[] = []
-  private readonly unsubscribe: () => void
+  private readonly unsubscribe: Array<() => void>
   private contextId: string | null = null
   private context = 0
   private sent: ArmyHudMember[] = []
   private elapsed = Infinity
   private nextSaveId = 1
+  private cameraPose: RelayCameraPose | null = null
 
   constructor(private readonly port: CommandRelayHostPort, private readonly link: CoopSession) {
-    this.unsubscribe = link.on('armyCommand', message => { this.queue.push(message.c as RelayCommand) })
+    this.unsubscribe = [
+      link.on('armyCommand', message => { this.queue.push(message.c as RelayCommand) }),
+      link.on('relayCamera', message => {
+        const pose = message.c
+        if (Array.isArray(pose) && pose.length === 7 && pose.every(n => typeof n === 'number' && Number.isFinite(n))) {
+          this.cameraPose = pose as RelayCameraPose
+        }
+      }),
+    ]
+  }
+
+  /** Apply the page camera's latest pose so frustum culling and occlusion match single-player. */
+  applyCamera(camera: THREE.Camera): boolean {
+    if (!this.cameraPose) return false
+    const [px, py, pz, qx, qy, qz, qw] = this.cameraPose
+    camera.position.set(px, py, pz)
+    camera.quaternion.set(qx, qy, qz, qw)
+    camera.updateMatrixWorld()
+    return true
   }
 
   /** Call where the scene reads its own command menu, so orders reach the same frame the menu would. */
@@ -124,7 +146,7 @@ export class CommandRelayHost {
     this.link.send({ t: 'relaySave', s: payload })
   }
 
-  dispose(): void { this.unsubscribe() }
+  dispose(): void { for (const off of this.unsubscribe) off() }
 
   private run(command: RelayCommand): boolean {
     if (command.kind === 'start') { this.port.startBattle(); return true }
@@ -207,6 +229,7 @@ export class CommandRelayGuest {
   private readonly unsubscribe: Array<() => void>
   private nextRequestId = 1
   private playerRestored = false
+  private cameraElapsed = Infinity
 
   constructor(private readonly link: CoopSession, private readonly mirrors: () => readonly NPC[],
     onReport: () => void, onRefused: (kind: string) => void,
@@ -263,6 +286,15 @@ export class CommandRelayGuest {
 
   requestReturnToTown(): void {
     this.send({ kind: 'returnToTown', requestId: this.nextRequestId++ })
+  }
+
+  /** Send the page camera pose to the simulation worker at a light cadence so offscreen culling matches view. */
+  syncCamera(camera: THREE.Camera, dt: number): void {
+    this.cameraElapsed += dt
+    if (this.cameraElapsed < CAMERA_SYNC_SECONDS) return
+    this.cameraElapsed = 0
+    const p = camera.position, q = camera.quaternion
+    this.link.send({ t: 'relayCamera', c: [p.x, p.y, p.z, q.x, q.y, q.z, q.w] })
   }
 
   dispose(): void { for (const off of this.unsubscribe) off() }
