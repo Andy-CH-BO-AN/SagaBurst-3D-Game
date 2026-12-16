@@ -21,6 +21,8 @@ export interface ProjectileTargetGroups<T> { readonly groups: readonly (readonly
 /** Every hittable primitive (body, limbs, shield, seat) lies within this distance of its target origin;
  * mount colliders add their own combat radius. */
 const TARGET_REACH = 4
+/** On foot an outstretched arm with its shield stays this close to the body's vertical axis. */
+const FOOT_REACH = 2.2
 
 type IndexedTarget = PhysicalCombatTarget & {
   combatRadius?: number
@@ -171,6 +173,15 @@ function segmentPointDistanceSq(from: Vector3, to: Vector3, point: Vector3): num
   return ex * ex + ey * ey + ez * ez
 }
 
+/** Squared distance between the segment and the vertical line through `point`. */
+function segmentAxisDistanceSq(from: Vector3, to: Vector3, point: Vector3): number {
+  const dx = to.x - from.x, dz = to.z - from.z, px = point.x - from.x, pz = point.z - from.z
+  const lengthSq = dx * dx + dz * dz
+  const t = lengthSq > 0 ? Math.min(1, Math.max(0, (px * dx + pz * dz) / lengthSq)) : 0
+  const ex = px - dx * t, ez = pz - dz * t
+  return ex * ex + ez * ez
+}
+
 export type ProjectileContact<T> =
   | { kind: 'terrain' | 'practice'; point: Vector3 }
   | { kind: 'obstacle'; obstacle: ObstacleData; point: Vector3 }
@@ -250,7 +261,9 @@ export class ProjectileContactQuery {
       : 'groups' in targets ? targets.groups : [targets]
     for (const group of groups) for (const target of group) {
       const reach = targetReach(target)
-      if (segmentPointDistanceSq(from, to, target.group.position) > reach * reach || !input.acceptsTarget(target)) continue
+      if (segmentPointDistanceSq(from, to, target.group.position) > reach * reach) continue
+      if (!target.mountCollider && !target.isMounted && segmentAxisDistanceSq(from, to, target.group.position) > FOOT_REACH * FOOT_REACH) continue
+      if (!input.acceptsTarget(target)) continue
       if (traceCombatSegment(target, from, to, this.candidate) && this.candidate.time * scale < nearest) {
         nearest = this.candidate.time * scale; actor = target; kind = 'actor'
         Object.assign(this.best, this.candidate)

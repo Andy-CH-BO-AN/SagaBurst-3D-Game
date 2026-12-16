@@ -188,6 +188,8 @@ export interface PhysicalCombatTarget {
   bodyHitNodes?: readonly THREE.Object3D[]
   /** Skull-base bone; projectile headshots are measured from it so each body's real height counts. */
   headHitNode?: THREE.Object3D
+  /** Called before the bones are measured: an unseen body may be behind its own animation clock. */
+  settlePose?(): void
   shield?: ShieldState
   shieldCollider?: ShieldCollider
   mount?: Mount | null
@@ -212,6 +214,7 @@ export function isHeadshotContact(target: PhysicalCombatTarget, pointY: number):
   if (target.mountCollider || (target.mount ?? target.currentMount)?.isFlyingMount) return false
   const head = target.headHitNode
   if (!head) return pointY - target.group.position.y - (target.bodyBaseOffset ?? 0) >= HEADSHOT_MIN_HEIGHT
+  target.settlePose?.()
   // Once per landed shot: the posed bone, so a tall Viking, a short Roman and a seated rider each use their own head.
   head.updateWorldMatrix(true, false)
   const headY = headPoint.setFromMatrixPosition(head.matrixWorld).y
@@ -229,6 +232,7 @@ const chainNodes: THREE.Object3D[] = []
 let preparedHeadY = NaN
 let preparedMount: Mount | null = null
 function prepareTarget(target: PhysicalCombatTarget): void {
+  target.settlePose?.()
   limbCount = Math.min(limbCenters.length, target.bodyHitNodes?.length ?? 0)
   const head = target.headHitNode
   let chainCount = 0

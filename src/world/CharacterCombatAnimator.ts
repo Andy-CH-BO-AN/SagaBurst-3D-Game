@@ -211,6 +211,7 @@ export class CharacterCombatAnimator {
 
   setVisualSleep(sleep: boolean): void {
     if (this.visualSleep === sleep) return
+    if (!sleep) this.settlePose()
     this.visualSleep = sleep
     this.rig.animation?.setUnseen?.(sleep)
     if (!sleep) {
@@ -384,7 +385,59 @@ export class CharacterCombatAnimator {
     this.poseIdle()
   }
 
-  update(dt: number, cameraDistance = 0, inFrustum = true): CombatAnimationEvents {
+  private beginActionPose(mounted: boolean, poseAction: CombatAction, poseElapsed: number, continuous: boolean): void {
+    setSwordMountedAttachment(this.meleePivot, mounted, mounted ? axeCarryWeight(poseAction, poseElapsed) : 0, this.usesTwoHandedAxeCarry, poseAction, axeCarryWeight(poseAction, poseElapsed), continuous, axeRecoveryWeight(poseAction, poseElapsed, continuous))
+    if (this.rig.mittenHands) {
+      this.equipmentPatch.rightGrip = this.lanceEquipped || this.action === 'pilumThrow' || holdsVisibleMesh(this.meleePivot)
+      this.equipmentPatch.leftGrip = holdsVisibleMesh(this.bowPivot)
+    }
+    this.equipmentPatch.punchClip = this.isPunchClip
+    this.equipmentPatch.action = poseAction
+    this.equipmentPatch.elapsed = poseElapsed
+    this.equipmentPatch.continuousAxeAction = continuous
+    this.equipmentPatch.lance = this.lanceEquipped
+    this.equipmentPatch.actualSword = this.hasEquippedSword
+    this.equipmentPatch.swordGripSections = this.hasEquippedSword ? this.meleePivot.userData.weaponGripSections : undefined
+    this.equipmentPatch.carryWeapon = this.meleePivot.visible && this.meleePivot.userData.swordAttachmentOwned ? this.meleePivot.userData.axeVisual ? 'axe' : 'sword' : undefined
+    this.rig.animation?.setEquipmentState?.(this.equipmentPatch)
+  }
+
+  /** Sockets that follow the evaluated pose are placed after it. */
+  private endActionPose(mounted: boolean, poseAction: CombatAction, poseElapsed: number, continuous: boolean): void {
+    if (this.ownsAxeContact && this.meleePivot.userData.axeVisual) return
+    if (!this.meleePivot.userData.authoredAxeSocket && !this.meleePivot.userData.authoredAxe1Socket && !this.meleePivot.userData.forwardAxeCarryRoot) return
+    setSwordMountedAttachment(this.meleePivot, mounted,
+      mounted ? axeCarryWeight(poseAction, poseElapsed) : 0, this.usesTwoHandedAxeCarry, poseAction, axeCarryWeight(poseAction, poseElapsed), continuous, axeRecoveryWeight(poseAction, poseElapsed, continuous))
+  }
+
+  /** Brings an unseen swing's bones and weapon up to its clock, before anything measures them. */
+  settlePose(): void {
+    if (!this.rig.animation?.owesPose) return
+    const elapsed = this.poseTime(this.elapsed), continuous = this.usesContinuousAxeCarry
+    this.beginActionPose(false, this.action, elapsed, continuous)
+    this.rig.animation.settleOwedPose?.()
+    this.endActionPose(false, this.action, elapsed, continuous)
+  }
+
+  /** Whether a step of at most `dt` can touch the part of the swing that lands a hit. */
+  mayHitWithin(dt: number): boolean {
+    if (!this.isMeleeAction) return false
+    const profile = COMBAT_ANIMATION_PROFILES[this.action], timing = this.meleeTiming
+    const start = timing?.activeStart ?? profile.windup, end = timing?.activeEnd ?? profile.windup + profile.active
+    const contact = this.meleeContactTime
+    return this.elapsed + dt * this.actionTimeScale >= Math.min(start, contact) - 1e-6 && this.elapsed <= Math.max(end, contact)
+  }
+
+  private get meleeContactTime(): number {
+    const profile = COMBAT_ANIMATION_PROFILES[this.action]
+    const isLance = this.action === 'lanceThrust' || this.action === 'mountedLance'
+    return this.meleeTiming?.hit ?? (this.action === 'axeAttack1H' || this.action === 'axeAttack2H'
+      ? AXE_HIT_TIMES[this.action]
+      : Math.round((profile.windup + profile.active * (isLance ? 0.9 : 0.8)) * 1e9) / 1e9)
+  }
+
+  /** `weaponRead`: the caller measures the weapon or fists on this step, so an unseen swing must be posed. */
+  update(dt: number, cameraDistance = 0, inFrustum = true, weaponRead = true): CombatAnimationEvents {
     this.events.hitActiveStarted = false
     this.events.projectileRelease = false
     this.events.actionCompleted = false
@@ -402,30 +455,17 @@ export class CharacterCombatAnimator {
     const poseElapsed = canceledPose ? this.canceledAxePose : this.poseTime(this.elapsed + actionDt)
     const continuous = canceledPose || this.usesContinuousAxeCarry
     const offFrustumSleep = !inFrustum && cameraDistance > OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE && !this.isMeleeAction && !canceledPose
-    if (!offFrustumSleep) {
-      setSwordMountedAttachment(this.meleePivot, mounted, mounted ? axeCarryWeight(poseAction, poseElapsed) : 0, this.usesTwoHandedAxeCarry, poseAction, axeCarryWeight(poseAction, poseElapsed), continuous, axeRecoveryWeight(poseAction, poseElapsed, continuous))
-      if (this.rig.mittenHands) {
-        this.equipmentPatch.rightGrip = this.lanceEquipped || this.action === 'pilumThrow' || holdsVisibleMesh(this.meleePivot)
-        this.equipmentPatch.leftGrip = holdsVisibleMesh(this.bowPivot)
-      }
-      this.equipmentPatch.punchClip = this.isPunchClip
-      this.equipmentPatch.action = poseAction
-      this.equipmentPatch.elapsed = poseElapsed
-      this.equipmentPatch.continuousAxeAction = continuous
-      this.equipmentPatch.lance = this.lanceEquipped
-      this.equipmentPatch.actualSword = this.hasEquippedSword
-      this.equipmentPatch.swordGripSections = this.hasEquippedSword ? this.meleePivot.userData.weaponGripSections : undefined
-      this.equipmentPatch.carryWeapon = this.meleePivot.visible && this.meleePivot.userData.swordAttachmentOwned ? this.meleePivot.userData.axeVisual ? 'axe' : 'sword' : undefined
-      this.rig.animation?.setEquipmentState?.(this.equipmentPatch)
-    }
+    // The swing still runs on its own clock; only its bones wait.
+    const owed = !weaponRead && this.visualSleep && this.isMeleeAction && this.ownership === 'clip' && !this.isPunchClip
+      && !mounted && !canceledPose && this.rig.animation?.owePose?.(dt) === true
+    if (!offFrustumSleep && !owed) this.beginActionPose(mounted, poseAction, poseElapsed, continuous)
     // Melee sockets drive physical collision, so their pose must follow the
-    // action clock every frame, including fast T4 attacks. Idle/ranged may throttle.
+    // action clock on every frame that reads them, including fast T4 attacks. Idle/ranged may throttle.
     if (this.isPunchClip) this.advancePunchClip(dt, actionDt)
-    else this.rig.animation?.update(dt, this.isMeleeAction || canceledPose ? 0 : cameraDistance, this.isMeleeAction || canceledPose ? true : inFrustum)
+    else if (!owed) this.rig.animation?.update(dt, this.isMeleeAction || canceledPose ? 0 : cameraDistance, this.isMeleeAction || canceledPose ? true : inFrustum)
     // Animated sockets and forward axe carry follow the evaluated pose and
     // LOD proxy, before this tick's hit/contact evaluation.
-    if (!offFrustumSleep && !(this.ownsAxeContact && this.meleePivot.userData.axeVisual) && (this.meleePivot.userData.authoredAxeSocket || this.meleePivot.userData.authoredAxe1Socket || this.meleePivot.userData.forwardAxeCarryRoot)) setSwordMountedAttachment(this.meleePivot, mounted,
-      mounted ? axeCarryWeight(poseAction, poseElapsed) : 0, this.usesTwoHandedAxeCarry, poseAction, axeCarryWeight(poseAction, poseElapsed), continuous, axeRecoveryWeight(poseAction, poseElapsed, continuous))
+    if (!offFrustumSleep && !owed) this.endActionPose(mounted, poseAction, poseElapsed, continuous)
     if (canceledPose && this.canceledAxePose >= .48) {
       this.clearCanceledAxePose()
       setSwordMountedAttachment(this.meleePivot, mounted, mounted ? 1 : 0, this.usesTwoHandedAxeCarry)
@@ -469,10 +509,7 @@ export class CharacterCombatAnimator {
         this.rig.animation?.markSkeletonDirty?.()
       }
     } else {
-      const isLance = this.action === 'lanceThrust' || this.action === 'mountedLance'
-      const contactTime = this.meleeTiming?.hit ?? (this.action === 'axeAttack1H' || this.action === 'axeAttack2H'
-        ? AXE_HIT_TIMES[this.action]
-        : Math.round((profile.windup + profile.active * (isLance ? 0.9 : 0.8)) * 1e9) / 1e9)
+      const contactTime = this.meleeContactTime
       if (previous < contactTime && this.elapsed >= contactTime) {
         this.events.hitActiveStarted = true
       }

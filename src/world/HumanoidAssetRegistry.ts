@@ -812,6 +812,36 @@ export class MixerController implements HumanoidAnimationController {
     this.settleUnseenGait()
   }
 
+  /** Seconds of the running clip an unseen body has not been posed for. */
+  private owedSeconds = 0
+  get owesPose(): boolean { return this.owedSeconds > 0 }
+
+  owePose(dt: number): boolean {
+    if (!this.unseen || this.mixers.length !== 1 || !(dt > 0)) return false
+    if (this.owedSeconds === 0) { this.flushDeferredSeek(); this.settleUnseenGait() }
+    this.owedSeconds += dt
+    return true
+  }
+
+  settleOwedPose(): void {
+    if (this.owedSeconds === 0) return
+    const owed = this.owedSeconds
+    this.owedSeconds = 0
+    this.update(owed)
+  }
+
+  /** Another clip takes over: its crossfade needs the saved clip time, not the pose it would have shown. */
+  private spendOwedOnClip(): void {
+    const step = this.farCadence.advance(this.owedSeconds, 0) ?? this.owedSeconds
+    this.owedSeconds = 0
+    this.seekPending += step
+    this.wasInFrustum = true
+    this.lastCameraDistance = 0
+    this.restoreEquipment(true)
+    this.mixers[0].update(step)
+    this.transitionRemaining = Math.max(0, this.transitionRemaining - step)
+  }
+
   private settleUnseenGait(): void {
     const gait = this.unseenGait
     if (!gait) return
@@ -967,6 +997,7 @@ export class MixerController implements HumanoidAnimationController {
    * pose); bones the clip does not animate keep their current local pose.
    */
   deathFallOffset(head: THREE.Object3D, out: THREE.Vector3): boolean {
+    this.settleOwedPose()
     const clip = this.actions.get('death')?.[0]?.getClip()
     const root = this.mixers[0]?.getRoot() as THREE.Object3D | undefined
     if (!clip || !root) return false
@@ -1135,6 +1166,7 @@ export class MixerController implements HumanoidAnimationController {
   }
 
   private startClip(state: HumanoidAnimationState, options: HumanoidAnimationPlayOptions): boolean {
+    if (this.owedSeconds > 0 && state !== this.current && this.inertialTransitions.length === 0 && this.has(state)) this.spendOwedOnClip()
     this.flushDeferredSeek()
     this.seekedState = null
     if (state === 'death') for (const action of this.hitReactions) action.stop()
@@ -1252,6 +1284,7 @@ export class MixerController implements HumanoidAnimationController {
 
   /** Runs a deferred seek's sample exactly as seek would have, before anything else touches the pose. */
   private flushDeferredSeek(): void {
+    this.settleOwedPose()
     if (!this.deferredSeek) return
     this.deferredSeek = false
     this.restoreEquipment(true)
@@ -1278,6 +1311,10 @@ export class MixerController implements HumanoidAnimationController {
   }
 
   update(dt: number, cameraDistance = 0, inFrustum = true): void {
+    if (this.owedSeconds > 0) {
+      // An unthrottled update evaluates the saved time in the same sample.
+      if (dt > 0 && cameraDistance === 0 && inFrustum) { dt += this.owedSeconds; this.owedSeconds = 0 } else this.settleOwedPose()
+    }
     this.lastCameraDistance = cameraDistance
     if (!Number.isFinite(dt) || dt < 0) { this.flushDeferredSeek(); return }
     const enteredFrustum = !this.wasInFrustum && inFrustum

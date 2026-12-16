@@ -384,6 +384,7 @@ export class CombatTargetWorkerPool {
       }
 
       let f = ActorFlag.ALIVE | cached.terrainFlags
+      // combat-faction: packs the actor's side for the worker; it decides no hostility here.
       if (actor.faction === Faction.ENEMY) f |= ActorFlag.FACTION_ENEMY
       const isFlying = Boolean(actor.mount?.isFlyingMount)
       if (isFlying) f |= ActorFlag.FLYING
