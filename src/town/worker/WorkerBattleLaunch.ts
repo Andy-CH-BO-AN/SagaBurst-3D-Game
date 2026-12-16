@@ -92,6 +92,16 @@ function snapshotStorage(storage: Storage): Record<string, string> {
   return out
 }
 
+function hasExternalGuestLaunch(): boolean {
+  const raw = sessionStorage.getItem(GUEST_LAUNCH_KEY)
+  if (raw === null) return false
+  try {
+    const parsed = JSON.parse(raw) as { id?: unknown }
+    if (parsed?.id === WORKER_BATTLE_LAUNCH_ID) return false
+  } catch { /* Treat malformed launch marker as external. */ }
+  return true
+}
+
 /**
  * Called at top-level startup before `coopSession().init()`.
  * When the stored Career is in a single-player four-gate defense, spins up the simulation worker,
@@ -105,7 +115,7 @@ export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise
     townEntry: sessionStorage.getItem(townEntryKey) === '1',
     search: window.location.search,
     hasCoopLink: sessionStorage.getItem(COOP_LINK_KEY) !== null,
-    hasGuestLaunch: sessionStorage.getItem(GUEST_LAUNCH_KEY) !== null,
+    hasGuestLaunch: hasExternalGuestLaunch(),
     hasWindowCoop: Boolean((window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop),
     supportsWorker: typeof Worker !== 'undefined',
   })

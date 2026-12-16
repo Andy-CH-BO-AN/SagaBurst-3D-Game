@@ -1488,6 +1488,15 @@ export class TownScene {
 
   private relayedProxyInitialized = false
 
+  private killRelayedHostPlayer(): void {
+    if (this.player.dead) return
+    const wasSpectator = this.player.spectatorOnly
+    this.player.spectatorOnly = false
+    this.player.dismountFromMount()
+    this.player.takeDamage(this.player.maxHp * 100, this.hp)
+    this.player.spectatorOnly = wasSpectator
+  }
+
   /** Relay host: this scene's own player stands where the page's does, so Follow and formations trail it. */
   private leadFromRelayedPlayer(): void {
     const body = this.relayedPlayerProxy()
@@ -1503,8 +1512,7 @@ export class TownScene {
     this.player.group.position.y += PLAYER_FOOT_OFFSET
     this.player.faceDirection(Math.sin(yaw), Math.cos(yaw))
     if (body.dead && !this.player.dead) {
-      this.player.dismountFromMount()
-      this.player.takeDamage(this.player.maxHp * 100, this.hp)
+      this.killRelayedHostPlayer()
     } else if (!body.dead && !this.player.dead) {
       this.player.setHp(Math.min(this.player.maxHp, Math.max(1, body.hp)))
     }
@@ -1552,10 +1560,7 @@ export class TownScene {
     this.player.position.set(p.x, p.y ?? getTerrainHeight(p.x, p.z) + .9, p.z)
     this.player.faceDirection(Math.sin(p.yaw), Math.cos(p.yaw))
     if (saved.dead) {
-      if (!this.player.dead) {
-        this.player.dismountFromMount()
-        this.player.takeDamage(this.player.maxHp * 100, this.hp)
-      }
+      this.killRelayedHostPlayer()
     } else if (!this.player.dead) {
       this.player.setHp(saved.hp)
     }
@@ -1635,7 +1640,12 @@ export class TownScene {
     this.player.setArrowCount(saved.ammo)
     if (saved.shieldDurability) this.player.shield.restoreDurability(saved.shieldDurability)
     else this.player.shield.shieldImpactRemaining = Math.min(this.player.shield.shieldImpactMax, saved.shieldImpact)
-    const mount = this.player.currentMount ?? this.careerMounts.activeMount
+    let mount = this.player.currentMount ?? this.careerMounts.activeMount
+    if (!mount && saved.mount) {
+      const mountId = saved.mountState?.activeMountId ?? this.profile.selectedMountId
+      if (mountId) this.careerMounts.activate(mountId)
+      mount = this.player.currentMount ?? this.careerMounts.activeMount
+    }
     if (mount && saved.mount) {
       mount.restoreArmor(saved.mount.armorImpactRemaining)
       const mp = saved.mount.position
@@ -5350,7 +5360,8 @@ export class TownScene {
    * captured into it, unlike the ordinary Town commit.
    */
   private commitCoopGuestProfile(profile: CareerProfile): boolean {
-    if (this.relayedArmy) return false
+    // In worker relay, equipment/mount changes stay in memory until manual save or settlement persists from the worker.
+    if (this.relayedArmy) { this.profile = cloneCareerProfile(profile); return true }
     if (!this.coopOwnSave) { this.notice = '這台電腦沒有生涯存檔，也還沒選出征身分，合作時不能用城鎮服務。'; return false }
     const latest = this.store.loadChecked()
     if (latest.error || !latest.profile || latest.profile.tutorial?.careerId !== this.profile.tutorial?.careerId
