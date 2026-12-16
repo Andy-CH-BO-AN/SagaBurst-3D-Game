@@ -212,6 +212,7 @@ export class CharacterCombatAnimator {
   setVisualSleep(sleep: boolean): void {
     if (this.visualSleep === sleep) return
     this.visualSleep = sleep
+    this.rig.animation?.setUnseen?.(sleep)
     if (!sleep) {
       this.cachedEquipmentValid = false
       this.cachedShieldRaised = null

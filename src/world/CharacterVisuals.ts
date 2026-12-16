@@ -93,6 +93,8 @@ export interface HumanoidAnimationController {
   isDeathSettled?(): boolean
   update(dt: number, cameraDistance?: number, inFrustum?: boolean): void
   stop(): void
+  /** Nobody can see this body: changes of gait and the steps of a bow draw wait until it is seen or must act. */
+  setUnseen?(unseen: boolean): void
 }
 
 /** Contacts are in clip seconds (== action seconds at timeScale 1); one damage event per entry. */
