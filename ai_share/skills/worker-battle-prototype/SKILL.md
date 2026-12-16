@@ -30,7 +30,7 @@ description: 開發與驗證 SagaBurst「戰鬥在 Web Worker 模擬、頁面只
 
 ### 環境與載入
 
-- **改檔後重開 dev server。** Vite 會替改過的模組加 `?t=`，同一模組可能載入兩份，靜態設定只寫到其中一份。症狀：`HumanoidAssetRegistry.undrawn` 沒生效、出現 `not preloaded`、頁面人數比主機少。先重開再查程式。
+- **改檔後重開 dev server。** Vite 會替改過的模組加 `?t=`，同一模組可能載入兩份，靜態設定只寫到其中一份。症狀：`HumanoidAssetRegistry.undrawn` 沒生效、出現 `not preloaded`、頁面人數比主機少。先重開再查程式。開 Vite 用 `npx vite --port 5199 --strictPort --host 127.0.0.1`（**不要加 `--open false`**，Vite CLI 會把 `false` 當成路徑 `/false` 用系統預設瀏覽器開啟分頁；`vite.config.ts` 預設已關閉自動開啟瀏覽器）。
 - **Worker 載入人物之前先設 `HumanoidAssetRegistry.undrawn = true`**，否則會多建不需要的骨架與外觀。Worker 也不必載入壓縮貼圖。
 - **頁面不要自己再建守軍。** 建場景用的那份存檔要拿掉 `activeMission`，士兵由 Worker 送來；Worker 用的存檔保留任務。
 - **頁面要先預載敵我英雄模型。** 少了會出現 `could not mirror actor … not preloaded for …`，士兵直接缺席。
