@@ -341,6 +341,7 @@ putGlobal('sagaburstCoop', {
   leave: async () => {},
   onState: () => () => {},
   onMessage: (fn: FrameListener) => { frameListeners.add(fn); return () => frameListeners.delete(fn) },
+  post(message: unknown) { postToPage({ message }) },
   send(frame: string | Uint8Array) {
     if (typeof frame === 'string') {
       postToPage({ frame: `0${frame.slice(1)}` })

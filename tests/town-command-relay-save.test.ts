@@ -22,6 +22,7 @@ function createLinkedPair(): { host: CoopSession; guest: CoopSession } {
   const host = {
     on: (type: string, fn: (message: CoopMessage, from: number) => void) => subscribe(hostListeners, type, fn),
     send: (message: CoopMessage) => deliver(guestListeners, message, 0),
+    sendLarge: (message: CoopMessage) => deliver(guestListeners, message, 0),
   } as unknown as CoopSession
   const guest = {
     on: (type: string, fn: (message: CoopMessage, from: number) => void) => subscribe(guestListeners, type, fn),

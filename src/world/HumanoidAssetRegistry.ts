@@ -27,6 +27,7 @@ import { createRuntimeGltfLoader } from './RuntimeGltfLoader'
 import { allegianceRimWarmupLevel, applyAllegianceRimWarmup } from '../rendering/AllegianceRimLight'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js'
+import { cloneActorModel, shareParsedTrackNames } from './ActorSkeleton'
 import { createEquipmentSocketProxies } from './HumanoidEquipmentSockets'
 import { normalizeBowHandClips, prepareBowGripShape } from './CanonicalBowGripPose'
 import type { HandGripFrame } from './BowAttachmentContract'
@@ -245,6 +246,8 @@ export function resolveHumanoidAssetId(config: CharacterVisualConfig, assetId?: 
 }
 
 interface HumanoidTemplate {
+  /** Shared by every body made from this template, by how it was asked for. */
+  clipLibraries?: Map<string, ClipLibrary>
   manifest: HumanoidAssetManifest
   levels: GLTF[]
   animationClips?: THREE.AnimationClip[][]
@@ -751,24 +754,81 @@ function derivedClip(cache: WeakMap<THREE.AnimationClip, THREE.AnimationClip>, s
   return clip
 }
 
+type ClipSources<K extends string> = Map<K, { level: number; clip: () => THREE.AnimationClip }[]>
+
+/** What a rig can play. Built once for an asset and shared by all its bodies; each body binds only what it plays. */
+export interface ClipLibrary {
+  actions: ClipSources<HumanoidAnimationState>
+  rawActions: ClipSources<HumanoidAnimationState>
+  bowLegs: ClipSources<'idle' | 'walk' | 'run'>
+  hit: ClipSources<'hit'>
+  durations: ReadonlyMap<HumanoidAnimationState, number>
+  /** Per level, the bones any clip moves; only for rigs with an inertial two-handed axe. */
+  inertialBones: readonly (readonly string[])[]
+}
+
+function addClip<K extends string>(sources: ClipSources<K>, name: K, level: number, clip: () => THREE.AnimationClip): void {
+  const known = sources.get(name)
+  if (known) known.push({ level, clip })
+  else sources.set(name, [{ level, clip }])
+}
+
+function buildClipLibrary(mixers: readonly THREE.AnimationMixer[], clipsPerLevel: THREE.AnimationClip[][], rawClipsPerLevel: THREE.AnimationClip[][], inertialAxe: boolean): ClipLibrary {
+  const sameRaw = rawClipsPerLevel === clipsPerLevel
+  clipsPerLevel = withFallbackDeath(mixers, clipsPerLevel)
+  rawClipsPerLevel = sameRaw ? clipsPerLevel : withFallbackDeath(mixers, rawClipsPerLevel)
+  const actions: ClipLibrary['actions'] = new Map(), rawActions: ClipLibrary['rawActions'] = new Map()
+  const bowLegs: ClipLibrary['bowLegs'] = new Map(), hit: ClipLibrary['hit'] = new Map(), durations = new Map<HumanoidAnimationState, number>()
+  const inertialBones = inertialAxe ? mixers.map((_, index) => {
+    const bones = new Set<string>()
+    for (const clip of [...clipsPerLevel[index], ...rawClipsPerLevel[index]]) for (const track of clip.tracks) {
+      const parsed = THREE.PropertyBinding.parseTrackName(track.name)
+      if (!['position', 'quaternion', 'scale'].includes(parsed.propertyName)) continue
+      if (parsed.objectName || parsed.propertyIndex) throw new Error(`Unsupported inertial pose track: ${track.name}`)
+      bones.add(parsed.nodeName)
+    }
+    return [...bones]
+  }) : []
+  mixers.forEach((_, index) => {
+    const source = clipsPerLevel[index].find(clip => clip.name === 'hit')
+    if (!source) return
+    addClip(hit, 'hit', index, () => derivedClip(hitOverlayClips, source, () => {
+      const clip = new THREE.AnimationClip('hit-overlay', source.duration, source.tracks.filter(track => /^(spine|chest|upper_chest|neck|head|clavicle_|upper_arm_|lower_arm_|hand_|LeftHand|RightHand)/.test(track.name)).map(track => track.clone()))
+      return THREE.AnimationUtils.makeClipAdditive(clip, 0, clip, 30)
+    }))
+  })
+  const names = new Set(clipsPerLevel.flatMap((clips) => clips.map((clip) => clip.name as HumanoidAnimationState)))
+  for (const name of names) {
+    mixers.forEach((_, index) => {
+      const raw = rawClipsPerLevel[index].find((candidate) => candidate.name === name)
+      if (raw) addClip(rawActions, name, index, () => raw)
+      const clip = clipsPerLevel[index].find((candidate) => candidate.name === name)
+      if (!clip) return
+      if (name === 'idle' || name === 'walk' || name === 'run') addClip(bowLegs, name, index, () => derivedClip(legClips, clip,
+        () => new THREE.AnimationClip(`${name}:bowLegs`, clip.duration, clip.tracks.filter(isLegTrack))))
+      const upperBow = name === 'bowLoad' || name === 'bowHold' || name === 'bowRelease'
+      addClip(actions, name, index, upperBow ? () => derivedClip(upperBodyClips, clip, () => clip.tracks.some(isLegTrack)
+        ? new THREE.AnimationClip(clip.name, clip.duration, clip.tracks.filter(track => !isLegTrack(track))) : clip) : () => clip)
+    })
+    const duration = clipsPerLevel[0].find((clip) => clip.name === name)?.duration
+    if (duration !== undefined) durations.set(name, duration)
+  }
+  return { actions, rawActions, bowLegs, hit, durations, inertialBones }
+}
+
 /**
  * Binds a clip to a body the first time that body plays it. Each bound clip costs a keyframe reader per
  * bone, and a soldier only ever plays a few of the clips its rig knows.
  */
 class ClipActions<K extends string> {
-  private readonly sources = new Map<K, { mixer: THREE.AnimationMixer; clip: () => THREE.AnimationClip }[]>()
   private readonly bound = new Map<K, THREE.AnimationAction[]>()
 
-  add(name: K, mixer: THREE.AnimationMixer, clip: () => THREE.AnimationClip): void {
-    const sources = this.sources.get(name)
-    if (sources) sources.push({ mixer, clip })
-    else this.sources.set(name, [{ mixer, clip }])
-  }
+  constructor(private readonly mixers: readonly THREE.AnimationMixer[], private readonly sources: ClipSources<K>) {}
   count(name: K): number { return this.sources.get(name)?.length ?? 0 }
   clip(name: K): THREE.AnimationClip | undefined { return this.sources.get(name)?.[0]?.clip() }
   get(name: K): readonly THREE.AnimationAction[] {
     let actions = this.bound.get(name)
-    if (!actions) this.bound.set(name, actions = (this.sources.get(name) ?? []).map(({ mixer, clip }) => mixer.clipAction(clip())))
+    if (!actions) this.bound.set(name, actions = (this.sources.get(name) ?? []).map(({ level, clip }) => this.mixers[level].clipAction(clip())))
     return actions
   }
   /** Only if this body has played the clip. */
@@ -1041,12 +1101,11 @@ export class MixerController implements HumanoidAnimationController {
   markSkeletonDirty(): void { this.onSkeletonDirty?.() }
   isSkeletonDirty?: () => boolean
   private poseLayersEnabled = true
-  private readonly bowLegActions = new ClipActions<'idle' | 'walk' | 'run'>()
+  private readonly bowLegActions: ClipActions<'idle' | 'walk' | 'run'>
   private bowLegState: 'idle' | 'walk' | 'run' | null = null
-  private readonly actions = new ClipActions<HumanoidAnimationState>()
-  private readonly rawActions = new ClipActions<HumanoidAnimationState>()
+  private readonly actions: ClipActions<HumanoidAnimationState>
+  private readonly rawActions: ClipActions<HumanoidAnimationState>
   private readonly relaxedHands: boolean
-  private readonly durations = new Map<HumanoidAnimationState, number>()
   private readonly meleeTimings = new Map<HumanoidAnimationState, HumanoidMeleeTiming>()
   private readonly punchTimings = new Map<HumanoidAnimationState, HumanoidPunchTiming>()
   private current: HumanoidAnimationState | null = null
@@ -1059,7 +1118,7 @@ export class MixerController implements HumanoidAnimationController {
   private readonly bowMeshes: THREE.SkinnedMesh[] = []
   private readonly swordMeshes: THREE.SkinnedMesh[] = []
   private swordHandEnabled = false
-  private readonly hitReactions = new ClipActions<'hit'>()
+  private readonly hitReactions: ClipActions<'hit'>
 
   /** Authored upper-body recoil is additive: never cancels an AI attack or its hit clock. */
   playHitReaction(): void {
@@ -1112,23 +1171,22 @@ export class MixerController implements HumanoidAnimationController {
     return Number.isFinite(out.x + out.y + out.z)
   }
 
-  constructor(private readonly mixers: THREE.AnimationMixer[], clipsPerLevel: THREE.AnimationClip[][], rawClipsPerLevel = clipsPerLevel, bindings: HumanoidAnimationBinding[] = [], relaxedLeftThumbForward: boolean | 'including-lance' = false) {
-    const sameRaw = rawClipsPerLevel === clipsPerLevel
-    clipsPerLevel = withFallbackDeath(mixers, clipsPerLevel)
-    rawClipsPerLevel = sameRaw ? clipsPerLevel : withFallbackDeath(mixers, rawClipsPerLevel)
+  /** Pass to the next body of the same asset. */
+  readonly library: ClipLibrary
+
+  constructor(private readonly mixers: THREE.AnimationMixer[], clipsPerLevel: THREE.AnimationClip[][], rawClipsPerLevel = clipsPerLevel, bindings: HumanoidAnimationBinding[] = [], relaxedLeftThumbForward: boolean | 'including-lance' = false, library?: ClipLibrary) {
     this.relaxedHands = Boolean(relaxedLeftThumbForward)
     this.inertialAxe = bindings.some(binding => binding.clip === 'axeAttack2H' && binding.attackTransition === 'inertial')
-    this.inertialTransitions = this.inertialAxe ? mixers.map((mixer, index) => {
-      const nodes = new Set<THREE.Object3D>()
-      for (const clip of [...clipsPerLevel[index], ...rawClipsPerLevel[index]]) for (const track of clip.tracks) {
-        const parsed = THREE.PropertyBinding.parseTrackName(track.name)
-        if (!['position', 'quaternion', 'scale'].includes(parsed.propertyName)) continue
-        const node = THREE.PropertyBinding.findNode(mixer.getRoot(), parsed.nodeName) as THREE.Object3D | null
-        if (!node || parsed.objectName || parsed.propertyIndex) throw new Error(`Unsupported inertial pose track: ${track.name}`)
-        nodes.add(node)
-      }
-      return new InertialPoseTransition([...nodes])
-    }) : []
+    this.library = library ??= buildClipLibrary(mixers, clipsPerLevel, rawClipsPerLevel, this.inertialAxe)
+    this.actions = new ClipActions(mixers, library.actions)
+    this.rawActions = new ClipActions(mixers, library.rawActions)
+    this.bowLegActions = new ClipActions(mixers, library.bowLegs)
+    this.hitReactions = new ClipActions(mixers, library.hit)
+    this.inertialTransitions = library.inertialBones.map((bones, index) => new InertialPoseTransition(bones.map(name => {
+      const node = THREE.PropertyBinding.findNode(mixers[index].getRoot(), name) as THREE.Object3D | null
+      if (!node) throw new Error(`Unsupported inertial pose track: ${name}`)
+      return node
+    })))
     for (const binding of bindings) {
       const punch = parsePunchTiming(binding)
       if (punch) this.punchTimings.set(binding.clip, punch)
@@ -1144,36 +1202,12 @@ export class MixerController implements HumanoidAnimationController {
       })
     }
     this.pendingMixerDt = mixers.map(() => 0)
-    mixers.forEach((mixer, index) => {
-      const source = clipsPerLevel[index].find(clip => clip.name === 'hit')
-      if (!source) return
-      this.hitReactions.add('hit', mixer, () => derivedClip(hitOverlayClips, source, () => {
-        const clip = new THREE.AnimationClip('hit-overlay', source.duration, source.tracks.filter(track => /^(spine|chest|upper_chest|neck|head|clavicle_|upper_arm_|lower_arm_|hand_|LeftHand|RightHand)/.test(track.name)).map(track => track.clone()))
-        return THREE.AnimationUtils.makeClipAdditive(clip, 0, clip, 30)
-      }))
-    })
     for (const mixer of mixers) (mixer.getRoot() as THREE.Object3D).traverse(object => {
       if (object instanceof THREE.SkinnedMesh && object.morphTargetDictionary?.bowGrip !== undefined) this.bowMeshes.push(object)
     })
     for (const mixer of mixers) (mixer.getRoot() as THREE.Object3D).traverse(object => {
       if (object instanceof THREE.SkinnedMesh && object.morphTargetDictionary?.swordHand !== undefined) this.swordMeshes.push(object)
     })
-    const names = new Set(clipsPerLevel.flatMap((clips) => clips.map((clip) => clip.name as HumanoidAnimationState)))
-    for (const name of names) {
-      mixers.forEach((mixer, index) => {
-        const raw = rawClipsPerLevel[index].find((candidate) => candidate.name === name)
-        if (raw) this.rawActions.add(name, mixer, () => raw)
-        const clip = clipsPerLevel[index].find((candidate) => candidate.name === name)
-        if (!clip) return
-        if (name === 'idle' || name === 'walk' || name === 'run') this.bowLegActions.add(name, mixer, () => derivedClip(legClips, clip,
-          () => new THREE.AnimationClip(`${name}:bowLegs`, clip.duration, clip.tracks.filter(isLegTrack))))
-        const upperBow = name === 'bowLoad' || name === 'bowHold' || name === 'bowRelease'
-        this.actions.add(name, mixer, upperBow ? () => derivedClip(upperBodyClips, clip, () => clip.tracks.some(isLegTrack)
-          ? new THREE.AnimationClip(clip.name, clip.duration, clip.tracks.filter(track => !isLegTrack(track))) : clip) : () => clip)
-      })
-      const duration = clipsPerLevel[0].find((clip) => clip.name === name)?.duration
-      if (duration !== undefined) this.durations.set(name, duration)
-    }
   }
 
   has(state: HumanoidAnimationState): boolean {
@@ -1205,7 +1239,7 @@ export class MixerController implements HumanoidAnimationController {
   }
 
   getDuration(state: HumanoidAnimationState): number | undefined {
-    return this.durations.get(state)
+    return this.library.durations.get(state)
   }
 
   getMeleeTiming(state: HumanoidAnimationState): HumanoidMeleeTiming | undefined {
@@ -1507,12 +1541,17 @@ function legRig(root: THREE.Object3D, side: 'L' | 'R'): LegRig {
   }
 }
 
-export function createHumanoidRigAdapter(root: THREE.Object3D, animation: HumanoidAnimationController): CharacterRig {
+/** Records each bone's bind rotation. Done on the template too, so its bodies share one record per bone. */
+function keepRestPose(root: THREE.Object3D): void {
   root.traverse((object) => {
     if (object instanceof THREE.Bone && !object.userData.humanoidRestQuaternion) {
       object.userData.humanoidRestQuaternion = object.quaternion.toArray()
     }
   })
+}
+
+export function createHumanoidRigAdapter(root: THREE.Object3D, animation: HumanoidAnimationController): CharacterRig {
+  keepRestPose(root)
   const hips = findBone(root, REQUIRED_BONES.hips)
   const spine = findBone(root, REQUIRED_BONES.spine)
   const head = findBone(root, REQUIRED_BONES.head)
@@ -1828,9 +1867,13 @@ export class HumanoidAssetRegistry {
     let primaryScene: THREE.Group | null = null
     let skeleton: THREE.Skeleton | null = null
     const levels = this.undrawn ? template.levels.slice(0, 1) : template.levels
+    const libraryKey = `${assetId ?? ''}:${levels.length}`
+    const library = template.clipLibraries?.get(libraryKey)
+    shareParsedTrackNames()
     levels.forEach((gltf, index) => {
       primeSkinnedTemplateBounds(gltf.scene)
-      const level = cloneSkeleton(gltf.scene) as THREE.Group
+      keepRestPose(gltf.scene)
+      const level = cloneActorModel(gltf.scene)
       configureMultiInfluenceSkinning(level)
       level.name = `${assetId ?? config.faction}-lod${index}`
       level.traverse((object) => {
@@ -1864,24 +1907,26 @@ export class HumanoidAssetRegistry {
       lod.addLevel(level, HUMANOID_LOD_DISTANCES[index])
       if (sharedLodPose && index > 0) return
       mixers.push(new THREE.AnimationMixer(level))
-      const animations = template.animationClips?.[index] ?? gltf.animations
-      const clips = new Map(sharedProjectAnimationClips().map((clip) => [clip.name, clip]))
-      for (const clip of animations) clips.set(clip.name, clip)
-      if (!assetId || !animations.some(clip => clip.name === 'mounted')) clips.set('mounted', createMountedIdleClip(clips.get('idle')!, template.manifest.preserveMountedFingerTracks))
-      const rawClips = new Map(sharedProjectAnimationClips().map((clip) => [clip.name, clip]))
-      for (const clip of gltf.animations) rawClips.set(clip.name, clip)
-      for (const supplemental of template.manifest.animations?.supplemental ?? []) {
-        const clip = animations.find(clip => clip.name === supplemental.clip)
-        if (clip) rawClips.set(clip.name, clip)
+      if (!library) {
+        const animations = template.animationClips?.[index] ?? gltf.animations
+        const clips = new Map(sharedProjectAnimationClips().map((clip) => [clip.name, clip]))
+        for (const clip of animations) clips.set(clip.name, clip)
+        if (!assetId || !animations.some(clip => clip.name === 'mounted')) clips.set('mounted', createMountedIdleClip(clips.get('idle')!, template.manifest.preserveMountedFingerTracks))
+        const rawClips = new Map(sharedProjectAnimationClips().map((clip) => [clip.name, clip]))
+        for (const clip of gltf.animations) rawClips.set(clip.name, clip)
+        for (const supplemental of template.manifest.animations?.supplemental ?? []) {
+          const clip = animations.find(clip => clip.name === supplemental.clip)
+          if (clip) rawClips.set(clip.name, clip)
+        }
+        if (template.manifest.sharedLodPose || ['ordinary22', 'roman54', 'varangian63'].includes(template.manifest.selectedSource?.rig ?? '')) {
+          if (!clips.has('hit')) clips.set('hit', sharedReplacementHitClip())
+          if (!rawClips.has('hit')) rawClips.set('hit', sharedReplacementHitClip())
+        }
+        if (!assetId || !gltf.animations.some(clip => clip.name === 'mounted')) rawClips.set('mounted', createMountedIdleClip(rawClips.get('idle')!, template.manifest.preserveMountedFingerTracks))
+        rawClipsPerLevel.push([...rawClips.values()])
+        for (const clip of template.bowClips?.[index] ?? []) clips.set(clip.name, clip)
+        clipsPerLevel.push([...clips.values()])
       }
-      if (template.manifest.sharedLodPose || ['ordinary22', 'roman54', 'varangian63'].includes(template.manifest.selectedSource?.rig ?? '')) {
-        if (!clips.has('hit')) clips.set('hit', sharedReplacementHitClip())
-        if (!rawClips.has('hit')) rawClips.set('hit', sharedReplacementHitClip())
-      }
-      if (!assetId || !gltf.animations.some(clip => clip.name === 'mounted')) rawClips.set('mounted', createMountedIdleClip(rawClips.get('idle')!, template.manifest.preserveMountedFingerTracks))
-      rawClipsPerLevel.push([...rawClips.values()])
-      for (const clip of template.bowClips?.[index] ?? []) clips.set(clip.name, clip)
-      clipsPerLevel.push([...clips.values()])
       if (index === 0) {
         primaryScene = level
         skeleton = firstSkinnedMesh(level).skeleton
@@ -1890,7 +1935,8 @@ export class HumanoidAssetRegistry {
     if (this.undrawn && primaryScene) dropSpareSkins(primaryScene)
     root.add(lod)
     if (!primaryScene || !skeleton) throw new Error(`Failed to clone ${config.faction} humanoid`)
-    const animation = new MixerController(mixers, clipsPerLevel, rawClipsPerLevel, template.manifest.animations?.embedded, template.manifest.relaxedLeftThumbForward)
+    const animation = new MixerController(mixers, clipsPerLevel, rawClipsPerLevel, template.manifest.animations?.embedded, template.manifest.relaxedLeftThumbForward, library)
+    if (!library) (template.clipLibraries ??= new Map()).set(libraryKey, animation.library)
     const rig = createHumanoidRigAdapter(primaryScene, animation)
     rig.swordGripFrame = template.manifest.swordGripFrames?.lod0
     rig.rangedGripFrame = template.manifest.rangedGripFrames?.lod0

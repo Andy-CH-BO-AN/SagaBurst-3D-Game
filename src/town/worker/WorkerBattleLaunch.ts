@@ -1,6 +1,7 @@
 import type { CareerProfile } from '../../career/CareerProfile'
 import { CAREER_STORAGE_KEY, CareerProfileStore } from '../../career/CareerProfileStore'
 import { commanderFourGateHeroAssetIds } from '../../career/CommanderFourGateDefenseRoster'
+import type { CoopMessage } from '../../coop/CoopLink'
 import { COOP_PROTOCOL_VERSION } from '../../coop/CoopProtocol'
 import { HERO_ASSETS } from '../../world/HeroAssetCatalog'
 import { HumanoidAssetRegistry } from '../../world/HumanoidAssetRegistry'
@@ -119,7 +120,12 @@ export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise
     hasWindowCoop: Boolean((window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop),
     supportsWorker: typeof Worker !== 'undefined',
   })
-  if (!allowed || !profile?.activeMission) return false
+  if (!allowed || !profile?.activeMission) {
+    // A battle this tab ran earlier leaves its launch behind; startup would take it for a lost co-op room
+    // and clear the tab's way back into the town.
+    if (sessionStorage.getItem(GUEST_LAUNCH_KEY) !== null && !hasExternalGuestLaunch()) sessionStorage.removeItem(GUEST_LAUNCH_KEY)
+    return false
+  }
 
   const local = snapshotStorage(localStorage)
   const session = snapshotStorage(sessionStorage)
@@ -134,6 +140,7 @@ export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise
 
   const worker = new Worker(new URL('./TownBattleWorker.ts', import.meta.url), { type: 'module' })
   const heard = new Set<(frame: string | Uint8Array) => void>()
+  const heardPosts = new Set<(message: CoopMessage, from: number) => void>()
   let resolveReady!: () => void
   let rejectReady!: (error: Error) => void
   let resolveStarted!: () => void
@@ -150,7 +157,7 @@ export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise
     rejectStarted(err)
   }
   worker.onmessage = event => {
-    const data = event.data as { frame?: string | Uint8Array; ready?: boolean; started?: boolean; progress?: string; error?: string }
+    const data = event.data as { frame?: string | Uint8Array; message?: CoopMessage; ready?: boolean; started?: boolean; progress?: string; error?: string }
     if (data.frame !== undefined) {
       let frame = data.frame
       if (typeof frame === 'string' && frame.startsWith('0{"t":"launch"')) {
@@ -161,6 +168,10 @@ export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise
         } catch { /* pass original */ }
       }
       for (const fn of heard) fn(frame)
+      return
+    }
+    if (data.message) {
+      for (const fn of heardPosts) fn(data.message, 0)
       return
     }
     if (data.progress) {
@@ -185,6 +196,7 @@ export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise
     leave: async () => { terminateWorkerBattle() },
     onState: () => () => {},
     onMessage: (fn: (frame: string | Uint8Array) => void) => { heard.add(fn); return () => heard.delete(fn) },
+    onPost: (fn: (message: CoopMessage, from: number) => void) => { heardPosts.add(fn); return () => heardPosts.delete(fn) },
     send(frame: string | Uint8Array) {
       if (typeof frame === 'string') worker.postMessage({ frame: `1${frame.slice(1)}` })
       else { frame[0] = 1; worker.postMessage({ frame }) }

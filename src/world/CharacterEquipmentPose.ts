@@ -214,31 +214,54 @@ function createFistFingers(wrist: THREE.Object3D, frame: EquipmentGripFrame, inw
   return result
 }
 
+/** Working values of one solve; no solve runs inside another, so every arm shares them. */
+const ARM_SCRATCH = {
+  lowerRotation: new THREE.Quaternion(),
+  upperRotation: new THREE.Quaternion(),
+  swing: new THREE.Quaternion(),
+  inverseRoot: new THREE.Matrix4(),
+  rootQ: new THREE.Quaternion(),
+  parentQ: new THREE.Quaternion(),
+  q: new THREE.Quaternion(),
+  shoulder: new THREE.Vector3(),
+  elbow: new THREE.Vector3(),
+  wrist: new THREE.Vector3(),
+  axis: new THREE.Vector3(),
+  bend: new THREE.Vector3(),
+  x: new THREE.Vector3(),
+  y: new THREE.Vector3(),
+  sampledElbow: new THREE.Vector3(),
+  sampledShoulder: new THREE.Vector3(),
+  sampledWrist: new THREE.Vector3(),
+  sampledUpper: new THREE.Quaternion(),
+  sampledLower: new THREE.Quaternion(),
+}
+
 class ArmSolver {
   private readonly neutralShoulder = new THREE.Quaternion()
   private readonly neutralElbow = new THREE.Quaternion()
-  private readonly lowerRotation = new THREE.Quaternion()
-  private readonly upperRotation = new THREE.Quaternion()
+  private readonly lowerRotation = ARM_SCRATCH.lowerRotation
+  private readonly upperRotation = ARM_SCRATCH.upperRotation
   private readonly upperAxis = new THREE.Vector3()
   private readonly neutralWrist = new THREE.Quaternion()
   private readonly lowerAxis = new THREE.Vector3()
-  private readonly swing = new THREE.Quaternion()
-  private readonly inverseRoot = new THREE.Matrix4()
-  private readonly rootQ = new THREE.Quaternion()
-  private readonly parentQ = new THREE.Quaternion()
-  private readonly q = new THREE.Quaternion()
-  private readonly shoulder = new THREE.Vector3()
-  private readonly elbow = new THREE.Vector3()
-  private readonly wrist = new THREE.Vector3()
-  private readonly axis = new THREE.Vector3()
-  private readonly bend = new THREE.Vector3()
-  private readonly x = new THREE.Vector3()
-  private readonly y = new THREE.Vector3()
-  private readonly sampledElbow = new THREE.Vector3()
-  private readonly sampledShoulder = new THREE.Vector3()
-  private readonly sampledWrist = new THREE.Vector3()
-  private readonly sampledUpper = new THREE.Quaternion()
-  private readonly sampledLower = new THREE.Quaternion()
+  private readonly swing = ARM_SCRATCH.swing
+  private readonly inverseRoot = ARM_SCRATCH.inverseRoot
+  private readonly rootQ = ARM_SCRATCH.rootQ
+  private readonly parentQ = ARM_SCRATCH.parentQ
+  private readonly q = ARM_SCRATCH.q
+  private readonly shoulder = ARM_SCRATCH.shoulder
+  private readonly elbow = ARM_SCRATCH.elbow
+  private readonly wrist = ARM_SCRATCH.wrist
+  private readonly axis = ARM_SCRATCH.axis
+  private readonly bend = ARM_SCRATCH.bend
+  private readonly x = ARM_SCRATCH.x
+  private readonly y = ARM_SCRATCH.y
+  private readonly sampledElbow = ARM_SCRATCH.sampledElbow
+  private readonly sampledShoulder = ARM_SCRATCH.sampledShoulder
+  private readonly sampledWrist = ARM_SCRATCH.sampledWrist
+  private readonly sampledUpper = ARM_SCRATCH.sampledUpper
+  private readonly sampledLower = ARM_SCRATCH.sampledLower
   private readonly upperLength: number
   private readonly lowerLength: number
   readonly gripScale = new THREE.Vector3(1, 1, 1)

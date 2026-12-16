@@ -26,6 +26,7 @@
 - 箭模型沿 local `-Z`，投射物朝向須顯式對齊速度。飛行箭與 pilum 共用不可變 render resources，**移除實例不能銷毀模板或共用資源**。
 - `EquipmentGeometryRegistry` 把剛性 mesh 指向內容相同的共用 geometry（skinned、morph 與非 static attribute 除外）。共用 geometry **不可修改，也不可當作實例資源 dispose**；自行銷毀零件的 owner 先檢查 `isSharedEquipmentGeometry`。
 - 人物、戰馬與四足坐騎的 `THREE.Bone` 由 `stopBoneEulerSync` 停止 quaternion→Euler 同步：骨骼只能讀寫 `.quaternion`，整組寫入 `.rotation.set(x, y, z)`（`setRigRotation`），**不可單軸寫入或讀取骨骼 `.rotation`**。
+- 人物與戰馬實例以 `ActorSkeleton.cloneActorModel` 複製：骨骼與空節點是精簡版（每個約 0.75 KB，原生約 1.8 KB），`.rotation`、`.matrix` 取用時才建立，`uuid`／`layers`／`up` 等繪製欄位全體共用，**不要拿節點的 `uuid` 當識別、也不要逐節點改 `layers`**。同一資產的動畫清單由 `ClipLibrary` 共用，每人只綁定播過的動作；新增每人一份的暫存物件前先想 6,000 人 × 兩份（頁面＋Worker）的記憶體，同一分頁的 JS 堆積合計上限約 4 GB。
 - `hideBoneOnlySubtrees` 把整棵只含 Bone 的子樹設為 `visible = false`；世界矩陣與 `Skeleton.update` 蒙皮不看 visible，姿勢不變。契約：**不可把可繪製物件掛在 Bone 下**，裝備一律經非 Bone 的 socket。
 
 ## 弓與高階裝備
