@@ -24,7 +24,7 @@ description: 開發與驗證 SagaBurst「戰鬥在 Web Worker 模擬、頁面只
 
 - 小改動不開四門全開，也不為功能檢查等長時間戰鬥。純移除圖示之類的改動，靠型別檢查與測試即可。
 - 單機與 Worker **依序跑**。同時跑會互搶 CPU，載入時間會被拉長好幾倍。
-- Chrome 一律加 `--mute-audio`。
+- **功能驗證預設用 headless 模式、獨立 session，且一律加 `--mute-audio`**，不在使用者桌面跳前景視窗搶焦點，也不開在使用者的 default Chrome（比照 [combat-browser-validation](../combat-browser-validation/SKILL.md)）；只有量 FPS 效能或使用者要求親眼看畫面時才用 headed Chrome。
 
 ## 卡點
 
@@ -41,11 +41,13 @@ description: 開發與驗證 SagaBurst「戰鬥在 Web Worker 模擬、頁面只
 - **晚接上的一端會漏掉只送一次的資料。** 平時只送差異時，接收端接上後要主動要一份完整資料。症狀：Worker 顯示已送出，頁面名單一直是空的。
 - **先顯示再等確認，一定要能被更正。** Worker 的狀態若沒有變，就不會產生差異，錯的畫面會一直留著。每次下令後重送完整狀態；已知不會改變的情況不要先猜。
 - **鏡像士兵的資料可能是舊的。** 小隊編號等在建立後才改的欄位，要以 Worker 回報更新。
+- **死亡或開啟面板時仍要推進 `commandRelay.update()`。** `TownScene.updatePlayerCommands`（遇 `player.dead || spectator`）與 `updateGameplay`（遇 `panel`）會提早 return，若把 `commandRelay.update()` 放在其後，讀檔已結算或戰敗後的 `sync`／`save`／`returnToTown` 會卡死。
 
 ### 玩家
 
 - 跟隨與兵陣領隊讀的是 Worker 自己的 `player`。每輪把它移到頁面玩家的位置與朝向，換算腳底與中心的高度差。
 - Worker 的玩家設 `spectatorOnly`，避免被選為目標或受傷；不送出主機分身，也略過玩家互推，否則它會被頁面玩家的替身推開。
+- **讀檔後須把恢復的傷勢回填到座位 1 `proxy`。** Worker 讀檔恢復 `this.player.hp`／`dead` 後，`coopHost` 新建的 `proxy` 仍是滿血，下一幀快照會把頁面玩家蓋回滿血；首次取得 `proxy` 時須以 `NPC.restoreCoopHealth()`（`NPC.hp` 為唯讀 getter）回填。
 
 ### 自動操作
 
