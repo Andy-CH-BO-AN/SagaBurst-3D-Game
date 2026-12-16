@@ -1546,7 +1546,7 @@ export class NPC {
       return false
     }
     if (this.dead) {
-      this.setOffFrustumVisualSleep?.(false)
+      this._sleepUnseenCorpse?.(distance, inFrustum)
       this.heldDrop.update(dt)
       if (!this.deathFade.update(this.group, dt) || this.rig.animation?.isDeathSettled?.() === false) this.animator.update(dt, distance, true)
       if (probe) chargeTownPeace(probe, peaceStarted)
@@ -3626,6 +3626,14 @@ export class NPC {
     if (this.characterVisualGroup) this.characterVisualGroup.visible = !sleep
   }
 
+  /** A finished corpse nobody can see is not walked for drawing; its fall always plays out first. */
+  private _sleepUnseenCorpse(cameraDistance: number, inFrustum: boolean): void {
+    const wasAsleep = this.offFrustumVisualSleep
+    this.setOffFrustumVisualSleep(!inFrustum && cameraDistance > OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE && this.deathPresentationComplete)
+    // The frozen root no longer recurses, so a corpse that went unseen before it was ever drawn is placed here.
+    if (wasAsleep && !this.offFrustumVisualSleep) this.characterVisualGroup.updateWorldMatrix(true, true)
+  }
+
   get farCrowdVisual(): THREE.Object3D { return this.characterVisualGroup }
 
   /** Only a living soldier on foot who is in view may be drawn from a shared pose. */
@@ -3902,11 +3910,11 @@ export class NPC {
     if (this.mount) this.mount.setInFrustum?.(inFrustum)
     const shouldSleepVisual = !inFrustum
       && cameraDistance > OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE
-      && !this.dead
       && this.hp > 0
       && !this.animator.busy
       && !this.mount?.isFlyingMount
-    this.setOffFrustumVisualSleep?.(shouldSleepVisual)
+    // A corpse follows its own rule in _updateExclusiveMode.
+    if (!this.dead) this.setOffFrustumVisualSleep?.(shouldSleepVisual)
     blockerQuerySerial++
     if (Number.isFinite(dt) && dt > 0) this._sightClock += dt
     if (this.cavalryPassthroughTimer > 0) {
@@ -4303,7 +4311,7 @@ export class NPC {
       return true
     }
     if (this.state === AIState.DEAD) {
-      this.setOffFrustumVisualSleep?.(false)
+      this._sleepUnseenCorpse?.(cameraDistance, inFrustum)
       if (import.meta.env.DEV && _collector) { var _tDead = performance.now() }
       this.heldDrop.update(dt)
       this.deathFade.update(this.group, dt)

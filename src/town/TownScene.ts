@@ -154,6 +154,7 @@ import { HorseAssetRegistry, horseVariantForStableKey } from '../world/HorseAsse
 import { CIVILIAN_HUMANOID_ASSETS, HumanoidAssetRegistry } from '../world/HumanoidAssetRegistry'
 import { preloadMakiRangerBow } from '../world/MakiRangerEquipment'
 import { felineVariantFromMountId, Mount, MountType } from '../world/Mount'
+import { LiveActorIndex } from '../world/LiveActorRegistry'
 import { AIType, Faction, NPC } from '../world/NPC'
 import { gameplayNpcSpawns, trackNpcSpawn, type NpcSpawnBatch } from '../world/NpcSpawnScheduler'
 import { obstacleTopologyRevision } from '../world/ObstacleTopology'
@@ -362,8 +363,8 @@ export class TownScene {
   private combatFeel?: CombatFeelDirector
   /** Presentation only: impact particles, tiered numbers, hit marker, hurt flash, combat audio and music. */
   private combatFeedback?: CombatFeedbackDirector
-  private readonly feedbackNpcs = new Map<string, NPC>()
-  private feedbackNpcsFresh = false
+  private readonly feedbackNpcs = new LiveActorIndex(NPC.live, npc => npc.combatantId)
+  private readonly feedbackMounts = new LiveActorIndex(Mount.live, mount => mount.group.uuid)
   private readonly feedbackObjects = new Map<string, THREE.Object3D | null>()
   private feedbackHostiles = 0
   /** Open ground the player walks on: snow in a Viking town, packed earth and grass otherwise. */
@@ -404,6 +405,8 @@ export class TownScene {
   private readonly raceHud = new CareerRaceHUD()
   private fourGateHud?: FourGateDefenseHUD
   private fourGateHudElapsed = Infinity
+  private commandRosterElapsed = Infinity
+  private commandRosterMissionId?: string
   private raceClockDt = 0
   private readonly preparationClock = new ActiveMissionClock()
   private readonly devSkipPreparation = import.meta.env.DEV && new URLSearchParams(location.search).has('skipprep')
@@ -568,16 +571,16 @@ export class TownScene {
   }
 
   private collectLiveSceneNpcs(): NPC[] {
-    const scene = this.scene
-    return NPC.live.collect(npc => {
-      if (!npc.group.visible || npc.group.parent === null) return false
-      const visual = (npc as unknown as { characterVisualGroup?: { visible: boolean } }).characterVisualGroup
-      if (visual && !visual.visible && !npc.farCrowdDrawn) return false
-      for (let node: THREE.Object3D | null = npc.group; node; node = node.parent) {
-        if (node === scene) return true
-      }
-      return false
-    }, this.lod2BatchActors)
+    return NPC.live.collect(this.isLiveSceneNpc, this.lod2BatchActors)
+  }
+  private readonly isLiveSceneNpc = (npc: NPC): boolean => {
+    if (!npc.group.visible || npc.group.parent === null) return false
+    const visual = (npc as unknown as { characterVisualGroup?: { visible: boolean } }).characterVisualGroup
+    return !(visual && !visual.visible && !npc.farCrowdDrawn) && this.isInScene(npc.group)
+  }
+  private isInScene(object: THREE.Object3D): boolean {
+    for (let node: THREE.Object3D | null = object; node; node = node.parent) if (node === this.scene) return true
+    return false
   }
   private async initialize(progress: (text: string) => void): Promise<void> {
     const { profile, renderer } = this
@@ -2699,12 +2702,7 @@ export class TownScene {
       && !this.shots.some(shot => !shot.training && (shot.player || actors.some(actor => actor.combatantId === shot.sourceRef?.actorId)))
   }
   private feedbackNpc(id: string): NPC | undefined {
-    if (!this.feedbackNpcsFresh) {
-      this.feedbackNpcs.clear()
-      for (const npc of this.collectLiveSceneNpcs()) this.feedbackNpcs.set(npc.combatantId, npc)
-      this.feedbackNpcsFresh = true
-    }
-    return this.feedbackNpcs.get(id)
+    return this.feedbackNpcs.find(id, this.isLiveSceneNpc)
   }
 
   private holdActorForImpact(actorId: string, seconds: number): void {
@@ -2730,7 +2728,8 @@ export class TownScene {
     if (uuid) {
       let root = this.feedbackObjects.get(uuid)
       if (root === undefined) {
-        root = this.mounts.find(mount => mount.group.uuid === uuid)?.group ?? this.scene.getObjectByProperty('uuid', uuid) ?? null
+        // Walking the whole scene for a uuid is only left for structures; a battle strikes new mounts every frame.
+        root = this.feedbackMounts.find(uuid, mount => this.isInScene(mount.group))?.group ?? this.scene.getObjectByProperty('uuid', uuid) ?? null
         this.feedbackObjects.set(uuid, root)
       }
       if (!root?.parent) return false
@@ -2758,7 +2757,6 @@ export class TownScene {
   }
 
   private updateCombatFeedback(dt: number): void {
-    this.feedbackNpcsFresh = false
     const feedback = this.combatFeedback
     if (!feedback) return
     this.feedbackHostileTimer -= dt
@@ -5015,7 +5013,7 @@ export class TownScene {
     const orders = active.phase === 'ASSEMBLING' ? '前往兵營集合' : active.phase === 'MARCHING' ? '跟隨隊長行軍' : active.phase === 'ENGAGING' ? '衝鋒！' : missionPhaseLabel(active.phase)
     return `\n${definition.name} · 敵軍還剩 ${this.mission.remainingEnemies}\n${orders}`
   }
-  private updatePlayerCommands(): void {
+  private updatePlayerCommands(dt: number): void {
     this.civilianCommand?.synchronize()
     if (this.player.dead || this.spectator) {
       if (this.personalCommands?.isSubmenuOpen || this.personalCommands?.isFormationPlacementMode) this.personalCommands.close()
@@ -5024,7 +5022,12 @@ export class TownScene {
     }
     this.synchronizeCommandActors()
     if (this.commandsEnabled()) {
-      if (this.personalCommands?.update()) this.player.clearTownAction()
+      // 4 Hz: head counts are for a glance; a new mission must reset command state at once.
+      const missionId = (this.profile.activeMission ?? this.profile.activeOutpostMission)?.id
+      this.commandRosterElapsed += dt
+      const rosterDue = this.commandRosterElapsed >= .25 || missionId !== this.commandRosterMissionId
+      if (rosterDue) { this.commandRosterElapsed = 0; this.commandRosterMissionId = missionId }
+      if (this.personalCommands?.update(rosterDue)) this.player.clearTownAction()
     } else {
       this.personalCommandUI?.setEnabled(false)
       let step: -1 | 0 | 1
@@ -5055,7 +5058,7 @@ export class TownScene {
     }
     const ready = this.deploymentReady
     if (ready) this.beginReadyFrame(dt)
-    this.updatePlayerCommands()
+    this.updatePlayerCommands(dt)
     this.updateSergeantReturnRetry(dt)
     if (!this.spectator) this.orbit.update(this.input, dt, this.world.obstacles)
     if (!this.player.dead) this.player.update(dt, this.input, this.orbit.cameraYaw,

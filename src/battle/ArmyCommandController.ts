@@ -118,6 +118,8 @@ export class ArmyCommandController {
   private readonly seenSquadIds = new Set<SquadId>()
   private readonly groupingMode: CommandGroupingMode
   private rosterSignature = ''
+  /** Whether this frame recounted the roster before reading input. */
+  private rosterCurrent = true
   private hudContextId = ''
   private hudRosterSnapshot?: ArmyHudRoster
   /** Deployed HUD members of the latest roster sync; null when no roster snapshot constrains membership. */
@@ -219,16 +221,20 @@ export class ArmyCommandController {
 
   close(): void { this.formation?.cancelPlacement(); this._closeSubmenu() }
 
-  /** Returns whether commands owned combat input this frame, including a closing click. */
-  update(): boolean {
+  /**
+   * Returns whether commands owned combat input this frame, including a closing click.
+   * Recounting the roster walks the whole army, so a scene may pass `rosterDue: false` between
+   * counts; it is ignored while the player is choosing a group, a command or a formation.
+   */
+  update(rosterDue = true): boolean {
     const wasCapturing = this.submenuOpen || this.isFormationPlacementMode
-    this._updateCommands()
+    this._updateCommands(rosterDue || wasCapturing || this.wheelInputMode === 'command')
     const captured = wasCapturing || this.submenuOpen || this.isFormationPlacementMode
     if (captured) this.input.consumeLeftGesture()
     return captured
   }
 
-  private _updateCommands(): void {
+  private _updateCommands(rosterDue: boolean): void {
     if (this.commandAuthority ? !this.commandAuthority.enabled() : this.personalCommands && !this.personalCommands.enabled()) {
       this.ui.setEnabled(false)
       this.close()
@@ -240,7 +246,8 @@ export class ArmyCommandController {
       while ((step = this.input.consumeWheelStep()) !== 0) this._cycleWeapon(step)
       return
     }
-    const rosterChanged = this._syncRosterSelection()
+    const rosterChanged = rosterDue && this._syncRosterSelection()
+    this.rosterCurrent = rosterDue
     if (rosterChanged && !this.submenuOpen && !this.formation?.isPlacementMode) {
       this._renderUi()
     }
@@ -380,6 +387,11 @@ export class ArmyCommandController {
   }
 
   private _openSubmenu(target: ArmyCommandTarget): void {
+    if (!this.rosterCurrent) {
+      this._syncRosterSelection()
+      this.rosterCurrent = true
+      if (!this._wheelTargets().includes(target)) { this._renderUi(); return }
+    }
     this.selectedTarget = target
     if (target !== 'all') this.highlightedTarget = target
     this.highlightedCommandIndex = 0

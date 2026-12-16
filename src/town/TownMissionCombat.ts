@@ -432,7 +432,7 @@ export class TownMissionCombat {
 
   private updateCorpse(actor: NPC, dt: number, collector: NpcSubphaseCollector | null = null): void {
     actor.update(dt, this.town.player(), [], [], this.actorObstacles(actor), this.town.hp, () => {}, () => false,
-      false, actor.group.position.distanceTo(this.town.cameraPosition), collector, null, this.town.navigation)
+      false, actor.group.position.distanceTo(this.town.cameraPosition), collector, null, this.town.navigation, undefined, this.isActorInFrustum(actor.group.position))
   }
 
   /** Also checks current positions because Player attacks precede threat assignment in a frame. */
