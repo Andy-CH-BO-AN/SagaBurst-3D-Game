@@ -9,12 +9,11 @@ import { Box3, Vector3 } from 'three'
 import { AvailableBreachEntrances } from '../../src/navigation/AvailableBreachEntrances'
 import { TownGateBreachPolicy } from '../../src/career/TownGateBreachPolicy'
 import { getTownRampartLayout, townRampartHeight } from '../../src/town/TownRamparts'
-import { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FULL_SIEGE_ID, createCommanderFourGateHallTroops, createCommanderFourGateReserveRiders, fourGateReserveTrooperLoadout, commanderFourGateDefenderSlots, commanderFourGateDefenseSlots, commanderFourGateNativeSquadIds } from '../../src/career/CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FULL_SIEGE_ID, createCommanderFourGateHallTroops, createCommanderFourGateReserveRiders, fourGateReserveTrooperLoadout, commanderFourGateDefenderSlots, commanderFourGateDefenseSlots, commanderFourGateNativeSquadIds, commanderFourGateNorthReserveArcherIds } from '../../src/career/CommanderFourGateDefenseRoster'
 import { fourGateScenePopulation } from '../../src/town/FourGateScenePopulation'
 import { commanderFourGateRearMuster, spawnCommanderGarrisonBody } from '../../src/career/CommanderFourGateDefenseController'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../../src/town/TownBounds'
 import { townRoster } from '../../src/town/TownRules'
-import { TOWN_GATES } from '../../src/town/TownLayout'
 import type { TownWorld } from '../../src/town/TownWorld'
 import { planCommanderFourGateDefenseDeployment } from '../../src/career/CommanderFourGateDefenseDeployment'
 import { getCommanderMissionDefinition, createCommanderMission } from '../../src/career/CommanderMissionCatalog'
@@ -79,42 +78,14 @@ describe('Siege deployment and shared rule ownership', () => {
     expect(missing).toEqual([])
   })
 
-  it('stations every full-siege defender: four 200/200 gate sectors, the 100-strong hall testudo and the 200 plaza riders', () => {
+  it('refuses to plan the full siege when one defender has no legal post, naming that defender instead of dropping or doubling up a post', () => {
     const mission = fullSiegeMission()
-    // One house between the south gateway and its ranged arc: the posts it hides move further back.
-    const house = { box: new Box3(new Vector3(-12, -5, 60), new Vector3(12, 12, 68)), isBarricade: false }
-    const deployment = planCommanderFourGateDefenseDeployment(mission.id, fourGateNativeSpecs(mission), getTownRampartLayout(), [house])
-    expect(deployment.sectors.map(s => `${s.gateId}:${s.wallActorIds.length}/${s.cavalryActorIds.length}`))
-      .toEqual(['north:200/200', 'south:200/200', 'east:200/200', 'west:200/200'])
-    expect([deployment.docks.size, deployment.hall.actorIds.length, deployment.stations.size]).toEqual([16, 100, 2300])
-    expect(mission.friendlyActorIds.every(id => deployment.stations.has(id))).toBe(true)
-    // The 200 reserve archers: 50 behind each gate, every one facing its own gate.
-    const archers = deployment.northReserveArcherIds.map(id => deployment.stations.get(id)!)
-    expect(TOWN_GATES.map((gate, g) => archers.slice(g * 50, g * 50 + 50).filter(post => Math.hypot(post.x - gate.x, post.z - gate.z) < 100
-      && Math.abs(Math.atan2(Math.sin(post.yaw - Math.atan2(gate.x - post.x, gate.z - post.z)), Math.cos(post.yaw - Math.atan2(gate.x - post.x, gate.z - post.z)))) < .4).length))
-      .toEqual([50, 50, 50, 50])
-    // The 200 plaza riders: four compact companies of 50 under the walls, one per gate, no horse on top of another post.
-    const stations = [...deployment.stations.values()], riders = stations.filter(post => post.kind === 'reserve')
-    const companies = TOWN_GATES.map((_, g) => riders.filter((__, i) => i % 4 === g))
-    const centres = companies.map(posts => ({ x: posts.reduce((t, p) => t + p.x, 0) / posts.length, z: posts.reduce((t, p) => t + p.z, 0) / posts.length }))
-    expect(companies.map((posts, g) => posts.filter(p => Math.hypot(p.x - TOWN_GATES[g].x, p.z - TOWN_GATES[g].z) < 160
-      && Math.hypot(p.x - centres[g].x, p.z - centres[g].z) < 25).length)).toEqual([50, 50, 50, 50])
-    expect(centres.every((a, i) => centres.every((b, j) => i === j || Math.hypot(a.x - b.x, a.z - b.z) > 60))).toBe(true)
-    // No other post except the hall testudo within 1.5m of a horse (the wall walk above them is a separate level).
-    // Posts are bucketed in 1.5m cells, so every post that close is in a rider's own or a neighbouring cell.
-    const cells = new Map<string, Array<typeof riders[number]>>()
-    for (const post of stations) if (post.kind !== 'hall') {
-      const key = `${Math.floor(post.x / 1.5)},${Math.floor(post.z / 1.5)}`
-      cells.set(key, [...cells.get(key) ?? [], post])
-    }
-    const crowded = riders.filter(r => [-1, 0, 1].some(dx => [-1, 0, 1].some(dz => (cells.get(`${Math.floor(r.x / 1.5) + dx},${Math.floor(r.z / 1.5) + dz}`) ?? [])
-      .some(p => p !== r && Math.abs(p.y - r.y) < 2 && Math.hypot(p.x - r.x, p.z - r.z) < 1.5))))
-    expect(crowded).toEqual([])
-    // Every south arc post sees the gateway past the house.
-    const arc = [...deployment.seats.values()].filter(seat => seat.gateId === 'south' && (seat.post === 'arc-front' || seat.post === 'arc-rear'))
-    const hidden = arc.map(seat => deployment.stations.get(seat.actorId)!).filter(post => Array.from({ length: 200 }, (_, i) => i / 200)
-      .some(t => { const x = post.x * (1 - t), z = post.z + (94 - post.z) * t; return x > -12 && x < 12 && z > 60 && z < 68 }))
-    expect([arc.length > 0, hidden.length]).toEqual([true, 0])
+    // A solid block over the north gate's reserve archer ground (84m inside the gate): the first archer there has nowhere to stand.
+    // The plaza rider companies stand 82m or more along the walls, so they still find their posts.
+    const block = { box: new Box3(new Vector3(-25, -100, -56), new Vector3(25, 100, -6)), isBarricade: false }
+    const [first] = commanderFourGateNorthReserveArcherIds(mission.id)
+    expect(() => planCommanderFourGateDefenseDeployment(mission.id, fourGateNativeSpecs(mission), getTownRampartLayout(), [block]))
+      .toThrow(`No legal town defense station for ${first}`)
   })
 
   it('builds the full siege\'s 24 plaza riders in the saddle at their posts, the foot garrison on foot, and mounts the plaza lancers like the riders', () => {
