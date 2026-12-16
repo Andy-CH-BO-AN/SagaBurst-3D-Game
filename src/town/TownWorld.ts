@@ -55,12 +55,11 @@ export class TownWorld {
   readonly targets: THREE.Vector3[] = []
   readonly siegeDockPassages?: TownDockPassages
   readonly siegeAirspace?: TownSiegeAirspace
-  private readonly homeIds = new Set<string>()
   private readonly gateTowerBases: THREE.Box3[] = []
   readonly fortifications: ReturnType<typeof createTownFortifications>
   get gates() { return this.fortifications.gates }
   /** Damageable structures. `obstacles` is the hit/collision volume; `supports` (floors, steps) leave and return with it but are never hit. */
-  readonly buildings: { id: string; ownerFaction: Faction; campId?: number; obstacles: ObstacleData[]; supports: ObstacleData[]; hp: DamageableObstacle; roof: THREE.Group; ruin: THREE.Group; damaged: boolean; restorePhysics?(): void; setDamaged(damaged: boolean): void }[] = []
+  readonly buildings: { id: string; ownerFaction: Faction; campId?: number; obstacles: ObstacleData[]; supports: ObstacleData[]; /** Opaque up to the roof; unset for the shop and stable, whose walls are not. */ walls?: readonly THREE.Box3[]; hp: DamageableObstacle; roof: THREE.Group; ruin: THREE.Group; damaged: boolean; restorePhysics?(): void; setDamaged(damaged: boolean): void }[] = []
   /** Faction architecture resources shared by every civic building, the plaza and their dressing. */
   private readonly architecture: ArchitectureKit
   private readonly geometries = new Set<THREE.BufferGeometry>()
@@ -99,7 +98,7 @@ export class TownWorld {
     const ground = this.mat(0xffffff); ground.vertexColors = true; const land = new THREE.Mesh(g, ground); land.receiveShadow = true; this.root.add(land); this.terrainMesh = land
     this.civic('weapons', 'weapons', TOWN_SITES.weapons)
     this.civic('stable', 'stable', TOWN_SITES.stable)
-    townHousing(faction).forEach((home, index) => { this.homeIds.add(home.id); this.civic(home.id, townHomeVariant(index), home) })
+    townHousing(faction).forEach((home, index) => this.civic(home.id, townHomeVariant(index), home))
     this.civic('town-center', 'town-center', TOWN_CENTER)
     const townCenter = this.buildings.find(building => building.id === 'town-center')!
     if (options.fourGateSiege && faction === 'viking') {
@@ -245,8 +244,7 @@ export class TownWorld {
   }
 
   /**
-   * Opaque boxes standing on the ground: curtain walls, gate tower bases, shut gates and intact homes.
-   * Shops and halls are left out: their walls have openings the collision boxes do not show.
+   * Opaque boxes standing on the ground: curtain walls, gate tower bases, shut gates and the walls of intact homes and halls.
    * A wall counts only up to its lowest crown, since its collision box reaches the highest one.
    */
   *sightBlockers(): Generator<THREE.Box3> {
@@ -263,12 +261,7 @@ export class TownWorld {
       const leaves = gate.obstacle.box.clone(); leaves.max.y = leaves.min.y + 5.5
       yield leaves
     }
-    for (const building of this.buildings) if (this.homeIds.has(building.id) && !building.damaged && !building.hp.destroyed) {
-      for (const { box, navigationPassable } of building.obstacles) {
-        // Lean-tos, stacked wood and fences share the list with the house itself.
-        if (!navigationPassable && Math.min(box.max.x - box.min.x, box.max.z - box.min.z) >= 3) yield box
-      }
-    }
+    for (const { walls, damaged, hp } of this.buildings) if (walls && !damaged && !hp.destroyed) yield* walls
   }
 
   /** Walkable upper gatehouses share the native rampart layout; ground gates retain their existing controller and HP. */
@@ -423,7 +416,7 @@ export class TownWorld {
       for (const part of [...airspace, ...obstacles, ...supports]) if (!part.physicalPassable && !this.airspaceObstacles.includes(part)) this.airspaceObstacles.push(part)
       invalidate()
     }
-    this.buildings.push({ id, ownerFaction: this.ownerAllegiance, obstacles, supports, hp, roof: placed.roof, ruin: placed.ruin, damaged: false, setDamaged, restorePhysics })
+    this.buildings.push({ id, ownerFaction: this.ownerAllegiance, obstacles, supports, walls: kind === 'weapons' || kind === 'stable' ? undefined : placed.walls, hp, roof: placed.roof, ruin: placed.ruin, damaged: false, setDamaged, restorePhysics })
     this.obstacles.push(...obstacles, ...supports)
     this.airspaceObstacles.push(...airspace)
     hp.onDestroyed(() => {

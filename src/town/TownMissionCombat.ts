@@ -101,6 +101,8 @@ interface TownCombatScene {
   /** Co-op host: the guests' bodies, targets for whoever is hostile to them; never updated here. */
   coopPartners?(): readonly NPC[]
   isInFrustum?(position: THREE.Vector3, radius?: number): boolean
+  /** Covered by walls or buildings although the camera points his way. */
+  isHidden?(position: THREE.Vector3): boolean
   /** 4-bit mask of breached town gates (bit i = TOWN_GATES[i].state !== 'closed'). */
   gateBreachedMask?(): number
   /** DEV-only segmented profiler; never populated in production builds. */
@@ -282,8 +284,14 @@ export class TownMissionCombat {
     return this.actorOtherParts
   }
 
-  private isActorInFrustum(position: THREE.Vector3): boolean {
+  /** The camera points his way. How often he thinks follows this alone, so walls never change the battle. */
+  private isActorFramed(position: THREE.Vector3): boolean {
     return this.town.isInFrustum ? this.town.isInFrustum(position, 6) : true
+  }
+
+  /** He can be seen: decides drawing and posing only. */
+  private isActorInFrustum(position: THREE.Vector3): boolean {
+    return this.isActorFramed(position) && !this.town.isHidden?.(position)
   }
 
   get runtimeParticipants(): NPC[] { return this.runtimeActors }
@@ -828,23 +836,24 @@ export class TownMissionCombat {
   /** A vehicle's rear guard holds its fire while it marches, so distance alone decides how often it steps. */
   private updateEscortActor(actor: NPC, dt: number): void {
     const distance = actor.combatPosition.distanceTo(this.town.cameraPosition)
-    const inFrustum = this.isActorInFrustum(actor.group.position)
-    const step = this.offscreenSiegeSteps ? actor.takeOffscreenSiegeStep(dt, distance, inFrustum) : dt
+    const framed = this.isActorFramed(actor.group.position)
+    const inFrustum = framed && !this.town.isHidden?.(actor.group.position)
+    const step = this.offscreenSiegeSteps ? actor.takeOffscreenSiegeStep(dt, distance, framed, inFrustum) : dt
     if (step === null) {
       if (import.meta.env.DEV) this.population.tieredOuterSkip++
       return
     }
     const turn = this.fourGateTierParity + this.escortTurn++
-    this.setTierView(actor.group.position, distance, inFrustum)
-    const { tierDistance, tierInFrustum } = this
+    this.setTierView(actor.group.position, distance, framed)
+    const { tierDistance, tierInFrustum } = this, tierVisible = tierInFrustum && inFrustum === framed
     if (step === dt && (turn & 3) !== 0 && actor.canSkipHeldStationaryFrame(tierDistance, tierInFrustum)) {
       if (import.meta.env.DEV) this.population.heldStationarySkip++
-      actor.stepHeldStationaryFrame(dt, tierDistance, tierInFrustum)
+      actor.stepHeldStationaryFrame(dt, tierDistance, tierVisible)
       return
     }
     if (step === dt && turn % 3 !== 0 && actor.canTierOuterSiegeStep(tierDistance, tierInFrustum)) {
       if (import.meta.env.DEV) this.population.tieredOuterSkip++
-      actor.stepTieredOuterSiege(dt, this.actorObstacles(actor), tierDistance, tierInFrustum)
+      actor.stepTieredOuterSiege(dt, this.actorObstacles(actor), tierDistance, tierVisible)
       return
     }
     actor.updateTownTravel(step, distance, this.grid.getNearbyInto(actor.combatPosition, 8, this.neighbors), this.actorObstacles(actor),
@@ -1457,26 +1466,27 @@ export class TownMissionCombat {
         ? actor.tacticalOrder : null
       if (travelOrder) actor.tacticalOrder = 'attack'
       const distance = actor.group.position.distanceTo(cameraPos)
-      const inFrustum = this.isActorInFrustum(actor.group.position)
+      const framed = this.isActorFramed(actor.group.position)
+      const inFrustum = framed && !this.town.isHidden?.(actor.group.position)
       if (devProf) this.noteProfiledActor(actor, distance, inFrustum)
       if (import.meta.env.DEV && otherParts) chargeLoopBlock(otherParts, 'loopPrepMs', prepMark, prepCovered, collector)
       let step = dt
       if (this.offscreenSiegeSteps && !travelOrder && actor.takeOffscreenSiegeStep) {
-        const due = actor.takeOffscreenSiegeStep(dt, distance, inFrustum)
+        const due = actor.takeOffscreenSiegeStep(dt, distance, framed, inFrustum)
         if (due === null) {
           if (devProf) this.population.tieredOuterSkip++
           continue
         }
         step = due
       }
-      if (isFourGateCombat) this.setTierView(actor.group.position, distance, inFrustum)
-      const { tierDistance, tierInFrustum } = this
+      if (isFourGateCombat) this.setTierView(actor.group.position, distance, framed)
+      const { tierDistance, tierInFrustum } = this, tierVisible = tierInFrustum && inFrustum === framed
       if (isFourGateCombat && !travelOrder && step === dt) {
         if (((this.fourGateTierParity + actorIndex) & 3) !== 0) {
           const skipStarted = import.meta.env.DEV && otherParts ? performance.now() : 0
           if (actor.canSkipHeldStationaryFrame?.(tierDistance, tierInFrustum)) {
             if (devProf) this.population.heldStationarySkip++
-            actor.stepHeldStationaryFrame?.(dt, tierDistance, tierInFrustum)
+            actor.stepHeldStationaryFrame?.(dt, tierDistance, tierVisible)
             if (import.meta.env.DEV && otherParts) otherParts.outerSkipMs += performance.now() - skipStarted
             continue
           }
@@ -1486,7 +1496,7 @@ export class TownMissionCombat {
           const skipStarted = import.meta.env.DEV && otherParts ? performance.now() : 0
           if (actor.canTierOuterSiegeStep?.(tierDistance, tierInFrustum)) {
             if (devProf) this.population.tieredOuterSkip++
-            actor.stepTieredOuterSiege?.(dt, this.actorObstacles(actor), tierDistance, tierInFrustum)
+            actor.stepTieredOuterSiege?.(dt, this.actorObstacles(actor), tierDistance, tierVisible)
             if (import.meta.env.DEV && otherParts) otherParts.outerSkipMs += performance.now() - skipStarted
             continue
           }

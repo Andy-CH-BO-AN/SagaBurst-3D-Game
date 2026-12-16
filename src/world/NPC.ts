@@ -3748,9 +3748,9 @@ export class NPC {
 
   /**
    * Seconds to simulate this frame: null while an off-camera or far soldier saves
-   * up its next step, then the whole saved time at once. Returns `dt` (plus anything saved) as soon as the actor must run every frame.
+   * up its next step, then the whole saved time at once. A body in frame but behind a wall (not `visible`) keeps its pace and only sleeps its visual. Returns `dt` (plus anything saved) as soon as the actor must run every frame.
    */
-  takeOffscreenSiegeStep(dt: number, cameraDistance: number, inFrustum: boolean): number | null {
+  takeOffscreenSiegeStep(dt: number, cameraDistance: number, inFrustum: boolean, visible = inFrustum): number | null {
     const defer = !inFrustum && cameraDistance > OFFSCREEN_SIEGE_STEP_DISTANCE
       && this._outerSiegeTierSafeFrames > 0 && !this.mount && this.onGround && this.currentHp > 0 && this.canArmOuterSiegeTier
     this._sightReuseScale = cameraDistance > FAR_THOUGHT_DISTANCE ? FAR_SIGHT_REUSE_SCALE : 1
@@ -3763,7 +3763,7 @@ export class NPC {
       if (this.rampartScanFrames > 1) this.rampartScanFrames -= 1
       if (this._rangedVisibleTargetHoldFrames > 1) this._rangedVisibleTargetHoldFrames -= 1
       if (this._chaseRangedScanFrames > 1) this._chaseRangedScanFrames -= 1
-      this.setOffFrustumVisualSleep(!inFrustum)
+      this.setOffFrustumVisualSleep(!visible)
       // His last stride already ran down whoever stood in it.
       if (this.mount) this.mount.skipImpactThisFrame = true
     } else this._savedStepSeconds = 0

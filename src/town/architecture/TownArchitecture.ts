@@ -90,6 +90,8 @@ export interface PlacedArchitecture {
   readonly floorY: number
   /** World collision of the structure: walls, columns, props and overhead roof volumes. */
   readonly obstacles: ObstacleData[]
+  /** The part of `obstacles` that is wall standing on the ground. */
+  readonly walls: readonly THREE.Box3[]
   /** Floor slabs and entrance steps: walkable supports, not part of the building's hit volume. */
   readonly supports: ObstacleData[]
   readonly ruinObstacles: ObstacleData[]
@@ -213,7 +215,7 @@ export function placeArchitecture(kit: ArchitectureKit, kind: CivicBuildingKind,
   const rotation = new THREE.Matrix4().makeRotationY(site.yaw)
   const toWorld = (minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number) =>
     new THREE.Box3(new THREE.Vector3(minX, minY, minZ), new THREE.Vector3(maxX, maxY, maxZ)).applyMatrix4(rotation).translate(new THREE.Vector3(site.x, rootY, site.z))
-  const obstacles: ObstacleData[] = []
+  const obstacles: ObstacleData[] = [], walls: THREE.Box3[] = []
   const roofColliders: { obstacle: ObstacleData; local: THREE.Box3; original: THREE.Box3 }[] = []
   for (const collider of spec.colliders) {
     const [x0, y0, z0, x1, y1, z1] = collider.box
@@ -222,6 +224,7 @@ export function placeArchitecture(kit: ArchitectureKit, kind: CivicBuildingKind,
     const overhead = collider.role === 'roof' || collider.role === 'overhead'
     const obstacle = { box, isBarricade: false, ...(overhead || collider.role === 'post' ? { navigationPassable: true } : {}) }
     obstacles.push(obstacle)
+    if (collider.role === 'wall') walls.push(box)
     if (collider.role === 'roof') roofColliders.push({ obstacle, original: box.clone(), local: new THREE.Box3(new THREE.Vector3(x0, y0 - pivot, z0), new THREE.Vector3(x1, y1 - pivot, z1)) })
   }
   const supports: ObstacleData[] = []
@@ -265,7 +268,7 @@ export function placeArchitecture(kit: ArchitectureKit, kind: CivicBuildingKind,
   const airspaceBounds = overflow.map(part => part.box)
   const trim = roof.children.filter(child => /-(snow|metal|banner|cloth)$/.test(child.name))
   return {
-    spec, site, root, roof, ruin, groundY, floorY: floorTop, obstacles, supports, ruinObstacles, interior, bounds, airspaceBounds,
+    spec, site, root, roof, ruin, groundY, floorY: floorTop, obstacles, walls, supports, ruinObstacles, interior, bounds, airspaceBounds,
     setDamaged(damaged) {
       roof.rotation.z = damaged ? .09 : 0
       roof.position.y = pivot - (damaged ? .6 : 0)

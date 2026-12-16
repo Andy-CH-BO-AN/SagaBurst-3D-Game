@@ -450,7 +450,7 @@ export class TownScene {
   private readonly cameraFrustum = new THREE.Frustum()
   private readonly projScreenMatrix = new THREE.Matrix4()
   private readonly frustumSphere = new THREE.Sphere()
-  /** Bodies behind town walls and buildings count as out of view, like bodies behind the camera. */
+  /** Bodies behind town walls and buildings are neither drawn nor posed, like bodies behind the camera. */
   private readonly horizon = new OcclusionHorizon()
   private horizonRevision = -1
   private readonly defenseTargetRosters = new WeakMap<NonNullable<CareerProfile['activeMission']>, ReadonlySet<string>>()
@@ -886,6 +886,7 @@ export class TownScene {
         damagePlayer: (source, damage, method) => this.damagePlayerFromNpc(source, damage, method),
         coopPartners: () => this.coopPartners,
         isInFrustum: (position, radius = 6) => this.isPointInFrustum(position, radius),
+        isHidden: position => this.horizon.hides(position, HIDDEN_BODY_RADIUS, HIDDEN_BODY_HEIGHT),
         gateBreachedMask: () => {
           let mask = 0
           for (let i = 0; i < TOWN_GATES.length; i++) {
@@ -4785,7 +4786,7 @@ export class TownScene {
     if (this.patrol?.updateResident(r, dt, this.camera.position, this.world.obstacles, this.navigation)) return
     if (r.spec.duty === 'watchtower_guard' && !r.npc.dead && !r.npc.isTownRampartGarrisonActive) r.npc.activateTownRampartGarrison()
     const { npc, spec, target } = r, distance = npc.group.position.distanceTo(this.camera.position), phase = this.elapsed + spec.index * .41
-    const inFrustum = this.isPointInFrustum(npc.group.position, 6)
+    const inFrustum = this.isBodyInView(npc.group.position, 6)
     let speed = 0
     if (npc.mount) {
       npc.mount.setInFrustum?.(inFrustum)
@@ -5132,7 +5133,11 @@ export class TownScene {
   private isPointInFrustum(position: THREE.Vector3, radius = 6): boolean {
     this.frustumSphere.center.copy(position)
     this.frustumSphere.radius = radius
-    return this.cameraFrustum.intersectsSphere(this.frustumSphere) && !this.horizon.hides(position, HIDDEN_BODY_RADIUS, HIDDEN_BODY_HEIGHT)
+    return this.cameraFrustum.intersectsSphere(this.frustumSphere)
+  }
+
+  private isBodyInView(position: THREE.Vector3, radius = 6): boolean {
+    return this.isPointInFrustum(position, radius) && !this.horizon.hides(position, HIDDEN_BODY_RADIUS, HIDDEN_BODY_HEIGHT)
   }
 
   private updateExtraMountList(mounts: readonly Mount[] | undefined, dt: number): void {
@@ -5141,7 +5146,7 @@ export class TownScene {
       const mount = mounts[i]
       if (mount.disposed) continue
       mount.setCameraDistance(mount.group.position.distanceTo(this.camera.position))
-      mount.setInFrustum?.(this.isPointInFrustum(mount.group.position, 6))
+      mount.setInFrustum?.(this.isBodyInView(mount.group.position, 6))
       if (mount.dead || !mount.riderNpc && !mount.riderPlayer) mount.update(dt, mount.isFlyingMount ? this.world.airspaceObstacles : this.world.obstacles)
     }
   }
@@ -5161,12 +5166,12 @@ export class TownScene {
     this.updateCareerHorseAudio()
     for (const mount of this.stableHorses) if (!mount.dead && !mount.riderNpc && !mount.riderPlayer) {
       mount.setCameraDistance(mount.group.position.distanceTo(this.camera.position))
-      mount.setInFrustum?.(this.isPointInFrustum(mount.group.position, 6))
+      mount.setInFrustum?.(this.isBodyInView(mount.group.position, 6))
       mount.beginControlledFrame(); mount.finishControlledFrame(dt, this.world.obstacles)
     }
     for (const m of this.mounts) {
       m.setCameraDistance(m.group.position.distanceTo(this.camera.position))
-      m.setInFrustum?.(this.isPointInFrustum(m.group.position, 6))
+      m.setInFrustum?.(this.isBodyInView(m.group.position, 6))
       if (m.dead || !m.riderNpc && !m.riderPlayer && m !== this.cat && !this.stableHorses.includes(m)) m.update(dt, m.isFlyingMount ? this.world.airspaceObstacles : this.world.obstacles)
     }
     this.updateExtraMountList(this.outskirts?.mounts, dt)
@@ -5175,7 +5180,7 @@ export class TownScene {
     if (!this.sceneContext.missionOnlyResidents && !this.event.hostile && !this.cat.dead && !this.cat.riderNpc && this.cat !== this.careerMounts.activeMount) { this.cat.beginControlledFrame(); this.cat.finishControlledFrame(dt, this.world.obstacles) }
     for (const mount of this.race?.allMounts ?? []) {
       mount.setCameraDistance(mount.group.position.distanceTo(this.camera.position))
-      mount.setInFrustum?.(this.isPointInFrustum(mount.group.position, 6))
+      mount.setInFrustum?.(this.isBodyInView(mount.group.position, 6))
       if (mount.dead || !mount.riderNpc && !mount.riderPlayer) mount.update(dt, this.world.obstacles)
     }
     this.resolveBodies(); this.updateShots(dt); this.updateCoopVisualArrows(dt)
