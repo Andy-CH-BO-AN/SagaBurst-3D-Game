@@ -728,6 +728,8 @@ function withFallbackDeath(mixers: readonly THREE.AnimationMixer[], clipsPerLeve
 
 const hitOverlayClips = new WeakMap<THREE.AnimationClip, THREE.AnimationClip>()
 
+const isGait = (state: HumanoidAnimationState | null): boolean => state === 'idle' || state === 'walk' || state === 'run'
+
 export class MixerController implements HumanoidAnimationController {
   equipmentLayers: CharacterEquipmentPose[] = []
   private readonly equipmentState = createEquipmentPoseState()
@@ -796,6 +798,40 @@ export class MixerController implements HumanoidAnimationController {
     this.sharedPose = pose
     this.posesBehind = true
     return true
+  }
+
+  private unseen = false
+  /** The gait an unseen body has changed to; its bones and actions still hold `current`. */
+  private unseenGait: { state: HumanoidAnimationState; options: HumanoidAnimationPlayOptions } | null = null
+
+  setUnseen(unseen: boolean): void {
+    if (this.unseen === unseen) return
+    this.unseen = unseen
+    if (unseen) return
+    this.flushDeferredSeek()
+    this.settleUnseenGait()
+  }
+
+  private settleUnseenGait(): void {
+    const gait = this.unseenGait
+    if (!gait) return
+    this.unseenGait = null
+    this.startClip(gait.state, gait.options)
+  }
+
+  /**
+   * Arrows and blades still test an unseen body's bones, so its last pose may only stand in while
+   * everything that places its shield, weapon and arms is as it was when that pose was evaluated.
+   */
+  private holdsUnseenPose(): boolean {
+    const now = this.equipmentState, posed = this.evaluatedEquipmentState
+    return this.unseen && this.mixers.length === 1 && this.poseLayersEnabled && now.alive && posed.alive
+      && now.action === posed.action && now.mounted === posed.mounted && now.punchClip === posed.punchClip
+      && now.shield === posed.shield && now.shieldRaised === posed.shieldRaised && now.shieldPose === posed.shieldPose
+      && now.shieldPush === posed.shieldPush && (!now.shieldRaised || now.moving === posed.moving)
+      && now.lance === posed.lance && now.actualSword === posed.actualSword && now.carryWeapon === posed.carryWeapon
+      && now.swordGripSections === posed.swordGripSections && now.rightGrip === posed.rightGrip && now.leftGrip === posed.leftGrip
+      && !this.inertialTransitions.some(transition => transition.active)
   }
 
   private finishPose(all = false): void {
@@ -1085,6 +1121,20 @@ export class MixerController implements HumanoidAnimationController {
   }
 
   play(state: HumanoidAnimationState, options: HumanoidAnimationPlayOptions = {}): boolean {
+    if (this.unseen && state !== this.current && isGait(state) && isGait(this.current) && this.bowLegState === null
+      && options.loop !== false && options.startNormalizedTime === undefined && this.has(state) && this.holdsUnseenPose()) {
+      this.unseenGait = { state, options }
+      return true
+    }
+    const changedUnseen = this.unseenGait !== null
+    this.unseenGait = null
+    const started = this.startClip(state, options)
+    // Back in the gait its bones hold, but with a shield or weapon that has moved since.
+    if (changedUnseen && started && isGait(state) && !this.holdsUnseenPose()) { this.restoreEquipment(true); this.finishPose(true) }
+    return started
+  }
+
+  private startClip(state: HumanoidAnimationState, options: HumanoidAnimationPlayOptions): boolean {
     this.flushDeferredSeek()
     this.seekedState = null
     if (state === 'death') for (const action of this.hitReactions) action.stop()
@@ -1159,6 +1209,13 @@ export class MixerController implements HumanoidAnimationController {
 
   seek(state: HumanoidAnimationState, normalizedTime: number, cameraDistance = 0, nextUpdate?: HumanoidSeekNextUpdate): boolean {
     this.lastCameraDistance = cameraDistance
+    if (this.seekedState === state && this.current === state && this.holdsUnseenPose()) {
+      // Only the last step of an unseen draw matters: the release samples it before it starts.
+      const time = THREE.MathUtils.clamp(normalizedTime, 0, 1)
+      for (const action of this.actions.get(state) ?? []) action.time = time * action.getClip().duration
+      this.deferredSeek = true
+      return true
+    }
     this.flushDeferredSeek()
     // A far repeat keeps the last all-level sample: its paused actions are still
     // bound, and the caller's gameplay clock (draw/throw progress) is unaffected.
@@ -1197,12 +1254,14 @@ export class MixerController implements HumanoidAnimationController {
   private flushDeferredSeek(): void {
     if (!this.deferredSeek) return
     this.deferredSeek = false
+    this.restoreEquipment(true)
     for (const mixer of this.mixers) mixer.update(0)
     this.finishPose(true)
   }
 
   sampleInitialPose(): void {
     this.flushDeferredSeek()
+    this.settleUnseenGait()
     this.restoreEquipment(true)
     for (const transition of this.inertialTransitions) transition.clear()
     this.relaxedHandTransitionStart = undefined
@@ -1223,13 +1282,14 @@ export class MixerController implements HumanoidAnimationController {
     if (!Number.isFinite(dt) || dt < 0) { this.flushDeferredSeek(); return }
     const enteredFrustum = !this.wasInFrustum && inFrustum
     this.wasInFrustum = inFrustum
-    if (dt === 0) { this.flushDeferredSeek(); this.restoreEquipment(); this.finishPose(); return }
+    if (dt === 0) { this.flushDeferredSeek(); this.settleUnseenGait(); this.restoreEquipment(); this.finishPose(); return }
     this.seekPending += dt
     const settlingDeath = this.current === 'death' && !this.isDeathSettled()
     const returning = this.posesBehind && (this.sharedPose === null || cameraDistance < FAR_CROWD_RETURN_DISTANCE)
     const interval = enteredFrustum || settlingDeath || returning ? 0 : humanoidPoseInterval(cameraDistance, inFrustum, this.current === 'idle')
     const step = this.farCadence.advance(dt, interval)
     if (step === null) {
+      if (this.unseen) return
       this.flushDeferredSeek()
       if (this.sharedPose === null && this.crowd?.enabled && cameraDistance >= FAR_CROWD_DISTANCE && !this.missingPoseKey) {
         const s = this.current
@@ -1239,6 +1299,7 @@ export class MixerController implements HumanoidAnimationController {
       }
       return
     }
+    this.settleUnseenGait()
     // Returning near must consume the pending far time once, too.
     dt = step
     if (this.holdSharedPose(dt, cameraDistance)) return
@@ -1261,6 +1322,7 @@ export class MixerController implements HumanoidAnimationController {
 
   stop(): void {
     this.flushDeferredSeek()
+    this.unseenGait = null
     this.catchUpInactive()
     this.equipmentLayers.forEach(layer => layer.stop())
     for (const transition of this.inertialTransitions) transition.clear()

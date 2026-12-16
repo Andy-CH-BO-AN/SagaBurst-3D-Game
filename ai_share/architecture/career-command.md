@@ -17,6 +17,7 @@
 - `CareerCommandAuthority` 以成功保存的 mission ID、Town faction 與 Actor IDs 授予兵權。正式 Commander 另存 `commandRank` 與 `squads`（由 production roster／城門／wave slots 穩定分組，不補兵，同一 Actor 只屬一隊）。正式任務保存接受時的實際授權；和平本城使用 canonical membership，不讀舊名冊或歷史空軍指揮快照。Parser／clone 拒絕重複、不完整、衝突或超額 membership。
 - `CareerCommandActorCheckpoint` 保存 HP、位置、彈藥、盾、命令、formation、坐騎與飛行／墜落；authority 不授予裝備或永久私兵 ownership。
 - `CareerOfficialCommandOrder` 先保存 `commandedSquadIds` 與 actor checkpoint，成功後才經 `ArmyCommandController`／`FormationController` 交接。
+- `TownScene` 以 4 Hz 讓 `ArmyCommandController.update(rosterDue)` 重點全軍名冊；任務 ID 改變的當幀、指令滾輪模式、子選單與列陣期間每幀重點，開啟隊伍選單前也必先重點，**下令不得使用過期名冊**。
   - 未下令的隊伍維持原生任務 AI；玩家接管後，scripted march、城防定位、Charge／破門流程**不得覆寫**其命令。
   - Dismiss 正式地面隊只交回原任務 owner，不刪兵、瞬移、整補或送往 HR；Town 空軍交回 Garrison 的實際返航整補。Captain 的明確空清單表示交回 AI。
 - `TownCommandSquadController`：Captain 接管固定的既有訓練兵；和平本城 Commander 以 `commanderGateDefenseSlots()` 作為官方 1–8 隊**唯一** membership 來源（HR Officer 與 Captain 也在隊中，和平時保留服務位置）。原生巨鷹與塔頂弓兵不可選取、不接受 ALL。
