@@ -1,9 +1,8 @@
 import * as THREE from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { equipmentLod2Proxy, equipmentShadowUntil } from './EquipmentVisualLODController'
+import { AUTHORED_LOD2_EXTRA } from './RuntimeGltfLoader'
 
-/** `primitive.extras` key written by tools/decimate-shield-lod2.mjs; GLTFLoader copies it to geometry.userData. */
-const EXTRA_KEY = 'sagaburstLod2'
 const lod2ByGeometry = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>()
 
 /**
@@ -16,7 +15,7 @@ export async function resolveAuthoredLod2(gltf: GLTF): Promise<void> {
   const jobs: Promise<void>[] = []
   gltf.scene.traverse(object => {
     const geometry = (object as THREE.Mesh).isMesh ? (object as THREE.Mesh).geometry : undefined
-    const record = geometry?.userData?.[EXTRA_KEY] as { indices?: unknown } | undefined
+    const record = geometry?.userData?.[AUTHORED_LOD2_EXTRA] as { indices?: unknown } | undefined
     if (!geometry || typeof record?.indices !== 'number' || lod2ByGeometry.has(geometry)) return
     jobs.push(parser.getDependency('accessor', record.indices).then((index: THREE.BufferAttribute) => {
       if (lod2ByGeometry.has(geometry)) return

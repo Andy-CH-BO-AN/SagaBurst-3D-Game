@@ -7,6 +7,9 @@ import { publicAssetUrl } from '../assets/publicAssetUrl'
 /** The repository's single Basis transcoder (Three's bundled build), shipped beside the horse package. */
 export const BASIS_TRANSCODER_PATH = 'models/mounts/v1/horse/basis/'
 
+/** `primitive.extras` key written by tools/decimate-shield-lod2.mjs; GLTFLoader copies it to geometry.userData. */
+export const AUTHORED_LOD2_EXTRA = 'sagaburstLod2'
+
 let detectionRenderer: THREE.WebGLRenderer | undefined
 let sharedKtx2: SharedKtx2Loader | undefined
 let skipKtx2Textures = false
@@ -63,8 +66,22 @@ export function createRuntimeGltfLoader(manager?: THREE.LoadingManager): GLTFLoa
 
 class RuntimeGltfLoader extends GLTFLoader {
   override parse(...[data, path, onLoad, onError]: Parameters<GLTFLoader['parse']>): void {
-    super.parse(data, path, gltf => { releaseModelFile(gltf); onLoad(gltf) }, onError)
+    super.parse(data, path, gltf => {
+      const finish = (): void => { releaseModelFile(gltf); onLoad(gltf) }
+      const embedded = embeddedLod2Accessors(gltf)
+      if (!embedded.length) { finish(); return }
+      // The parser caches accessors, so `resolveAuthoredLod2` still finds these once the file is gone.
+      Promise.all(embedded.map(index => gltf.parser.getDependency('accessor', index))).then(finish)
+        .catch(error => { if (onError) onError(error); else console.error(error) })
+    }, onError)
   }
+}
+
+/** Index lists that no mesh uses yet: GLTFLoader only reads the accessors its meshes point at. */
+function embeddedLod2Accessors(gltf: GLTF): number[] {
+  const meshes = (gltf.parser.json as { meshes?: { primitives: { extras?: Record<string, { indices?: unknown } | undefined> }[] }[] }).meshes ?? []
+  return meshes.flatMap(mesh => mesh.primitives.map(primitive => primitive.extras?.[AUTHORED_LOD2_EXTRA]?.indices))
+    .filter((index): index is number => typeof index === 'number')
 }
 
 /**
