@@ -2,7 +2,8 @@ import { careerRankFixture } from '../helpers/careerRankFixture'
 import { bulkCareerEquipment, changeTownEquipment, type TownEquipmentContext } from '../../src/career/CareerTownEquipment'
 import { describe, expect, it, vi } from 'vitest'
 import { availableCareerItem, careerItemAllocated, careerItemTotal, careerItemTotals, type PersonalEquipmentSlot } from '../../src/career/CareerInventory'
-import { recruitPersonalSquadMember, sellPersonalSquadMember, sellPersonalSquadMembers, type PersonalSquadAuthority, type PersonalSquadMemberType } from '../../src/career/CareerPersonalSquad'
+import { recruitPersonalSquadMember, sellPersonalSquadMember, sellPersonalSquadMembers, upgradePersonalSquadSkills, type PersonalSquadAuthority, type PersonalSquadMemberType } from '../../src/career/CareerPersonalSquad'
+import { normalizePersonalSkills } from '../../src/career/PersonalSquadSkills'
 import { cloneCareerProfile, createCareerProfile, purchaseCareerContent, type CareerPurchaseRequest, type CareerProfile, type CareerRank } from '../../src/career/CareerProfile'
 import { CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
 import { TownEquipment } from '../../src/town/TownEquipment'
@@ -146,6 +147,29 @@ describe('Atomic HR release and refunds', () => {
     expect(bulkH.read()).toEqual(bulkBefore); expect(bulkH.store.load()).toEqual(bulkBefore)
   })
 })
+describe('HR paid skill upgrades', () => {
+  it('spends banked XP and n x 10 merit per level, keeps the excess through a save, and changes nothing when refused', () => {
+    const h = harness(), id = h.hire()
+    // Lv.1 -> 2 needs 100 XP and Lv.2 -> 3 needs 200: 350 XP chains two levels and keeps 50.
+    const banked = cloneCareerProfile(h.read())
+    banked.personalSquad!.members[0].skills = normalizePersonalSkills({ ranged: { level: 1, xp: 350 }, blocking: { level: 1, xp: 99 } })
+    expect(h.save(banked)).toBe(true)
+    const merit = h.read().availableMerit, before = cloneCareerProfile(h.read())
+    expect(upgradePersonalSquadSkills(h.read, { state: 'ACTIVE' }, [{ memberId: id }], h.save).reason).toBe('not-reserve')
+    expect(upgradePersonalSquadSkills(h.read, h.authority, [{ memberId: id, skill: 'blocking' }], h.save).reason).toBe('not-ready')
+    h.set({ ...cloneCareerProfile(before), availableMerit: 49 })
+    expect(upgradePersonalSquadSkills(h.read, h.authority, [{ memberId: id }], h.save).reason).toBe('insufficient-merit')
+    h.set(before)
+    expect(h.store.load()).toEqual(before)
+
+    const result = upgradePersonalSquadSkills(h.read, h.authority, [{ memberId: id }], h.save)
+    expect(result).toMatchObject({ upgraded: true, levels: 2, cost: 50 })
+    const saved = h.store.load()!
+    expect(saved.availableMerit).toBe(merit - 50)
+    expect(saved.personalSquad!.members[0].skills).toMatchObject({ ranged: { level: 3, xp: 50 }, blocking: { level: 1, xp: 99 } })
+  })
+})
+
 describe('Inventory migration and normalization', () => {
   it('rejects saves with duplicate weapon allocations or inconsistent hero identity', () => {
     const h = harness(); h.hire('ranger'); h.hire('ranger')

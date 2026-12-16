@@ -44,7 +44,9 @@ import { CAREER_MOUNT_INTERACTION_DISTANCE, CareerMountController, careerMountTy
 import { stageOfficialCommandOrder } from '../career/CareerOfficialCommandOrder'
 import { createCareerOutpostLaunch } from '../career/CareerOutpostLaunch'
 import { acceptCareerOutpost, acceptCareerOutpostRelief, resolveCareerReliefMount, type CareerOutpostStageId } from '../career/CareerOutpostMission'
-import { canRecruitPersonalSquad, PERSONAL_RECRUIT_DIALOGUE, personalMemberRefund, personalSquadGreeting, recruitPersonalSquadMembers, sellPersonalSquadMembers } from '../career/CareerPersonalSquad'
+import { canRecruitPersonalSquad, PERSONAL_RECRUIT_DIALOGUE, personalMemberRefund, personalSquadGreeting, recruitPersonalSquadMembers, sellPersonalSquadMembers, upgradePersonalSquadSkills, type PersonalSkillUpgradeRequest } from '../career/CareerPersonalSquad'
+import { formatPersonalSkillXp, normalizePersonalSkills, upgradeablePersonalSkills } from '../career/PersonalSquadSkills'
+import { appendPersonalSkillRows, personalSkillUpgradeTotals } from './TownPersonalSkills'
 import type { PersonalSquadMission } from '../career/CareerPersonalSquadMission'
 import { snapshotPersonalMission } from '../career/CareerPersonalSquadMission'
 import { CAREER_CLASS_HERO, preserveHpRatio, resolveCareerCharacterTier, resolveCareerHeroAsset, resolveCareerOrdinaryTier, resolveCareerPlayerMaxHp, T4_CLASS_HERO } from '../career/CareerPlayerProfile'
@@ -2804,8 +2806,15 @@ export class TownScene {
     const summary = document.createElement('p'); summary.className = 'town-summary'; summary.style.whiteSpace = 'pre-line'
     summary.textContent = `私兵：${members.length} / 30 人 · ${personalSquadStateLabel(this.personalSquad?.state ?? 'RESERVE')}\n可用軍功：${this.profile.availableMerit.toLocaleString()}`
       + (members.length === 30 ? '\n你的隊伍滿了，三十人。' : '')
-      + '\n出發：按 Q 選私兵（9），下令「跟隨」。\n回營：在城裡下令「收隊」，才能整補或遣散。'
+      + '\n出發：按 Q 選私兵（9），下令「跟隨」。\n回營：在城裡下令「收隊」，才能整補、遣散或升級技能。'
+    const skillTotals = personalSkillUpgradeTotals(members)
+    if (skillTotals.count) summary.textContent += `\n有 ${skillTotals.count} 項技能可升級，全部升級共 ${skillTotals.cost.toLocaleString()} 軍功。`
     panel.append(summary)
+    if (skillTotals.count) {
+      const upgradeAll = this.button(panel, `全部升級（${skillTotals.cost.toLocaleString()} 軍功）`,
+        () => this.upgradePersonalSkills(members.map(member => ({ memberId: member.id })), message => this.openRecruitmentPanel(message)))
+      upgradeAll.disabled = !this.personalSkillUpgradeOpen()
+    }
     const refit = this.button(panel, '整補全隊', () => {
       if (this.player.dead || !this.serviceAvailable('hr-officer')) return
       const repaired = this.personalSquad?.refit(next => this.commit(next))
@@ -2859,12 +2868,52 @@ export class TownScene {
       const row = document.createElement('article'); row.className = 'town-product'
       const name = personalUnitDisplayName(member, this.profile.faction, index)
       const title = document.createElement('strong'); title.textContent = name
+      const upgradeable = upgradeablePersonalSkills(member).length
       const detail = document.createElement('small'); detail.textContent = `遣散可退還 ${personalMemberRefund(this.profile, member).toLocaleString()} 軍功 · ${personalSquadStateLabel(this.personalSquad?.state ?? 'RESERVE')}`
+        + (upgradeable ? ` · ${upgradeable} 項技能可升級` : '')
+      const skills = document.createElement('button'); skills.className = 'town-button'; skills.textContent = upgradeable ? '技能（可升級）' : '技能'
+      skills.onclick = () => this.openPersonalSkillsPanel(member.id)
       const sell = document.createElement('button'); sell.className = 'town-button'; sell.textContent = '遣散'
       sell.disabled = !canRelease
       sell.onclick = () => this.confirmPersonalSales([member.id])
-      row.append(title, detail, sell); list.append(row)
+      row.append(title, detail, skills, sell); list.append(row)
     }
+  }
+  private personalSkillUpgradeOpen(): boolean {
+    return (this.coopGuest || this.personalSquad?.state === 'RESERVE') && !this.profile.activeMission && !this.profile.activeOutpostMission
+  }
+  /** One member's skills (#630): banked XP is spent at HR, n×10 merit to reach Lv.n. */
+  private openPersonalSkillsPanel(memberId: string, response?: string): void {
+    if (this.player.dead || !this.serviceAvailable('hr-officer')) return
+    const members = this.profile.personalSquad?.members ?? []
+    const index = members.findIndex(member => member.id === memberId)
+    if (index < 0) { this.openRecruitmentPanel(); return }
+    const member = members[index]
+    const name = personalUnitDisplayName(member, this.profile.faction, index)
+    const open = this.personalSkillUpgradeOpen()
+    const panel = this.openPanel(`${name}的戰鬥技能`, response ?? `可用軍功：${this.profile.availableMerit.toLocaleString()}`
+      + (open ? '' : '\n要等私兵全員回營待命、沒有任務時才能升級。'))
+    const reopen = (message: string) => this.openPersonalSkillsPanel(memberId, message)
+    appendPersonalSkillRows(panel, member, { canUpgrade: open, upgrade: skill => this.upgradePersonalSkills([{ memberId, skill }], reopen) })
+    if (upgradeablePersonalSkills(member).length) this.button(panel, '這位全部升級', () => this.upgradePersonalSkills([{ memberId }], reopen)).disabled = !open
+    this.button(panel, '返回', () => this.openRecruitmentPanel())
+  }
+  private upgradePersonalSkills(requests: PersonalSkillUpgradeRequest[], reopen: (message: string) => void): void {
+    if (this.player.dead || !this.serviceAvailable('hr-officer')) return
+    // A co-op guest's squad lives only in its own save while in the host's Town: always at HR.
+    const authority = this.coopGuest ? { state: 'RESERVE' as const } : this.personalSquad ?? { state: 'RESERVE' as const }
+    const result = upgradePersonalSquadSkills(() => this.profile, authority, requests, next => this.commit(next))
+    if (result.upgraded && !this.coopGuest) {
+      // Standby actors at HR take the new HP and damage now; deployed copies read it at their next spawn.
+      for (const npc of this.personalSquad?.actors ?? []) {
+        const member = this.profile.personalSquad?.members.find(member => member.id === npc.combatantId)
+        if (member) npc.applyPersonalSkills(normalizePersonalSkills(member.skills))
+      }
+    }
+    reopen(result.upgraded ? `升了 ${result.levels} 級，花了 ${result.cost.toLocaleString()} 軍功。`
+      : result.reason === 'insufficient-merit' ? `軍功不足，還差 ${Math.max(0, result.cost - this.profile.availableMerit).toLocaleString()} 軍功。`
+        : result.reason === 'not-reserve' ? '要等私兵全員回營待命、沒有任務時才能升級。'
+          : result.reason === 'save-failed' ? this.notice : '現在沒有可升級的技能。')
   }
   private confirmPersonalSales(memberIds: string[]): void {
     if (this.player.dead || !this.serviceAvailable('hr-officer')) return
@@ -3853,6 +3902,8 @@ export class TownScene {
     const defenseText = result.defense ? `\n居民：平安 ${result.defense.civilianSurvived} 人・遇害 ${result.defense.civilianDeaths} 人` : ''
     const combined = result.meritStats ? `\n全隊戰果：擊倒 ${result.meritStats.kills} 人｜造成 ${Math.round(result.meritStats.damageDealt)} 傷害${result.meritStats.structureDamage > 0 ? `｜破壞工事 ${Math.round(result.meritStats.structureDamage)}` : ''}${result.meritStats.gateBreaches > 0 ? `｜攻破城門 ${result.meritStats.gateBreaches} 次` : ''}` : ''
     const illegalText = active?.duelFailureReason === 'illegal_attack' ? `\n\n${UNARMED_FOUL_LINE}` : ''
+    const squadSkills = formatPersonalSkillXp(active?.personalSquad?.contribution.skillXp)
+    const skillText = squadSkills ? `\n私兵技能經驗：${squadSkills}（回人資中心付軍功升級）` : ''
     const dealtDamage = (result.meritStats ?? result.stats).damageDealt > 0
     if (active?.duelTutorialCareerId) {
       const panel = this.openPanel(complete ? '新兵切磋 · 勝利' : '新兵切磋 · 結束',
@@ -3870,7 +3921,7 @@ export class TownScene {
     playStinger(complete ? 'victory' : 'defeat')
     const panel = this.openPanel(
       result.defense || result.objective ? `守城戰 · ${complete ? '勝利' : '失利'}` : complete ? '任務成功' : '任務失敗',
-      `${verdict}\n\n你的表現\n${playerPerformanceLine(result.stats)}${combined}${defenseText}${objectiveText}${meritSection}${illegalText}`)
+      `${verdict}\n\n你的表現\n${playerPerformanceLine(result.stats)}${combined}${skillText}${defenseText}${objectiveText}${meritSection}${illegalText}`)
     this.button(panel, this.profile?.activeMission?.kind === 'captain-patrol-command' ? '直接返回城鎮' : `返回 ${townName(this.profile.faction)}`, () => this.returnToTown('direct'))
     if (this.profile?.activeMission?.kind === 'captain-patrol-command') {
       if (complete && result.stats.survived) this.button(panel, '跟隊伍走回去', () => {

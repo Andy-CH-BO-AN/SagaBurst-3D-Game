@@ -8,6 +8,7 @@ import { canUseCareerMount, ownedCareerMountIds } from './CareerMountController'
 import type { CareerMountId } from './CareerProfile'
 import type { MeritBreakdown } from './MeritCalculator'
 import { personalMissionSourcePolicy, snapshotPersonalMission, type PersonalSquadMission } from './CareerPersonalSquadMission'
+import { creditPersonalSquadSkillXp } from './PersonalSquadSkills'
 import type { PlayerBattleStatsCheckpoint } from '../combat/BattleStatsTracker'
 import type { DefenseCampaignRuntimeSnapshot } from '../campaign/DefenseCampaignRuntime'
 
@@ -64,6 +65,7 @@ export function claimCareerOutpost(current: CareerProfile, missionId: string, ou
   const claim = claimCareerBattle(current, { battleId: missionId, outcome, role: 'defense', stats }, 'mission')
   if (claim.alreadyClaimed) return claim
   const profile = claim.profile
+  creditPersonalSquadSkillXp(profile.personalSquad?.members, stats.personalSkillXp ?? mission.personalSquad?.contribution.skillXp)
   if (outcome === 'victory') recordCareerMissionCompletion(profile, 2)
   profile.outpostBattleRecords = [...(profile.outpostBattleRecords ?? []), {
     id: mission.id, kind: mission.kind, stageId: mission.stageId, acceptedAt: mission.acceptedAt,
@@ -181,7 +183,7 @@ export function acceptCareerOutpostRelief(current: CareerProfile, id: string = c
 /** Official forces and HR retain separate sources while sharing existing battle merit rates. */
 export function careerOutpostCommandMeritPolicy(mission: CareerOutpostMission,
   read: () => CareerOutpostMission = () => mission,
-  acceptsEvent?: PlayerCommandMeritPolicy['acceptsEvent']): PlayerCommandMeritPolicy | undefined {
+  acceptsEvent?: PlayerCommandMeritPolicy['acceptsEvent'], skillsOpen: () => boolean = () => true): PlayerCommandMeritPolicy | undefined {
   if (!mission.personalSquad && !mission.officialSquad) return undefined
   const official = mission.officialSquad?.type === 'mission-official'
     && mission.officialSquad.missionId === mission.id ? mission.officialSquad : undefined
@@ -204,5 +206,6 @@ export function careerOutpostCommandMeritPolicy(mission: CareerOutpostMission,
       },
     } } : {}),
     ...(acceptsEvent ? { acceptsEvent } : {}),
+    ...(mission.personalSquad ? { personalSkills: { memberIds: mission.personalSquad.memberIds, accepts: skillsOpen } } : {}),
   }
 }

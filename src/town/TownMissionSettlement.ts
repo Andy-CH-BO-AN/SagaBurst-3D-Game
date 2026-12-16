@@ -114,7 +114,7 @@ export class TownMissionSettlement {
       if (active.personalSquad) this.personalResult = { missionId: active.id, outcome, stats: structuredClone(stats),
         ...((active.kind === 'commander-four-gate-defense') ? { defense: { civilianSurvived: this.missions.defense.civilianSurvived, civilianDeaths: this.missions.defense.civilianDeaths } } : {}) }
     }
-    const claim = claimCareerMission(profile, active.id, outcome, stats.player, stats.meritPlayer)
+    const claim = claimCareerMission(profile, active.id, outcome, stats.player, stats.meritPlayer, stats.personalSkillXp)
     if ((active.kind === 'commander-four-gate-defense') && claim.profile.activeMission?.result) {
       claim.profile.activeMission.result.defense = this.personalResult?.missionId === active.id ? this.personalResult.defense : {
         civilianSurvived: this.missions.defense.civilianSurvived,

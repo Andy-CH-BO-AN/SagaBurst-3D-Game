@@ -1,7 +1,7 @@
 import { isAutonomousTownGuard, isCommanderFourGateHallTrooper } from '../town/TownNativeGuardIdentity'
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import type { CombatActorRef } from '../combat/CombatAttribution'
-import { emptyPersonalContribution, type PersonalCombatContribution } from '../combat/CommandMerit'
+import { emptyPersonalContribution, type PersonalCombatContribution, type PersonalContributionCounter } from '../combat/CommandMerit'
 import { clonePersonalMission, type PersonalActorCheckpoint, type PersonalActorPosition } from './CareerPersonalSquadMission'
 import { parseFallingRiderSnapshot } from '../movement/FallingRider'
 import { parseEagleFlightSnapshot } from '../movement/EagleFlightController'
@@ -132,7 +132,7 @@ function parseMembers(ids: readonly string[], raw: unknown): Record<string, Pers
 
 function parseContribution(raw: Partial<PersonalCombatContribution> | undefined): PersonalCombatContribution {
   const contribution = emptyPersonalContribution()
-  for (const key of Object.keys(contribution) as (keyof PersonalCombatContribution)[]) {
+  for (const key of Object.keys(contribution) as PersonalContributionCounter[]) {
     contribution[key] = finite(raw?.[key]) ? nonnegative(raw[key]) : 0
   }
   if (finite(raw?.damageTaken)) contribution.damageTaken = nonnegative(raw.damageTaken)

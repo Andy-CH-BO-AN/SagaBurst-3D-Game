@@ -1,9 +1,10 @@
 import { parseFallingRiderSnapshot, type FallingRiderSnapshot } from '../movement/FallingRider'
+import { clonePersonalSquadSkillXp, parsePersonalSquadSkillXp } from './PersonalSquadSkills'
 import { parseEagleFlightSnapshot, type EagleFlightSnapshot } from '../movement/EagleFlightController'
 import { PERSONAL_SQUAD_ID } from '../battle/CommandTarget'
 import type { TacticalOrder } from '../battle/TacticalOrder'
 import type { CombatActorRef } from '../combat/CombatAttribution'
-import { emptyPersonalContribution, type PersonalCombatContribution } from '../combat/CommandMerit'
+import { emptyPersonalContribution, type PersonalCombatContribution, type PersonalContributionCounter } from '../combat/CommandMerit'
 export { emptyPersonalContribution, mergePersonalMerit, type PersonalCombatContribution } from '../combat/CommandMerit'
 import type { CareerProfile } from './CareerProfile'
 import { PERSONAL_SQUAD_LIMIT } from './CareerPersonalSquad'
@@ -54,7 +55,7 @@ export function snapshotPersonalMission(profile: CareerProfile, sceneKey = 'town
 }
 
 export function clonePersonalMission(value: PersonalSquadMission): PersonalSquadMission {
-  return { ...value, ...(value.pendingMemberIds ? { pendingMemberIds: [...value.pendingMemberIds] } : {}), memberIds: [...value.memberIds], contribution: { ...value.contribution },
+  return { ...value, ...(value.pendingMemberIds ? { pendingMemberIds: [...value.pendingMemberIds] } : {}), memberIds: [...value.memberIds], contribution: { ...value.contribution, ...(value.contribution.skillXp ? { skillXp: clonePersonalSquadSkillXp(value.contribution.skillXp) } : {}) },
     ...(value.playerLastPosition ? { playerLastPosition: { ...value.playerLastPosition } } : {}),
     members: Object.fromEntries(Object.entries(value.members).map(([id, actor]) => [id, {
       ...actor, ...(actor.fall ? { fall: { ...actor.fall, velocity: { ...actor.fall.velocity } } } : {}), ...(actor.position ? { position: { ...actor.position } } : {}),
@@ -162,8 +163,10 @@ export function parsePersonalMission(value: unknown): PersonalSquadMission | und
     }
   }
   const contribution = emptyPersonalContribution()
-  for (const key of Object.keys(contribution) as (keyof PersonalCombatContribution)[]) contribution[key] = nonnegative(raw.contribution?.[key])
+  for (const key of Object.keys(contribution) as PersonalContributionCounter[]) contribution[key] = nonnegative(raw.contribution?.[key])
   if (finite(raw.contribution?.damageTaken)) contribution.damageTaken = nonnegative(raw.contribution.damageTaken)
+  const skillXp = parsePersonalSquadSkillXp(raw.contribution?.skillXp, raw.memberIds)
+  if (skillXp && Object.keys(skillXp).length) contribution.skillXp = skillXp
   contribution.kills = Math.floor(contribution.kills)
   contribution.structuresDestroyed = Math.floor(contribution.structuresDestroyed)
   contribution.gateBreaches = Math.floor(contribution.gateBreaches)

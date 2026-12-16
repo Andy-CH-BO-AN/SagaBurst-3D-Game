@@ -10,6 +10,7 @@ import { AIType,Faction } from '../world/NPC'
 import { arenaTrialUnitSpec,parseArenaTrialState,type ArenaTrialState } from './CareerArenaTrials'
 import type { ActiveCareerMission,CareerMissionOutcome } from './CareerMissionState'
 import { claimCareerMission,cloneCareerProfile,type CareerProfile } from './CareerProfile'
+import type { PersonalSquadSkillXp } from './PersonalSquadSkills'
 
 export const PRISON_BREAK_DEFINITIONS = {
   'soldier-iron-encounter': { tier: 3, prisonerTier: 2, guardCount: 10, merit: 100, kind: 'heavy-cavalry-field' },
@@ -90,8 +91,8 @@ export function prisonUnitSpec(state: PrisonBreakState, entry: PrisonRosterEntry
 }
 /** Called only by the formal field-battle result owner, never a death or cancel handler. */
 export function claimCareerFieldResult(current: CareerProfile, missionId: string, outcome: CareerMissionOutcome,
-  stats: PlayerBattleStats, meritStats: PlayerBattleStats, captor: CharacterFaction | undefined) {
-  const claim = claimCareerMission(current, missionId, outcome, stats, meritStats)
+  stats: PlayerBattleStats, meritStats: PlayerBattleStats, captor: CharacterFaction | undefined, personalSkillXp?: PersonalSquadSkillXp) {
+  const claim = claimCareerMission(current, missionId, outcome, stats, meritStats, personalSkillXp)
   const mission = claim.profile.activeMission
   const spec = mission && definition(mission.templateId)
   if (!claim.alreadyClaimed && spec && mission.id === missionId && mission.kind === spec.kind && outcome === 'failure'

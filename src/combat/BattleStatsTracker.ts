@@ -2,6 +2,7 @@ import { BattleHighlights, type BattleHighlightsSummary } from './BattleHighligh
 import { squadDisplayOrder, type SquadId as OfficialSquadId, type SquadIdentity as SquadId } from '../battle/CommandTarget'
 import { emptyPersonalContribution, mergePersonalMerit, type PersonalCombatContribution } from './CommandMerit'
 import type { CombatActorRef } from './CombatAttribution'
+import { addPersonalSkillXp, clonePersonalSquadSkillXp, resolvePersonalSkillAward, type PersonalSquadSkillXp } from '../career/PersonalSquadSkills'
 import type { Player } from '../player/Player'
 import { Faction, type NPC } from '../world/NPC'
 import type {
@@ -42,6 +43,8 @@ export interface BattleStatsSnapshot {
   nativeDefenders?: { startingMembers: number; survivors: number; casualties: number; damageDealt: number; damageTaken: number; kills: number }
   /** Result-screen review only; Career claims read the counters above, never this. */
   highlights?: BattleHighlightsSummary
+  /** Private-squad member skill XP earned so far (saved progress included), credited by the mission claim. */
+  personalSkillXp?: PersonalSquadSkillXp
 }
 
 export interface PlayerCommandMeritPolicy {
@@ -50,6 +53,11 @@ export interface PlayerCommandMeritPolicy {
   initialContribution?: PersonalCombatContribution
   initialMemberIds?: readonly string[]
   departedSurvivors?(): readonly string[]
+  /**
+   * Private-squad skill XP (#630). Read before the mission stat filter: blocking an enemy's hit trains
+   * a member even when that hit earns no merit. `accepts` closes the battle (result, return) for XP.
+   */
+  personalSkills?: { memberIds: readonly string[]; accepts(event: CombatEvent): boolean }
   official?: {
     initialSquads?: readonly { squadId: OfficialSquadId; memberIds: readonly string[]; contribution?: PersonalCombatContribution }[]
     acceptsSource(source: CombatActorRef): boolean
@@ -107,6 +115,8 @@ export class BattleStatsTracker {
   private readonly officialSquadIds = new Set<OfficialSquadId>()
   private frozen = false
   private readonly highlights = new BattleHighlights()
+  private readonly personalSkillMembers: ReadonlySet<string>
+  private readonly personalSkillXp: PersonalSquadSkillXp
 
   constructor(
     events: CombatEventStream,
@@ -124,8 +134,11 @@ export class BattleStatsTracker {
       structuresDestroyed: Math.floor(value(initialPlayerTotals.structuresDestroyed)),
       gateBreaches: Math.floor(value(initialPlayerTotals.gateBreaches)),
     }
-    this.commandContribution = { ...emptyPersonalContribution(), ...commandMerit?.initialContribution }
+    const { skillXp, ...initialContribution } = commandMerit?.initialContribution ?? emptyPersonalContribution()
+    this.commandContribution = { ...emptyPersonalContribution(), ...initialContribution }
     this.officialContribution = { ...emptyPersonalContribution(), ...commandMerit?.official?.initialContribution }
+    this.personalSkillMembers = new Set(commandMerit?.personalSkills?.memberIds ?? [])
+    this.personalSkillXp = clonePersonalSquadSkillXp(skillXp ?? {})
     if (commandMerit) {
       const personal = this._squad('personal')
       Object.assign(personal, this.commandContribution)
@@ -155,7 +168,10 @@ export class BattleStatsTracker {
 
   commandCheckpoint(): PersonalCombatContribution {
     const damageTaken = this.squads.get('personal')?.damageTaken ?? 0
-    return { ...this.commandContribution, ...(damageTaken > 0 ? { damageTaken } : {}) }
+    return { ...this.commandContribution, ...(damageTaken > 0 ? { damageTaken } : {}), ...this.skillXpCheckpoint() }
+  }
+  private skillXpCheckpoint(): { skillXp?: PersonalSquadSkillXp } {
+    return Object.keys(this.personalSkillXp).length ? { skillXp: clonePersonalSquadSkillXp(this.personalSkillXp) } : {}
   }
   officialCommandCheckpoint(): PersonalCombatContribution {
     const damageTaken = [...this.officialSquadIds].reduce((sum, id) => sum + (this.squads.get(id)?.damageTaken ?? 0), 0)
@@ -233,6 +249,7 @@ export class BattleStatsTracker {
       squads,
       ...(this.highlights.summary() ? { highlights: this.highlights.summary() } : {}),
       ...(this.commandMerit ? { meritPlayer: mergePersonalMerit({ ...this.playerTotals, survived: !player.dead }, this.commandContribution, this.officialContribution) } : {}),
+      ...(this.personalSkillMembers.size ? { personalSkillXp: clonePersonalSquadSkillXp(this.personalSkillXp) } : {}),
     }
   }
 
@@ -241,7 +258,13 @@ export class BattleStatsTracker {
   }
 
   private _onEvent(event: CombatEvent): void {
-    if (this.frozen || !this.acceptEvent(event)) return
+    if (this.frozen) return
+    if (this.personalSkillMembers.size && (event.type === 'damage_applied' || event.type === 'hit_blocked')
+      && this.commandMerit!.personalSkills!.accepts(event)) {
+      const award = resolvePersonalSkillAward(event, this.personalSkillMembers)
+      if (award) addPersonalSkillXp(this.personalSkillXp, award.memberId, award.skill, award.xp)
+    }
+    if (!this.acceptEvent(event)) return
     this.highlights.record(event)
     const meritEvent = this.commandMerit?.acceptsEvent?.(event) ?? true
     const commandSource = event.source.actorType !== 'player' && this.commandMerit?.acceptsSource(event.source) && meritEvent

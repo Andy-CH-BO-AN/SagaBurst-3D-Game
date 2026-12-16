@@ -186,3 +186,39 @@ describe('Regular Outpost official merit settlement', () => {
     expect(duplicate.meritAwarded).toBe(0)
   })
 })
+
+describe('Private squad skill XP settlement', () => {
+  it('banks member skill XP the merit filter rejects, survives the save, and credits it once without levelling', () => {
+    const current = { ...createCareerProfile('viking'), ...careerRankFixture('viking', 'captain'), rank: 'captain' as const, totalMerit: 20000 }
+    current.personalSquad = personalSquadFixture(current, [{ id: 'personal:trainee', type: 'soldier' }])
+    const profile = acceptCareerOutpost(current, 1, 'outpost-skill')!
+    const mission = profile.activeOutpostMission!
+    const member: CombatActorRef = { ...squadSource(1), actorId: 'personal:trainee', squadId: 'personal', ownership: 'player-personal', hasShield: true }
+    mission.personalSquad!.members[member.actorId].status = 'deployed'
+    const events = new CombatEventStream()
+    // The mission stat and merit filters accept nothing: hits and blocks still train the member.
+    const tracker = new BattleStatsTracker(events, false, () => false, {}, careerOutpostCommandMeritPolicy(mission, () => mission, () => false))
+    onTestFinished(() => tracker.dispose())
+    events.emit({ type: 'damage_applied', source: member, target: npcTarget('outpost-skill:attackers:0'), method: 'melee', weaponId: 'steel_sword', requestedDamage: 150, appliedDamage: 150 })
+    events.emit({ type: 'hit_blocked', source: enemySource(), target: { ...npcTarget(member.actorId, 1), squadId: 'personal' }, method: 'melee', blockedImpact: 2 })
+    events.emit({ type: 'damage_applied', source: member, target: { ...npcTarget('wall'), targetType: 'structure' }, method: 'melee', weaponId: 'steel_sword', requestedDamage: 999, appliedDamage: 999 })
+    expect(tracker.commandCheckpoint()).toMatchObject({ damageDealt: 0 })
+
+    mission.personalSquad!.contribution = tracker.commandCheckpoint()
+    const store = new CareerProfileStore(new MemoryStorage())
+    expect(store.save(profile)).toBe(true)
+    const restored = store.load()!
+    const resumed = new BattleStatsTracker(new CombatEventStream(), false, undefined, {}, careerOutpostCommandMeritPolicy(restored.activeOutpostMission!))
+    onTestFinished(() => resumed.dispose())
+    const claim = claimCareerOutpost(restored, mission.id, 'defeat', resumed.snapshot([], { dead: false } as Player))
+    const skills = claim.profile.personalSquad!.members[0].skills!
+    // A full bar waits for HR: 150 one-handed XP stays at Lv.1, and 2 blocked impact is 40 Blocking XP.
+    expect(skills.oneHanded).toEqual({ level: 1, xp: 150 })
+    expect(skills.blocking).toEqual({ level: 1, xp: 40 })
+    expect(skills.twoHanded).toEqual({ level: 1, xp: 0 })
+    expect(store.save(claim.profile)).toBe(true)
+    const duplicate = claimCareerOutpost(store.load()!, mission.id, 'defeat', resumed.snapshot([], { dead: false } as Player))
+    expect(duplicate.alreadyClaimed).toBe(true)
+    expect(duplicate.profile.personalSquad!.members[0].skills!.oneHanded).toEqual({ level: 1, xp: 150 })
+  })
+})
