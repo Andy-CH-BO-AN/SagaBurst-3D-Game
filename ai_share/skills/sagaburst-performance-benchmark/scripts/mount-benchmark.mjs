@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { chromium } from 'playwright'
+import { BACKGROUND_HELP, keepFocus } from './background-focus.mjs'
 
 const args = new Set(process.argv.slice(2))
 const valueOf = (name, fallback) => {
@@ -28,6 +29,7 @@ SagaBurst 標準效能量測
   --device-scale-factor=N  Playwright deviceScaleFactor，預設 1（viewport 下的既有行為）
                            戰場 renderer 再以 BATTLE_SCENE_MAX_PIXEL_RATIO（2）為上限
   --out=PATH               指定輸出 JSON 路徑
+  ${BACKGROUND_HELP}
 
 before-contact 在第一次 damage_applied／hit_blocked／actor_killed 或死亡時停止。
 warmup 預設 3000ms，從初始戰鬥狀態算起，不是從頁面載入算起。
@@ -345,9 +347,9 @@ function aggregate(samples) {
   return metrics
 }
 
-const browser = await chromium.launch({ headless: false, args: ['--mute-audio'], executablePath: chromePath })
+const browser = await keepFocus(() => chromium.launch({ headless: false, args: ['--mute-audio'], executablePath: chromePath }))
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor })
-const page = await context.newPage()
+const page = await keepFocus(() => context.newPage())
 await page.addInitScript(({ combatTimeoutMs }) => {
   window.__sagaburstHudSamples = []
   window.__sagaburstHits = { subscribed: false, count: 0, firstAtMs: null }

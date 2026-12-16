@@ -3,6 +3,7 @@
 // GPU timer、Main/Shadow census、renderer CPU profile 與截圖，結束後恢復 LOD 並核對指紋。
 import fs from 'node:fs'
 import { chromium } from 'playwright'
+import { BACKGROUND_HELP, keepFocus } from './background-focus.mjs'
 if (process.argv.includes('--help')) {
   console.log(`SagaBurst 凍結場景 render A/B
 
@@ -13,7 +14,8 @@ if (process.argv.includes('--help')) {
   --force-lod=0|1|2       凍結後把所有繪製中的人物釘在該 LOD，量完恢復（省略則不強制）
   --toggle=NAME           __perfToggle 名稱；省略則只量一窗
   --host=HOST:PORT        預設 127.0.0.1:5173
-  --out=PATH              JSON 路徑；同名 .cpuprofile／.png 另存`)
+  --out=PATH              JSON 路徑；同名 .cpuprofile／.png 另存
+  ${BACKGROUND_HELP}`)
   process.exit(0)
 }
 const arg = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d
@@ -22,9 +24,9 @@ const settleMs = Number(arg('settle-ms', 5000)), windowMs = Number(arg('window-m
 const out = arg('out', `output/local-diagnostics/dense-${scenario}.json`)
 const toggle = arg('toggle', '')
 const forceLod = arg('force-lod', '')
-const browser = await chromium.launch({ headless: false, args: ['--mute-audio'], executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' })
+const browser = await keepFocus(() => chromium.launch({ headless: false, args: ['--mute-audio'], executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }))
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
-const page = await context.newPage()
+const page = await keepFocus(() => context.newPage())
 const errors = []
 page.on('pageerror', e => errors.push(e.message))
 await page.addInitScript(() => {

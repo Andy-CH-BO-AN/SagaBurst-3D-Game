@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { chromium } from 'playwright'
+import { BACKGROUND_HELP, keepFocus } from './background-focus.mjs'
 
 const valueOf = (name, fallback) => {
   const arg = process.argv.find(item => item.startsWith(`--${name}=`))
@@ -24,6 +25,7 @@ SagaBurst 四門全開守城（commander-full-siege，約 6,000 人）整場時�
   --query=a=1&b=2       附加 DEV 參數
   --load-timeout-ms=N   部署等待上限，預設 900000
   --run-timeout-ms=N    單場戰鬥上限，預設 900000
+  ${BACKGROUND_HELP}
 
 比較（不開瀏覽器）：
   --compare=BASE.json,CANDIDATE.json
@@ -146,11 +148,11 @@ function recordTimeline(sampleSeconds) {
   }
 }
 
-const browser = await chromium.launch({ executablePath: chromePath, headless: false, args: ['--mute-audio'] })
+const browser = await keepFocus(() => chromium.launch({ executablePath: chromePath, headless: false, args: ['--mute-audio'] }))
 
 async function runOne(run) {
   // A fresh context per run: empty storage, so no earlier save is resumed.
-  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } }), page = await context.newPage(), errors = []
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } }), page = await keepFocus(() => context.newPage()), errors = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error' && !message.text().includes('favicon')) errors.push(message.text()) })
   const startedAt = new Date().toISOString()
