@@ -9,6 +9,12 @@ export const BASIS_TRANSCODER_PATH = 'models/mounts/v1/horse/basis/'
 
 let detectionRenderer: THREE.WebGLRenderer | undefined
 let sharedKtx2: SharedKtx2Loader | undefined
+let skipKtx2Textures = false
+
+/** Undrawn simulation workers skip GPU KTX2 transcoding and return a 4x4 placeholder texture. */
+export function setSkipKtx2Textures(skip: boolean): void {
+  skipKtx2Textures = skip
+}
 
 /** Renderers created by scenes register here; transcode targets follow the first one's GPU formats. */
 export function registerTextureRenderer(renderer: THREE.WebGLRenderer): void {
@@ -30,6 +36,11 @@ class SharedKtx2Loader extends KTX2Loader {
   }
 
   override load(...args: Parameters<KTX2Loader['load']>): ReturnType<KTX2Loader['load']> {
+    if (skipKtx2Textures) {
+      const placeholder = new THREE.CompressedTexture([{ data: new Uint8Array(16), width: 4, height: 4 }], 4, 4)
+      args[1]?.(placeholder)
+      return
+    }
     this.ensureDetected()
     return super.load(...args)
   }

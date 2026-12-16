@@ -33,6 +33,7 @@ import { coopSession } from './coop/CoopLink'
 import { announceCoopHostAway, announceCoopLaunch, consumeCoopGuestLaunch, isCoopGuestLaunch, listenForCoopLaunch, showCoopGuestEnd } from './coop/CoopLaunch'
 import { mountCoopBadge, showCoopGuestWaiting, showCoopLobby } from './coop/CoopLobbyUI'
 import { enterCareerTown,recoverSettledStartupMissionReturn,TOWN_ENTRY_KEY } from './town/CareerTownEntry'
+import { prepareWorkerBattleIfNeeded, terminateWorkerBattle } from './town/worker/WorkerBattleLaunch'
 import { markCareerMissionReturnToSergeant } from './town/SergeantReturn'
 import { BattleReferenceUI } from './ui/BattleReferenceUI'
 import { BattleSetupUI } from './ui/BattleSetupUI'
@@ -220,6 +221,14 @@ async function resumeStoredCareerMission(missionId: string, build: () => CareerC
 
 async function bootstrap(): Promise<void> {
   const query = new URLSearchParams(window.location.search)
+  try {
+    await prepareWorkerBattleIfNeeded(TOWN_ENTRY_KEY)
+  } catch (error) {
+    console.error('[worker-battle] failed to start worker, falling back to single-player', error)
+    terminateWorkerBattle()
+    sessionStorage.removeItem('sagaburst_coop_guest_launch')
+    delete (window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop
+  }
   // LAN co-op runs before every save/session route: a guest never resumes its own Career inside the host's mission.
   const coop = coopSession()
   await coop.init()

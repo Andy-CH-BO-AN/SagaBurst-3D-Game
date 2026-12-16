@@ -32,8 +32,10 @@ import { markCareerMissionReturnToSergeant } from './SergeantReturn'
 import { showCommanderRetirementEnding } from './TownRetirementUI'
 import { townRoster } from './TownRules'
 import { announceCoopSceneEarly } from '../coop/CoopLaunch'
+import { coopSession } from '../coop/CoopLink'
 import { TownScene } from './TownScene'
 import { installTownStyles } from './TownUI'
+import { shouldLaunchWorkerBattle } from './worker/WorkerBattleLaunch'
 export const TOWN_ENTRY_KEY = 'sagaburst_career_town'
 
 export function recoverSettledStartupMissionReturn(
@@ -315,6 +317,19 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
     try {
       sessionStorage.setItem(TOWN_ENTRY_KEY, '1')
       sessionStorage.removeItem('sagaburst_battle_config_v2'); sessionStorage.removeItem('sagaburst_campaign_config_v2')
+      if (typeof window !== 'undefined' && typeof Worker !== 'undefined' && !coopSession().role && shouldLaunchWorkerBattle({
+        profile,
+        townEntry: true,
+        search: window.location?.search ?? '',
+        hasCoopLink: sessionStorage.getItem('sagaburst_coop_link') !== null,
+        hasGuestLaunch: sessionStorage.getItem('sagaburst_coop_guest_launch') !== null,
+        hasWindowCoop: Boolean((window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop),
+        supportsWorker: true,
+      })) {
+        loading.remove()
+        window.location.reload()
+        return true
+      }
       // Co-op guests load this Town alongside the host instead of after it is ready.
       announceCoopSceneEarly('town')
       const town = await TownScene.create(container, profile, config => {
