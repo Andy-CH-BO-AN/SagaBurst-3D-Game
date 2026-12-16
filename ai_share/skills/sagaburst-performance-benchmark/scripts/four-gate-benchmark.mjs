@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { chromium } from 'playwright'
+import { BACKGROUND_HELP, keepFocus } from './background-focus.mjs'
 
 const valueOf = (name, fallback) => {
   const arg = process.argv.find(item => item.startsWith(`--${name}=`))
@@ -32,6 +33,7 @@ renderer.render 計時（Renderer Submit，含 driver back-pressure）與 render
                            四門是 Town，renderer 上限為 GAMEPLAY_SCENE_MAX_PIXEL_RATIO（1.5）
   --query=a=1&b=2       附加到遊戲網址的 DEV 參數（配對 A/B 開關，例如 farPoseScale=1.5）
   --out=PATH            輸出 JSON
+  ${BACKGROUND_HELP}
 `)
   process.exit(0)
 }
@@ -78,7 +80,7 @@ const readGitCommit = () => {
   }
 }
 
-const browser = await chromium.launch({ headless: false, args: ['--mute-audio'], executablePath: chromePath })
+const browser = await keepFocus(() => chromium.launch({ headless: false, args: ['--mute-audio'], executablePath: chromePath }))
 let context, page
 const instrument = () => {
   // Every rAF callback's synchronous duration; the game loop is one rAF chain.
@@ -287,8 +289,10 @@ function readRenderSurface() {
 async function runOne(run) {
   // A fresh context per run: empty storage, so no previous save boots and gets aborted.
   await context?.close()
-  context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor })
-  page = await context.newPage()
+  page = await keepFocus(async () => {
+    context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor })
+    return context.newPage()
+  })
   await page.addInitScript(instrument)
   const errors = []
   const onError = error => errors.push(error.message ?? String(error))

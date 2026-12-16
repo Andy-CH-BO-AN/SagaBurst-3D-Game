@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { chromium } from 'playwright'
+import { BACKGROUND_HELP, keepFocus } from './background-focus.mjs'
 
 const args = new Set(process.argv.slice(2))
 const valueOf = (name, fallback) => {
@@ -24,6 +25,7 @@ SagaBurst 固定場景陰影成本拆解 (Fixed-Scene Shadow Cost Breakdown)
   --host=HOST:PORT        預設 127.0.0.1:5173
   --tag=NAME              輸出 tag
   --out=PATH              指定輸出 JSON 路徑 (預設 output/local-diagnostics/fixed-scene-shadow.json)
+  ${BACKGROUND_HELP}
 `)
   process.exit(0)
 }
@@ -70,9 +72,9 @@ function median(values) {
 }
 
 console.log(`[Fixed-Scene Shadow Benchmark] 啟動 headed Chrome (${chromePath})...`)
-const browser = await chromium.launch({ headless: false, args: ['--mute-audio'], executablePath: chromePath })
+const browser = await keepFocus(() => chromium.launch({ headless: false, args: ['--mute-audio'], executablePath: chromePath }))
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
-const page = await context.newPage()
+const page = await keepFocus(() => context.newPage())
 
 try {
   const shadowMapQuery = `&shadowMapSize=${encodeURIComponent(shadowMapSizes[0])}`

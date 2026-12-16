@@ -4,10 +4,11 @@ import os from 'node:os'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { chromium } from 'playwright'
+import { keepFocus } from '../ai_share/skills/sagaburst-performance-benchmark/scripts/background-focus.mjs'
 
 const option = (name, fallback) => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 if (process.argv.includes('--help')) {
-  console.log('Commander acceptance: --host=127.0.0.1:5173 --faction=all|roman|viking --view=all|near|mid|far --runs=3 --max-runs=5 --warmup-ms=6000 --observation-ms=20000 --cycles=5 --out=output/hero-benchmark.json')
+  console.log('Commander acceptance: --host=127.0.0.1:5173 --faction=all|roman|viking --view=all|near|mid|far --runs=3 --max-runs=5 --warmup-ms=6000 --observation-ms=20000 --cycles=5 --out=output/hero-benchmark.json [--background]')
   process.exit(0)
 }
 const host = option('host', '127.0.0.1:5173')
@@ -80,7 +81,7 @@ const median = values => { const list = [...values].sort((a, b) => a - b), middl
 const summary = samples => Object.fromEntries(Object.keys(samples[0].summary).map(key => [key, median(samples.map(sample => sample.summary[key]))]))
 let browser
 try {
-  browser = await chromium.launch({ headless: false, executablePath: chromePath, args: ['--enable-precise-memory-info'] })
+  browser = await keepFocus(() => chromium.launch({ headless: false, executablePath: chromePath, args: ['--enable-precise-memory-info'] }))
   report.chromeVersion = browser.version()
   const context = await browser.newContext({ viewport: report.configuration.viewport })
   await context.addInitScript(seed => {
@@ -92,7 +93,7 @@ try {
       return ((value ^ (value >>> 14)) >>> 0) / 4294967296
     }
   }, report.configuration.randomSeed)
-  const page = await context.newPage()
+  const page = await keepFocus(() => context.newPage())
   const cdp = await context.newCDPSession(page)
   let activeErrors = []
   page.on('pageerror', error => activeErrors.push(String(error)))

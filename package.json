@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "vite",
+    "dev:open": "vite --open",
     "build": "tsc && vite build",
     "test": "node tests/tooling/run.cjs",
     "lint:test": "eslint \"tests/**/*.{test,spec}.?(c|m)[jt]s?(x)\"",
