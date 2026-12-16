@@ -21,7 +21,7 @@ import { applyEquipmentAttachment } from './EquipmentAttachmentContract'
 import * as THREE from 'three'
 import { ShieldState, ShieldCollider, WeaponSweep } from '../combat/ShieldBlocking'
 import { DeathFadeController, skipHiddenCorpseMatrices, skipMatrixWorldWhenHidden } from './DeathFade'
-import { BOW_RELEASE_WINDUP, FAR_SIGHT_REUSE_SCALE, FAR_THOUGHT_DISTANCE, farThoughtInterval } from '../combat/FarThought'
+import { BOW_RELEASE_WINDUP, FAR_RIDER_CLEARANCE, FAR_SIGHT_REUSE_SCALE, FAR_THOUGHT_DISTANCE, farThoughtInterval } from '../combat/FarThought'
 import { farBodyLook, type FarCrowdAnimation } from './FarCrowd'
 import { carryRigidVisual } from './RigidVisualCarry'
 import { HeldItemDrop } from './HeldItemDrop'
@@ -3777,9 +3777,9 @@ export class NPC {
 
   /**
    * Seconds to simulate this frame: null while an off-camera or far soldier saves
-   * up its next step, then the whole saved time at once. Returns `dt` (plus anything saved) as soon as the actor must run every frame.
+   * up its next step, then the whole saved time at once. A body in frame but behind a wall (not `visible`) keeps its pace and only sleeps its visual. Returns `dt` (plus anything saved) as soon as the actor must run every frame.
    */
-  takeOffscreenSiegeStep(dt: number, cameraDistance: number, inFrustum: boolean): number | null {
+  takeOffscreenSiegeStep(dt: number, cameraDistance: number, inFrustum: boolean, visible = inFrustum): number | null {
     const defer = !inFrustum && cameraDistance > OFFSCREEN_SIEGE_STEP_DISTANCE
       && this._outerSiegeTierSafeFrames > 0 && !this.mount && this.onGround && this.currentHp > 0 && this.canArmOuterSiegeTier
     this._sightReuseScale = cameraDistance > FAR_THOUGHT_DISTANCE ? FAR_SIGHT_REUSE_SCALE : 1
@@ -3792,7 +3792,9 @@ export class NPC {
       if (this.rampartScanFrames > 1) this.rampartScanFrames -= 1
       if (this._rangedVisibleTargetHoldFrames > 1) this._rangedVisibleTargetHoldFrames -= 1
       if (this._chaseRangedScanFrames > 1) this._chaseRangedScanFrames -= 1
-      this.setOffFrustumVisualSleep(!inFrustum)
+      this.setOffFrustumVisualSleep(!visible)
+      // His last stride already ran down whoever stood in it.
+      if (this.mount) this.mount.skipImpactThisFrame = true
     } else this._savedStepSeconds = 0
     return step
   }
@@ -3802,12 +3804,12 @@ export class NPC {
   }
 
   /**
-   * Seconds a far soldier on foot may go between two thoughts; 0 keeps him on every frame. Swings, releases,
-   * stairs and anything falling or riding are never stepped, nor is a visible body that is walking.
+   * Seconds a far soldier may go between two thoughts; 0 keeps him on every frame. Swings, releases,
+   * stairs and anything falling are never stepped, nor is a visible body that is moving or a rider about to strike.
    */
   private _farThoughtInterval(cameraDistance: number, inFrustum: boolean, savedSeconds: number): number {
     if (cameraDistance <= FAR_THOUGHT_DISTANCE || inFrustum && this._lastControlledSpeed !== 0
-      || this.mount || !this.onGround || this.dead || this.currentHp <= 0 || this.isFalling || this.pendingFall.active
+      || (this.mount ? !this._riderHasRoom : !this.onGround) || this.dead || this.currentHp <= 0 || this.isFalling || this.pendingFall.active
       || this.siegeTransport || this.siegeEvacuation || this.layeredCombatMovement || this.animator.busy
       || this.missionCombatTarget && typeof this.missionCombatTarget === 'object'
       || this._cachedTargetNpc?.dead || this._battleTargetNpc?.dead) return 0
@@ -3817,9 +3819,16 @@ export class NPC {
       ? farThoughtInterval(this._rangedCooldown - BOW_RELEASE_WINDUP - this.attackTimer, savedSeconds) : 0
   }
 
-  /** In view and walking far off: carried along between thoughts even with enemies about. */
+  /** A rider chasing an enemy he is still well short of. */
+  private get _riderHasRoom(): boolean {
+    const target = this._cachedTargetNpc, mount = this.mount
+    return this.state === AIState.CHASE && target !== null && mount !== null && !mount.dead && !mount.isFlyingMount && mount.onGround
+      && !this.mountedOrbitActive && this.combatPosition.distanceToSquared(target.combatPosition) > FAR_RIDER_CLEARANCE ** 2
+  }
+
+  /** In view and moving far off: carried along between thoughts even with enemies about. */
   private _isFarChaser(cameraDistance: number): boolean {
-    return cameraDistance > FAR_THOUGHT_DISTANCE && this.state === AIState.CHASE && !this.mount && this.onGround
+    return cameraDistance > FAR_THOUGHT_DISTANCE && this.state === AIState.CHASE && (this.mount ? this._riderHasRoom : this.onGround)
       && !this._cachedTargetNpc?.dead
   }
 

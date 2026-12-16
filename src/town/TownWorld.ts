@@ -55,10 +55,11 @@ export class TownWorld {
   readonly targets: THREE.Vector3[] = []
   readonly siegeDockPassages?: TownDockPassages
   readonly siegeAirspace?: TownSiegeAirspace
+  private readonly gateTowerBases: THREE.Box3[] = []
   readonly fortifications: ReturnType<typeof createTownFortifications>
   get gates() { return this.fortifications.gates }
   /** Damageable structures. `obstacles` is the hit/collision volume; `supports` (floors, steps) leave and return with it but are never hit. */
-  readonly buildings: { id: string; ownerFaction: Faction; campId?: number; obstacles: ObstacleData[]; supports: ObstacleData[]; hp: DamageableObstacle; roof: THREE.Group; ruin: THREE.Group; damaged: boolean; restorePhysics?(): void; setDamaged(damaged: boolean): void }[] = []
+  readonly buildings: { id: string; ownerFaction: Faction; campId?: number; obstacles: ObstacleData[]; supports: ObstacleData[]; /** Opaque up to the roof; unset for the shop and stable, whose walls are not. */ walls?: readonly THREE.Box3[]; hp: DamageableObstacle; roof: THREE.Group; ruin: THREE.Group; damaged: boolean; restorePhysics?(): void; setDamaged(damaged: boolean): void }[] = []
   /** Faction architecture resources shared by every civic building, the plaza and their dressing. */
   private readonly architecture: ArchitectureKit
   private readonly geometries = new Set<THREE.BufferGeometry>()
@@ -242,6 +243,27 @@ export class TownWorld {
     else this.textures.add(resource)
   }
 
+  /**
+   * Opaque boxes standing on the ground: curtain walls, gate tower bases, shut gates and the walls of intact homes and halls.
+   * A wall counts only up to its lowest crown, since its collision box reaches the highest one.
+   */
+  *sightBlockers(): Generator<THREE.Box3> {
+    for (const { box } of this.fortifications.walls) {
+      const { min, max } = box
+      let ground = Infinity
+      for (let i = 0; i <= 8; i++) ground = Math.min(ground, getTerrainHeight(min.x + (max.x - min.x) * i / 8, min.z + (max.z - min.z) * i / 8))
+      const low = box.clone(); low.max.y = Math.min(max.y, ground + TOWN_CITY.wallHeight - .4)
+      yield low
+    }
+    yield* this.gateTowerBases
+    for (const gate of this.gates.values()) if (gate.state === 'closed') {
+      // The arch above the leaves is open in its corners.
+      const leaves = gate.obstacle.box.clone(); leaves.max.y = leaves.min.y + 5.5
+      yield leaves
+    }
+    for (const { walls, damaged, hp } of this.buildings) if (walls && !damaged && !hp.destroyed) yield* walls
+  }
+
   /** Walkable upper gatehouses share the native rampart layout; ground gates retain their existing controller and HP. */
   private dressFortifications(): void {
     const statues = architectureStatues()
@@ -250,6 +272,7 @@ export class TownWorld {
       const gate = house.gate
       const dressing = dressTownGate(this.architecture, house, { statues })
       this.root.add(dressing.root); this.obstacles.push(...dressing.obstacles)
+      for (const { box, navigationPassable } of dressing.obstacles) if (!navigationPassable) this.gateTowerBases.push(box)
       for (const box of dressing.airspace) this.airspaceObstacles.push({ box, isBarricade: false })
       const leaves = this.fortifications.root.getObjectByName(`town-${gate.id}-gate-leaves`)
       if (leaves) dressTownGateLeaves(this.architecture, leaves.children)
@@ -393,7 +416,7 @@ export class TownWorld {
       for (const part of [...airspace, ...obstacles, ...supports]) if (!part.physicalPassable && !this.airspaceObstacles.includes(part)) this.airspaceObstacles.push(part)
       invalidate()
     }
-    this.buildings.push({ id, ownerFaction: this.ownerAllegiance, obstacles, supports, hp, roof: placed.roof, ruin: placed.ruin, damaged: false, setDamaged, restorePhysics })
+    this.buildings.push({ id, ownerFaction: this.ownerAllegiance, obstacles, supports, walls: kind === 'weapons' || kind === 'stable' ? undefined : placed.walls, hp, roof: placed.roof, ruin: placed.ruin, damaged: false, setDamaged, restorePhysics })
     this.obstacles.push(...obstacles, ...supports)
     this.airspaceObstacles.push(...airspace)
     hp.onDestroyed(() => {
