@@ -33,7 +33,6 @@ function actorHolding(shieldId: string | null): GatedActor {
     animator: { cancel: vi.fn(), setEquipment: vi.fn() }, rebuildShield: vi.fn(),
     combatEvents: new CombatEventSinkStack(), pendingFall: { clear: vi.fn() }, mount: null, rig: { animation: { stop: vi.fn() } },
     characterVisualGroup: { traverse: vi.fn(), removeFromParent: vi.fn() },
-    alertSprite: { material: { map: { dispose: vi.fn() }, dispose: vi.fn() } },
     group: { removeFromParent: vi.fn() },
   })
   if(shieldId) actor.shieldId = shieldId
