@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { createRuntimeGltfLoader } from './RuntimeGltfLoader'
+import { resolveAuthoredLod2 } from './AuthoredEquipmentLod2'
 import { publicAssetUrl } from '../assets/publicAssetUrl'
 
 const FILES = { paladin_sword_t4: 'sword', paladin_mace_t4: 'axe', paladin_shield_t4: 'shield' } as const
@@ -11,6 +12,7 @@ let pending: Promise<void> | undefined
 export function preloadPaladinEquipment(): Promise<void> {
   pending ??= Promise.all(Object.entries(FILES).map(async ([id, file]) => {
     const gltf = await createRuntimeGltfLoader().loadAsync(publicAssetUrl(`models/weapons/paladin/${file}.glb`))
+    await resolveAuthoredLod2(gltf)
     gltf.scene.traverse(object => {
       if (object instanceof THREE.Mesh) { object.castShadow = true; object.receiveShadow = true }
     })

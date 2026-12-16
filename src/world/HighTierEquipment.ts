@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { createRuntimeGltfLoader } from './RuntimeGltfLoader'
+import { resolveAuthoredLod2 } from './AuthoredEquipmentLod2'
 import { publicAssetUrl } from '../assets/publicAssetUrl'
 import { AssetLoadTimeout, OnDemandAssets, type OnDemandAssetStatus } from '../assets/OnDemandAssets'
 import { ARMORS } from '../rpg/ArmorDatabase'
@@ -54,6 +55,7 @@ export class HighTierEquipmentService {
       const response = await fetch(url, { signal })
       if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
       const gltf = await createRuntimeGltfLoader().parseAsync(await response.arrayBuffer(), THREE.LoaderUtils.extractUrlBase(url))
+      await resolveAuthoredLod2(gltf)
       gltf.scene.traverse(object => {
         if (object instanceof THREE.Mesh) { object.castShadow = true; object.receiveShadow = true }
       })
@@ -176,6 +178,8 @@ export class HighTierEquipmentService {
     this.pendingPreload = Promise.all(
       [...new Set(Object.values(HIGH_TIER_WEAPON_ASSETS))].map(async path => {
         const gltf = await loader.loadAsync(publicAssetUrl(path))
+        if (runGeneration !== this.preloadGeneration) return
+        await resolveAuthoredLod2(gltf)
         if (runGeneration !== this.preloadGeneration) return
         gltf.scene.traverse(object => {
           if (object instanceof THREE.Mesh) { object.castShadow = true; object.receiveShadow = true }

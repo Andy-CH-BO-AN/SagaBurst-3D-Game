@@ -439,8 +439,9 @@
         ]
       },
       "preserved": "Original geometry, UV, normals, embedded base color, metallic/roughness and normal textures; no rebake or rescale",
-      "sha256": "31e8174b4c7184fa7e92a41a96df1e3660fc9db17a8b6e264a91de99d182a191",
-      "bytes": 1878716
+      "sha256": "59eaab72031c43c981adb369e31ceb38828f3e1a152c3655e03b56d7e1a1c560",
+      "bytes": 1892752,
+      "lod2Triangles": 2307
     },
     "attachmentSpace": {
       "longAxis": "+Y",

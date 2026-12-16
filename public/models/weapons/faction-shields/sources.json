@@ -367,7 +367,8 @@
       ]
     ],
     "collisionPolicy": "32 horizontal silhouette slices, nine samples per slice, 3mm inward margin; no runtime triangle queries.",
-    "finalSha256": "7e79fddcdd2c34d65aa2604bfa35183e352a9ac4561c484e0fb0374303fcda84"
+    "finalSha256": "313d840e9b8daf081d7350116c1e6b5d621c663a795177842b34618fbbfa338b",
+    "lod2Triangles": 1702
   },
   {
     "id": "viking_berserker_shield_t5",
@@ -628,7 +629,8 @@
       ]
     ],
     "collisionPolicy": "32 horizontal silhouette slices, nine samples per slice, 3mm inward margin; no runtime triangle queries.",
-    "finalSha256": "de3a239b1088bbc90b3e4ca9df36c2359f99157bdc64335037e978dc5d7524d0"
+    "finalSha256": "733c28107667d5f711f9f0b21bde1f99b3faa46c7567c6d7124176fb340e0af0",
+    "lod2Triangles": 1618
   },
   {
     "id": "byzantine_eagle_shield_t5",
@@ -889,7 +891,8 @@
       ]
     ],
     "collisionPolicy": "32 horizontal silhouette slices, nine samples per slice, 3mm inward margin; no runtime triangle queries.",
-    "finalSha256": "80fb916bd78e9fa48ccb703a0203044af1bc7ca2b25ef98f04a84834a1b49f69"
+    "finalSha256": "98bc8b288383dd2d08b7ae7556c0dd1f3535975ab1334d0fc96f126295ce0d55",
+    "lod2Triangles": 917
   },
   {
     "id": "centurion_aquila_shield_t4",
@@ -1151,7 +1154,8 @@
       ]
     ],
     "collisionPolicy": "32 horizontal silhouette slices, nine samples per slice, 3mm inward margin; no runtime triangle queries.",
-    "finalSha256": "b1e6613864672a7c4f2dc39a6180d8b1d7506fe5a5ef8648e6e0a89b1fb6b419"
+    "finalSha256": "21adcdeae5f061a3b7ad32bf2b630d6b532f40dc07e2028ab896921b70f62274",
+    "lod2Triangles": 1193
   },
   {
     "id": "viking_dragonward_shield_t4",
@@ -1415,6 +1419,7 @@
       ]
     ],
     "collisionPolicy": "32 horizontal silhouette slices, nine samples per slice, 3mm inward margin; no runtime triangle queries.",
-    "finalSha256": "ea235468e4c65b4e21ef1f6ade15ea12262ac547230cadf89683377aeadf42a5"
+    "finalSha256": "55a1d6e36881e11d67e8c375d4e892355cd1ef147451da145df827fa2e7530d8",
+    "lod2Triangles": 950
   }
 ]
