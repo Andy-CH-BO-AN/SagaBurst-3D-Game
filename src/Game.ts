@@ -1193,6 +1193,7 @@ export class Game {
             && (event.type === 'damage_applied' || event.type === 'actor_killed')
             && event.target.allegiance === Faction.ENEMY
             && (event.target.targetType === 'npc' ? event.target.targetId : event.target.ownerActorId)?.startsWith(`${outpostMission.id}:`) === true,
+          () => !this.careerProfile?.claimedBattleIds.includes(outpostMission.id),
         ) : undefined,
     )
 
@@ -3548,7 +3549,7 @@ export class Game {
       persistBattle: () => this._persistCareerBattle(true, 0, { commit: true }),
       claim: fresh => {
         const claimed = this.bridgeLaunch ? commitCareerBridgeBattleResult(this.careerStore, this.fieldMissionId!, stats)
-          : claimCareerFieldResult(fresh, this.fieldMissionId!, outcome, stats.player, stats.meritPlayer ?? stats.player, this.npcs.find(npc => npc.faction === Faction.ENEMY)?.characterFaction)
+          : claimCareerFieldResult(fresh, this.fieldMissionId!, outcome, stats.player, stats.meritPlayer ?? stats.player, this.npcs.find(npc => npc.faction === Faction.ENEMY)?.characterFaction, stats.personalSkillXp)
         return claimed && { profile: claimed.profile, durable: !!this.bridgeLaunch }
       },
     })
@@ -4329,7 +4330,7 @@ export class Game {
         flushSkills: () => this._flushCareerSkillProgression(),
         persistBattle: () => careerMissionOutpost ? this._persistCareerVeteranOutpostCheckpoint({ immediate: true, force: true }) : this._persistPersonalOutpost(true, 0, true),
         claim: fresh => careerMissionOutpost || this.careerBattleCheckpoint
-          ? claimCareerMission(fresh, campaign.careerMissionId!, result === 'victory' ? 'victory' : 'failure', stats.player, stats.meritPlayer)
+          ? claimCareerMission(fresh, campaign.careerMissionId!, result === 'victory' ? 'victory' : 'failure', stats.player, stats.meritPlayer, stats.personalSkillXp)
           : claimCareerOutpost(fresh, campaign.careerMissionId!, result, stats),
       })
       if (claim.status !== 'saved') { this._showCareerOutpostSaveRetry(result); return }

@@ -100,6 +100,7 @@ import {
   STAMINA_SPRINT_MIN,
 } from '../movement/MovementBalance'
 import { WEAPONS, type WeaponCombatKind } from '../rpg/WeaponDatabase'
+import { resolveMeleeSkillId, skillDamageMultiplier, skillHpBonus, unarmedSkillDamageMultiplier, type SkillState } from '../rpg/SkillManager'
 import type { NavigationWorld } from '../navigation/NavigationWorld'
 import type { ChaseTargetCoordinator } from '../navigation/ChaseTargetCoordinator'
 import { PursuitBlockList } from '../navigation/PursuitBlockList'
@@ -458,11 +459,39 @@ export class NPC {
   private _meleeDamageOverride: number | undefined
   get meleeDamage(): number {
     if (this.duelUnarmed) return UNARMED_DAMAGE
-    return this._meleeDamageOverride ?? WEAPONS[this.meleeWeaponId ?? '']?.damageMax ?? 20
+    const damage = this._meleeDamageOverride ?? WEAPONS[this.meleeWeaponId ?? '']?.damageMax ?? 20
+    return this.personalSkills ? Math.round(damage * this.personalMeleeMultiplier()) : damage
   }
   set meleeDamage(value: number) { this._meleeDamageOverride = value }
   private _rangedDamage: number
-  get rangedDamage(): number { return this._rangedDamage }
+  get rangedDamage(): number {
+    return this.personalSkills ? Math.round(this._rangedDamage * skillDamageMultiplier(this.personalSkills.ranged.level)) : this._rangedDamage
+  }
+  /**
+   * Private-squad member's combat skills (#630), read when it attacks: the Player's damage, HP,
+   * Blocking and Armor Break formulas. Every other NPC leaves this unset.
+   */
+  personalSkills?: SkillState
+  private personalSkillBaseMaxHp?: number
+  private personalMeleeMultiplier(): number {
+    const weapon = WEAPONS[this.meleeWeaponId ?? '']
+    if (!weapon) return unarmedSkillDamageMultiplier(this.personalSkills!.unarmed.level)
+    return skillDamageMultiplier(this.personalSkills![resolveMeleeSkillId(weapon, this.hasActiveShield)].level)
+  }
+  /** Mount charges and Xongkoro talons train and scale with Mounted Impact. */
+  personalMountedImpactMultiplier(): number {
+    return this.personalSkills ? skillDamageMultiplier(this.personalSkills.mountedImpact.level) : 1
+  }
+  /** Spawn and HR upgrades: max HP gains the skill bonus while damage already taken stays taken. */
+  applyPersonalSkills(skills: SkillState): void {
+    this.personalSkills = skills
+    const base = this.personalSkillBaseMaxHp ??= this._maxHp
+    const maxHp = base + skillHpBonus(skills)
+    if (maxHp === this._maxHp) return
+    const lost = this._maxHp - this.currentHp
+    this._maxHp = maxHp
+    if (!this.dead) this.currentHp = Math.max(1, Math.min(maxHp, maxHp - lost))
+  }
   private _generatedAsCavalry: boolean
   get generatedAsCavalry(): boolean { return this._generatedAsCavalry }
   public mount: Mount | null = null
@@ -2107,7 +2136,7 @@ export class NPC {
         meleeWeaponId: this.selectedMeleeWeaponId,
         meleeDamageOverride: this._meleeDamageOverride,
         rangedWeaponId: this.rangedWeaponId,
-        rangedDamage: this.rangedDamage,
+        rangedDamage: this._rangedDamage,
         shieldId: this.selectedShieldId,
         ammo: this.arrows,
         rangedActive: this.rangedActive,
@@ -5594,9 +5623,10 @@ export class NPC {
     }
     for (const contact of mount.traceEagleAttack(this.eagleTargets, mounts, obstacles)) {
       Object.assign(this.weaponSweep.contact, contact)
-      if (contact.target === player) onHitEntity(XONGKORO.attackDamage, true)
-      else if (contact.target instanceof NPC) onHitEntity(XONGKORO.attackDamage, false, contact.target)
-      else if (contact.mount) damageMount(contact.mount, XONGKORO.attackDamage,
+      const talonDamage = Math.round(XONGKORO.attackDamage * this.personalMountedImpactMultiplier())
+      if (contact.target === player) onHitEntity(talonDamage, true)
+      else if (contact.target instanceof NPC) onHitEntity(talonDamage, false, contact.target)
+      else if (contact.mount) damageMount(contact.mount, talonDamage,
         { source: createNpcCombatActorRef(this), method: 'melee', attackSource: 'xongkoro', contact, emit: this.combatEventSink })
     }
   }

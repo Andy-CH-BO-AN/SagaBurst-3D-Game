@@ -10,6 +10,7 @@ import { calculateRecruitMissionMerit } from './CareerMissionMeritPolicy'
 import type { ActiveCareerMission, CareerMissionOutcome } from './CareerMissionState'
 import { careerMissionTierForTemplateId, type CareerMissionTier } from './CareerMissionTier'
 import { clonePersonalMission } from './CareerPersonalSquadMission'
+import { clonePersonalSkills, clonePersonalSquadSkillXp, creditPersonalSquadSkillXp, type PersonalSquadSkillXp } from './PersonalSquadSkills'
 import type { CareerBattleClaim, CareerBattleResult, CareerMissionClaim, CareerMountId, CareerProfile, CareerPurchaseRequest, CareerPurchaseResult, CareerPurchaseTier, CareerRank } from './CareerProfileTypes'
 import { careerShopProduct } from './CareerShopCatalog'
 import { hasFormalVictoryEvidence, recordCareerStoryFormalVictory, recordCareerStoryPurchase, settleCareerStoryEvent } from './CareerStoryEvents'
@@ -186,6 +187,7 @@ export function claimCareerMission(
   outcome: CareerMissionOutcome,
   stats: BattleStatsSnapshot['player'],
   meritStats: BattleStatsSnapshot['player'] = stats,
+  personalSkillXp: PersonalSquadSkillXp | undefined = current.activeMission?.personalSquad?.contribution.skillXp,
 ): CareerMissionClaim {
   const active = current.activeMission
   if (!active || active.id !== missionId) {
@@ -229,6 +231,8 @@ export function claimCareerMission(
   profile.totalMerit += merit.total
   profile.availableMerit += merit.total
   profile.claimedBattleIds.push(missionId)
+  // Private-squad skill XP is credited in the same save as the claim; the claim guard above keeps it to once.
+  if (active.personalSquad) creditPersonalSquadSkillXp(profile.personalSquad?.members, personalSkillXp)
   const arenaTrial = active.kind === 'arena-squad-trial'
   if (active.kind !== 'duel' && !arenaTrial) recordCareerTutorialMissionSettlement(profile, missionId)
   profile.lifetimeStats.battles += 1
@@ -260,6 +264,9 @@ export function claimCareerMission(
   // The profile clone above already holds its own copy of the mission (a four-gate battle's every
   // soldier record); settle that copy instead of cloning the caller's records a second time.
   const settled = profile.activeMission!
+  // The result screen reads the XP this claim credited, even when the claim had a fresher snapshot than the save.
+  if (settled.personalSquad && personalSkillXp) settled.personalSquad = { ...settled.personalSquad,
+    contribution: { ...settled.personalSquad.contribution, skillXp: clonePersonalSquadSkillXp(personalSkillXp) } }
   profile.activeMission = {
     ...settled,
     phase: 'RESULT',
@@ -428,7 +435,8 @@ export function cloneCareerProfile(profile: CareerProfile): CareerProfile {
     ...(profile.townEquipment ? { townEquipment: cloneTownEquipment(profile.townEquipment) } : {}),
     ...(profile.inventory ? { inventory: { version: 1, quantities: { ...profile.inventory.quantities } } } : {}),
     skills: normalizeSkillState(profile.skills),
-    ...(profile.personalSquad ? { personalSquad: { members: profile.personalSquad.members.map(member => ({ ...member, ...(member.equipment ? { equipment: { ...member.equipment } } : {}) })) } } : {}),
+    ...(profile.personalSquad ? { personalSquad: { members: profile.personalSquad.members.map(member => ({ ...member, ...(member.equipment ? { equipment: { ...member.equipment } } : {}),
+      ...(member.skills ? { skills: clonePersonalSkills(member.skills) } : {}) })) } } : {}),
     ...(profile.personalSquadRuntime ? { personalSquadRuntime: clonePersonalMission(profile.personalSquadRuntime) } : {}),
     ...(profile.activeOutpostMission ? { activeOutpostMission: {
       ...profile.activeOutpostMission,

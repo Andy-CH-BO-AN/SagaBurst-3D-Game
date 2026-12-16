@@ -27,6 +27,7 @@ import { careerMountType } from './CareerMountController'
 import { PERSONAL_SQUAD_LIMIT, type CareerPersonalSquadMember } from './CareerPersonalSquad'
 import { clonePersonalMission, preparePersonalMissionAcceptance, snapshotPersonalMission, type PersonalActorCheckpoint, type PersonalActorPosition, type PersonalSquadMission, type PersonalSquadState } from './CareerPersonalSquadMission'
 import { cloneCareerProfile, type CareerProfile } from './CareerProfile'
+import { normalizePersonalSkills } from './PersonalSquadSkills'
 import { careerEaglePadOwners, EaglePadReservations, type EaglePad } from './EaglePadReservations'
 
 export type PersonalSquadSpawnSlot = PersonalActorPosition
@@ -73,6 +74,7 @@ export function spawnPersonalSquadActor(scene: THREE.Scene, member: CareerPerson
   npc.enableBattlefieldEngagement()
   registerPersonalCombatDisplayName(npc, member, spec.identity.characterFaction)
   npc.combatOwnership = 'player-personal'
+  npc.applyPersonalSkills(normalizePersonalSkills(member.skills))
   npc.respawnEnabled = false
   npc.group.rotation.y = slot.yaw
   if (slot.y !== undefined) npc.group.position.y = slot.y

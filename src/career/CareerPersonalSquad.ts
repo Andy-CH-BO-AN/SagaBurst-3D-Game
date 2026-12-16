@@ -2,6 +2,8 @@ import type { CharacterIdentity, CharacterTier, HeroArchetype } from '../combat/
 import { addCareerItem, normalizeCareerInventory, type PersonalEquipment } from './CareerInventory'
 import { cloneCareerProfile, type CareerProfile } from './CareerProfile'
 import { defaultPersonalRecruitmentChoice, resolvePersonalRecruitment, type PersonalHeroVariantAssetId, type PersonalRecruitmentChoice, type PersonalRecruitmentRole } from './CareerRecruitmentCatalog'
+import { clonePersonalSkills, normalizePersonalSkills, planPersonalSkillUpgrade } from './PersonalSquadSkills'
+import { SKILL_IDS, type SkillId, type SkillState } from '../rpg/SkillManager'
 
 export const PERSONAL_SQUAD_LIMIT = 30
 export type PersonalSquadMemberType = 'soldier' | 'captain' | 'ranger' | 'commander'
@@ -15,6 +17,8 @@ export interface CareerPersonalSquadMember {
   visualAssetId?: PersonalHeroVariantAssetId
   /** Hired as Heavy Cavalry (`resolvePersonalRecruitment` heavy kit); fights as the faction's Heavy Cavalry while mounted. */
   heavyCavalry?: true
+  /** The Player's seven combat skills (#630). Absent until the first settled XP; absent reads as all Lv.1. */
+  skills?: SkillState
 }
 /** Live recruitment categories; prices and grants belong to the current catalog. */
 export const PERSONAL_SQUAD_PRODUCTS = [
@@ -94,8 +98,10 @@ export function parsePersonalSquad(value: unknown, _faction: CareerProfile['fact
     const originalHirePrice = member.originalHirePrice
     if (originalHirePrice === undefined) throw new Error('Missing hire price')
     if (!Number.isSafeInteger(originalHirePrice) || originalHirePrice < 0) throw new Error('Invalid hire price')
+    const skills = member.skills as unknown
+    if (skills !== undefined && (!skills || typeof skills !== 'object' || Array.isArray(skills))) throw new Error('Invalid member skills')
     return { id: member.id, type: member.type, originalHirePrice, characterFaction, characterTier, ...(heroArchetype ? { heroArchetype } : {}), ...(visualAssetId ? { visualAssetId } : {}), recruitmentRole,
-      ...(heavyCavalry ? { heavyCavalry } : {}),
+      ...(heavyCavalry ? { heavyCavalry } : {}), ...(skills ? { skills: normalizePersonalSkills(skills) } : {}),
       equipment: {
         melee: equipment.melee, ranged: equipment.ranged, shield: equipment.shield, mount: equipment.mount,
       } }
@@ -143,6 +149,37 @@ export function sellPersonalSquadMember(read: () => CareerProfile, authority: Pe
   next.availableMerit += refund
   try { if (!save(next)) return fail('save-failed') } catch { return fail('save-failed') }
   return { sold: true, profile: next, refund, reason: undefined }
+}
+
+export type PersonalSkillUpgradeFailure = Exclude<PersonalManagementFailure, 'invalid-item' | 'no-available-item' | 'last-weapon'> | 'not-ready' | 'insufficient-merit'
+export interface PersonalSkillUpgradeRequest { memberId: string; skill?: SkillId }
+/**
+ * HR spends merit to turn banked XP into levels: reaching Lv.n costs n × 10, and levels chain while the bar allows.
+ * `skill` absent upgrades every full skill of that member; several requests stage before one save ("全部升級").
+ */
+export function upgradePersonalSquadSkills(read: () => CareerProfile, authority: PersonalSquadAuthority,
+  requests: readonly PersonalSkillUpgradeRequest[], save: (profile: CareerProfile) => boolean) {
+  const current = read()
+  const fail = (reason: PersonalSkillUpgradeFailure) => ({ upgraded: false, profile: current, levels: 0, cost: 0, reason })
+  if (!canRecruitPersonalSquad(current)) return fail('rank-locked')
+  if (authority.state !== 'RESERVE' || current.activeMission || current.activeOutpostMission) return fail('not-reserve')
+  const next = cloneCareerProfile(current)
+  let levels = 0, cost = 0
+  for (const request of requests) {
+    const member = next.personalSquad?.members.find(member => member.id === request.memberId)
+    if (!member) return fail('missing-member')
+    const skills = clonePersonalSkills(normalizePersonalSkills(member.skills))
+    for (const id of request.skill ? [request.skill] : SKILL_IDS) {
+      const plan = planPersonalSkillUpgrade(skills[id])
+      skills[id] = plan.next; levels += plan.levels; cost += plan.cost
+    }
+    member.skills = skills
+  }
+  if (!levels) return fail('not-ready')
+  if (next.availableMerit < cost) return { ...fail('insufficient-merit'), cost }
+  next.availableMerit -= cost
+  try { if (!save(next)) return fail('save-failed') } catch { return fail('save-failed') }
+  return { upgraded: true, profile: next, levels, cost, reason: undefined }
 }
 
 /** Reuse member-sale rules, staging the whole selection before one persistent save. */

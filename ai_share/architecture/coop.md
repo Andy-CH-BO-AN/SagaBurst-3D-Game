@@ -49,6 +49,7 @@
 ## 客機軍功（各算各的）
 
 - 主機把客機本人與客機私兵的戰鬥事件記為客機戰績（`recordCoopGuestEvent`；Town 只在四門守城期間記錄）。主機結算保存後以 `missionMerit` 逐座位送出各自的戰績與勝負（每座位一次），客機用**與主機相同的公式**（`careerMissionMerit`；前哨用 `calculateMerit`）計算，經 `commitCoopMissionMerit` 寫入。Town 結算後 `notifySettled`，客機重讀自己存檔，避免之後的服務用舊資料覆寫軍功。
+- 客機私兵技能：主機生成客機私兵時套用其存檔技能（`parsePersonalSquad` normalize），並以 `recordCoopGuestSquadSkillXp` 逐座位累積客機私兵技能經驗，隨 `missionMerit` 的 `squadSkillXp` 送回；客機在 `applyCoopMissionMerit` 與軍功同一次保存入帳（同一 `claimedBattleIds` 防重複）。
 - 賽馬：所有玩家與指揮官同場。`CareerRaceController.coopRacers` 依座位推進只存在於執行期的騎手，不寫 race session 或存檔；`raceStatus` 逐座位送出各自進度與 `winner`。`coopGuestRaceWinner` 判定最快的客機比主機與指揮官先合法完賽時，主機這場鎖定為 loss，只對該座位送出 `raceAward`；客機以 `commitCoopRaceAward` 寫入，同一主機 session id 只發一次。
 
 ## 競技場與越獄

@@ -49,7 +49,8 @@ import { parsePersonalSquad, type CareerPersonalSquadMember } from '../career/Ca
 import { preloadPersonalSquadMember, spawnPersonalSquadActor } from '../career/PersonalSquadRuntime'
 import { coopSession, type CoopMessage, type CoopSession } from './CoopLink'
 import { coopGuestCareerStorage, coopGuestLaunchId } from './CoopLaunch'
-import { commitCoopMissionMerit, emptyCoopStats, parseCoopMissionMerit, recordCoopGuestEvent, type CoopMissionKind } from './CoopMissionMerit'
+import { commitCoopMissionMerit, emptyCoopStats, parseCoopMissionMerit, recordCoopGuestEvent, recordCoopGuestSquadSkillXp, type CoopMissionKind } from './CoopMissionMerit'
+import type { PersonalSquadSkillXp } from '../career/PersonalSquadSkills'
 import { showCoopToast } from './CoopLobbyUI'
 import { CoopSiegeMirror, coopSiegeStructures, coopSiegeWire, parseCoopSiegeWire, type CoopSiegeGate, type CoopSiegeWorld } from './CoopSiegeMirror'
 import type { MobileSiegeRamp } from '../campaign/MobileSiegeRamp'
@@ -328,6 +329,9 @@ class CoopGuestSlot {
   /** The guest's own combat record (its body and its own squad), by the single-player stat rules. */
   readonly stats = emptyCoopStats()
   readonly actorIds = new Set<string>()
+  /** The guest's HR squad members (not its body), whose skill XP goes back with the merit record. */
+  readonly squadIds = new Set<string>()
+  readonly squadSkillXp: PersonalSquadSkillXp = {}
   meritSent = false
   /** World actors this guest has been sent, by wire id, with the equipment key they were sent with. */
   readonly sentNpcs = new Map<number, { npc: NPC; key: string }>()
@@ -501,6 +505,7 @@ export class CoopHostMission {
   recordCombatEvent(event: CombatEvent): void {
     for (const slot of this.slots.values()) {
       recordCoopGuestEvent(slot.stats, event, slot.actorIds)
+      if (!slot.meritSent) recordCoopGuestSquadSkillXp(slot.squadSkillXp, event, slot.squadIds)
       if (!slot.ready || !this.link.isPeer(slot.seat) || !slot.proxy) continue
       const xpEvent = coopSkillXpFromEvent(event, slot.proxy.combatantId)
       if (xpEvent) this.link.send({ t: 'skillXp', e: xpEvent }, slot.seat)
@@ -525,7 +530,8 @@ export class CoopHostMission {
     if (!settled) return
     for (const slot of waiting) {
       slot.meritSent = true
-      this.link.send({ t: 'missionMerit', record: { ...settled, stats: { ...slot.stats, survived: Boolean(slot.proxy && !slot.proxy.dead) } } }, slot.seat)
+      this.link.send({ t: 'missionMerit', record: { ...settled, stats: { ...slot.stats, survived: Boolean(slot.proxy && !slot.proxy.dead) },
+        ...(Object.keys(slot.squadSkillXp).length ? { squadSkillXp: structuredClone(slot.squadSkillXp) } : {}) } }, slot.seat)
     }
   }
 
@@ -939,6 +945,7 @@ export class CoopHostMission {
       this.port.registerNpc(npc)
       slot.squad.push(npc)
       slot.actorIds.add(npc.combatantId)
+      slot.squadIds.add(npc.combatantId)
       if (slot.proxy) npc.assignFollowTarget(slot.proxy, index, followLocalOffset(index, npc.isMounted))
     }))
     batch.seal()

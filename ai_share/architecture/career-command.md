@@ -40,7 +40,7 @@
 
 ## HR 私兵
 
-- `CareerPersonalSquad` 在 domain 驗證 rank、`availableMerit` 與共用人數上限；招募一次 save 原子保存扣款與 `personalSquad.members`（永久唯一 ID、正式身分、招募兵種與雇用價），不保存 XP 或世界狀態。`CareerRecruitmentCatalog` 是招募配發與價格的唯一來源；`TownRecruitmentPanel` 只呈現。
+- `CareerPersonalSquad` 在 domain 驗證 rank、`availableMerit` 與共用人數上限；招募一次 save 原子保存扣款與 `personalSquad.members`（永久唯一 ID、正式身分、招募兵種與雇用價），不保存世界狀態。`CareerRecruitmentCatalog` 是招募配發與價格的唯一來源；`TownRecruitmentPanel` 只呈現。
 - 重騎兵（`heavyCavalry`）在 T1–T5 都可招募：兵種固定記為 `spearman`，T4／T5 固定是該陣營的重甲菁英身分（`personalHeroVariantFor`），配發照該陣營 Heavy Cavalry 預設（T1–T3 `resolveUnitLoadout`、T4 `resolveT4UnitLoadout`、T5 `resolveT5UnitLoadout`）。`heavyCavalry` 隨成員保存；騎乘且持近戰時 `personalMemberLoadout` 用 `<faction>_heavy_cavalry` preset。
 - `CareerInventory` 以 `inventory.quantities` 為唯一數量來源，ownership arrays 只是投影；Player、HR、Town／Civilian 的配置共同占用庫存，收起與回收不解除分配。
 - 招募配發只在招募交易時發生一次；之後卸裝、出售或載入都不重新配發，也不從歷史格式推導裝備。
@@ -50,6 +50,7 @@
   - 只有 `standbyAllowed`（本城有 HR、無任務或進行中的四門守城、非 final-stand）時才實體化待命；四門守城一進入就把尚未上場的私兵生成在 HR 集結點。尚未出現的 HR 待命者只接受 Follow（`acceptsCommand`）。已經站在四門守城 HR 的私兵直接接受攻擊、衝鋒、防禦、列陣、Follow me 與收隊；收隊以外的命令都會讓他們離開集結待命。待命生成失敗只暫停該 ID（`standbyError`），不影響正式部署的 `error`／`ready`，只由 `retryStandby` 重試。
   - 交接看「原地／重建」：原地回城保留同一份 checkpoint，不整補、不復活；重建場景的正式返回才套用回 HR 整補。真正遣散、場景卸載與任務 scene 切換才移除實體。
   - 人物模型與 HP 讀保存的正式身分；實際武器決定 AI 類型，換裝不改人物 Tier 或英雄類型；英雄不因低階武器削弱 `HeroCombatProfile`。私兵不改正式任務基礎兵力、不給 Player skill XP。
+  - 私兵戰鬥技能（#630，`PersonalSquadSkills`）：每名私兵有玩家同樣的 7 項技能（`member.skills`，缺省視為全 Lv.1，parser 白名單並 normalize）。經驗算法與玩家相同（`resolvePersonalSkillAward`：自己打 NPC 本體／坐騎、被盾擋 → 破甲、自己的盾擋住非隊友 → 格擋；建物不算），戰鬥中累積在 `mission.personalSquad.contribution.skillXp`（隨既有 checkpoint 保存；tracker 在任務 stat 過濾前記，`personalSkills.accepts` 在結果／返程後關閉），結算與 claim 同一次 save 入帳，`claimedBattleIds` 保證只入一次；不影響玩家 XP 與軍功。經驗滿不自動升級：HR 在全員 RESERVE、無任務時以 `upgradePersonalSquadSkills` 付軍功升級（升到第 n 級 n×10 軍功，可連升、多餘經驗保留，上限 50）。效果用玩家公式、生成時套用（`NPC.applyPersonalSkills`）：近戰／遠程／騎衝傷害倍率、HP 加成、格擋（`DamageRouter`）與破甲（actor ref `armorBreakLevel`）。陣亡照舊回 HR 復活，死前經驗照算。
 - 任務帶私兵：非 Duel 的新任務接受時 snapshot HR member IDs（舊 active mission 缺 roster 視為未帶，不回填）。`CareerPersonalSquadMission` 的 bounded checkpoint 與永久 ownership 分開。`captureForNewMission` 把已完成返 HR 者轉為整補 reserve，回程中與既有部署保留戰損，死者不復活；新 roster 不繼承舊命令。保存成功後才由 `beginMission` 接管 live 實例。
   - Duel 不帶私兵，接受時保存原 Town checkpoint，回城原樣恢復。
   - 私兵戰損另存於任務的 `personalSquad`，不混入正式名冊；任務清除時以同一筆保存交給 `personalSquadRuntime`。

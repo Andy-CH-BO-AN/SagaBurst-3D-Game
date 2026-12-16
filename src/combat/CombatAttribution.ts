@@ -22,8 +22,10 @@ export interface CombatActorRef {
   ownership?: CombatOwnership
   /** Riding state when this source reference was captured, including melee hit time. */
   isMounted?: boolean
-  /** Player Armor Break level when this source reference was captured; NPCs never carry one. */
+  /** Armor Break level when this source reference was captured: the Player, a co-op proxy, or a private-squad member. */
   armorBreakLevel?: number
+  /** Private-squad member only: whether it held a shield, which decides one- or two-handed axe skill XP. */
+  hasShield?: boolean
 }
 
 export interface CombatTargetRef {
@@ -180,6 +182,7 @@ export function createNpcCombatActorRef(npc: NPC): CombatActorRef {
     squadId: npc.squadId,
     ...(npc.combatOwnership ? { ownership: npc.combatOwnership } : {}),
     isMounted: npc.isMounted,
+    ...(npc.personalSkills ? { armorBreakLevel: npc.personalSkills.armorBreak.level, hasShield: npc.hasActiveShield } : {}),
   }
 }
 

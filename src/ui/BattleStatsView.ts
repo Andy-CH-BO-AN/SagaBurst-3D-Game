@@ -1,5 +1,6 @@
 import type { BattleStatsSnapshot } from '../combat/BattleStatsTracker'
 import { squadLabel } from '../battle/CommandTarget'
+import { formatPersonalSkillXp } from '../career/PersonalSquadSkills'
 
 function whole(value: number): string {
   return Math.round(value).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')
@@ -54,6 +55,7 @@ export function renderBattleStats(
       </div>
       ${renderHighlights(snapshot)}
       ${snapshot.meritPlayer ? `<div class="battle-stats-player-title">玩家與授權部隊軍功貢獻 · 傷害 ${whole(snapshot.meritPlayer.damageDealt)} · 擊殺 ${snapshot.meritPlayer.kills} · 建物 ${whole(snapshot.meritPlayer.structureDamage)} · 破門 ${snapshot.meritPlayer.gateBreaches}</div>` : ''}
+      ${formatPersonalSkillXp(snapshot.personalSkillXp) ? `<div class="battle-stats-player-title">私兵技能經驗 · ${formatPersonalSkillXp(snapshot.personalSkillXp)} <small>回 HR 付軍功升級</small></div>` : ''}
       ${snapshot.nativeDefenders ? `<div class="battle-stats-player-title">城鎮獨立守軍 · 傷害 ${whole(snapshot.nativeDefenders.damageDealt)} · 擊殺 ${snapshot.nativeDefenders.kills} · 存活 ${snapshot.nativeDefenders.survivors}/${snapshot.nativeDefenders.startingMembers}</div>` : ''}
       ${squadRows ? `
         <div class="battle-stats-squad-list">

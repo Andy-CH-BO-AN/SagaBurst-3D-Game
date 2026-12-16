@@ -233,7 +233,7 @@ export function commitCareerBridgeBattleResult(store: Pick<CareerProfileStore, '
   const outcome = mission.result?.outcome ?? runtime.outcome(mission.playerDead === true,
     mission.commanderMission?.deploymentComplete === true && mission.bridgeBattle?.ready === true, personalAlive)
   if (!outcome) return null
-  const claim = claimCareerMission(profile, missionId, outcome, stats.player, stats.meritPlayer)
+  const claim = claimCareerMission(profile, missionId, outcome, stats.player, stats.meritPlayer, stats.personalSkillXp)
   return store.save(claim.profile) ? claim : null
 }
 

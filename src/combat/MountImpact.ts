@@ -225,7 +225,9 @@ export function resolveMountImpacts(
       if (targetNpc.isMounted && targetNpc.mount === mount) continue // Do not damage own rider
 
       if (checkMountImpact(mount, targetNpc.combatPosition, 0.5)) {
-        applyMountImpactDamage(mount, targetNpc, targetNpc.combatPosition, now, (damage) => {
+        applyMountImpactDamage(mount, targetNpc, targetNpc.combatPosition, now, (baseDamage) => {
+          // A private-squad rider's Mounted Impact scales its charge like the Player's.
+          const damage = rider?.personalSkills ? Math.round(baseDamage * rider.personalMountedImpactMultiplier()) : baseDamage
           const result = damageNpc(targetNpc, damage, rider ? {
             source: createNpcCombatActorRef(rider),
             method: 'mount-impact',
