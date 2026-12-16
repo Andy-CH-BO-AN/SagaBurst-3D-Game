@@ -1379,6 +1379,9 @@ export class MixerController implements HumanoidAnimationController {
   update(dt: number, cameraDistance = 0, inFrustum = true): void { this.advance(dt, cameraDistance, inFrustum, false) }
 
   private advance(dt: number, cameraDistance: number, inFrustum: boolean, rest: boolean): void {
+    // Undrawn simulation workers never render to screen; keep only hit-window forced samples (cameraDistance === 0)
+    // and death settling unthrottled while letting visual poses sleep like offscreen actors.
+    if (HumanoidAssetRegistry.undrawn && cameraDistance > 0) inFrustum = false
     if (this.owedSeconds > 0) {
       // An unthrottled update evaluates the saved time in the same sample.
       if (dt > 0 && cameraDistance === 0 && inFrustum) { dt += this.owedSeconds; this.owedSeconds = 0 } else this.settleOwedTime(this.restsUndressed())

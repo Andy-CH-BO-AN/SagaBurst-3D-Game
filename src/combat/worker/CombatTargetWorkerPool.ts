@@ -11,6 +11,11 @@ import {
   type DynamicObstaclePack,
 } from './ObstacleSnapshot'
 import {
+  createSharedTargetBuffers,
+  isSharedArrayBufferAvailable,
+  type SharedTargetBuffers,
+} from './SharedBattleBuffers'
+import {
   ActorFlag,
   SightState,
   TARGET_RESULT_FALLBACK,
@@ -19,9 +24,11 @@ import {
   isOutsideTownCity,
   nearestGateIndex,
   packSectorAndGate,
+  type InitSharedTargetBuffersMessage,
+  type SolveSharedTargetRequest,
   type SyncObstaclesWorkerMessage,
+  type TargetSearchWorkerReply,
   type TargetSearchWorkerRequest,
-  type TargetSearchWorkerResponse,
 } from './TargetSearchProtocol'
 
 export interface WorkerTargetLookup {
@@ -85,6 +92,8 @@ function defaultWorkerCount(): number {
  */
 export class CombatTargetWorkerPool {
   private readonly slots: WorkerSlot[] = []
+  private readonly useShared = isSharedArrayBufferAvailable()
+  private shared: SharedTargetBuffers | null = null
   private disposed = false
   private epoch = 0
 
@@ -180,7 +189,7 @@ export class CombatTargetWorkerPool {
         dynMatrixIndex: null,
         dynMatrices: null,
       }
-      worker.onmessage = (event: MessageEvent<TargetSearchWorkerResponse>) => {
+      worker.onmessage = (event: MessageEvent<TargetSearchWorkerReply>) => {
         this.onWorkerResponse(event.data)
       }
       worker.onerror = () => {
@@ -189,6 +198,10 @@ export class CombatTargetWorkerPool {
       }
       this.slots.push(slot)
     }
+  }
+
+  get isUsingSharedMemory(): boolean {
+    return this.useShared
   }
 
   /** Promotes any completed worker batch so the upcoming actor loop can read it in O(1). */
@@ -331,13 +344,37 @@ export class CombatTargetWorkerPool {
 
     this.ensureCapacity(count)
 
-    const posXYZ = this.stagingPosXYZ
-    const flags = this.stagingFlags
-    const sectorAndGate = this.stagingSectorAndGate
-    const queryValue = this.stagingQueryValue
-    const currentTargetIdx = this.stagingCurrentTargetIdx
-    const rangedSpeed = this.stagingRangedSpeed
-    const rangedMaxDist = this.stagingRangedMaxDist
+    let posXYZ: Float32Array
+    let flags: Uint32Array
+    let sectorAndGate: Uint8Array
+    let queryValue: Float32Array
+    let currentTargetIdx: Int32Array
+    let rangedSpeed: Float32Array
+    let rangedMaxDist: Float32Array
+
+    if (this.useShared) {
+      const buf = this.ensureSharedCapacity(
+        count,
+        dynCount,
+        this.stagingDynamic.subBoxTotal,
+        this.stagingDynamic.matrixTotal,
+      )
+      posXYZ = buf.posXYZ
+      flags = buf.flags
+      sectorAndGate = buf.sectorAndGate
+      queryValue = buf.queryValue
+      currentTargetIdx = buf.currentTargetIdx
+      rangedSpeed = buf.rangedSpeed
+      rangedMaxDist = buf.rangedMaxDist
+    } else {
+      posXYZ = this.stagingPosXYZ
+      flags = this.stagingFlags
+      sectorAndGate = this.stagingSectorAndGate
+      queryValue = this.stagingQueryValue
+      currentTargetIdx = this.stagingCurrentTargetIdx
+      rangedSpeed = this.stagingRangedSpeed
+      rangedMaxDist = this.stagingRangedMaxDist
+    }
     const townNav = navigation.townNav
 
     const indexMap = this.actorIndexMap
@@ -467,6 +504,38 @@ export class CombatTargetWorkerPool {
     const dynMatFloats = this.stagingDynamic.matrixTotal * 16
     let dispatched = 0
 
+    if (this.useShared && this.shared) {
+      const buf = this.shared
+      if (dynCount > 0) {
+        buf.dynBounds.set(this.stagingDynamic.bounds.subarray(0, dynFloats))
+        buf.dynSubBoxStart.set(this.stagingDynamic.subBoxStart.subarray(0, dynCount))
+        buf.dynSubBoxCount.set(this.stagingDynamic.subBoxCount.subarray(0, dynCount))
+        buf.dynMatrixIndex.set(this.stagingDynamic.matrixIndex.subarray(0, dynCount))
+        if (dynSubFloats > 0) buf.dynSubBoxes.set(this.stagingDynamic.subBoxes.subarray(0, dynSubFloats))
+        if (dynMatFloats > 0) buf.dynMatrices.set(this.stagingDynamic.matrices.subarray(0, dynMatFloats))
+      }
+      for (let w = 0; w < workerCount; w++) {
+        const startIndex = w * chunkSize
+        const endIndex = Math.min(count, startIndex + chunkSize)
+        if (startIndex >= endIndex) continue
+        const req: SolveSharedTargetRequest = {
+          type: 'solveShared',
+          epoch: nextEpoch,
+          workerIndex: w,
+          count,
+          startIndex,
+          endIndex,
+          gateBreachedMask,
+          obstacleRevision: effectiveObsRev,
+          dynObstacleCount: dynCount,
+        }
+        this.slots[w].worker.postMessage(req)
+        dispatched++
+      }
+      this.inFlightRemaining = dispatched
+      return
+    }
+
     for (let w = 0; w < workerCount; w++) {
       const startIndex = w * chunkSize
       const endIndex = Math.min(count, startIndex + chunkSize)
@@ -581,8 +650,23 @@ export class CombatTargetWorkerPool {
     this.inFlightRemaining = 0
   }
 
-  private onWorkerResponse(res: TargetSearchWorkerResponse): void {
+  private onWorkerResponse(res: TargetSearchWorkerReply): void {
     if (this.disposed) return
+    if (res.shared) {
+      if (res.epoch !== this.inFlightEpoch || this.inFlightRemaining <= 0) return
+      this.inFlightRemaining--
+      if (this.inFlightRemaining === 0 && this.shared) {
+        const count = this.inFlightCount
+        this.inFlightTargets.set(this.shared.outTargetIndices.subarray(0, count))
+        this.inFlightNearestDistSq.set(this.shared.outNearestHostileDistSq.subarray(0, count))
+        this.inFlightCurrentSight.set(this.shared.outCurrentTargetSight.subarray(0, count))
+        this.inFlightVisibleRanged.set(this.shared.outVisibleRangedTargets.subarray(0, count))
+        this.inFlightSeparationXZ.set(this.shared.outSeparationXZ.subarray(0, count * 2))
+        this.promoteInFlightToCompleted()
+      }
+      return
+    }
+
     const slot = this.slots[res.workerIndex]
     if (slot) {
       slot.posXYZ = res.posXYZ
@@ -610,38 +694,71 @@ export class CombatTargetWorkerPool {
     this.inFlightRemaining--
 
     if (this.inFlightRemaining === 0) {
-      const prevActors = this.completedActors
-      const prevCurTargets = this.completedCurrentTargets
-      const prevTargets = this.completedTargets
-      const prevNearest = this.completedNearestDistSq
-      const prevSight = this.completedCurrentSight
-      const prevVisible = this.completedVisibleRanged
-      const prevSep = this.completedSeparationXZ
-
-      this.completedEpoch = this.inFlightEpoch
-      this.completedCount = this.inFlightCount
-      this.completedGateBreachedMask = this.inFlightGateBreachedMask
-      this.completedObstacleRevision = this.inFlightObstacleRevision
-      this.completedActors = this.inFlightActors
-      this.completedCurrentTargets = this.inFlightCurrentTargets
-      this.completedTargets = this.inFlightTargets
-      this.completedNearestDistSq = this.inFlightNearestDistSq
-      this.completedCurrentSight = this.inFlightCurrentSight
-      this.completedVisibleRanged = this.inFlightVisibleRanged
-      this.completedSeparationXZ = this.inFlightSeparationXZ
-
-      this.inFlightActors = prevActors
-      this.inFlightCurrentTargets = prevCurTargets
-      this.inFlightTargets = prevTargets
-      this.inFlightNearestDistSq = prevNearest
-      this.inFlightCurrentSight = prevSight
-      this.inFlightVisibleRanged = prevVisible
-      this.inFlightSeparationXZ = prevSep
+      this.promoteInFlightToCompleted()
     }
   }
 
+  private promoteInFlightToCompleted(): void {
+    const prevActors = this.completedActors
+    const prevCurTargets = this.completedCurrentTargets
+    const prevTargets = this.completedTargets
+    const prevNearest = this.completedNearestDistSq
+    const prevSight = this.completedCurrentSight
+    const prevVisible = this.completedVisibleRanged
+    const prevSep = this.completedSeparationXZ
+
+    this.completedEpoch = this.inFlightEpoch
+    this.completedCount = this.inFlightCount
+    this.completedGateBreachedMask = this.inFlightGateBreachedMask
+    this.completedObstacleRevision = this.inFlightObstacleRevision
+    this.completedActors = this.inFlightActors
+    this.completedCurrentTargets = this.inFlightCurrentTargets
+    this.completedTargets = this.inFlightTargets
+    this.completedNearestDistSq = this.inFlightNearestDistSq
+    this.completedCurrentSight = this.inFlightCurrentSight
+    this.completedVisibleRanged = this.inFlightVisibleRanged
+    this.completedSeparationXZ = this.inFlightSeparationXZ
+
+    this.inFlightActors = prevActors
+    this.inFlightCurrentTargets = prevCurTargets
+    this.inFlightTargets = prevTargets
+    this.inFlightNearestDistSq = prevNearest
+    this.inFlightCurrentSight = prevSight
+    this.inFlightVisibleRanged = prevVisible
+    this.inFlightSeparationXZ = prevSep
+  }
+
+  private ensureSharedCapacity(
+    count: number,
+    dynCount: number,
+    dynSubCount: number,
+    dynMatCount: number,
+  ): SharedTargetBuffers {
+    const cur = this.shared
+    if (
+      cur
+      && cur.capacity >= count
+      && cur.dynCapacity >= dynCount
+      && cur.dynSubCapacity >= dynSubCount
+      && cur.dynMatCapacity >= dynMatCount
+    ) {
+      return cur
+    }
+    const nextCap = Math.max(count, (cur?.capacity ?? 0) * 2, 1024)
+    const nextDyn = Math.max(dynCount, (cur?.dynCapacity ?? 0) * 2, 128)
+    const nextSub = Math.max(dynSubCount, (cur?.dynSubCapacity ?? 0) * 2, 512)
+    const nextMat = Math.max(dynMatCount, (cur?.dynMatCapacity ?? 0) * 2, 128)
+    const buffers = createSharedTargetBuffers(nextCap, nextDyn, nextSub, nextMat)
+    this.shared = buffers
+    const msg: InitSharedTargetBuffersMessage = { type: 'initShared', buffers }
+    for (let w = 0; w < this.slots.length; w++) {
+      this.slots[w].worker.postMessage(msg)
+    }
+    return buffers
+  }
+
   private ensureCapacity(count: number): void {
-    if (this.stagingCapacity < count) {
+    if (!this.useShared && this.stagingCapacity < count) {
       const cap = Math.max(count, this.stagingCapacity * 2, 1024)
       this.stagingCapacity = cap
       this.stagingPosXYZ = new Float32Array(cap * 3)

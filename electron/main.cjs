@@ -33,7 +33,12 @@ app.whenReady().then(async () => {
     try {
       const file = assetPath(root, request.url)
       if (!file || !['GET', 'HEAD'].includes(request.method)) return new Response('Forbidden', { status: 403 })
-      return await net.fetch(pathToFileURL(file).href)
+      const upstream = await net.fetch(pathToFileURL(file).href)
+      const headers = new Headers(upstream.headers)
+      headers.set('Cross-Origin-Opener-Policy', 'same-origin')
+      headers.set('Cross-Origin-Embedder-Policy', 'require-corp')
+      headers.set('Cross-Origin-Resource-Policy', 'same-origin')
+      return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers })
     } catch {
       return new Response('Not found', { status: 404 })
     }

@@ -12,6 +12,21 @@ export default defineConfig(({ command, mode, isPreview }) => ({
   worker: { format: 'es' },
   // `host: true` lets LAN co-op teammates open the host's dev page; the plugin opens the hub from the lobby.
   // No auto-open: agents and test runs start this server too. `npm run dev:open` opens the default browser.
-  server: { port: 5173, open: false, host: true },
+  // COOP/COEP headers enable SharedArrayBuffer for zero-copy multi-worker battle simulation.
+  server: {
+    port: 5173,
+    open: false,
+    host: true,
+    headers: {
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Embedder-Policy': 'require-corp',
+    },
+  },
+  preview: {
+    headers: {
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Embedder-Policy': 'require-corp',
+    },
+  },
   plugins: [coopHubDevPlugin()],
 }))

@@ -3,11 +3,18 @@ import { obstacleTopologyRevision } from '../../world/ObstacleTopology'
 import { AIState, type NPC } from '../../world/NPC'
 import { resolveObstacleCollision, type ObstacleData } from '../../world/Terrain'
 import {
+  createSharedCollisionBuffers,
+  isSharedArrayBufferAvailable,
+  type SharedCollisionBuffers,
+} from './SharedBattleBuffers'
+import {
   BodyFlag,
   packDynamicCollisionWalls,
   packStaticCollisionWalls,
+  type EntityCollisionWorkerReply,
   type EntityCollisionWorkerRequest,
-  type EntityCollisionWorkerResponse,
+  type InitSharedCollisionBuffersMessage,
+  type ResolveSharedCollisionRequest,
   type SyncCollisionWallsMessage,
 } from './EntityCollisionKernel'
 
@@ -36,6 +43,8 @@ export function isWorkerCollisionEnabled(): boolean {
  */
 export class EntityCollisionWorkerClient {
   private readonly worker: Worker
+  private readonly useShared = isSharedArrayBufferAvailable()
+  private shared: SharedCollisionBuffers | null = null
   private disposed = false
   private epoch = 0
   private inFlight = false
@@ -55,6 +64,8 @@ export class EntityCollisionWorkerClient {
   private inFlightEpoch = 0
   private inFlightActors: NPC[] = []
   private inFlightMounted: Uint8Array = new Uint8Array(0)
+  private inFlightDeltaXZ: Float32Array = new Float32Array(0)
+  private inFlightNearObstacle: Uint8Array = new Uint8Array(0)
 
   private completedEpoch = 0
   private completedCount = 0
@@ -65,13 +76,17 @@ export class EntityCollisionWorkerClient {
 
   constructor() {
     this.worker = new Worker(new URL('./entityCollision.worker.ts', import.meta.url), { type: 'module' })
-    this.worker.onmessage = (event: MessageEvent<EntityCollisionWorkerResponse>) => {
+    this.worker.onmessage = (event: MessageEvent<EntityCollisionWorkerReply>) => {
       this.onResponse(event.data)
     }
     this.worker.onerror = () => {
       this.inFlight = false
       this.inFlightEpoch = 0
     }
+  }
+
+  get isUsingSharedMemory(): boolean {
+    return this.useShared
   }
 
   /**
@@ -154,19 +169,36 @@ export class EntityCollisionWorkerClient {
     packDynamicCollisionWalls(obstacles, this.stagingDynWalls)
 
     const maxBodies = actors.length
-    const posXYZ = this.acquireFloat32(this.posXYZ, maxBodies * 3)
-    const bodyDims = this.acquireFloat32(this.bodyDims, maxBodies * 3)
-    const bodyFlags = this.acquireUint8(this.bodyFlags, maxBodies)
-    const formationIds = this.acquireInt32(this.formationIds, maxBodies)
     const dynFloats = this.stagingDynWalls.count * 6
-    const dynWallBounds = this.acquireFloat32(this.dynWallBounds, Math.max(dynFloats, 64 * 6))
-    const dynIsSolidWall = this.acquireUint8(this.dynIsSolidWall, Math.max(this.stagingDynWalls.count, 64))
-    this.posXYZ = null
-    this.bodyDims = null
-    this.bodyFlags = null
-    this.formationIds = null
-    this.dynWallBounds = null
-    this.dynIsSolidWall = null
+    let posXYZ: Float32Array
+    let bodyDims: Float32Array
+    let bodyFlags: Uint8Array
+    let formationIds: Int32Array
+    let dynWallBounds: Float32Array
+    let dynIsSolidWall: Uint8Array
+
+    if (this.useShared) {
+      const buf = this.ensureSharedCapacity(maxBodies, this.stagingDynWalls.count)
+      posXYZ = buf.posXYZ
+      bodyDims = buf.bodyDims
+      bodyFlags = buf.bodyFlags
+      formationIds = buf.formationIds
+      dynWallBounds = buf.dynWallBounds
+      dynIsSolidWall = buf.dynIsSolidWall
+    } else {
+      posXYZ = this.acquireFloat32(this.posXYZ, maxBodies * 3)
+      bodyDims = this.acquireFloat32(this.bodyDims, maxBodies * 3)
+      bodyFlags = this.acquireUint8(this.bodyFlags, maxBodies)
+      formationIds = this.acquireInt32(this.formationIds, maxBodies)
+      dynWallBounds = this.acquireFloat32(this.dynWallBounds, Math.max(dynFloats, 64 * 6))
+      dynIsSolidWall = this.acquireUint8(this.dynIsSolidWall, Math.max(this.stagingDynWalls.count, 64))
+      this.posXYZ = null
+      this.bodyDims = null
+      this.bodyFlags = null
+      this.formationIds = null
+      this.dynWallBounds = null
+      this.dynIsSolidWall = null
+    }
 
     if (this.inFlightMounted.length < maxBodies) {
       this.inFlightMounted = new Uint8Array(Math.max(maxBodies, 1024))
@@ -215,12 +247,14 @@ export class EntityCollisionWorkerClient {
     this.inFlightActors.length = bodyCount
 
     if (bodyCount < 2) {
-      this.posXYZ = posXYZ
-      this.bodyDims = bodyDims
-      this.bodyFlags = bodyFlags
-      this.formationIds = formationIds
-      this.dynWallBounds = dynWallBounds
-      this.dynIsSolidWall = dynIsSolidWall
+      if (!this.useShared) {
+        this.posXYZ = posXYZ
+        this.bodyDims = bodyDims
+        this.bodyFlags = bodyFlags
+        this.formationIds = formationIds
+        this.dynWallBounds = dynWallBounds
+        this.dynIsSolidWall = dynIsSolidWall
+      }
       return
     }
 
@@ -232,6 +266,17 @@ export class EntityCollisionWorkerClient {
     const nextEpoch = ++this.epoch
     this.inFlightEpoch = nextEpoch
     this.inFlight = true
+
+    if (this.useShared) {
+      const req: ResolveSharedCollisionRequest = {
+        type: 'resolveShared',
+        epoch: nextEpoch,
+        count: bodyCount,
+        dynWallCount: this.stagingDynWalls.count,
+      }
+      this.worker.postMessage(req)
+      return
+    }
 
     const req: EntityCollisionWorkerRequest = {
       type: 'resolve',
@@ -267,8 +312,40 @@ export class EntityCollisionWorkerClient {
     this.completedCount = 0
   }
 
-  private onResponse(res: EntityCollisionWorkerResponse): void {
+  private onResponse(res: EntityCollisionWorkerReply): void {
     if (this.disposed) return
+    if (res.shared) {
+      this.inFlight = false
+      if (res.epoch !== this.inFlightEpoch || !this.shared) return
+
+      const count = res.count
+      if (this.inFlightDeltaXZ.length < count * 2) {
+        const cap = Math.max(count, 1024)
+        this.inFlightDeltaXZ = new Float32Array(cap * 2)
+        this.inFlightNearObstacle = new Uint8Array(cap)
+      }
+      this.inFlightDeltaXZ.set(this.shared.outDeltaXZ.subarray(0, count * 2))
+      this.inFlightNearObstacle.set(this.shared.outNearObstacle.subarray(0, count))
+
+      const prevActors = this.completedActors
+      const prevMounted = this.completedMounted
+      const prevDelta = this.completedDeltaXZ
+      const prevNear = this.completedNearObstacle
+
+      this.completedEpoch = res.epoch
+      this.completedCount = count
+      this.completedActors = this.inFlightActors
+      this.completedMounted = this.inFlightMounted
+      this.completedDeltaXZ = this.inFlightDeltaXZ
+      this.completedNearObstacle = this.inFlightNearObstacle
+
+      this.inFlightActors = prevActors
+      this.inFlightMounted = prevMounted
+      this.inFlightDeltaXZ = prevDelta
+      this.inFlightNearObstacle = prevNear
+      return
+    }
+
     this.posXYZ = res.posXYZ
     this.bodyDims = res.bodyDims
     this.bodyFlags = res.bodyFlags
@@ -291,6 +368,20 @@ export class EntityCollisionWorkerClient {
 
     this.inFlightActors = prevActors
     this.inFlightMounted = prevMounted
+  }
+
+  private ensureSharedCapacity(maxBodies: number, dynWallCount: number): SharedCollisionBuffers {
+    const cur = this.shared
+    if (cur && cur.capacity >= maxBodies && cur.dynWallCapacity >= dynWallCount) {
+      return cur
+    }
+    const nextCap = Math.max(maxBodies, (cur?.capacity ?? 0) * 2, 1024)
+    const nextDyn = Math.max(dynWallCount, (cur?.dynWallCapacity ?? 0) * 2, 256)
+    const buffers = createSharedCollisionBuffers(nextCap, nextDyn)
+    this.shared = buffers
+    const msg: InitSharedCollisionBuffersMessage = { type: 'initShared', buffers }
+    this.worker.postMessage(msg)
+    return buffers
   }
 
   private acquireFloat32(existing: Float32Array | null, len: number): Float32Array {
