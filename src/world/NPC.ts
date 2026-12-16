@@ -1112,12 +1112,16 @@ export class NPC {
     return this.formationTarget?.commandId === commandId && this.formationTarget.reached
   }
 
+  settlePose(): void { this.animator?.settlePose?.() }
+
   getWeaponTipPosition(): THREE.Vector3 {
+    this.settlePose()
     if (this.banditHammerTip) return this.banditHammerTip.getWorldPosition(this._tmpWeaponTip)
     return weaponTipWorld(this.swordGripPivot, this.swordTipLocal, this._tmpWeaponTip, this.rig.meleeTipFollowsVisual)
   }
 
   getWeaponGripPosition(target: THREE.Vector3): THREE.Vector3 {
+    this.settlePose()
     if (this.banditHammerGrip) return this.banditHammerGrip.getWorldPosition(target)
     return weaponGripWorld(this.swordGripPivot, target)
   }
@@ -3410,18 +3414,21 @@ export class NPC {
       distanceSq = this.combatPosition.distanceToSquared(playerPosition)
       if (this.playerHitFocus > 0) return { position: playerPosition, isDead: false, isPlayer: true }
     }
-    const candidates = grid?.getNearbyInto(this.combatPosition, range, this.eagleRangedCandidates) ?? allNPCs
-    for (const candidate of candidates) {
-      if (candidate === this || candidate.dead || !combatAllegiancesHostile(this, candidate)
-        || !this._isEagleTargetInBounds(candidate.combatPosition)) continue
-      const candidateDistanceSq = this.combatPosition.distanceToSquared(candidate.combatPosition)
+    // Nearest cells first: most of the crowd is then turned away on distance alone.
+    const consider = (candidate: NPC): void => {
+      if (candidate === this || candidate.dead) return
       const airborne = candidate.mount?.isAirborne === true
-      if (airborne && !airborneTarget || airborne === airborneTarget && candidateDistanceSq < distanceSq) {
-        nearest = candidate; distanceSq = candidateDistanceSq; playerTarget = false; airborneTarget = airborne
-      }
+      if (airborneTarget && !airborne) return
+      const candidateDistanceSq = this.combatPosition.distanceToSquared(candidate.combatPosition)
+      if (airborne === airborneTarget && candidateDistanceSq >= distanceSq) return
+      if (!combatAllegiancesHostile(this, candidate) || !this._isEagleTargetInBounds(candidate.combatPosition)) return
+      nearest = candidate; distanceSq = candidateDistanceSq; playerTarget = false; airborneTarget = airborne
     }
+    if (grid) grid.visitNearbyRings(this.combatPosition, range, consider)
+    else allNPCs.forEach(consider)
+    const npc = nearest as NPC | null
     return playerTarget ? { position: playerPosition, isDead: false, isPlayer: true }
-      : nearest ? { position: nearest.combatPosition, isDead: false, isPlayer: false, npc: nearest } : null
+      : npc ? { position: npc.combatPosition, isDead: false, isPlayer: false, npc } : null
   }
 
   private _findTarget(
@@ -3911,7 +3918,7 @@ export class NPC {
     const shouldSleepVisual = !inFrustum
       && cameraDistance > OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE
       && this.hp > 0
-      && !this.animator.busy
+      && (!this.mount || !this.animator.busy)
       && !this.mount?.isFlyingMount
     // A corpse follows its own rule in _updateExclusiveMode.
     if (!this.dead) this.setOffFrustumVisualSleep?.(shouldSleepVisual)
@@ -5173,17 +5180,16 @@ export class NPC {
       if (import.meta.env.DEV && _collector) { _collector.endPhase('combatLogic', _tCombat!) }
       if (import.meta.env.DEV && _collector) { var _tAnimMelee = performance.now() }
       const attackSpeed = heroMeleeAttackSpeed(this.combatProfileId)
-      this.weaponSweep.capture(this.getWeaponGripPosition(this.sweepGrip), this.getWeaponTipPosition())
-      const meleeEvents = this.animator.update(
-        dt * berserker.meleeAttackRateMultiplier,
-        cameraDistance,
-        inFrustum,
-      )
+      // Only the steps that can still land this swing measure the blade.
+      const swingDt = dt * berserker.meleeAttackRateMultiplier
+      const sweeps = !this.attackHitProcessed && this.animator.mayHitWithin(swingDt)
+      if (sweeps) this.weaponSweep.capture(this.getWeaponGripPosition(this.sweepGrip), this.getWeaponTipPosition())
+      const meleeEvents = this.animator.update(swingDt, cameraDistance, inFrustum, sweeps)
       if (import.meta.env.DEV && _collector) { _collector.endPhase('humanoidAnim', _tAnimMelee!) }
       animationAdvanced = true
 
       if (rtAtk) { rtAtkStart = performance.now(); rtAtkCovered = _collector?.coveredMs ?? 0 }
-      this.weaponSweep.capture(this.getWeaponGripPosition(this.sweepGrip), this.getWeaponTipPosition())
+      if (sweeps) this.weaponSweep.capture(this.getWeaponGripPosition(this.sweepGrip), this.getWeaponTipPosition())
       if ((meleeEvents.hitActiveStarted || this.animator.meleeHitActive) && !this.attackHitProcessed) {
         if (siegeObstacle) {
           if (this._isObstacleInMeleeRange(siegeObstacle, 0.4)) {
@@ -6245,7 +6251,15 @@ export class NPC {
 
   private _isTargetInMeleeApproachRange(targetPos: THREE.Vector3, targetBodyBaseOffset = 0): boolean {
     return this._isTargetInMeleeRange(targetPos, Math.max(0, this._meleeBodySpacing() - this.meleeAttackRadius), targetBodyBaseOffset)
-      && Math.hypot(targetPos.x - this.combatPosition.x, targetPos.z - this.combatPosition.z) <= this._meleeApproachDistance()
+      && this._isWithinMeleeApproach(Math.hypot(targetPos.x - this.combatPosition.x, targetPos.z - this.combatPosition.z))
+  }
+
+  /** `distance <= _meleeApproachDistance()`, measuring the weapon only when its reach decides the answer. */
+  private _isWithinMeleeApproach(distance: number): boolean {
+    const bodySpacing = this._meleeBodySpacing()
+    if (distance <= Math.min(bodySpacing, this.meleeApproachLimit)) return true
+    if (distance > Math.min(Math.max(this.meleeAttackRadius, bodySpacing), this.meleeApproachLimit)) return false
+    return distance <= this._meleeApproachDistance()
   }
 
   private _isTargetInMeleeRange(targetPos: THREE.Vector3, extraReach = 0, targetBodyBaseOffset = 0): boolean {

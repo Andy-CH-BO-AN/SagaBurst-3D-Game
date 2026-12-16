@@ -95,6 +95,12 @@ export interface HumanoidAnimationController {
   stop(): void
   /** Nobody can see this body: changes of gait and the steps of a bow draw wait until it is seen or must act. */
   setUnseen?(unseen: boolean): void
+  /** Saves an unseen body's clip time instead of posing it; false when it has to be posed now. */
+  owePose?(dt: number): boolean
+  /** Clip time is saved up, so the bones are older than the action clock. */
+  readonly owesPose?: boolean
+  /** Poses the body at the time saved up so far. */
+  settleOwedPose?(): void
 }
 
 /** Contacts are in clip seconds (== action seconds at timeScale 1); one damage event per entry. */

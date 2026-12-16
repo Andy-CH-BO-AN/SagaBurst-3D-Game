@@ -169,6 +169,18 @@ describe('shared live projectile first contact', () => {
     expect(run(index)).toEqual(run({ groups }))
   })
 
+  it('measures an unseen body only after it has caught up with its own clock', () => {
+    const query = new ProjectileContactQuery(), body = contactBody(10), guard = { time: Infinity }
+    let settled = 0
+    const target = { ...body, settlePose: () => { settled++; guard.time = .25 },
+      shieldCollider: { prepare() {}, preparedTime: () => guard.time } as unknown as PhysicalCombatTarget['shieldCollider'] }
+    const hit = query.find(new THREE.Vector3(0, 41, 0), new THREE.Vector3(20, 41, 0), {
+      world: { kind: 'battle', travelledDistance: 1 }, obstacles: [], targets: [target], acceptsTarget: () => true })
+    // The raised shield exists only in the caught-up pose; the stale one would have been struck in the body.
+    expect(hit?.kind === 'actor' && hit.contact.kind).toBe('shield')
+    expect(settled).toBeGreaterThan(0)
+  })
+
   it('never offers a dead body as a candidate, including one the current frame killed once the index is reset', () => {
     const query = new ProjectileContactQuery(), from = new THREE.Vector3(0, 41, 0), to = new THREE.Vector3(20, 41, 0)
     const corpse = { ...contactBody(10), dead: true }, front = { ...contactBody(15), dead: false }, back = { ...contactBody(19.5), dead: false }
