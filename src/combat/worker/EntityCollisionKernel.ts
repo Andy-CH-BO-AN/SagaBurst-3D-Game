@@ -1,4 +1,5 @@
 import type { ObstacleData } from '../../world/Terrain'
+import type { SharedCollisionBuffers } from './SharedBattleBuffers'
 
 export const COLLISION_CELL_SIZE = 4
 export const COLLISION_WALL_CELL_SIZE = 8
@@ -44,9 +45,32 @@ export interface SyncCollisionWallsMessage {
   readonly snapshot: StaticCollisionWallSnapshot
 }
 
-export type EntityCollisionWorkerMessage = SyncCollisionWallsMessage | EntityCollisionWorkerRequest
+export interface InitSharedCollisionBuffersMessage {
+  readonly type: 'initShared'
+  readonly buffers: SharedCollisionBuffers
+}
+
+export interface ResolveSharedCollisionRequest {
+  readonly type: 'resolveShared'
+  readonly epoch: number
+  readonly count: number
+  readonly dynWallCount: number
+}
+
+export type EntityCollisionWorkerMessage =
+  | SyncCollisionWallsMessage
+  | InitSharedCollisionBuffersMessage
+  | ResolveSharedCollisionRequest
+  | EntityCollisionWorkerRequest
+
+export interface SharedCollisionWorkerResponse {
+  readonly shared: true
+  readonly epoch: number
+  readonly count: number
+}
 
 export interface EntityCollisionWorkerResponse {
+  readonly shared?: false
   readonly epoch: number
   readonly count: number
   /** 2 floats per body: deltaX, deltaZ computed by the broad-phase resolver. */
@@ -61,6 +85,8 @@ export interface EntityCollisionWorkerResponse {
   readonly dynWallBounds: Float32Array
   readonly dynIsSolidWall: Uint8Array
 }
+
+export type EntityCollisionWorkerReply = EntityCollisionWorkerResponse | SharedCollisionWorkerResponse
 
 export function packStaticCollisionWalls(
   obstacles: readonly ObstacleData[],

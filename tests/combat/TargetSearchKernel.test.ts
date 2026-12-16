@@ -10,6 +10,11 @@ import {
   packStaticObstacles,
   type DynamicObstaclePack,
 } from '../../src/combat/worker/ObstacleSnapshot'
+import {
+  createSharedCollisionBuffers,
+  createSharedTargetBuffers,
+  isSharedArrayBufferAvailable,
+} from '../../src/combat/worker/SharedBattleBuffers'
 import { TargetSearchKernel } from '../../src/combat/worker/TargetSearchKernel'
 import {
   ActorFlag,
@@ -260,5 +265,83 @@ describe('TargetSearchKernel (Web Worker targeting & ballistic LOS)', () => {
     expect(nearObstacle[3]).toBe(0)
     expect(deltaXZ[4]).toBeCloseTo(-0.3, 4)
     expect(deltaXZ[6]).toBeCloseTo(0.3, 4)
+  })
+
+  it('produces identical target and collision results through SharedArrayBuffer slices', () => {
+    expect(isSharedArrayBufferAvailable()).toBe(false)
+
+    const targetBuf = createSharedTargetBuffers(4, 4, 4, 4)
+    targetBuf.posXYZ.set([0, 0, 0, 5, 0, 0, 20, 0, 0, 21, 0, 0])
+    targetBuf.flags.set([
+      ActorFlag.ALIVE | ActorFlag.QUERY_TARGET | ActorFlag.QUERY_NEAREST_HOSTILE,
+      ActorFlag.ALIVE | ActorFlag.FACTION_ENEMY | ActorFlag.QUERY_TARGET | ActorFlag.QUERY_NEAREST_HOSTILE,
+      ActorFlag.ALIVE | ActorFlag.QUERY_TARGET | ActorFlag.QUERY_NEAREST_HOSTILE,
+      ActorFlag.ALIVE | ActorFlag.FACTION_ENEMY | ActorFlag.QUERY_TARGET | ActorFlag.QUERY_NEAREST_HOSTILE,
+    ])
+    targetBuf.currentTargetIdx.fill(-1)
+
+    const targetKernel = new TargetSearchKernel()
+    const solveHalf = (startIndex: number, endIndex: number): void => {
+      targetKernel.solveSlice(
+        {
+          type: 'solve',
+          epoch: 1,
+          workerIndex: startIndex === 0 ? 0 : 1,
+          count: 4,
+          startIndex,
+          endIndex,
+          gateBreachedMask: 0,
+          obstacleRevision: -1,
+          dynObstacleCount: 0,
+          posXYZ: targetBuf.posXYZ,
+          flags: targetBuf.flags,
+          sectorAndGate: targetBuf.sectorAndGate,
+          queryValue: targetBuf.queryValue,
+          currentTargetIdx: targetBuf.currentTargetIdx,
+          rangedSpeed: targetBuf.rangedSpeed,
+          rangedMaxDist: targetBuf.rangedMaxDist,
+          dynBounds: targetBuf.dynBounds,
+          dynSubBoxStart: targetBuf.dynSubBoxStart,
+          dynSubBoxCount: targetBuf.dynSubBoxCount,
+          dynSubBoxes: targetBuf.dynSubBoxes,
+          dynMatrixIndex: targetBuf.dynMatrixIndex,
+          dynMatrices: targetBuf.dynMatrices,
+        },
+        targetBuf.outTargetIndices.subarray(startIndex, endIndex),
+        targetBuf.outNearestHostileDistSq.subarray(startIndex, endIndex),
+        targetBuf.outCurrentTargetSight.subarray(startIndex, endIndex),
+        targetBuf.outVisibleRangedTargets.subarray(startIndex, endIndex),
+        targetBuf.outSeparationXZ.subarray(startIndex * 2, endIndex * 2),
+      )
+    }
+    solveHalf(0, 2)
+    solveHalf(2, 4)
+    expect(Array.from(targetBuf.outTargetIndices.subarray(0, 4))).toEqual([1, 0, 3, 2])
+    expect(targetBuf.outNearestHostileDistSq[0]).toBeCloseTo(25, 3)
+    expect(targetBuf.outNearestHostileDistSq[2]).toBeCloseTo(1, 3)
+
+    const colBuf = createSharedCollisionBuffers(2, 4)
+    colBuf.posXYZ.set([10, 0, 10, 10.4, 0, 10])
+    colBuf.bodyDims.set([0.5, 2.3, 1.0, 0.5, 2.3, 1.0])
+    colBuf.formationIds.fill(-1)
+    const colKernel = new EntityCollisionKernel()
+    colKernel.resolve(
+      {
+        type: 'resolve',
+        epoch: 1,
+        count: 2,
+        dynWallCount: 0,
+        posXYZ: colBuf.posXYZ,
+        bodyDims: colBuf.bodyDims,
+        bodyFlags: colBuf.bodyFlags,
+        formationIds: colBuf.formationIds,
+        dynWallBounds: colBuf.dynWallBounds,
+        dynIsSolidWall: colBuf.dynIsSolidWall,
+      },
+      colBuf.outDeltaXZ.subarray(0, 4),
+      colBuf.outNearObstacle.subarray(0, 2),
+    )
+    expect(colBuf.outDeltaXZ[0]).toBeCloseTo(-0.3, 4)
+    expect(colBuf.outDeltaXZ[2]).toBeCloseTo(0.3, 4)
   })
 })

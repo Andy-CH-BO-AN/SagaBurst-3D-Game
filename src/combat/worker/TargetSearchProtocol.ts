@@ -1,5 +1,6 @@
 import { TOWN_CITY, TOWN_GATES, type TownGateId } from '../../town/TownLayout'
 import type { StaticObstacleSnapshot } from './ObstacleSnapshot'
+import type { SharedTargetBuffers } from './SharedBattleBuffers'
 
 /** No hostile target exists for this actor in the snapshot. */
 export const TARGET_RESULT_NONE = -1
@@ -120,9 +121,39 @@ export interface TargetSearchWorkerRequest {
   readonly dynMatrices: Float32Array
 }
 
-export type TargetSearchWorkerMessage = SyncObstaclesWorkerMessage | TargetSearchWorkerRequest
+export interface InitSharedTargetBuffersMessage {
+  readonly type: 'initShared'
+  readonly buffers: SharedTargetBuffers
+}
+
+export interface SolveSharedTargetRequest {
+  readonly type: 'solveShared'
+  readonly epoch: number
+  readonly workerIndex: number
+  readonly count: number
+  readonly startIndex: number
+  readonly endIndex: number
+  readonly gateBreachedMask: number
+  readonly obstacleRevision: number
+  readonly dynObstacleCount: number
+}
+
+export type TargetSearchWorkerMessage =
+  | SyncObstaclesWorkerMessage
+  | InitSharedTargetBuffersMessage
+  | SolveSharedTargetRequest
+  | TargetSearchWorkerRequest
+
+export interface SharedTargetWorkerResponse {
+  readonly shared: true
+  readonly epoch: number
+  readonly workerIndex: number
+  readonly startIndex: number
+  readonly endIndex: number
+}
 
 export interface TargetSearchWorkerResponse {
+  readonly shared?: false
   readonly epoch: number
   readonly workerIndex: number
   readonly startIndex: number
@@ -150,3 +181,5 @@ export interface TargetSearchWorkerResponse {
   readonly dynMatrixIndex: Int32Array
   readonly dynMatrices: Float32Array
 }
+
+export type TargetSearchWorkerReply = TargetSearchWorkerResponse | SharedTargetWorkerResponse

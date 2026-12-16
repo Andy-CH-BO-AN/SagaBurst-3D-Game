@@ -1,12 +1,68 @@
+import type { SharedTargetBuffers } from './SharedBattleBuffers'
 import { TargetSearchKernel } from './TargetSearchKernel'
-import type { TargetSearchWorkerMessage, TargetSearchWorkerResponse } from './TargetSearchProtocol'
+import type {
+  SharedTargetWorkerResponse,
+  TargetSearchWorkerMessage,
+  TargetSearchWorkerRequest,
+  TargetSearchWorkerResponse,
+} from './TargetSearchProtocol'
 
 const kernel = new TargetSearchKernel()
+let shared: SharedTargetBuffers | null = null
 
 self.onmessage = (event: MessageEvent<TargetSearchWorkerMessage>): void => {
   const msg = event.data
   if (msg.type === 'syncObstacles') {
     kernel.syncObstacles(msg.snapshot)
+    return
+  }
+  if (msg.type === 'initShared') {
+    shared = msg.buffers
+    return
+  }
+  if (msg.type === 'solveShared') {
+    const buf = shared
+    if (!buf) return
+    const req: TargetSearchWorkerRequest = {
+      type: 'solve',
+      epoch: msg.epoch,
+      workerIndex: msg.workerIndex,
+      count: msg.count,
+      startIndex: msg.startIndex,
+      endIndex: msg.endIndex,
+      gateBreachedMask: msg.gateBreachedMask,
+      obstacleRevision: msg.obstacleRevision,
+      dynObstacleCount: msg.dynObstacleCount,
+      posXYZ: buf.posXYZ,
+      flags: buf.flags,
+      sectorAndGate: buf.sectorAndGate,
+      queryValue: buf.queryValue,
+      currentTargetIdx: buf.currentTargetIdx,
+      rangedSpeed: buf.rangedSpeed,
+      rangedMaxDist: buf.rangedMaxDist,
+      dynBounds: buf.dynBounds,
+      dynSubBoxStart: buf.dynSubBoxStart,
+      dynSubBoxCount: buf.dynSubBoxCount,
+      dynSubBoxes: buf.dynSubBoxes,
+      dynMatrixIndex: buf.dynMatrixIndex,
+      dynMatrices: buf.dynMatrices,
+    }
+    kernel.solveSlice(
+      req,
+      buf.outTargetIndices.subarray(msg.startIndex, msg.endIndex),
+      buf.outNearestHostileDistSq.subarray(msg.startIndex, msg.endIndex),
+      buf.outCurrentTargetSight.subarray(msg.startIndex, msg.endIndex),
+      buf.outVisibleRangedTargets.subarray(msg.startIndex, msg.endIndex),
+      buf.outSeparationXZ.subarray(msg.startIndex * 2, msg.endIndex * 2),
+    )
+    const reply: SharedTargetWorkerResponse = {
+      shared: true,
+      epoch: msg.epoch,
+      workerIndex: msg.workerIndex,
+      startIndex: msg.startIndex,
+      endIndex: msg.endIndex,
+    }
+    self.postMessage(reply)
     return
   }
 
