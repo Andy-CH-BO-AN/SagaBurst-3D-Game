@@ -3,7 +3,7 @@ import { publicAssetUrl } from '../assets/publicAssetUrl'
 import * as THREE from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { createRuntimeGltfLoader, registerTextureRenderer, sharedKtx2Loader } from './RuntimeGltfLoader'
-import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js'
+import { cloneActorModel } from './ActorSkeleton'
 import { setHorseCorneaTransmission } from './HorseCorneaMaterial'
 import { shouldHorseCastShadow } from './HorseShadowPolicy'
 import { primeSkinnedTemplateBounds } from './SkinnedTemplateBounds'
@@ -439,7 +439,7 @@ class HorseAnimationController {
 
 export function createHorseInstance(template: HorseTemplate, initialVariant: HorseAppearanceVariant): HorseInstance {
   primeSkinnedTemplateBounds(template.gltf.scene)
-  const root = cloneSkeleton(template.gltf.scene) as THREE.Group
+  const root = cloneActorModel(template.gltf.scene) as THREE.Group
   root.name = 'horse-mount-v2'
   const skeleton = bindSingleSkeleton(root)
   const lod = new THREE.LOD()

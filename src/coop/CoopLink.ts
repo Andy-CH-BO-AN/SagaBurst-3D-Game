@@ -153,6 +153,9 @@ export interface CoopBridge {
   onState(listener: (state: CoopLinkState) => void): () => void
   /** Hears room announcements until the returned stop is called. Absent where nothing can be heard. */
   scanRooms?(onRoom: (beacon: CoopRoomBeacon) => void, onError?: (message: string) => void): () => void
+  /** Only where the peer runs in this same tab: hands it the message object without turning it into text. */
+  post?(message: CoopMessage): void
+  onPost?(listener: (message: CoopMessage, from: number) => void): () => void
 }
 
 const BROWSER_LINK_KEY = 'sagaburst_coop_link'
@@ -352,6 +355,7 @@ export class CoopSession {
       this.changed()
     })
     bridge.onMessage(data => this.receive(data))
+    bridge.onPost?.((message, from) => this.deliver(message, from))
   }
 
   /** Re-attaches to an existing Electron/browser link. Safe to call more than once. */
@@ -412,6 +416,14 @@ export class CoopSession {
 
   /** Host: to one guest seat, or every guest by default. Guest: always to the host. */
   send(message: CoopMessage, to = COOP_BROADCAST): void { if (this.connected) this.bridge.send(encodeCoopFrame(JSON.stringify(message), to)) }
+  /**
+   * For messages carrying megabytes of text. A peer in this tab (the battle Worker) gets the object itself:
+   * escaping the text into a second string needs heap the two share and may no longer have.
+   */
+  sendLarge(message: CoopMessage): void {
+    if (!this.bridge.post) this.send(message)
+    else if (this.connected) this.bridge.post(message)
+  }
   sendBinary(data: Uint8Array, to = COOP_BROADCAST): void { if (this.connected) this.bridge.send(encodeCoopFrame(data, to)) }
 
   /** `from` is the sender's seat (the host is 0). */
@@ -455,6 +467,10 @@ export class CoopSession {
       if (message.t === 'hub') this.hubEvent(message)
       return
     }
+    this.deliver(message, from)
+  }
+
+  private deliver(message: CoopMessage, from: number): void {
     // Any message proves its sender is in the room (a reloaded page may not have heard the hub's notices).
     if (!this.peerSeats.has(from)) { this.peerSeats.add(from); this.changed() }
     for (const listener of this.jsonListeners.get(message.t) ?? []) listener(message, from)

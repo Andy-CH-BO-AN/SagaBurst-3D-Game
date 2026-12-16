@@ -143,7 +143,7 @@ export class CommandRelayHost {
       ...(options?.returnToSergeant ? { returnToSergeant: true } : {}),
       ...(options?.missionResult ? { missionResult: options.missionResult } : {}),
     }
-    this.link.send({ t: 'relaySave', s: payload })
+    this.link.sendLarge({ t: 'relaySave', s: payload })
   }
 
   dispose(): void { for (const off of this.unsubscribe) off() }

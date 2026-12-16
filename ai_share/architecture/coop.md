@@ -38,6 +38,7 @@
 - 任務屬於主機：主機照單人規則指揮正式部隊與自己的 HR；客機只能指揮自己的 HR 私兵。
 - 客機私兵來自客機存檔或本分頁的出征身分（`coopGuestOwnSquad`，唯讀），由主機以 `spawnPersonalSquadActor` 生成並模擬（主機先收下名單，場景的 `guestSquad` 允許時才生成：戰場隨時、城鎮只在任務期間；生成點用 `guestSquadSpot` 在客機身後找 `guestSquadSpotClear` 判定的空位，城鎮以 `civilianBodyClear` 判定；城鎮任務中由 `TownMissionCombat` 的 `coopGuestSquads` 當指揮部隊模擬）；不帶 `player-personal` ownership，`ArmyCommandController._acceptsNpc` 一律拒絕，主機選單碰不到。客機用只操作 `CoopGuestMission.ownSquad` 鏡像的指揮控制器，命令轉送主機套用；Follow 改為跟隨主機上的客機傀儡。客機列陣 command ID 依座位加偏移（`guestFormationId`），避免與主機及其他客機衝突。
 - **全軍指揮轉送**（`TownCommandRelay`，預設關閉，只供「一名玩家、Worker 模擬、頁面繪製」的原型）：兩端各呼叫 `TownScene.startCommandRelay()`。頁面的選單只送出命令與列陣位置，由模擬端原本的 `ArmyCommandController`／`FormationController`（`commandFrom`、`placeFrom`）授權、存檔與執行；模擬端每 0.25 秒回報名單、兵陣與守城戰況，平時只送差異，頁面接上時以 `sync` 要完整名單，每次下令後重送全部命令。模擬端的 Player 移到頁面玩家的位置供跟隨使用，設為 `spectatorOnly` 且不送出主機分身；其戰鬥事件、死亡狀態與技能經驗歸回單機 Player 計算，不另建客機私兵也不送 `missionMerit`。手動存檔、勝負結算與返回城鎮皆由模擬端組裝現行格式的 `CareerProfile`（`sagaburst_career_v2`）後以 `relaySave` 傳回頁面寫入真實 `localStorage`（頁面不另行寫檔，落盤失敗只重試寫檔、不重複結算）；讀檔進入時由模擬端在 `sync` 回傳恢復後的玩家狀態或已結算結果。一般連線合作不啟用，客機仍只能指揮自己的私兵。
+  - 數 MB 的訊息（`relaySave`）用 `CoopSession.sendLarge`：Worker 通道直接交付物件，不再編成第二份 JSON；真正的連線仍走一般 `send`。
 
 ## 城鎮
 
