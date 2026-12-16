@@ -24,7 +24,7 @@ description: 開發與驗證 SagaBurst「戰鬥在 Web Worker 模擬、頁面只
 
 - 小改動不開四門全開，也不為功能檢查等長時間戰鬥。純移除圖示之類的改動，靠型別檢查與測試即可。
 - 單機與 Worker **依序跑**。同時跑會互搶 CPU，載入時間會被拉長好幾倍。
-- **功能驗證預設用 headless 模式、獨立 session，且一律加 `--mute-audio`**，不在使用者桌面跳前景視窗搶焦點，也不開在使用者的 default Chrome（比照 [combat-browser-validation](../combat-browser-validation/SKILL.md)）；只有量 FPS 效能或使用者要求親眼看畫面時才用 headed Chrome。
+- **功能驗證預設用 headless 模式、獨立 session，且一律加 `--mute-audio`**，不在使用者桌面跳前景視窗搶焦點，也不開在使用者的 default Chrome（比照 [combat-browser-validation](../combat-browser-validation/SKILL.md)）；只有量 FPS 效能或使用者要求親眼看畫面時才用 headed Chrome，且 headed 腳本須加上 `--background` 並以 `keepFocus` 包住會實際開啟視窗的 `context.newPage()`（只包 `chromium.launch()` 會在 `newPage()` 彈窗時再度搶走焦點）。
 
 ## 卡點
 
