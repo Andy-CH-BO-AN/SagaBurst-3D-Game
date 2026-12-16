@@ -460,8 +460,13 @@ export function filterMountedIdleTracks<T extends { name: string }>(tracks: read
 }
 
 export function createMountedIdleClip(idle: THREE.AnimationClip, preserveFingerTracks = false): THREE.AnimationClip {
-  return new THREE.AnimationClip('mounted', idle.duration, filterMountedIdleTracks(idle.tracks, preserveFingerTracks))
+  const cache = preserveFingerTracks ? mountedClipsWithFingers : mountedClips
+  let clip = cache.get(idle)
+  if (!clip) cache.set(idle, clip = new THREE.AnimationClip('mounted', idle.duration, filterMountedIdleTracks(idle.tracks, preserveFingerTracks)))
+  return clip
 }
+const mountedClips = new WeakMap<THREE.AnimationClip, THREE.AnimationClip>()
+const mountedClipsWithFingers = new WeakMap<THREE.AnimationClip, THREE.AnimationClip>()
 
 let vikingHornMaterial: THREE.MeshStandardMaterial | undefined
 let vikingHornGeometry: THREE.BufferGeometry | undefined
@@ -727,6 +732,46 @@ function withFallbackDeath(mixers: readonly THREE.AnimationMixer[], clipsPerLeve
 }
 
 const hitOverlayClips = new WeakMap<THREE.AnimationClip, THREE.AnimationClip>()
+const legClips = new WeakMap<THREE.AnimationClip, THREE.AnimationClip>()
+const upperBodyClips = new WeakMap<THREE.AnimationClip, THREE.AnimationClip>()
+
+const isLegTrack = (track: THREE.KeyframeTrack): boolean => /^(upper_leg_|lower_leg_|foot_|toe_)/.test(track.name)
+
+/** A clip derived from a shared one, built once and shared by every body that plays it. */
+function derivedClip(cache: WeakMap<THREE.AnimationClip, THREE.AnimationClip>, source: THREE.AnimationClip, build: () => THREE.AnimationClip): THREE.AnimationClip {
+  let clip = cache.get(source)
+  if (!clip) cache.set(source, clip = build())
+  return clip
+}
+
+/**
+ * Binds a clip to a body the first time that body plays it. Each bound clip costs a keyframe reader per
+ * bone, and a soldier only ever plays a few of the clips its rig knows.
+ */
+class ClipActions<K extends string> {
+  private readonly sources = new Map<K, { mixer: THREE.AnimationMixer; clip: () => THREE.AnimationClip }[]>()
+  private readonly bound = new Map<K, THREE.AnimationAction[]>()
+
+  add(name: K, mixer: THREE.AnimationMixer, clip: () => THREE.AnimationClip): void {
+    const sources = this.sources.get(name)
+    if (sources) sources.push({ mixer, clip })
+    else this.sources.set(name, [{ mixer, clip }])
+  }
+  count(name: K): number { return this.sources.get(name)?.length ?? 0 }
+  clip(name: K): THREE.AnimationClip | undefined { return this.sources.get(name)?.[0]?.clip() }
+  get(name: K): readonly THREE.AnimationAction[] {
+    let actions = this.bound.get(name)
+    if (!actions) this.bound.set(name, actions = (this.sources.get(name) ?? []).map(({ mixer, clip }) => mixer.clipAction(clip())))
+    return actions
+  }
+  /** Only if this body has played the clip. */
+  played(name: K): readonly THREE.AnimationAction[] { return this.bound.get(name) ?? NO_ACTIONS }
+  allPlayed(): Iterable<readonly THREE.AnimationAction[]> { return this.bound.values() }
+}
+
+const NO_ACTIONS: readonly THREE.AnimationAction[] = []
+const BOW_STATES = ['bowLoad', 'bowHold', 'bowRelease'] as const
+const RELAXED_HAND_STATES = ['idle', 'walk', 'run', 'mounted'] as const
 
 const isGait = (state: HumanoidAnimationState | null): boolean => state === 'idle' || state === 'walk' || state === 'run'
 
@@ -774,8 +819,8 @@ export class MixerController implements HumanoidAnimationController {
       || (!isLocomotion && !isRangedClip) || this.mixers.length !== 1
       || this.transitionRemaining > 0 || !bowLegAllowed || !this.poseLayersEnabled
       || this.inertialTransitions.some(transition => transition.active)
-      || this.hitReactions.some(action => action.isRunning())) return false
-    const action = this.actions.get(state)?.[0], body = this.crowdLook?.()
+      || this.hitReactions.played('hit').some(action => action.isRunning())) return false
+    const action = this.actions.get(state)[0], body = this.crowdLook?.()
     if (!action || !body || (!isRangedClip && action.paused) || action.getEffectiveWeight() < 1) return false
     const s = this.equipmentState
     const actionAllowed = s.action === 'idle'
@@ -892,8 +937,8 @@ export class MixerController implements HumanoidAnimationController {
     // or bowRelease. Keep the selected mounted torso compensation until the
     // sampled bow influence is gone, not merely until gameplay ends the action.
     this.equipmentState.sampledBowPose = false
-    for (const actions of this.sampledBowActions) {
-      const action = actions[0]
+    for (const name of BOW_STATES) {
+      const action = this.actions.played(name)[0]
       if (action?.isScheduled() && action.enabled && action.getEffectiveWeight() > 1e-6) {
         this.equipmentState.sampledBowPose = true
         break
@@ -902,8 +947,8 @@ export class MixerController implements HumanoidAnimationController {
     // Let the free-hand correction follow the real mixer crossfade, including
     // returning from bow/attacks. Bow leg-only actions do not own the hands.
     this.equipmentState.relaxedHandWeight = 0
-    for (const actions of this.relaxedHandActions) {
-      const action = actions[0]
+    if (this.relaxedHands) for (const name of RELAXED_HAND_STATES) {
+      const action = this.actions.played(name)[0]
       if (action?.isScheduled() && action.enabled) this.equipmentState.relaxedHandWeight += action.getEffectiveWeight()
     }
     this.equipmentState.relaxedHandWeight = Math.min(1, this.equipmentState.relaxedHandWeight)
@@ -989,12 +1034,11 @@ export class MixerController implements HumanoidAnimationController {
   markSkeletonDirty(): void { this.onSkeletonDirty?.() }
   isSkeletonDirty?: () => boolean
   private poseLayersEnabled = true
-  private readonly bowLegActions = new Map<string, THREE.AnimationAction[]>()
-  private bowLegState: string | null = null
-  private readonly actions = new Map<HumanoidAnimationState, THREE.AnimationAction[]>()
-  private readonly rawActions = new Map<HumanoidAnimationState, THREE.AnimationAction[]>()
-  private readonly sampledBowActions: THREE.AnimationAction[][] = []
-  private readonly relaxedHandActions: THREE.AnimationAction[][] = []
+  private readonly bowLegActions = new ClipActions<'idle' | 'walk' | 'run'>()
+  private bowLegState: 'idle' | 'walk' | 'run' | null = null
+  private readonly actions = new ClipActions<HumanoidAnimationState>()
+  private readonly rawActions = new ClipActions<HumanoidAnimationState>()
+  private readonly relaxedHands: boolean
   private readonly durations = new Map<HumanoidAnimationState, number>()
   private readonly meleeTimings = new Map<HumanoidAnimationState, HumanoidMeleeTiming>()
   private readonly punchTimings = new Map<HumanoidAnimationState, HumanoidPunchTiming>()
@@ -1008,14 +1052,14 @@ export class MixerController implements HumanoidAnimationController {
   private readonly bowMeshes: THREE.SkinnedMesh[] = []
   private readonly swordMeshes: THREE.SkinnedMesh[] = []
   private swordHandEnabled = false
-  private readonly hitReactions: THREE.AnimationAction[] = []
+  private readonly hitReactions = new ClipActions<'hit'>()
 
   /** Authored upper-body recoil is additive: never cancels an AI attack or its hit clock. */
   playHitReaction(): void {
     this.flushDeferredSeek()
     if (this.current === 'death') return
     this.catchUpInactive()
-    for (const action of this.hitReactions) action.reset().setLoop(THREE.LoopOnce, 1).setEffectiveWeight(.65).play()
+    for (const action of this.hitReactions.get('hit')) action.reset().setLoop(THREE.LoopOnce, 1).setEffectiveWeight(.65).play()
   }
 
   /**
@@ -1025,7 +1069,7 @@ export class MixerController implements HumanoidAnimationController {
    */
   deathFallOffset(head: THREE.Object3D, out: THREE.Vector3): boolean {
     this.settleOwedPose()
-    const clip = this.actions.get('death')?.[0]?.getClip()
+    const clip = this.actions.clip('death')
     const root = this.mixers[0]?.getRoot() as THREE.Object3D | undefined
     if (!clip || !root) return false
     const chain: THREE.Object3D[] = []
@@ -1065,6 +1109,7 @@ export class MixerController implements HumanoidAnimationController {
     const sameRaw = rawClipsPerLevel === clipsPerLevel
     clipsPerLevel = withFallbackDeath(mixers, clipsPerLevel)
     rawClipsPerLevel = sameRaw ? clipsPerLevel : withFallbackDeath(mixers, rawClipsPerLevel)
+    this.relaxedHands = Boolean(relaxedLeftThumbForward)
     this.inertialAxe = bindings.some(binding => binding.clip === 'axeAttack2H' && binding.attackTransition === 'inertial')
     this.inertialTransitions = this.inertialAxe ? mixers.map((mixer, index) => {
       const nodes = new Set<THREE.Object3D>()
@@ -1095,13 +1140,10 @@ export class MixerController implements HumanoidAnimationController {
     mixers.forEach((mixer, index) => {
       const source = clipsPerLevel[index].find(clip => clip.name === 'hit')
       if (!source) return
-      let clip = hitOverlayClips.get(source)
-      if (!clip) {
-        clip = new THREE.AnimationClip('hit-overlay', source.duration, source.tracks.filter(track => /^(spine|chest|upper_chest|neck|head|clavicle_|upper_arm_|lower_arm_|hand_|LeftHand|RightHand)/.test(track.name)).map(track => track.clone()))
-        THREE.AnimationUtils.makeClipAdditive(clip, 0, clip, 30)
-        hitOverlayClips.set(source, clip)
-      }
-      this.hitReactions.push(mixer.clipAction(clip))
+      this.hitReactions.add('hit', mixer, () => derivedClip(hitOverlayClips, source, () => {
+        const clip = new THREE.AnimationClip('hit-overlay', source.duration, source.tracks.filter(track => /^(spine|chest|upper_chest|neck|head|clavicle_|upper_arm_|lower_arm_|hand_|LeftHand|RightHand)/.test(track.name)).map(track => track.clone()))
+        return THREE.AnimationUtils.makeClipAdditive(clip, 0, clip, 30)
+      }))
     })
     for (const mixer of mixers) (mixer.getRoot() as THREE.Object3D).traverse(object => {
       if (object instanceof THREE.SkinnedMesh && object.morphTargetDictionary?.bowGrip !== undefined) this.bowMeshes.push(object)
@@ -1111,35 +1153,24 @@ export class MixerController implements HumanoidAnimationController {
     })
     const names = new Set(clipsPerLevel.flatMap((clips) => clips.map((clip) => clip.name as HumanoidAnimationState)))
     for (const name of names) {
-      this.rawActions.set(name, mixers.flatMap((mixer, index) => {
-        const clip = rawClipsPerLevel[index].find((candidate) => candidate.name === name)
-        return clip ? [mixer.clipAction(clip)] : []
-      }))
-      const actions = mixers.flatMap((mixer, index) => {
+      mixers.forEach((mixer, index) => {
+        const raw = rawClipsPerLevel[index].find((candidate) => candidate.name === name)
+        if (raw) this.rawActions.add(name, mixer, () => raw)
         const clip = clipsPerLevel[index].find((candidate) => candidate.name === name)
-        if (!clip) return []
-        const isLeg = (track: THREE.KeyframeTrack) => /^(upper_leg_|lower_leg_|foot_|toe_)/.test(track.name)
-        if (name === 'idle' || name === 'walk' || name === 'run') {
-          const legs = new THREE.AnimationClip(`${name}:bowLegs`, clip.duration, clip.tracks.filter(isLeg))
-          const actions = this.bowLegActions.get(name) ?? []
-          actions.push(mixer.clipAction(legs))
-          this.bowLegActions.set(name, actions)
-        }
+        if (!clip) return
+        if (name === 'idle' || name === 'walk' || name === 'run') this.bowLegActions.add(name, mixer, () => derivedClip(legClips, clip,
+          () => new THREE.AnimationClip(`${name}:bowLegs`, clip.duration, clip.tracks.filter(isLegTrack))))
         const upperBow = name === 'bowLoad' || name === 'bowHold' || name === 'bowRelease'
-        return [mixer.clipAction(upperBow && clip.tracks.some(isLeg)
-          ? new THREE.AnimationClip(clip.name, clip.duration, clip.tracks.filter((track) => !isLeg(track)))
-          : clip)]
+        this.actions.add(name, mixer, upperBow ? () => derivedClip(upperBodyClips, clip, () => clip.tracks.some(isLegTrack)
+          ? new THREE.AnimationClip(clip.name, clip.duration, clip.tracks.filter(track => !isLegTrack(track))) : clip) : () => clip)
       })
-      this.actions.set(name, actions)
-      if (relaxedLeftThumbForward && ['idle', 'walk', 'run', 'mounted'].includes(name)) this.relaxedHandActions.push(actions)
-      if (name === 'bowLoad' || name === 'bowHold' || name === 'bowRelease') this.sampledBowActions.push(actions)
       const duration = clipsPerLevel[0].find((clip) => clip.name === name)?.duration
       if (duration !== undefined) this.durations.set(name, duration)
     }
   }
 
   has(state: HumanoidAnimationState): boolean {
-    return (this.actions.get(state)?.length ?? 0) === this.mixers.length
+    return this.actions.count(state) === this.mixers.length
   }
 
   setSwordHandShape(enabled: boolean): void {
@@ -1154,16 +1185,16 @@ export class MixerController implements HumanoidAnimationController {
   }
 
   setBowLocomotion(state: 'idle' | 'walk' | 'run', timeScale: number): void {
-    if (this.bowLegState !== state || (this.bowLegActions.get(state) ?? []).some(action => action.timeScale !== timeScale)) {
+    if (this.bowLegState !== state || this.bowLegActions.get(state).some(action => action.timeScale !== timeScale)) {
       this.flushDeferredSeek()
       this.catchUpInactive()
     }
     if (this.bowLegState !== state) {
-      for (const action of this.bowLegActions.get(this.bowLegState ?? '') ?? []) action.stop()
-      for (const action of this.bowLegActions.get(state) ?? []) action.reset().play()
+      if (this.bowLegState) for (const action of this.bowLegActions.get(this.bowLegState)) action.stop()
+      for (const action of this.bowLegActions.get(state)) action.reset().play()
       this.bowLegState = state
     }
-    for (const action of this.bowLegActions.get(state) ?? []) action.timeScale = timeScale
+    for (const action of this.bowLegActions.get(state)) action.timeScale = timeScale
   }
 
   getDuration(state: HumanoidAnimationState): number | undefined {
@@ -1196,10 +1227,10 @@ export class MixerController implements HumanoidAnimationController {
     if (this.owedSeconds > 0 && state !== this.current && this.inertialTransitions.length === 0 && this.has(state)) this.spendOwedOnClip()
     this.flushDeferredSeek(this.restsUndressed(state))
     this.seekedState = null
-    if (state === 'death') for (const action of this.hitReactions) action.stop()
+    if (state === 'death') for (const action of this.hitReactions.played('hit')) action.stop()
     const bindings = this.poseLayersEnabled ? this.actions : this.rawActions
-    const next = bindings.get(state) ?? []
-    if (next.length !== this.mixers.length) return false
+    if (bindings.count(state) !== this.mixers.length) return false
+    const next = bindings.get(state)
     const loop = options.loop ?? true
     const timeScale = options.timeScale ?? 1
     const loopMode = loop ? THREE.LoopRepeat : THREE.LoopOnce
@@ -1208,7 +1239,7 @@ export class MixerController implements HumanoidAnimationController {
     if (this.poseLayersEnabled && (state === 'bowLoad' || state === 'bowHold' || state === 'bowRelease')) {
       if (!this.bowLegState) this.setBowLocomotion('idle', 1)
     } else if (this.bowLegState) {
-      for (const action of this.bowLegActions.get(this.bowLegState) ?? []) action.stop()
+      for (const action of this.bowLegActions.get(this.bowLegState)) action.stop()
       this.bowLegState = null
     }
     const farCrowdSnap = Boolean(this.crowd?.enabled) && this.lastCameraDistance >= FAR_CROWD_DISTANCE
@@ -1233,14 +1264,14 @@ export class MixerController implements HumanoidAnimationController {
     // after an NPC update must not erase its completed equipment pose.
     this.transitionRemaining = fadeSeconds <= 0 ? 0 : Math.max(this.transitionRemaining, fadeSeconds)
     this.restoreEquipment(true)
-    const previous = this.current ? bindings.get(this.current) ?? [] : []
+    const previous = this.current ? bindings.get(this.current) : NO_ACTIONS
     if (inertial) {
-      if (this.relaxedHandActions.length) this.relaxedHandTransitionStart = this.equipmentState.relaxedHandWeight ?? 0
+      if (this.relaxedHands) this.relaxedHandTransitionStart = this.equipmentState.relaxedHandWeight ?? 0
       for (const transition of this.inertialTransitions) transition.capture()
       // Discard only the outgoing pose's unevaluated distance debt. It must not
       // advance the new attack beyond its independently clocked start.
       this.farCadence.reset()
-      for (const actions of bindings.values()) for (const action of actions) action.stop()
+      for (const actions of bindings.allPlayed()) for (const action of actions) action.stop()
     } else if (fadeSeconds <= 0) {
       for (const action of previous) action.stop()
     } else for (const action of previous) action.fadeOut(fadeSeconds)
@@ -1271,7 +1302,7 @@ export class MixerController implements HumanoidAnimationController {
     if (this.seekedState === state && this.current === state && this.holdsUnseenPose()) {
       // Only the last step of an unseen draw matters: the release samples it before it starts.
       const time = THREE.MathUtils.clamp(normalizedTime, 0, 1)
-      for (const action of this.actions.get(state) ?? []) action.time = time * action.getClip().duration
+      for (const action of this.actions.get(state)) action.time = time * action.getClip().duration
       this.deferredSeek = true
       return true
     }
@@ -1286,7 +1317,7 @@ export class MixerController implements HumanoidAnimationController {
     // and studio scrubbing); settle locomotion time before overwriting actions.
     this.catchUpInactive()
     const time = THREE.MathUtils.clamp(normalizedTime, 0, 1)
-    for (const action of (this.poseLayersEnabled ? this.actions : this.rawActions).get(state) ?? []) {
+    for (const action of (this.poseLayersEnabled ? this.actions : this.rawActions).get(state)) {
       action.time = time * action.getClip().duration
       action.paused = true
     }
@@ -1334,7 +1365,7 @@ export class MixerController implements HumanoidAnimationController {
     if (this.current !== 'death') return true
     if (this.transitionRemaining > 0 || this.inertialTransitions.some(transition => transition.active)) return false
     const bindings = this.poseLayersEnabled ? this.actions : this.rawActions
-    const deathActions = bindings.get('death') ?? []
+    const deathActions = bindings.get('death')
     return deathActions.length === 0 || deathActions.every(action => action.paused || action.time >= action.getClip().duration - 1e-6)
   }
 
