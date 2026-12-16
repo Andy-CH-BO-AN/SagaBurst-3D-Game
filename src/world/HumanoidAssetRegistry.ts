@@ -308,6 +308,13 @@ export interface HumanoidCharacterInstance {
   dispose(): void
 }
 
+/** Keeps the first skin, whose skeleton stands for the body, and drops the rest of an undrawn one. */
+function dropSpareSkins(level: THREE.Object3D): void {
+  const kept = firstSkinnedMesh(level), spare: THREE.Object3D[] = []
+  level.traverse(object => { if (object instanceof THREE.SkinnedMesh && object !== kept && !object.children.length) spare.push(object) })
+  for (const skin of spare) skin.removeFromParent()
+}
+
 /** SkeletonUtils clones own their bone textures; geometry/material/skin textures stay shared.
  * Safe to repeat and deduplicated when several meshes use the same instance skeleton. */
 export function disposeHumanoidInstanceSkeletons(root: THREE.Object3D): void {
@@ -1801,6 +1808,9 @@ export class HumanoidAssetRegistry {
     }
   }
 
+  /** A simulation nobody draws: bodies keep the primary rig that combat reads, without far levels or skins. */
+  static undrawn = false
+
   static createCharacterInstance(config: CharacterVisualConfig, assetId?: string): HumanoidCharacterInstance {
     assetId = resolveHumanoidAssetId(config, assetId)
     const template = assetId ? this.assets.get(assetId) : this.templates.get(config.faction)
@@ -1814,7 +1824,8 @@ export class HumanoidAssetRegistry {
     const rawClipsPerLevel: THREE.AnimationClip[][] = []
     let primaryScene: THREE.Group | null = null
     let skeleton: THREE.Skeleton | null = null
-    template.levels.forEach((gltf, index) => {
+    const levels = this.undrawn ? template.levels.slice(0, 1) : template.levels
+    levels.forEach((gltf, index) => {
       primeSkinnedTemplateBounds(gltf.scene)
       const level = cloneSkeleton(gltf.scene) as THREE.Group
       configureMultiInfluenceSkinning(level)
@@ -1873,6 +1884,7 @@ export class HumanoidAssetRegistry {
         skeleton = firstSkinnedMesh(level).skeleton
       }
     })
+    if (this.undrawn && primaryScene) dropSpareSkins(primaryScene)
     root.add(lod)
     if (!primaryScene || !skeleton) throw new Error(`Failed to clone ${config.faction} humanoid`)
     const animation = new MixerController(mixers, clipsPerLevel, rawClipsPerLevel, template.manifest.animations?.embedded, template.manifest.relaxedLeftThumbForward)
