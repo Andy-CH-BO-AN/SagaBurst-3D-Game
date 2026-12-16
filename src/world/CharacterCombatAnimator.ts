@@ -423,11 +423,27 @@ export class CharacterCombatAnimator {
   /** Whether a step of at most `dt` can touch the part of the swing that lands a hit. */
   mayHitWithin(dt: number): boolean {
     if (!this.isMeleeAction) return false
-    const profile = COMBAT_ANIMATION_PROFILES[this.action], timing = this.meleeTiming
+    const { opens, closes } = this.hitWindow
+    return this.elapsed + dt * this.actionTimeScale >= opens - 1e-6 && this.elapsed <= closes
+  }
+
+  private get hitWindow(): { opens: number; closes: number } {
+    const profile = COMBAT_ANIMATION_PROFILES[this.action as Exclude<CombatAction, 'idle' | 'bowAim'>], timing = this.meleeTiming
     const start = timing?.activeStart ?? profile.windup, end = timing?.activeEnd ?? profile.windup + profile.active
     const contact = this.meleeContactTime
-    return this.elapsed + dt * this.actionTimeScale >= Math.min(start, contact) - 1e-6 && this.elapsed <= Math.max(end, contact)
+    return { opens: Math.min(start, contact), closes: Math.max(end, contact) }
   }
+
+  /** Seconds the current swing runs on before it may hit, or after that before it ends; 0 when every frame counts. */
+  get quietSwingSeconds(): number {
+    const timing = this.meleeTiming
+    if (!this.isMeleeAction || this.ownership !== 'clip' || this.isPunchClip || !timing || !(this.actionTimeScale > 0) || this.hitStop.frozen || this.hitStop.pendingDebt > 0) return 0
+    const { opens, closes } = this.hitWindow
+    const until = this.elapsed < opens ? opens : this.elapsed > closes ? timing.duration : this.elapsed
+    return Math.max(0, until - this.elapsed) / this.actionTimeScale
+  }
+
+  get swingHasLanded(): boolean { return this.isMeleeAction && this.elapsed > this.hitWindow.closes }
 
   private get meleeContactTime(): number {
     const profile = COMBAT_ANIMATION_PROFILES[this.action]

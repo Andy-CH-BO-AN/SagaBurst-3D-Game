@@ -21,7 +21,7 @@ import { applyEquipmentAttachment } from './EquipmentAttachmentContract'
 import * as THREE from 'three'
 import { ShieldState, ShieldCollider, WeaponSweep } from '../combat/ShieldBlocking'
 import { DeathFadeController, skipHiddenCorpseMatrices, skipMatrixWorldWhenHidden } from './DeathFade'
-import { BOW_RELEASE_WINDUP, FAR_RIDER_CLEARANCE, FAR_SIGHT_REUSE_SCALE, FAR_THOUGHT_DISTANCE, farThoughtInterval } from '../combat/FarThought'
+import { BOW_RELEASE_WINDUP, FAR_RIDER_CLEARANCE, FAR_SIGHT_REUSE_SCALE, FAR_THOUGHT_DISTANCE, LONGEST_FRAME, farThoughtInterval } from '../combat/FarThought'
 import { farBodyLook, type FarCrowdAnimation } from './FarCrowd'
 import { carryRigidVisual } from './RigidVisualCarry'
 import { HeldItemDrop } from './HeldItemDrop'
@@ -3785,7 +3785,7 @@ export class NPC {
       && this._outerSiegeTierSafeFrames > 0 && !this.mount && this.onGround && this.currentHp > 0 && this.canArmOuterSiegeTier
     this._sightReuseScale = cameraDistance > FAR_THOUGHT_DISTANCE ? FAR_SIGHT_REUSE_SCALE : 1
     const interval = defer ? OFFSCREEN_SIEGE_STEP_INTERVAL
-      : this._farThoughtInterval(cameraDistance, inFrustum, this._savedStepSeconds + dt)
+      : this._farThoughtInterval(cameraDistance, inFrustum, this._savedStepSeconds + dt, visible)
     const step = this._offscreenSiegeCadence.advance(dt, interval)
     if (step === null) {
       this._savedStepSeconds += dt
@@ -3805,19 +3805,27 @@ export class NPC {
   }
 
   /**
-   * Seconds a far soldier may go between two thoughts; 0 keeps him on every frame. Swings, releases,
-   * stairs and anything falling are never stepped, nor is a visible body that is moving or a rider about to strike.
+   * Seconds a far soldier may go between two thoughts; 0 keeps him on every frame. Releases, stairs and
+   * anything falling are never stepped, nor is a visible body that is moving or swinging, or a rider about to strike.
    */
-  private _farThoughtInterval(cameraDistance: number, inFrustum: boolean, savedSeconds: number): number {
+  private _farThoughtInterval(cameraDistance: number, inFrustum: boolean, savedSeconds: number, visible: boolean): number {
     if (cameraDistance <= FAR_THOUGHT_DISTANCE || inFrustum && this._lastControlledSpeed !== 0
       || (this.mount ? !this._riderHasRoom : !this.onGround) || this.dead || this.currentHp <= 0 || this.isFalling || this.pendingFall.active
-      || this.siegeTransport || this.siegeEvacuation || this.layeredCombatMovement || this.animator.busy
+      || this.siegeTransport || this.siegeEvacuation || this.layeredCombatMovement
       || this.missionCombatTarget && typeof this.missionCombatTarget === 'object'
       || this._cachedTargetNpc?.dead || this._battleTargetNpc?.dead) return 0
+    if (this.animator.busy) return visible ? 0 : this._unseenSwingInterval(savedSeconds)
     if (this.state !== AIState.ATTACK) return farThoughtInterval(Infinity, savedSeconds)
     if (!this.hasActiveRangedWeapon) return farThoughtInterval(this.attackTimer, savedSeconds)
     return this.rangedCombatKind === 'bow'
       ? farThoughtInterval(this._rangedCooldown - BOW_RELEASE_WINDUP - this.attackTimer, savedSeconds) : 0
+  }
+
+  /** The blow itself is always simulated frame by frame, and the swing ends on the frame it would have. */
+  private _unseenSwingInterval(savedSeconds: number): number {
+    if (this.state !== AIState.ATTACK) return 0
+    const quiet = this.animator.quietSwingSeconds
+    return farThoughtInterval(this.animator.swingHasLanded ? quiet : quiet - LONGEST_FRAME, savedSeconds)
   }
 
   /** A rider chasing an enemy he is still well short of. */

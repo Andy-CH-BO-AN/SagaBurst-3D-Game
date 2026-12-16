@@ -94,6 +94,19 @@ describe('Combat animator imported melee clock', () => {
     expect([dressed, controller.owesPose]).toEqual([before + 2, false])
   })
 
+  it('leaves an unseen swing alone only until just before it may hit, then until it ends', () => {
+    const { animator } = trimmedAxeAnimator(.06)
+    expect(animator.quietSwingSeconds).toBe(0)
+    animator.start('axeAttack2H')
+    expect(animator.quietSwingSeconds).toBeCloseTo(.12)
+    animator.update(.1, 100)
+    expect(animator.quietSwingSeconds).toBeCloseTo(.02)
+    animator.update(.05, 100)
+    expect(animator.quietSwingSeconds).toBe(0)
+    animator.update(.13, 100)
+    expect([animator.swingHasLanded, animator.quietSwingSeconds]).toEqual([true, expect.closeTo(.2)])
+  })
+
   it('keeps the weapon cycle and emits one hit when a fast distant swing crosses contact and completion together', () => {
     const { animator, animation, controller } = trimmedAxeAnimator(.06)
     // The recovery clock remains clamped when one update skips its entire window.
