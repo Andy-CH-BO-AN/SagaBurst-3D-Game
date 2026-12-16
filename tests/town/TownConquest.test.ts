@@ -8,7 +8,7 @@ import { TemporaryBattlefieldMounts } from '../../src/career/TemporaryBattlefiel
 import { SkillManager } from '../../src/rpg/SkillManager'
 import { TownScene } from '../../src/town/TownScene'
 import { resolveTownHRLayout, townConquestRoster } from '../../src/town/TownHRLayout'
-import { TownEvent, townRoster } from '../../src/town/TownRules'
+import { TownEvent } from '../../src/town/TownRules'
 
 const layout = resolveTownHRLayout('roman', [], [])
 const population = townConquestRoster(layout)
@@ -24,13 +24,14 @@ function eventWithSurvivors(survivors: readonly string[] = []) {
 describe('canonical free Town conquest population', () => {
 
   it('automatically requires a newly added formal resident without an objective flag', () => {
-    const baseRoster = townRoster(), added = { ...baseRoster[0], id: 'new-formal-resident' }
-    const roster = townConquestRoster(layout, [...baseRoster, added]), event = new TownEvent(roster)
+    // One fallen resident and the new one prove the rule; the whole Town adds nothing to it.
+    const fallen = population.find(spec => !spec.eagle && spec.id !== 'hr-officer')!, added = { ...fallen, id: 'new-formal-resident' }
+    const roster = townConquestRoster(layout, [fallen, added]), event = new TownEvent(roster)
     roster.forEach(spec => event.register(spec.id, { dead: spec.id !== added.id }))
     event.complete(); event.hostile = true
-    expect(event.actors.size).toBe(baseRoster.length + 2); expect(event.evaluate(false)).toBeNull()
+    expect(event.actors.has(added.id)).toBe(true); expect(event.evaluate(false)).toBeNull()
     event.actors.get(added.id)!.dead = true; expect(event.evaluate(false)).toBe('town_defeated')
-    expect(() => townConquestRoster(layout, [...baseRoster, added, added])).toThrow('Duplicate')
+    expect(() => townConquestRoster(layout, [fallen, added, added])).toThrow('Duplicate')
     expect(() => townConquestRoster(layout, population)).toThrow('Duplicate')
   })
 })

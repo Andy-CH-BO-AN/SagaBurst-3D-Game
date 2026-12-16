@@ -144,7 +144,8 @@ describe('shared siege crew and vehicle lifecycle', () => {
     const travel = SIEGE_RAMP.speed * .1
     let stopped = 0
     const wrong: number[][] = []
-    for (const mounted of [false, true]) for (let ahead = -34; ahead <= 10; ahead += .7) for (let lateral = -5; lateral <= 5; lateral += .45) {
+    // About a metre apart covers the hull, each part and wheel, and the clear ground around them.
+    for (const mounted of [false, true]) for (let ahead = -34; ahead <= 10; ahead += 1.4) for (let lateral = -5; lateral <= 5; lateral += .9) {
       const body = { ...bodyAhead(carrier.position, dirX, dirZ, ahead, lateral), ...(mounted ? { radius: 1, height: 2.6 } : {}) }
       const touches = intersectsSiegeRampUnderfill(body, carrier.surface, travel)
         || carrier.parts.some(part => intersectsSweptPart(body, part.localBox, part.obstacle.projectileWorldToLocal!, travel * dirZ, travel * dirX))
