@@ -503,13 +503,23 @@ export function showCoopGuestWaiting(onLeave: () => void): () => void {
   return close
 }
 
+let coopBadgeHidden = false
+let renderCoopBadge: (() => void) | null = null
+
+/** Hide or restore the persistent top-right co-op badge (used by single-player worker relay). */
+export function setCoopBadgeHidden(hidden: boolean): void {
+  coopBadgeHidden = hidden
+  if (hidden) document.getElementById('coop-badge')?.remove()
+  else renderCoopBadge?.()
+}
+
 /** Small persistent indicator of the co-op link in every scene. */
 export function mountCoopBadge(): void {
   installStyles()
   const link = coopSession()
   const render = (): void => {
     let badge = document.getElementById('coop-badge')
-    if (!link.role) { badge?.remove(); return }
+    if (!link.role || coopBadgeHidden) { badge?.remove(); return }
     if (!badge) { badge = el('div', { id: 'coop-badge' }); document.body.append(badge) }
     const who = link.isHost ? '主機' : '隊友'
     const peers = link.isHost
@@ -517,6 +527,7 @@ export function mountCoopBadge(): void {
       : (link.peerConnected ? '主機已連線' : '等待主機')
     badge.textContent = !link.connected ? `CO-OP ${who} · 連線中斷` : `CO-OP ${who}${!link.isHost && link.seat ? ` ${link.seat}` : ''} · ${peers}`
   }
+  renderCoopBadge = render
   link.onChange(render)
   render()
 }
