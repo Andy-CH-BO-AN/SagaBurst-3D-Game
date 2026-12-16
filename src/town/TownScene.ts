@@ -158,6 +158,7 @@ import { LiveActorIndex } from '../world/LiveActorRegistry'
 import { AIType, Faction, NPC } from '../world/NPC'
 import { gameplayNpcSpawns, trackNpcSpawn, type NpcSpawnBatch } from '../world/NpcSpawnScheduler'
 import { obstacleTopologyRevision } from '../world/ObstacleTopology'
+import { OcclusionHorizon } from '../world/OcclusionHorizon'
 import { preloadPaladinEquipment } from '../world/PaladinEquipment'
 import { SnowLeopardVisual } from '../world/SnowLeopardVisual'
 import { SpatialGrid } from '../world/SpatialGrid'
@@ -227,6 +228,9 @@ import { appendCombatPresentationToggles } from '../ui/CombatPresentationToggles
 import { retainCorpsesWhile } from '../world/DeathFade'
 
 let sound: SoundManager
+/** Room around a body's position that must be covered before it counts as hidden: a mounted man with his weapon up. */
+const HIDDEN_BODY_RADIUS = 2.5
+const HIDDEN_BODY_HEIGHT = 4.2
 const COOP_GUEST_SERVICE_IDS = ['merchant', 'hr-officer', 'captain', 'commander', 'ranger', 'cat', 'eagle-trainer'] as const
 interface Shot { arrow: ArrowProjectile; readonly training: boolean; readonly player: boolean; readonly source?: NPC; readonly sourceRef?: CombatActorRef; age: number; maxLifetimeSeconds?: number }
 const NAMES: Record<string, string> = { captain: '騎兵隊長', commander: '指揮官', deployment: '士官長', merchant: '武器店主', ranger: '遊俠 Shadow Warden', cat: '黑貓店主', civilian: '平民 Civilian', 'hr-officer': '人力資源官 HR Officer', 'eagle-trainer': '巨鷹馴養師' }
@@ -446,6 +450,9 @@ export class TownScene {
   private readonly cameraFrustum = new THREE.Frustum()
   private readonly projScreenMatrix = new THREE.Matrix4()
   private readonly frustumSphere = new THREE.Sphere()
+  /** Bodies behind town walls and buildings count as out of view, like bodies behind the camera. */
+  private readonly horizon = new OcclusionHorizon()
+  private horizonRevision = -1
   private readonly defenseTargetRosters = new WeakMap<NonNullable<CareerProfile['activeMission']>, ReadonlySet<string>>()
   private personalCommandUI?: ArmyCommandUI
   private personalFormation?: FormationController
@@ -5114,12 +5121,18 @@ export class TownScene {
     this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert()
     this.projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
     this.cameraFrustum.setFromProjectionMatrix(this.projScreenMatrix)
+    const revision = obstacleTopologyRevision(this.world.obstacles)
+    if (revision !== this.horizonRevision) {
+      this.horizonRevision = revision
+      this.horizon.setBlockers(this.world.sightBlockers())
+    }
+    this.horizon.look(this.camera.position)
   }
 
   private isPointInFrustum(position: THREE.Vector3, radius = 6): boolean {
     this.frustumSphere.center.copy(position)
     this.frustumSphere.radius = radius
-    return this.cameraFrustum.intersectsSphere(this.frustumSphere)
+    return this.cameraFrustum.intersectsSphere(this.frustumSphere) && !this.horizon.hides(position, HIDDEN_BODY_RADIUS, HIDDEN_BODY_HEIGHT)
   }
 
   private updateExtraMountList(mounts: readonly Mount[] | undefined, dt: number): void {

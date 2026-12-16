@@ -2,6 +2,8 @@
 export const FAR_THOUGHT_DISTANCE = 64
 /** Seconds between two such thoughts; each one simulates all the time saved up since the last. */
 export const FAR_THOUGHT_INTERVAL = .15
+/** A far rider still this far from the enemy he chases cannot reach him before his next thought. */
+export const FAR_RIDER_CLEARANCE = 8
 /** Far shooters keep one clear/blocked sight answer this many times longer (time and movement). */
 export const FAR_SIGHT_REUSE_SCALE = 2
 /** The bow's release clip starts this long before the cooldown ends. */
