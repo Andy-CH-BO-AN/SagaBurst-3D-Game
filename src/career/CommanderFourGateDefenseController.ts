@@ -430,6 +430,9 @@ export class CommanderFourGateDefenseController {
     batch.seal()
   }
 
+  /** Attackers built but not arrived yet. */
+  get reserveAttackers(): Iterable<{ npc: NPC; mount?: Mount }> { return this.prebuilt.values() }
+
   private disposePrebuiltAttackers(): void {
     this.prebuildBatch?.cancel(); this.prebuildBatch = undefined
     for (const { npc, mount } of this.prebuilt.values()) { npc.dispose(); mount?.dispose() }

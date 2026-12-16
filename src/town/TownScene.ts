@@ -1238,6 +1238,8 @@ export class TownScene {
       // Four-gate vehicles and the Town gates: the host applies the guest's hit by its own siege rules.
       siegeRamps: () => this.defense instanceof CommanderFourGateDefenseController ? this.defense.fourGateSiege?.ramps.values() ?? [] : [],
       siegeGates: () => this.world.gates,
+      // Only for the Worker's own page: a real guest would receive the whole army's description twice.
+      reserves: () => this.commandRelay && this.defense instanceof CommanderFourGateDefenseController ? this.defense.reserveAttackers : undefined,
       applyGuestStructureHit: (target, damage, context, attacker) => {
         if (!attacker.dead) this.damageSiegeStructure(target, damage, target.root.position.clone(), attacker, context.source, context.method)
       },
