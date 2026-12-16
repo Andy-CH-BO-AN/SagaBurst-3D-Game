@@ -9,6 +9,7 @@ export default defineConfig(({ command, mode, isPreview }) => ({
     ? '/' : '/SagaBurst-3D-Game/',
   build: { outDir: mode === 'desktop' ? 'dist-desktop' : 'dist' },
   // `host: true` lets LAN co-op teammates open the host's dev page; the plugin opens the hub from the lobby.
-  server: { port: 5173, open: true, host: true },
+  // No auto-open: agents and test runs start this server too. `npm run dev:open` opens the default browser.
+  server: { port: 5173, open: false, host: true },
   plugins: [coopHubDevPlugin()],
 }))

@@ -5,7 +5,7 @@ description: 使用 Playwright CLI 驗證 SagaBurst 的瀏覽器戰鬥畫面、�
 
 # 戰鬥瀏覽器驗證
 
-直接使用 `npx --yes --package @playwright/cli playwright-cli`，不依賴特定 agent 的瀏覽器擴充套件或 skill。重用對應工作目錄的 Vite；預設使用本機有畫面的 Chrome、獨立 QA session 與 `nolock`。若使用者指定既有瀏覽器分頁，使用可連接該分頁的工具；CLI 的獨立 session 不等同使用者分頁。
+直接使用 `npx --yes --package @playwright/cli playwright-cli`，不依賴特定 agent 的瀏覽器擴充套件或 skill。重用對應工作目錄的 Vite；預設使用本機 Chrome 的 headless 模式、獨立 QA session 與 `nolock`，不在使用者桌面跳出視窗或搶走焦點；使用者要求親眼看畫面時才加 `--headed`（macOS 上有畫面的 Chrome 會成為前景視窗）。效能量測仍依 benchmark skill 使用有畫面的 Chrome。若使用者指定既有瀏覽器分頁，使用可連接該分頁的工具；CLI 的獨立 session 不等同使用者分頁。
 
 ## 選擇場景
 
@@ -32,7 +32,7 @@ description: 使用 Playwright CLI 驗證 SagaBurst 的瀏覽器戰鬥畫面、�
 先確認 `npx` 可用並查看 `playwright-cli --help`（`rtk proxy npx --yes --package @playwright/cli playwright-cli --help`）；直接以 CLI 操作，無需建立 Playwright test spec。範例（先把 port 改為實際值）：
 
 ```sh
-rtk proxy npx --yes --package @playwright/cli playwright-cli -s=combat-qa open 'http://localhost:5173/?devmodels=humans&nolock' --headed --browser chrome
+rtk proxy npx --yes --package @playwright/cli playwright-cli -s=combat-qa open 'http://localhost:5173/?devmodels=humans&nolock' --browser chrome
 rtk proxy npx --yes --package @playwright/cli playwright-cli -s=combat-qa snapshot
 rtk proxy npx --yes --package @playwright/cli playwright-cli -s=combat-qa console
 ```
