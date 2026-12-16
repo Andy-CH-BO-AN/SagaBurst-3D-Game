@@ -219,6 +219,7 @@ import { townWartimeHostile } from './TownWartime'
 import { TownWorld } from './TownWorld'
 import { coopSession, type CoopSession } from '../coop/CoopLink'
 import { announceCoopScene, coopGuestCareerStorage, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, exitRelayedGuestToPage, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
+import { setCoopBadgeHidden } from '../coop/CoopLobbyUI'
 import { commitCoopRaceAward, parseCoopRaceAward } from '../coop/CoopRaceAward'
 import { formatCoopTownResultNotice, parseCoopTownResult } from '../coop/CoopTownResult'
 import type { CombatDamageContext } from '../combat/CombatAttribution'
@@ -1441,6 +1442,7 @@ export class TownScene {
   }
 
   private bindRelayedCommands(link: CoopSession): void {
+    setCoopBadgeHidden(true)
     const faction = this.player.characterFaction
     this.personalCommands?.close()
     this.commandSelectionMarker?.dispose()
@@ -5796,20 +5798,35 @@ export class TownScene {
       // The co-op guest sees its own character, never the host's rank or merit (this.profile is the host's
       // world without a save of the guest's own), and no command lines it cannot use.
       const own = this.coopOwnSave ? this.profile : this.coopPlayerSource?.read() ?? this.profile
-      this.careerHud.render({
-        mode: 'coop',
-        hidden: compactDefense,
-        faction,
-        location: '合作模式 · 主機城鎮',
-        rankLabel: CAREER_RANK_LABELS[own.rank],
-        availableMerit: own.availableMerit,
-        totalMerit: own.totalMerit,
-        banner: this.coopHostHostile
-          ? { tone: 'alert', title: '全鎮追擊中 · 服務暫停' }
-          : this.coopOwnSave ? { tone: 'info', title: '可使用商店、坐騎、HR 與晉升',
-            detail: this.coopSessionCareer ? '這次合作的角色，離開分頁後不保留 · 任務由主機接取' : '任務由主機接取' }
-            : { tone: 'info', title: '沒有生涯存檔：城鎮服務不開放', detail: 'Tab 背包照常可用 · 任務由主機接取' },
-      })
+      if (this.relayedArmy) {
+        this.careerHud.render({
+          mode: 'town',
+          hidden: compactDefense,
+          faction,
+          location: townName(faction),
+          rankLabel: CAREER_RANK_LABELS[own.rank],
+          availableMerit: own.availableMerit,
+          totalMerit: own.totalMerit,
+          banner: this.coopHostHostile
+            ? { tone: 'alert', title: '全鎮追擊中 · 服務暫停' }
+            : { tone: 'info', title: 'Q / 反引號 指揮部隊' },
+        })
+      } else {
+        this.careerHud.render({
+          mode: 'coop',
+          hidden: compactDefense,
+          faction,
+          location: '合作模式 · 主機城鎮',
+          rankLabel: CAREER_RANK_LABELS[own.rank],
+          availableMerit: own.availableMerit,
+          totalMerit: own.totalMerit,
+          banner: this.coopHostHostile
+            ? { tone: 'alert', title: '全鎮追擊中 · 服務暫停' }
+            : this.coopOwnSave ? { tone: 'info', title: '可使用商店、坐騎、HR 與晉升',
+              detail: this.coopSessionCareer ? '這次合作的角色，離開分頁後不保留 · 任務由主機接取' : '任務由主機接取' }
+              : { tone: 'info', title: '沒有生涯存檔：城鎮服務不開放', detail: 'Tab 背包照常可用 · 任務由主機接取' },
+        })
+      }
     } else {
       const squads: TownCareerHudSquad[] = []
       if (this.townCommand?.authorizedActorIds.length) {
@@ -5911,7 +5928,7 @@ export class TownScene {
     if (this.disposed) return
     // Moving to another co-op scene announces itself; leaving Career entirely is announced by returnHome.
     this.commandRelay?.dispose(); this.commandRelay = undefined
-    this.relayedArmy?.dispose(); this.relayedArmy = undefined
+    if (this.relayedArmy) { this.relayedArmy.dispose(); this.relayedArmy = undefined; setCoopBadgeHidden(false) }
     this.coopHost?.dispose(false); this.coopHost = undefined
     this.coopGuest?.dispose(); this.coopGuest = undefined
     for (const off of this.coopUnsubscribe.splice(0)) off()
