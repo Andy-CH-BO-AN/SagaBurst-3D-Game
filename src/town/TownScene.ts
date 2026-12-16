@@ -1203,6 +1203,7 @@ export class TownScene {
     const hostNpcs: NPC[] = [], hostMounts: Mount[] = []
     return {
       scene, camera: this.camera, hpBar: this.hp,
+      bodyInView: (position, radius) => this.isBodyInView(position, radius),
       get player() { return town.player },
       // The host reads every live actor in its Town; the guest only holds its mirrors.
       get npcs() { return guest ? town.coopGuestNpcs : NPC.live.collect(npc => inScene(npc.group), hostNpcs) },
@@ -1465,6 +1466,7 @@ export class TownScene {
     }
     this.keepCoopBorrowedMount()
     this.careerMounts.update(dt)
+    this.updateCameraFrustum()
     this.coopGuest!.updateWorld(dt)
     this.personalCommands?.postUpdate()
     this.updateCoopAwayStandIns(dt)

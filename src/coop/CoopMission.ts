@@ -85,6 +85,8 @@ export interface CoopGamePort {
   readonly registerMount: (mount: Mount) => void
   readonly unregisterMount: (mount: Mount) => void
   readonly markVisualArrow: (arrow: ArrowProjectile) => void
+  /** Guest: whether a body here can be on screen, from this frame's camera. Without it every mirror is posed every frame. */
+  readonly bodyInView?: (position: THREE.Vector3, radius: number) => boolean
   /** Scenes whose own loop never updates co-op puppets (Town, arena) let the host bridge do it. */
   readonly selfUpdatesPuppets?: boolean
   /** False where the scene has no shared projectile loop: projectile visuals are not mirrored. */
@@ -1041,7 +1043,11 @@ export class CoopHostMission {
 
 // ─────────────────────────────────────────── Guest ──────────────────────────
 
-interface MirrorActor { npc: NPC; frame: CoopActorFrame | null }
+/** `pending` is the time since this mirror was last posed. */
+interface MirrorActor { npc: NPC; frame: CoopActorFrame | null; pending: number }
+/** Mirrors this close are always posed: the guest's own blade reads them, and they cast shadows into view. */
+const MIRROR_ALWAYS_POSED_DISTANCE = 12
+const MIRROR_MAX_POSE_STEP = .2
 interface MirrorMount { mount: Mount; frame: CoopMountFrame | null }
 
 /** Guest-side mission bridge; owns every mirrored actor in the guest Game. */
@@ -1055,6 +1061,7 @@ export class CoopGuestMission {
   /** Wire ids the host spares from this guest's own hits (its protected allies); outlives a rebuilt mirror. */
   private readonly spared = new Set<number>()
   private sendTimer = 0
+  private tick = 0
   private lastPos = new THREE.Vector3()
   private speed = 0
   private hostHp: number | null = null
@@ -1189,19 +1196,32 @@ export class CoopGuestMission {
   /** Guest replaces the NPC AI loop with this presentation pass. */
   updateWorld(dt: number): void {
     const k = smoothing(dt)
-    const camera = this.port.camera.position
+    const camera = this.port.camera.position, inView = this.port.bodyInView
+    const tick = ++this.tick
     for (const { mount, frame } of this.mountsById.values()) {
       if (!frame) continue
       const p = mount.group.position
       const far = Math.abs(p.x - frame.x) + Math.abs(p.z - frame.z) > TELEPORT_DISTANCE
       mount.setCameraDistance(p.distanceTo(camera))
       if (!mount.dead) mount.group.visible = (frame.flags & MOUNT_HIDDEN) === 0
+      if (inView) {
+        const seen = inView(p, 6)
+        mount.setInFrustum(seen)
+        if (!seen && !mount.dead && (frame.flags & MOUNT_DEAD) === 0) {
+          if (far) p.set(frame.x, frame.y, frame.z)
+          else p.set(p.x + (frame.x - p.x) * k, p.y + (frame.y - p.y) * k, p.z + (frame.z - p.z) * k)
+          mount.group.rotation.y += angleDelta(mount.group.rotation.y, frame.yaw) * k
+          mount.movementSpeed = frame.speed
+          continue
+        }
+      }
       mount.updateCoopPuppet(dt,
         far ? frame.x : p.x + (frame.x - p.x) * k, far ? frame.y : p.y + (frame.y - p.y) * k, far ? frame.z : p.z + (frame.z - p.z) * k,
         mount.group.rotation.y + angleDelta(mount.group.rotation.y, frame.yaw) * k, frame.pitch, frame.speed,
         (frame.flags & MOUNT_DEAD) !== 0, (frame.flags & MOUNT_AIRBORNE) !== 0)
     }
-    for (const { npc, frame } of this.actors.values()) {
+    for (const [id, actor] of this.actors) {
+      const { npc, frame } = actor
       const distance = npc.group.position.distanceTo(camera)
       if (!frame) { npc.updateCoopPuppet(dt, distance, this.idle(npc)); continue }
       const mount = frame.mountId !== COOP_NO_ID ? this.mountsById.get(frame.mountId)?.mount ?? null : null
@@ -1209,7 +1229,20 @@ export class CoopGuestMission {
       const p = npc.group.position
       const far = Math.abs(p.x - frame.x) + Math.abs(p.z - frame.z) > TELEPORT_DISTANCE
       if (!npc.dead) npc.group.visible = (frame.flags & ACTOR_HIDDEN) === 0
-      npc.updateCoopPuppet(dt, distance, {
+      actor.pending = Math.min(MIRROR_MAX_POSE_STEP, actor.pending + dt)
+      if (inView) {
+        const seen = distance < MIRROR_ALWAYS_POSED_DISTANCE || inView(npc.combatPosition, mount ? 6 : 2.5)
+        npc.setCoopSeen(seen, distance)
+        const skip = !seen || (distance > 40 ? (id + tick & 3) !== 0 : distance > 20 && (id + tick & 1) !== 0)
+        if (skip && !npc.dead && (frame.flags & ACTOR_DEAD) === 0) {
+          npc.moveCoopPuppet(far ? frame.x : p.x + (frame.x - p.x) * k, far ? frame.y : p.y + (frame.y - p.y) * k, far ? frame.z : p.z + (frame.z - p.z) * k,
+            npc.group.rotation.y + angleDelta(npc.group.rotation.y, frame.yaw) * k, frame.hp, seen)
+          continue
+        }
+      }
+      const step = actor.pending
+      actor.pending = 0
+      npc.updateCoopPuppet(step, distance, {
         x: far ? frame.x : p.x + (frame.x - p.x) * k, y: far ? frame.y : p.y + (frame.y - p.y) * k, z: far ? frame.z : p.z + (frame.z - p.z) * k,
         yaw: npc.group.rotation.y + angleDelta(npc.group.rotation.y, frame.yaw) * k,
         speed: frame.speed, action: frame.action, ranged: (frame.flags & ACTOR_RANGED) !== 0, shieldRaised: (frame.flags & ACTOR_SHIELD) !== 0,
@@ -1257,6 +1290,13 @@ export class CoopGuestMission {
     }
     for (const spawn of (message.actors as SpawnActor[] | undefined) ?? []) {
       const previous = this.actors.get(spawn.id)
+      // A host NPC keeps its ID for life, so a repeated spawn only says its weapons changed.
+      // Avatars may change body too, and a corpse has let go of its weapons: both are built anew.
+      if (previous && !previous.npc.dead && !spawn.avatar && !spawn.partner) {
+        const { meleeWeaponId, rangedWeaponId, shieldId } = spawn.d.loadout ?? {}
+        previous.npc.reequipCoopMirror(meleeWeaponId ?? null, rangedWeaponId ?? null, shieldId ?? null)
+        continue
+      }
       this.removeActor(spawn.id)
       let npc: NPC
       try { npc = NPC.fromNetworkDescriptor(this.port.scene, spawn.d) } catch (error) { console.warn('[coop] could not mirror actor', error); continue }
@@ -1265,7 +1305,7 @@ export class CoopGuestMission {
       if (!spawn.avatar && !spawn.partner) npc.coopRimAttitude = this.rimAttitudes.get(spawn.id) ?? 'neutral'
       if (spawn.hp < npc.maxHp) npc.takeFallDamage(Math.max(0, npc.maxHp - Math.max(1, spawn.hp)))
       if (previous?.frame) npc.group.position.set(previous.frame.x, previous.frame.y, previous.frame.z)
-      this.actors.set(spawn.id, { npc, frame: previous?.frame ?? null })
+      this.actors.set(spawn.id, { npc, frame: previous?.frame ?? null, pending: 0 })
       this.actorIdOf.set(npc, spawn.id)
       if (spawn.target) this.targets.push(npc)
       if (spawn.avatar) this.hostAvatar = npc

@@ -20,14 +20,13 @@ const MARKER_WORLD_SIZE = 0.5
 /**
  * Anchored in NPC.group-local space, the same frame as the existing overhead icons, so one rule
  * covers walking soldiers, ground mounts and flying riders without per-mount height tables.
- * NPC.alertSprite ("!", 0.8 m quad at 2.3 m, can stay visible for a whole ALERT state) tops out at
- * 2.7 m; the diamond's bottom edge starts above it. Town's persistent "?" is cleared via
+ * The diamond's bottom edge starts above 2.7 m, clear of heads and raised weapons. Town's persistent "?" is cleared via
  * `overheadIconTop`.
  */
-const ALERT_ICON_TOP = 2.7
+const BODY_CLEARANCE = 2.7
 /** Gap between a persistent overhead icon's top edge and the marker's bottom edge. */
 const ICON_GAP = 0.05
-const BASE_CENTER_HEIGHT = ALERT_ICON_TOP + ICON_GAP + MARKER_WORLD_SIZE / 2
+const BASE_CENTER_HEIGHT = BODY_CLEARANCE + ICON_GAP + MARKER_WORLD_SIZE / 2
 
 /** Scratch for the per-frame anchor; avoids allocating a Vector3 per marker. */
 const anchor = new THREE.Vector3()

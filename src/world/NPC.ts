@@ -677,7 +677,6 @@ export class NPC {
   private rig: CharacterRig
   private externalPelvisHeight = 0
   private animator: CharacterCombatAnimator
-  private alertSprite: THREE.Sprite
 
   private swordPivot: THREE.Group
   private swordGripPivot: THREE.Group
@@ -1089,7 +1088,6 @@ export class NPC {
     this._cachedTargetIsPlayer = false
     this._cachedTargetNpc = null
     this._targetAcquisitionInitialized = false
-    this.alertSprite.visible = false
     if (!this.dead) this.state = AIState.IDLE
   }
 
@@ -1103,7 +1101,6 @@ export class NPC {
     if (this.state === AIState.IDLE) {
       this.state = AIState.ALERT
       this.alertTimer = .4
-      this.alertSprite.visible = true
     }
     this._targetAcquisitionInitialized = false
   }
@@ -1117,7 +1114,6 @@ export class NPC {
     if (firstDetection && this.state === AIState.IDLE) {
       this.state = AIState.ALERT
       this.alertTimer = .2
-      this.alertSprite.visible = true
     }
     this._targetAcquisitionInitialized = false
     this._clearNavigationPath()
@@ -1353,12 +1349,6 @@ export class NPC {
       this.equipmentVisualLOD.followHumanoid(humanoidLOD)
       bindAllegianceRimLight(humanoidLOD, () => allegianceRimAttitude(this))
     }
-    this.alertSprite = this._createAlertSprite()
-    // Shown only while alerted; hidden sprites keep no world matrix work.
-    if (SKIP_HIDDEN_MATRIX_SUBTREES) skipMatrixWorldWhenHidden(this.alertSprite)
-    this.alertSprite.position.set(0, 2.3, 0)
-    this.alertSprite.visible = false
-    this.group.add(this.alertSprite)
     if (SKIP_HIDDEN_MATRIX_SUBTREES) {
       const origGroupUpdate = this.group.updateMatrixWorld
       this.group.updateMatrixWorld = (force?: boolean): void => {
@@ -1367,7 +1357,7 @@ export class NPC {
             this.group.matrixWorldNeedsUpdate = true
             return
           }
-          if (this.farCrowdDrawn && !this.alertSprite.visible) {
+          if (this.farCrowdDrawn) {
             if (this.group.matrixAutoUpdate) this.group.updateMatrix()
             if (this.group.parent === null) this.group.matrixWorld.copy(this.group.matrix)
             else this.group.matrixWorld.multiplyMatrices(this.group.parent.matrixWorld, this.group.matrix)
@@ -1527,7 +1517,6 @@ export class NPC {
     this._targetAcquisitionInitialized = false
     this._rangedVisibleTargetHoldFrames = 0
     this.playerHitFocus = 0
-    this.alertSprite.visible = false
     if (!this.dead) this.state = active ? AIState.CHASE : AIState.IDLE
     this._restoreCombatReadyRangedVisual()
   }
@@ -1724,7 +1713,6 @@ export class NPC {
       this.animator.setEquipment(false, false, undefined, false)
       this.rig.animation?.setEquipmentState?.({ mounted: false })
       this.rig.animation?.play('death', { fadeSeconds: 0.12, loop: false })
-      this.alertSprite.visible = false
       return
     }
     this.currentHp = Math.max(1, Math.min(this._maxHp, Number.isFinite(hp) ? Math.round(hp) : this._maxHp))
@@ -1751,6 +1739,7 @@ export class NPC {
     if (this.dead) this.respawn({ x: frame.x, y: frame.y, z: frame.z, yaw: frame.yaw })
     this.currentHp = Math.max(1, Math.min(this.maxHp, frame.hp))
     if (this.mount?.dead) this.dismountFromMount()
+    if (this.selectedMeleeWeaponId !== this.heldMeleeWeaponId || this.selectedShieldId !== this.heldShieldId) this._adoptLoadedEquipment()
     const wantsRanged = frame.ranged && Boolean(this.rangedWeaponId)
     if (wantsRanged) this.arrows = Math.max(this.arrows, 1)
     if (wantsRanged !== this.rangedActive && !this.animator.busy) {
@@ -1788,6 +1777,35 @@ export class NPC {
     if (frame.shieldStowed !== undefined) this.shieldPivot.visible = shieldOn
   }
 
+  /** Co-op mirror: the same body takes up other weapons. */
+  reequipCoopMirror(melee: string | null, ranged: string | null, shield: string | null): void {
+    this._cancelEquipmentCombatState()
+    this._setActiveMeleeWeapon(melee)
+    if ((this.rangedWeaponId ?? null) !== ranged) {
+      this.rangedWeaponId = ranged ?? undefined
+      if (!ranged) this.rangedActive = false
+      this._rebuildActiveRangedVisual()
+    }
+    this.shieldId = shield
+    this.rebuildShield()
+    this.swordPivot.visible = !this.hasActiveRangedWeapon && this.meleeWeaponId !== null
+    this.bowPivot.visible = this.hasActiveRangedWeapon
+  }
+
+  /** Co-op mirror: whether this page draws it; a corpse keeps its fall until that has played out. */
+  setCoopSeen(seen: boolean, cameraDistance: number): void {
+    if (this.dead) this._sleepUnseenCorpse(cameraDistance, seen)
+    else this.setOffFrustumVisualSleep(!seen)
+  }
+
+  /** Co-op mirror: a frame that only moves the body; its action and pose catch up with the next updateCoopPuppet. */
+  moveCoopPuppet(x: number, y: number, z: number, yaw: number, hp: number, seen: boolean): void {
+    this.currentHp = Math.max(1, Math.min(this.maxHp, hp))
+    if (this.isMounted) { if (seen) this._syncToMount(); return }
+    this.group.position.set(x, y, z)
+    this.group.rotation.set(0, yaw, 0)
+  }
+
   dispose(): void {
     NPC.live.delete(this)
     this.equipmentDisposed = true
@@ -1801,8 +1819,6 @@ export class NPC {
     this.animator.cancel()
     this.rig.animation?.stop()
     disposeHumanoidInstanceSkeletons(this.characterVisualGroup)
-    this.alertSprite.material.map?.dispose()
-    this.alertSprite.material.dispose()
     this.group.removeFromParent()
   }
 
@@ -2542,28 +2558,6 @@ export class NPC {
     this.bowVisual?.update(drawRatio, aim, this.hasActiveRangedWeapon && !this.bowArrowReleased)
   }
 
-  private _createAlertSprite(): THREE.Sprite {
-    if (typeof document === 'undefined') {
-      return new THREE.Sprite()
-    }
-    const canvas = document.createElement('canvas')
-    canvas.width = 64
-    canvas.height = 64
-    const ctx = canvas.getContext('2d')!
-
-    ctx.fillStyle = '#ffeb3b'
-    ctx.font = 'bold 52px sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('!', 32, 32)
-
-    const texture = new THREE.CanvasTexture(canvas)
-    const mat = new THREE.SpriteMaterial({ map: texture, transparent: true })
-    const sprite = new THREE.Sprite(mat)
-    sprite.scale.set(0.8, 0.8, 1)
-    return sprite
-  }
-
   /** Applies an exact saved combat HP value without reapplying T4 damage modifiers. */
   restoreCombatHealth(hp: number): void {
     const restoredHp = Math.min(this.maxHp, Math.max(0, Number.isFinite(hp) ? hp : this.maxHp))
@@ -2593,7 +2587,6 @@ export class NPC {
     if (this.state === AIState.IDLE && !this.encounterOrigin) {
       this.state = AIState.ALERT
       this.alertTimer = 0.4
-      this.alertSprite.visible = true
     }
 
     if (this.currentHp <= 0) {
@@ -2611,7 +2604,6 @@ export class NPC {
       this.heldDrop.drop(this.group, [this.swordPivot, this.shieldPivot, this.bowPivot],
         this.rig.pelvis && this.torsoAnchor ? [this.rig.pelvis, this.torsoAnchor] : undefined)
       this.respawnTimer = RESPAWN_TIME
-      this.alertSprite.visible = false
       for (const cb of this.onDeathCallbacks) cb(this)
     }
     return true
@@ -4450,7 +4442,6 @@ export class NPC {
     navigationWorld: NavigationWorld | null,
     targetInfo: NpcTargetInfo | null,
   ): void {
-    this.alertSprite.visible = false
     // Personal Attack holds its actual position when no hostile is available;
     // constructor patrol waypoints belong to Town/field NPCs, not the Player's party.
     const personalAttack = this.tacticalOrder === 'attack' && (this.combatOwnership === 'player-personal'
@@ -4467,7 +4458,6 @@ export class NPC {
         } else {
           this.state = AIState.ALERT
           this.alertTimer = 0.6
-          this.alertSprite.visible = true
         }
       }
     }
@@ -4480,7 +4470,6 @@ export class NPC {
     if (targetInfo) this._faceTarget(targetInfo.position)
 
     if (this.alertTimer <= 0) {
-      this.alertSprite.visible = false
       if (this.tacticalOrder === 'defend' || this.holdsRampartPosition) {
         this.state = targetInfo && this._isTargetInDefendRange(targetInfo.position, targetInfo.isPlayer ? playerBodyBaseOffset : 0) ? AIState.ATTACK : AIState.ALERT
         if (this.hasActiveRangedWeapon) this.attackTimer = 0
@@ -4506,7 +4495,6 @@ export class NPC {
     previousMountSpeed: number,
     wasOrbiting: boolean,
   ): void {
-    this.alertSprite.visible = false
     if (!this.hasActiveRangedWeapon) this.attackTimer = Math.max(0, this.attackTimer - dt)
     const eligibleCavalry = isEligibleMeleeCavalry(
       this.isMounted,
@@ -5803,7 +5791,6 @@ export class NPC {
       layeredNav.clampMountedFollow(target.position, this.followSmoothedLeaderPosition, this.followSlotIndex, this.followTarget ?? this.followSmoothedLeaderPosition)
     }
     if (this.tacticalOrder === 'follow' && !this.mount?.isFlyingMount) navigationWorld?.townNav?.clampFollow(target.position, this.followSmoothedLeaderPosition, this.followSlotIndex, this.isMounted)
-    this.alertSprite.visible = false
     const moveDir = this._tmpMoveDir.copy(target.position).sub(this.combatPosition)
     moveDir.y = 0
     const distance = moveDir.length()
@@ -6462,7 +6449,6 @@ export class NPC {
     this._alignExternalVisualToMount(false)
     this.animator.cancel()
     this._refreshActiveShield()
-    this.alertSprite.visible = false
     this._cachedTargetIsPlayer = false
     this._cachedTargetNpc = null
     this._rangedVisibleTargetHoldFrames = 0
