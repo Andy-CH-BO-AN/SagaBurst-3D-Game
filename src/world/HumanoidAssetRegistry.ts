@@ -814,20 +814,38 @@ export class MixerController implements HumanoidAnimationController {
 
   /** Seconds of the running clip an unseen body has not been posed for. */
   private owedSeconds = 0
-  get owesPose(): boolean { return this.owedSeconds > 0 }
+  get owesPose(): boolean { return this.owedSeconds > 0 || this.undressed }
+
+  /**
+   * The bones hold the mixer's sample without the equipment corrections and socket followers on top.
+   * Only ever true while unseen: a change of clip leaves it so, and the next reader finishes the pose.
+   */
+  private undressed = false
+
+  /** Whether a pose nobody is about to read may be left undressed. Punches measure their fists at once. */
+  private restsUndressed(state: HumanoidAnimationState | null = this.current): boolean {
+    const now = this.equipmentState
+    return this.unseen && this.mixers.length === 1 && this.poseLayersEnabled && now.alive && !now.mounted && !now.punchClip
+      && state !== null && state !== 'death' && !state.startsWith('punch')
+  }
 
   owePose(dt: number): boolean {
     if (!this.unseen || this.mixers.length !== 1 || !(dt > 0)) return false
-    if (this.owedSeconds === 0) { this.flushDeferredSeek(); this.settleUnseenGait() }
+    if (this.owedSeconds === 0) { this.flushDeferredSeek(this.restsUndressed()); this.settleUnseenGait() }
     this.owedSeconds += dt
     return true
   }
 
   settleOwedPose(): void {
+    this.settleOwedTime(false)
+    if (this.undressed) this.dressPose(true)
+  }
+
+  private settleOwedTime(rest: boolean): void {
     if (this.owedSeconds === 0) return
     const owed = this.owedSeconds
     this.owedSeconds = 0
-    this.update(owed)
+    this.advance(owed, 0, true, rest)
   }
 
   /** Another clip takes over: its crossfade needs the saved clip time, not the pose it would have shown. */
@@ -864,13 +882,12 @@ export class MixerController implements HumanoidAnimationController {
       && !this.inertialTransitions.some(transition => transition.active)
   }
 
-  private finishPose(all = false): void {
+  /** `rest`: leave the equipment layers and sockets to whoever reads the pose next (see `undressed`). */
+  private finishPose(all = false, rest = false): void {
     this.sharedPose = null
     for (let index = 0; index < this.inertialTransitions.length; index++) {
       if (all || this.needsLevel(index)) this.inertialTransitions[index].apply()
     }
-    const alive = this.equipmentState.alive
-    this.equipmentState.alive = alive && this.poseLayersEnabled && this.current !== 'death'
     // Equipment action can already be idle while Three is fading out bowHold
     // or bowRelease. Keep the selected mounted torso compensation until the
     // sampled bow influence is gone, not merely until gameplay ends the action.
@@ -897,6 +914,16 @@ export class MixerController implements HumanoidAnimationController {
       this.equipmentState.relaxedHandWeight = THREE.MathUtils.lerp(this.relaxedHandTransitionStart, this.equipmentState.relaxedHandWeight, blend)
       if (blend === 1) this.relaxedHandTransitionStart = undefined
     }
+    this.undressed = rest
+    // The pose still counts as evaluated in this equipment: whoever reads it gets exactly that.
+    if (rest) Object.assign(this.evaluatedEquipmentState, this.equipmentState)
+    else this.dressPose(all)
+  }
+
+  private dressPose(all: boolean): void {
+    this.undressed = false
+    const alive = this.equipmentState.alive
+    this.equipmentState.alive = alive && this.poseLayersEnabled && this.current !== 'death'
     this.onSkeletonDirty?.()
     if (this.equipmentState.carryWeapon === 'axe' && this.equipmentState.prepareAxeAttachment) {
       // Evaluate the weapon against the newly sampled source hand, before any
@@ -1161,13 +1188,13 @@ export class MixerController implements HumanoidAnimationController {
     this.unseenGait = null
     const started = this.startClip(state, options)
     // Back in the gait its bones hold, but with a shield or weapon that has moved since.
-    if (changedUnseen && started && isGait(state) && !this.holdsUnseenPose()) { this.restoreEquipment(true); this.finishPose(true) }
+    if (changedUnseen && started && isGait(state) && !this.holdsUnseenPose()) { this.restoreEquipment(true); this.finishPose(true, this.restsUndressed()) }
     return started
   }
 
   private startClip(state: HumanoidAnimationState, options: HumanoidAnimationPlayOptions): boolean {
     if (this.owedSeconds > 0 && state !== this.current && this.inertialTransitions.length === 0 && this.has(state)) this.spendOwedOnClip()
-    this.flushDeferredSeek()
+    this.flushDeferredSeek(this.restsUndressed(state))
     this.seekedState = null
     if (state === 'death') for (const action of this.hitReactions) action.stop()
     const bindings = this.poseLayersEnabled ? this.actions : this.rawActions
@@ -1235,7 +1262,7 @@ export class MixerController implements HumanoidAnimationController {
     for (const mesh of this.bowMeshes) mesh.morphTargetInfluences![mesh.morphTargetDictionary!.bowGrip] = this.poseLayersEnabled && state.startsWith('bow') ? 1 : 0
     // Binding a new clip restores the overlay base. Reapply it and its socket
     // followers now, since the next distance-throttled update may be skipped.
-    this.finishPose(true)
+    this.finishPose(true, this.restsUndressed())
     return true
   }
 
@@ -1278,18 +1305,19 @@ export class MixerController implements HumanoidAnimationController {
       return true
     }
     for (const mixer of this.mixers) mixer.update(0)
-    this.finishPose(true)
+    this.finishPose(true, this.restsUndressed())
     return true
   }
 
   /** Runs a deferred seek's sample exactly as seek would have, before anything else touches the pose. */
-  private flushDeferredSeek(): void {
-    this.settleOwedPose()
-    if (!this.deferredSeek) return
-    this.deferredSeek = false
-    this.restoreEquipment(true)
-    for (const mixer of this.mixers) mixer.update(0)
-    this.finishPose(true)
+  private flushDeferredSeek(rest = false): void {
+    this.settleOwedTime(rest)
+    if (this.deferredSeek) {
+      this.deferredSeek = false
+      this.restoreEquipment(true)
+      for (const mixer of this.mixers) mixer.update(0)
+      this.finishPose(true, rest)
+    } else if (this.undressed && !rest) this.dressPose(true)
   }
 
   sampleInitialPose(): void {
@@ -1310,16 +1338,22 @@ export class MixerController implements HumanoidAnimationController {
     return deathActions.length === 0 || deathActions.every(action => action.paused || action.time >= action.getClip().duration - 1e-6)
   }
 
-  update(dt: number, cameraDistance = 0, inFrustum = true): void {
+  update(dt: number, cameraDistance = 0, inFrustum = true): void { this.advance(dt, cameraDistance, inFrustum, false) }
+
+  private advance(dt: number, cameraDistance: number, inFrustum: boolean, rest: boolean): void {
     if (this.owedSeconds > 0) {
       // An unthrottled update evaluates the saved time in the same sample.
-      if (dt > 0 && cameraDistance === 0 && inFrustum) { dt += this.owedSeconds; this.owedSeconds = 0 } else this.settleOwedPose()
+      if (dt > 0 && cameraDistance === 0 && inFrustum) { dt += this.owedSeconds; this.owedSeconds = 0 } else this.settleOwedTime(this.restsUndressed())
     }
     this.lastCameraDistance = cameraDistance
     if (!Number.isFinite(dt) || dt < 0) { this.flushDeferredSeek(); return }
     const enteredFrustum = !this.wasInFrustum && inFrustum
     this.wasInFrustum = inFrustum
-    if (dt === 0) { this.flushDeferredSeek(); this.settleUnseenGait(); this.restoreEquipment(); this.finishPose(); return }
+    if (dt === 0) {
+      const unread = this.restsUndressed()
+      this.flushDeferredSeek(unread); this.settleUnseenGait(); this.restoreEquipment(); this.finishPose(false, unread)
+      return
+    }
     this.seekPending += dt
     const settlingDeath = this.current === 'death' && !this.isDeathSettled()
     const returning = this.posesBehind && (this.sharedPose === null || cameraDistance < FAR_CROWD_RETURN_DISTANCE)
@@ -1353,7 +1387,7 @@ export class MixerController implements HumanoidAnimationController {
         this.pendingMixerDt[index] = 0
       } else this.pendingMixerDt[index] += dt
     }
-    this.finishPose(settlingDeath)
+    this.finishPose(settlingDeath, rest)
     this.transitionRemaining = Math.max(0, this.transitionRemaining - dt)
   }
 

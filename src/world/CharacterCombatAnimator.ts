@@ -413,6 +413,7 @@ export class CharacterCombatAnimator {
   /** Brings an unseen swing's bones and weapon up to its clock, before anything measures them. */
   settlePose(): void {
     if (!this.rig.animation?.owesPose) return
+    if (!this.isMeleeAction) { this.rig.animation.settleOwedPose?.(); return }
     const elapsed = this.poseTime(this.elapsed), continuous = this.usesContinuousAxeCarry
     this.beginActionPose(false, this.action, elapsed, continuous)
     this.rig.animation.settleOwedPose?.()

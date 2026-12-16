@@ -1,4 +1,4 @@
-import { Box3, Euler, Vector3, type Group, type Object3D } from 'three'
+import { Box3, Euler, Vector3, type AnimationAction, type AnimationClip, type AnimationMixer, type Group, type Object3D } from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { careerCommanderLoadout } from '../../src/career/CareerCommanderEquipment'
 import { Faction } from '../../src/combat/CombatFaction'
@@ -67,6 +67,33 @@ function trimmedAxeAnimator(attackFadeInSeconds?: number) {
 }
 
 describe('Combat animator imported melee clock', () => {
+  it('finishes an unseen change of action only for whoever reads the pose, or once the body is seen', () => {
+    const clips = ['swordSlash', 'axeAttack1H', 'bowRelease'].map(name => ({ name, duration: 1, tracks: [] }) as unknown as AnimationClip)
+    const mixer = {
+      getRoot: () => ({ traverse() {} }), update() {},
+      clipAction: (clip: AnimationClip) => {
+        const action: Record<string, unknown> = { timeScale: 1, getClip: () => clip, isScheduled: () => false, stop() {} }
+        for (const step of ['reset', 'setLoop', 'fadeIn', 'fadeOut', 'play', 'setEffectiveWeight']) action[step] = () => action
+        return action as unknown as AnimationAction
+      },
+    } as unknown as AnimationMixer
+    const controller = new MixerController([mixer], [clips])
+    let dressed = 0
+    controller.equipmentLayers = [{ apply: () => { dressed++ }, restore() {}, stop() {} }] as unknown as MixerController['equipmentLayers']
+    controller.play('swordSlash')
+    controller.setUnseen(true)
+    const before = dressed
+    controller.play('axeAttack1H', { loop: false })
+    controller.play('swordSlash', { loop: false })
+    expect([dressed, controller.owesPose]).toEqual([before, true])
+    controller.settleOwedPose()
+    controller.settleOwedPose()
+    expect([dressed, controller.owesPose]).toEqual([before + 1, false])
+    controller.play('bowRelease', { loop: false })
+    controller.setUnseen(false)
+    expect([dressed, controller.owesPose]).toEqual([before + 2, false])
+  })
+
   it('keeps the weapon cycle and emits one hit when a fast distant swing crosses contact and completion together', () => {
     const { animator, animation, controller } = trimmedAxeAnimator(.06)
     // The recovery clock remains clamped when one update skips its entire window.
