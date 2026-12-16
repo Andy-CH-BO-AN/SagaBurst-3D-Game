@@ -372,6 +372,18 @@ export async function leaveCoopGuestRoom(): Promise<void> {
   exitCoopGuestMission()
 }
 
+/** Worker-relay page: leave the mirrored mission for single-player Town or main menu without restoring stale backup session. */
+export function exitRelayedGuestToPage(destination: 'town' | 'home', townEntryKey?: string): void {
+  sessionStorage.removeItem(GUEST_LAUNCH_KEY)
+  sessionStorage.removeItem(GUEST_SESSION_BACKUP_KEY)
+  sessionStorage.removeItem(GUEST_RESTORE_KEY)
+  if (townEntryKey) {
+    if (destination === 'town') sessionStorage.setItem(townEntryKey, '1')
+    else sessionStorage.removeItem(townEntryKey)
+  }
+  window.location.assign(window.location.pathname)
+}
+
 export function showCoopGuestEnd(reason: string): void {
   if (document.getElementById('coop-guest-end')) return
   document.exitPointerLock?.()

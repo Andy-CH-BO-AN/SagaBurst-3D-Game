@@ -51,7 +51,9 @@ import type { PersonalSquadMission } from '../career/CareerPersonalSquadMission'
 import { snapshotPersonalMission } from '../career/CareerPersonalSquadMission'
 import { CAREER_CLASS_HERO, preserveHpRatio, resolveCareerCharacterTier, resolveCareerHeroAsset, resolveCareerOrdinaryTier, resolveCareerPlayerMaxHp, T4_CLASS_HERO } from '../career/CareerPlayerProfile'
 import { CAREER_RANK_LABELS, CAREER_RANK_THRESHOLDS, CAREER_RANKS, clearCareerMission, cloneCareerProfile, MAX_BULK_PURCHASE_QUANTITY, promoteCareer, type CareerMountId, type CareerProfile } from '../career/CareerProfile'
-import { CareerProfileStore } from '../career/CareerProfileStore'
+import { CAREER_STORAGE_KEY, CareerProfileStore } from '../career/CareerProfileStore'
+import { gameStorage } from '../save/GameStorage'
+import { TOWN_ENTRY_KEY } from './CareerTownEntry'
 import { canAppointCareerRank, type CareerAppointingRole } from '../career/CareerPromotionAuthority'
 import { CareerRaceController } from '../career/CareerRaceController'
 import { sceneCareerActorFactory } from '../career/CareerActorFactory'
@@ -171,7 +173,7 @@ import { preloadArchitectureStatues } from './architecture/TownArchitecture'
 import { CivilianCommandSquadController } from './CivilianCommandSquadController'
 import { EnemyEaglePatrolController } from './EnemyEaglePatrolController'
 import { placePersonalMissionAtHR } from './PersonalSquadHomeReturn'
-import { consumeCareerMissionReturnFlag, findMountParkingPoint, planSergeantReturn, resolveNearestLegalPoint, resolveTownEntryFallbackPoint, sergeantReturnFromResidents, SergeantReturnIntent, settleCareerMissionReturn, type SergeantReturnPlan, type SergeantReturnPoint } from './SergeantReturn'
+import { consumeCareerMissionReturnFlag, findMountParkingPoint, markCareerMissionReturnToSergeant, peekCareerMissionReturnFlag, planSergeantReturn, resolveNearestLegalPoint, resolveTownEntryFallbackPoint, sergeantReturnFromResidents, SergeantReturnIntent, settleCareerMissionReturn, type SergeantReturnPlan, type SergeantReturnPoint } from './SergeantReturn'
 import { TOWN_NAVIGATION_BOUNDS, TOWN_PLAYABLE_WORLD_BOUND, townRetirementRallyTarget } from './TownBounds'
 import { createTownCareerEquipmentUI } from './TownCareerEquipmentUI'
 import { TownCavalryPatrolController } from './TownCavalryPatrolController'
@@ -216,13 +218,13 @@ import { installTownStyles } from './TownUI'
 import { townWartimeHostile } from './TownWartime'
 import { TownWorld } from './TownWorld'
 import { coopSession, type CoopSession } from '../coop/CoopLink'
-import { announceCoopScene, coopGuestCareerStorage, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
+import { announceCoopScene, coopGuestCareerStorage, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, exitRelayedGuestToPage, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
 import { commitCoopRaceAward, parseCoopRaceAward } from '../coop/CoopRaceAward'
 import { formatCoopTownResultNotice, parseCoopTownResult } from '../coop/CoopTownResult'
 import type { CombatDamageContext } from '../combat/CombatAttribution'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from '../coop/CoopMission'
 import { coopSiegePlacement } from '../coop/CoopSiegeMirror'
-import { CommandRelayGuest, CommandRelayHost, RelayedFormationController } from './TownCommandRelay'
+import { CommandRelayGuest, CommandRelayHost, RelayedFormationController, type RelayMissionResult, type RelayPlayerState } from './TownCommandRelay'
 import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import { measureGpuRender } from '../debug/HeroBenchmarkRenderMetrics'
 import { countSkinnedMeshes, RenderSubmitProbe } from '../debug/RenderSubmitProbe'
@@ -929,7 +931,7 @@ export class TownScene {
         restPlayer: options => this.restPlayerInTown(options),
         returnPersonalSquad: rebuild => this.personalSquad?.endMission(rebuild),
         restorePersonalSquad: saved => this.restorePersonalSquad(saved),
-        restart: p => { this.missionResultOpen = false; const reason = this.player.dead ? 'death-return' : undefined; this.dispose(); this.onRestart(p, reason) },
+        restart: p => { this.missionResultOpen = false; if (this.commandRelay) return; const reason = this.player.dead ? 'death-return' : undefined; this.dispose(); this.onRestart(p, reason) },
       },
     )
     this.player.onPlayerDeath = () => this.enterMissionObserver()
@@ -1216,10 +1218,13 @@ export class TownScene {
       get hostBodyHidden() { return Boolean(town.commandRelay) },
       arrows: this.coopVisualArrows, projectiles: true, selfUpdatesPuppets: true,
       // Guests bring their own squads into the host's Town missions (four-gate defense, field missions), not into peace.
-      get guestSquad() { return town.coopMissionTakesGuestSquads() },
+      // Worker relay already spawns the single player's own HR squad from the host save.
+      get guestSquad() { return !town.commandRelay && town.coopMissionTakesGuestSquads() },
       guestSquadSpotClear: (x, z) => civilianBodyClear({ x, z }, town.world.obstacles, { radius: 1.1, height: 2.6 }),
       // Host: the four-gate defense, once the host's own claim is saved, by the host's saved result.
+      // Worker relay syncs the authoritative CareerProfile directly; suppress separate co-op guest merit writes.
       ...(guest ? {} : { missionSettlement: () => {
+        if (town.commandRelay) return null
         const active = town.profile.activeMission
         if (active?.kind !== 'commander-four-gate-defense' || !active.result || !town.profile.claimedBattleIds.includes(active.id)) return null
         return { missionId: active.id, kind: active.kind, victory: active.result.outcome === 'victory' }
@@ -1424,6 +1429,11 @@ export class TownScene {
         targetLabel: target => this.personalCommandUI?.resolveSquadLabel(target),
         hud: () => this.fourGateHudSource(),
         startBattle: () => { if (this.defense instanceof CommanderFourGateDefenseController) this.defense.skipPreparation() },
+        hasActiveMission: () => this.hasActiveCareerMission(),
+        initialPlayerState: () => this.relayedInitialPlayerState(),
+        settledResult: () => this.relayedMissionResult(),
+        saveManual: player => this.saveRelayedMissionManually(player),
+        returnToTown: () => this.returnRelayedToTown(),
       }, link)
       // Enemies face the page player's own stand-in; this one only leads followers.
       this.player.spectatorOnly = true
@@ -1437,7 +1447,15 @@ export class TownScene {
     const ui = this.personalCommandUI ??= new ArmyCommandUI(faction, this.hud)
     const army = this.relayedArmy = new CommandRelayGuest(link, () => this.coopGuestNpcs,
       () => ui.setOfficialSquadLabel(army.targetLabel),
-      kind => ui.showFeedback(kind === 'place' ? '無法在此處列陣' : '命令沒有送達部隊'))
+      kind => ui.showFeedback(kind === 'place' ? '無法在此處列陣' : '命令沒有送達部隊'),
+      {
+        onRestorePlayer: player => this.applyRelayedPlayerRestore(player),
+        onPersistSave: (raw, returnToSergeant) => this.persistRelayedSave(raw, returnToSergeant),
+        onManualSaveResult: ok => this.showRelayedManualSaveResult(ok),
+        onMissionResult: payload => this.openRelayedMissionResult(payload),
+        onReturnedToTown: () => this.completeRelayedReturnToTown(),
+        onSaveRetryNeeded: (purpose, retry) => this.openRelayedSaveRetry(purpose, retry),
+      })
     const formation = new RelayedFormationController(this.scene, this.camera, army.actors, this.world.terrainMesh,
       this.world.obstacles, this.navigation, TOWN_NAVIGATION_BOUNDS)
     formation.relay = army
@@ -1459,14 +1477,253 @@ export class TownScene {
     this.commandSelectionMarker = new ArmyCommandSelectionMarker(this.scene, this.personalCommands)
   }
 
+  /** Relay host: the single player's live stand-in body in this simulation. */
+  private relayedPlayerProxy(): NPC | null {
+    const seat = this.commandRelay ? coopSession().peers[0] : undefined
+    return seat === undefined ? null : this.coopHost?.proxyOf(seat) ?? null
+  }
+
+  private relayedProxyInitialized = false
+
   /** Relay host: this scene's own player stands where the page's does, so Follow and formations trail it. */
   private leadFromRelayedPlayer(): void {
-    const seat = coopSession().peers[0], body = seat === undefined ? null : this.coopHost?.proxyOf(seat)
+    const body = this.relayedPlayerProxy()
     if (!body) return
+    if (!this.relayedProxyInitialized) {
+      this.relayedProxyInitialized = true
+      if (this.player.dead || this.player.hp < this.player.maxHp) {
+        body.restoreCoopHealth(this.player.hp, this.player.maxHp, this.player.dead)
+      }
+    }
     const yaw = body.group.rotation.y
     this.player.group.position.copy(body.combatPosition)
     this.player.group.position.y += PLAYER_FOOT_OFFSET
     this.player.faceDirection(Math.sin(yaw), Math.cos(yaw))
+    if (body.dead && !this.player.dead) {
+      this.player.dismountFromMount()
+      this.player.takeDamage(this.player.maxHp * 100, this.hp)
+    } else if (!body.dead && !this.player.dead) {
+      this.player.setHp(Math.min(this.player.maxHp, Math.max(1, body.hp)))
+    }
+  }
+
+  private relayedInitialPlayerState(): RelayPlayerState | undefined {
+    const active = this.profile.activeMission
+    if (!active) return undefined
+    const saved = active.fourGateDefense?.player
+    if (saved) return { ...structuredClone(saved), ...(active.mountState ? { mountState: structuredClone(active.mountState) } : {}) }
+    const pos = this.player.position
+    const mount = this.player.currentMount
+    return {
+      hp: this.player.dead ? 0 : this.player.hp,
+      stamina: this.player.staminaValue,
+      dead: this.player.dead,
+      position: { x: pos.x, y: pos.y, z: pos.z, yaw: this.player.facingYaw },
+      ammo: this.player.arrowCount,
+      shieldImpact: this.player.shield.shieldImpactRemaining,
+      shieldDurability: { ...this.player.shield.captureDurability() },
+      ...(this.player.isFalling ? { fall: this.player.fallSnapshot } : {}),
+      ...(active.mountState ? { mountState: structuredClone(active.mountState) } : {}),
+      ...(mount ? { mountHp: mount.dead ? 0 : mount.currentHp, mount: { armorImpactRemaining: mount.armorImpactRemaining, hp: mount.dead ? 0 : mount.currentHp, mounted: true,
+        position: { x: mount.group.position.x, y: mount.group.position.y, z: mount.group.position.z, yaw: mount.group.rotation.y },
+        ...(mount.flight ? { flight: mount.flight.snapshot() } : {}) } } : {}),
+    }
+  }
+
+  private relayedMissionResult(): RelayMissionResult | undefined {
+    const active = this.profile.activeMission
+    if (!active?.result || active.phase === 'RETURNING') return undefined
+    return {
+      missionId: active.id,
+      faction: this.profile.faction,
+      missionKind: active.kind,
+      result: structuredClone(active.result),
+      ...(active.duelTutorialCareerId ? { duelTutorialCareerId: active.duelTutorialCareerId } : {}),
+      ...(active.duelFailureReason ? { duelFailureReason: active.duelFailureReason } : {}),
+      ...(active.personalSquad?.contribution.skillXp ? { personalSkillXp: structuredClone(active.personalSquad.contribution.skillXp) } : {}),
+    }
+  }
+
+  private applyRelayedPlayerSnapshot(saved: RelayPlayerState): void {
+    const p = saved.position
+    this.player.position.set(p.x, p.y ?? getTerrainHeight(p.x, p.z) + .9, p.z)
+    this.player.faceDirection(Math.sin(p.yaw), Math.cos(p.yaw))
+    if (saved.dead) {
+      if (!this.player.dead) {
+        this.player.dismountFromMount()
+        this.player.takeDamage(this.player.maxHp * 100, this.hp)
+      }
+    } else if (!this.player.dead) {
+      this.player.setHp(saved.hp)
+    }
+    this.player.setStamina(saved.stamina)
+    this.player.setArrowCount(saved.ammo)
+    if (saved.shieldDurability) this.player.shield.restoreDurability(saved.shieldDurability)
+    else this.player.shield.shieldImpactRemaining = Math.min(this.player.shield.shieldImpactMax, saved.shieldImpact)
+    if (saved.fall) this.player.restorePendingFall(saved.fall)
+  }
+
+  private saveRelayedMissionManually(player: RelayPlayerState): { ok: boolean; raw?: string } {
+    if (this.disposed || this.retirementFinale?.frozen || this.result || this.missionResultOpen || !this.hasActiveCareerMission()) return { ok: false }
+    this.applyRelayedPlayerSnapshot(player)
+    const failures = this.careerSaveFailures
+    const skillsSaved = this.careerSkillSave.flush()
+    this.persistPersonalSquad(0, true)
+    const mountState = player.mountState ?? this.careerMounts.checkpoint()
+    if (this.captainPatrol?.active) this.captainPatrol.persist(true)
+    else if (this.duel?.active) this.duel.persistRuntimeProgress(true)
+    else if (this.defense?.active) this.defense.persistRuntimeProgress(true, mountState)
+    else if (this.profile.activeMission) this.mission.persistRuntimeProgress(true)
+    if (this.profile.activeMission?.fourGateDefense?.player) {
+      const savedPlayer = this.profile.activeMission.fourGateDefense.player
+      if (player.mount) { savedPlayer.mount = structuredClone(player.mount); savedPlayer.mountHp = player.mountHp ?? player.mount.hp }
+      else { delete savedPlayer.mount; delete savedPlayer.mountHp }
+      if (player.fall) savedPlayer.fall = structuredClone(player.fall)
+      else delete savedPlayer.fall
+    }
+    this.race?.snapshot()
+    const raceSaved = this.race?.persist() ?? true
+    const saved = this.commit(this.profile)
+    const ok = raceSaved && skillsSaved && saved && this.careerSaveFailures === failures
+    const raw = ok ? gameStorage().getItem(CAREER_STORAGE_KEY) ?? undefined : undefined
+    return ok && raw ? { ok: true, raw } : { ok: false }
+  }
+
+  private returnRelayedToTown(): { ok: boolean; raw?: string; returnToSergeant?: boolean } {
+    if (this.disposed) return { ok: false }
+    if (!this.captainPatrol?.active) this.cancelPendingSpawns()
+    const returned = this.missionSettlement.returnToTown('direct')
+    if (returned.status !== 'restarted' && returned.status !== 'returned') return { ok: false }
+    const raw = gameStorage().getItem(CAREER_STORAGE_KEY) ?? undefined
+    if (!raw) return { ok: false }
+    return { ok: true, raw, returnToSergeant: peekCareerMissionReturnFlag() }
+  }
+
+  private captureRelayedPlayerSnapshot(): RelayPlayerState {
+    const pos = this.player.position
+    const mount = this.player.currentMount
+    return {
+      hp: this.player.dead ? 0 : this.player.hp,
+      stamina: this.player.staminaValue,
+      dead: this.player.dead,
+      position: { x: pos.x, y: pos.y, z: pos.z, yaw: this.player.facingYaw },
+      ammo: this.player.arrowCount,
+      shieldImpact: this.player.shield.shieldImpactRemaining,
+      shieldDurability: { ...this.player.shield.captureDurability() },
+      ...(this.player.isFalling ? { fall: this.player.fallSnapshot } : {}),
+      mountState: this.careerMounts.checkpoint(),
+      ...(mount ? { mountHp: mount.dead ? 0 : mount.currentHp, mount: { armorImpactRemaining: mount.armorImpactRemaining, hp: mount.dead ? 0 : mount.currentHp, mounted: true,
+        position: { x: mount.group.position.x, y: mount.group.position.y, z: mount.group.position.z, yaw: mount.group.rotation.y },
+        ...(mount.flight ? { flight: mount.flight.snapshot() } : {}) } } : {}),
+    }
+  }
+
+  private applyRelayedPlayerRestore(saved: RelayPlayerState): void {
+    if (this.disposed) return
+    if (saved.dead) {
+      if (!this.player.dead) {
+        this.player.dismountFromMount()
+        this.player.takeDamage(this.player.maxHp * 100, this.hp)
+      }
+    } else {
+      this.player.setHp(saved.hp)
+    }
+    this.player.setStamina(saved.stamina)
+    this.player.setArrowCount(saved.ammo)
+    if (saved.shieldDurability) this.player.shield.restoreDurability(saved.shieldDurability)
+    else this.player.shield.shieldImpactRemaining = Math.min(this.player.shield.shieldImpactMax, saved.shieldImpact)
+    const mount = this.player.currentMount ?? this.careerMounts.activeMount
+    if (mount && saved.mount) {
+      mount.restoreArmor(saved.mount.armorImpactRemaining)
+      const mp = saved.mount.position
+      if (saved.mount.hp <= 0) { if (!mount.dead) mount.takeDamage(mount.maxHp + 1); this.player.dismountFromMount() }
+      else {
+        if (saved.mount.mounted && !saved.dead && this.player.currentMount !== mount) {
+          if (mount.flight) mount.flight.restore({ phase: 'grounded', yaw: mp.yaw, pitch: 0, bank: 0, speed: 0, velocity: { x: 0, y: 0, z: 0 } })
+          this.player.mountVehicle(mount)
+        }
+        mount.currentHp = Math.min(mount.maxHp, saved.mount.hp)
+        mount.group.position.set(mp.x, mp.y ?? getTerrainHeight(mp.x, mp.z), mp.z)
+        mount.group.rotation.y = mp.yaw
+        if (saved.mount.flight && mount.flight) mount.flight.restore(saved.mount.flight)
+      }
+    } else if (!saved.mount && this.player.currentMount) {
+      this.player.dismountFromMount({ preserveWorldPosition: true })
+    }
+    const p = saved.position
+    this.player.position.set(p.x, p.y ?? getTerrainHeight(p.x, p.z) + .9, p.z)
+    this.player.faceDirection(Math.sin(p.yaw), Math.cos(p.yaw))
+    if (saved.fall) this.player.restorePendingFall(saved.fall)
+    if (this.player.currentMount) this.player.syncMountTransform()
+    this.hp.setFill(this.player.hpRatio)
+    this.stamina.setFill(this.player.staminaValue / 100)
+    this.quiver.setArrowCount(this.player.arrowCount)
+  }
+
+  private persistRelayedSave(raw: string, returnToSergeant: boolean): boolean {
+    try {
+      localStorage.setItem(CAREER_STORAGE_KEY, raw)
+      if (returnToSergeant) markCareerMissionReturnToSergeant()
+      this.reloadCoopGuestProfile()
+      return true
+    } catch (error) {
+      console.warn('[relay] failed to persist worker save', error)
+      return false
+    }
+  }
+
+  private showRelayedManualSaveResult(ok: boolean): void {
+    if (this.disposed || this.result || this.missionResultOpen) return
+    this.panel?.remove(); this.panel = null; this.pauseMenuOpen = false
+    this.openPauseMenu(ok ? '存好了。' : '存檔失敗。檢查一下瀏覽器空間，再按 S 試一次。')
+  }
+
+  private openRelayedSaveRetry(purpose: 'settlement' | 'return', retry: () => void): void {
+    if (this.disposed) return
+    this.missionResultOpen = true
+    const panel = purpose === 'settlement'
+      ? this.openPanel('戰果還沒存好', '戰果還沒存好，軍功也還沒發。成績都還在，再試一次就好。')
+      : this.openPanel('還沒存好', '守城戰果都還在。再試一次，軍功不會重複發。')
+    this.button(panel, '再存一次', () => retry())
+  }
+
+  private openRelayedMissionResult(payload: RelayMissionResult): void {
+    if (this.disposed) return
+    this.missionResultOpen = true
+    const result = payload.result
+    const complete = result.outcome === 'victory'
+    const merit = result.merit
+    const verdict = missionVerdict(payload.faction, payload.missionKind, complete, Boolean(result.defense))
+    const defenseText = result.defense ? `\n居民：平安 ${result.defense.civilianSurvived} 人・遇害 ${result.defense.civilianDeaths} 人` : ''
+    const combined = result.meritStats ? `\n全隊戰果：擊倒 ${result.meritStats.kills} 人｜造成 ${Math.round(result.meritStats.damageDealt)} 傷害${result.meritStats.structureDamage > 0 ? `｜破壞工事 ${Math.round(result.meritStats.structureDamage)}` : ''}${result.meritStats.gateBreaches > 0 ? `｜攻破城門 ${result.meritStats.gateBreaches} 次` : ''}` : ''
+    const illegalText = payload.duelFailureReason === 'illegal_attack' ? `\n\n${UNARMED_FOUL_LINE}` : ''
+    const squadSkills = formatPersonalSkillXp(payload.personalSkillXp)
+    const skillText = squadSkills ? `\n私兵技能經驗：${squadSkills}（回人資中心付軍功升級）` : ''
+    const dealtDamage = (result.meritStats ?? result.stats).damageDealt > 0
+    if (payload.duelTutorialCareerId) {
+      const panel = this.openPanel(complete ? '新兵切磋 · 勝利' : '新兵切磋 · 結束',
+        `${verdict}\n\n軍功 +${merit.total}\n\n想再切磋，隨時找士官長安排 1v1。現在先回去找士官長，接你的第一個正式任務。`)
+      this.button(panel, `返回 ${townName(payload.faction)}`, () => this.relayedArmy?.requestReturnToTown())
+      return
+    }
+    const objectiveMerit = result.objective ? result.objective.merit : 0
+    const objectiveText = result.objective
+      ? `\n\n${result.objective.achieved ? '✔' : '✘'} ${result.objective.summary}${objectiveMerit ? `（+${objectiveMerit} 軍功）` : ''}`
+      : ''
+    const meritSection = result.objective
+      ? `\n\n軍功 +${merit.total}\n（守城 ${merit.total - objectiveMerit}・目標 ${objectiveMerit}）`
+      : `\n\n${meritLine(merit, dealtDamage)}`
+    playStinger(complete ? 'victory' : 'defeat')
+    const panel = this.openPanel(
+      result.defense || result.objective ? `守城戰 · ${complete ? '勝利' : '失利'}` : complete ? '任務成功' : '任務失敗',
+      `${verdict}\n\n你的表現\n${playerPerformanceLine(result.stats)}${combined}${skillText}${defenseText}${objectiveText}${meritSection}${illegalText}`)
+    this.button(panel, payload.missionKind === 'captain-patrol-command' ? '直接返回城鎮' : `返回 ${townName(payload.faction)}`, () => this.relayedArmy?.requestReturnToTown())
+  }
+
+  private completeRelayedReturnToTown(): void {
+    this.missionResultOpen = false
+    this.dispose()
+    exitRelayedGuestToPage('town', TOWN_ENTRY_KEY)
   }
 
   /** Guest: the host went into the tutorial; services stay open on the guest's own save until it returns. */
@@ -1812,6 +2069,7 @@ export class TownScene {
    * therefore does not re-read the store; the publish happens only after the write succeeded.
    */
   private saveCareerSkills(): boolean {
+    if (this.relayedArmy) return true
     const next = cloneCareerProfile(this.profile)
     next.skills = this.skills.skillState
     if (next.careerRetirement?.phase === 'final-stand' && !this.retirementFinale?.frozen) this.captureRetirementResources(next)
@@ -2068,9 +2326,9 @@ export class TownScene {
   }
 
   private awardCareerSkillXp(award: SkillProgressionAward): void {
-    const manualMissionOnly = this.hasActiveCareerMission()
+    const manualMissionOnly = this.hasActiveCareerMission() || Boolean(this.relayedArmy)
     applyTownSkillXp(award, {
-      canAward: () => canAwardPlayerSkillProgression({ dead: this.player.dead, spectatorOnly: this.player.spectatorOnly, observer: Boolean(this.spectator) }),
+      canAward: () => canAwardPlayerSkillProgression({ dead: this.player.dead, spectatorOnly: this.commandRelay ? false : this.player.spectatorOnly, observer: Boolean(this.spectator) }),
       profile: () => this.profile, publishProfile: next => { this.profile = next },
       skillState: () => this.skills.skillState, addXp: (skill, xp) => this.skills.addXp(skill, xp, sound),
       syncPlayerLevels: state => syncPlayerSkillCombatLevels(this.player, state),
@@ -2114,7 +2372,8 @@ export class TownScene {
       if (this.equipment.visible && (e.target as Element | null)?.closest?.('#character-modal')
         && !['KeyQ', 'Escape', 'Tab'].includes(e.code)) return
       e.stopImmediatePropagation()
-      if (this.panel && this.pauseMenuOpen && !e.repeat && e.code === 'KeyS' && this.hasActiveCareerMission() && !this.coopGuest) {
+      if (this.panel && this.pauseMenuOpen && !e.repeat && e.code === 'KeyS'
+        && (this.relayedArmy ? this.relayedArmy.activeMission : this.hasActiveCareerMission() && !this.coopGuest)) {
         e.preventDefault(); this.saveMissionManually(); return
       }
       if (['KeyQ', 'Escape', 'Tab'].includes(e.code)) { e.preventDefault(); if (!this.result && !this.missionResultOpen) this.closePanel() }
@@ -2174,9 +2433,9 @@ export class TownScene {
   }
   private openPauseMenu(message?: string): void {
     // A guest's way out is leaving the room: its "上一頁" would only tear down the host's Town mirror.
-    if (this.coopGuest) { this.openCoopGuestMenu(); return }
+    if (this.coopGuest && !this.relayedArmy) { this.openCoopGuestMenu(); return }
     if (this.disposed || this.retirementFinale?.frozen || this.panel || this.equipment.visible || this.result || this.missionResultOpen) return
-    const activeMission = this.hasActiveCareerMission() && !this.coopGuest
+    const activeMission = this.relayedArmy ? this.relayedArmy.activeMission : this.hasActiveCareerMission() && !this.coopGuest
     const body = message ?? (activeMission
       ? '按 S 存檔。不存就離開，下次會從任務開頭重來。'
       : '你的生涯都記著，隨時可以回來。')
@@ -2185,10 +2444,10 @@ export class TownScene {
     const resume = panel.querySelector('button')
     if (resume) resume.textContent = '繼續遊戲'
     if (activeMission) this.button(panel, '存檔 (S)', () => this.saveMissionManually())
-    if (this.profile.activeMission?.duelTutorialCareerId && !this.profile.activeMission.result) {
+    if (!this.relayedArmy && this.profile.activeMission?.duelTutorialCareerId && !this.profile.activeMission.result) {
       this.button(panel, '取消切磋（不算勝負）', () => this.returnToTown('direct'))
     }
-    const race = this.race
+    const race = this.relayedArmy ? undefined : this.race
     if (race?.canCancelFailedStoryRace) {
       this.button(panel, '取消本次賽馬（不計勝負）', () => this.leaveRace(true, true))
     } else if (race && raceReturnAction(race.session?.phase, race.canWalkBack, race.returnComplete, true)) {
@@ -2199,6 +2458,11 @@ export class TownScene {
   }
 
   private saveMissionManually(): void {
+    if (this.relayedArmy) {
+      if (this.disposed || this.result || this.missionResultOpen || !this.relayedArmy.activeMission) return
+      this.relayedArmy.requestSave(this.captureRelayedPlayerSnapshot())
+      return
+    }
     if (this.disposed || this.retirementFinale?.frozen || this.result || this.missionResultOpen || !this.hasActiveCareerMission() || this.coopGuest) return
     const failures = this.careerSaveFailures
     const skillsSaved = this.careerSkillSave.flush()
@@ -2216,6 +2480,12 @@ export class TownScene {
   }
 
   private returnHome(): void {
+    if (this.relayedArmy) {
+      if (this.disposed || this.result || this.missionResultOpen) return
+      this.dispose()
+      exitRelayedGuestToPage('home', TOWN_ENTRY_KEY)
+      return
+    }
     if (this.disposed || this.retirementFinale?.frozen || this.result || this.missionResultOpen) return
     if (this.hasActiveCareerMission()) {
       this.careerSkillSave.cancel()
@@ -2863,11 +3133,25 @@ export class TownScene {
 
   private emitCombatEvent(event: CombatEvent, lod = 0, priority = event.source.actorType === 'player'): void {
     this.coopHost?.recordCombatEvent(event)
-    routeTownCombatEvent(event, {
+    const routed = this.relayPlayerCombatEvent(event)
+    routeTownCombatEvent(routed, {
       duel: this.duel, retirementFinale: this.retirementFinale, captainPatrol: this.captainPatrol, defense: this.defense, mission: this.mission,
       refitSafety: this.squadRefitSafety ??= new SquadRefitSafety(),
-      awardXp: () => this.awardCareerDamageXp(event, lod, priority),
+      awardXp: () => this.awardCareerDamageXp(routed, lod, priority || routed.source.actorType === 'player'),
     })
+  }
+
+  /** Relay host: attribute the single page player's stand-in hits and wounds to the player for stats, merit and skills. */
+  private relayPlayerCombatEvent(event: CombatEvent): CombatEvent {
+    const proxy = this.relayedPlayerProxy()
+    if (!proxy) return event
+    const id = proxy.combatantId
+    const fromProxy = event.source.actorId === id
+    const toProxy = 'target' in event && event.target.targetId === id
+    if (!fromProxy && !toProxy) return event
+    const source = fromProxy ? createPlayerCombatActorRef(this.player) : event.source
+    if (!toProxy) return { ...event, source }
+    return { ...event, source, target: { ...event.target, targetId: 'player', targetType: 'player' } } as CombatEvent
   }
   private recruitmentChoice: PersonalRecruitmentChoice = { characterTier: 1, recruitmentRole: 'swordsman' }
   private openRecruitmentPanel(response?: string): void {
@@ -3968,6 +4252,13 @@ export class TownScene {
     // The host's claim is saved: the guest earns its own merit for this mission now.
     this.coopHost?.notifySettled()
     this.temporaryMounts.cleanup()
+    if (this.commandRelay) {
+      this.missionResultOpen = true
+      const raw = gameStorage().getItem(CAREER_STORAGE_KEY)
+      const payload = this.relayedMissionResult()
+      if (raw && payload) this.commandRelay.publishSave(raw, 'settlement', { missionResult: payload })
+      return
+    }
     this.openMissionResult(finished.result, false)
   }
   private openMissionResult(result: CareerMissionResult, _reloaded: boolean): void {
@@ -5055,6 +5346,7 @@ export class TownScene {
    * captured into it, unlike the ordinary Town commit.
    */
   private commitCoopGuestProfile(profile: CareerProfile): boolean {
+    if (this.relayedArmy) return false
     if (!this.coopOwnSave) { this.notice = '這台電腦沒有生涯存檔，也還沒選出征身分，合作時不能用城鎮服務。'; return false }
     const latest = this.store.loadChecked()
     if (latest.error || !latest.profile || latest.profile.tutorial?.careerId !== this.profile.tutorial?.careerId
@@ -5153,13 +5445,18 @@ export class TownScene {
   }
   private updatePlayerCommands(dt: number): void {
     this.civilianCommand?.synchronize()
+    if (this.commandRelay) {
+      this.leadFromRelayedPlayer()
+      this.synchronizeCommandActors()
+      this.commandRelay.update(dt)
+      return
+    }
     if (this.player.dead || this.spectator) {
       if (this.personalCommands?.isSubmenuOpen || this.personalCommands?.isFormationPlacementMode) this.personalCommands.close()
       this.personalCommandUI?.setEnabled(false)
       return
     }
     this.synchronizeCommandActors()
-    if (this.commandRelay) { this.leadFromRelayedPlayer(); this.commandRelay.update(dt); return }
     if (this.commandsEnabled()) {
       // 4 Hz: head counts are for a glance; a new mission must reset command state at once.
       const missionId = (this.profile.activeMission ?? this.profile.activeOutpostMission)?.id
@@ -5184,6 +5481,7 @@ export class TownScene {
     }
     if (this.panel || this.equipment.visible || this.result || this.spawnErrorShown || this.deploymentFailed) {
       this.personalCommandUI?.setEnabled(false)
+      this.commandRelay?.update(dt)
       if (this.coopWorldKeepsRunning && this.deploymentReady) {
         // The host is in a menu: its own control pauses, the shared Town keeps running for the guest.
         this.beginReadyFrame(dt)
