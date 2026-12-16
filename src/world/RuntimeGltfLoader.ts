@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { publicAssetUrl } from '../assets/publicAssetUrl'
@@ -47,5 +47,27 @@ function ktx2Loader(): SharedKtx2Loader {
 
 /** GLTF loader for every published runtime GLB: KHR_texture_basisu (KTX2) and EXT_meshopt_compression. */
 export function createRuntimeGltfLoader(manager?: THREE.LoadingManager): GLTFLoader {
-  return new GLTFLoader(manager).setKTX2Loader(ktx2Loader()).setMeshoptDecoder(MeshoptDecoder)
+  return new RuntimeGltfLoader(manager).setKTX2Loader(ktx2Loader()).setMeshoptDecoder(MeshoptDecoder)
+}
+
+class RuntimeGltfLoader extends GLTFLoader {
+  override parse(...[data, path, onLoad, onError]: Parameters<GLTFLoader['parse']>): void {
+    super.parse(data, path, gltf => { releaseModelFile(gltf); onLoad(gltf) }, onError)
+  }
+}
+
+/**
+ * A loaded template keeps its parser (its texture list is read later), and the parser keeps the whole file
+ * plus every slice cut from it. Meshes, clips and textures already own what they need by then.
+ */
+function releaseModelFile(gltf: GLTF): void {
+  const { extensions, cache, json } = gltf.parser as unknown as {
+    extensions: Record<string, { body?: ArrayBuffer | null } | undefined>
+    cache: { remove(key: string): void }
+    json: { buffers?: unknown[]; bufferViews?: unknown[] }
+  }
+  const binary = extensions.KHR_binary_glTF
+  if (binary) binary.body = null
+  json.buffers?.forEach((_, index) => cache.remove(`buffer:${index}`))
+  json.bufferViews?.forEach((_, index) => cache.remove(`bufferView:${index}`))
 }
