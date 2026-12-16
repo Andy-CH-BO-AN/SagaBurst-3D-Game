@@ -87,6 +87,8 @@ export interface CoopGamePort {
   readonly markVisualArrow: (arrow: ArrowProjectile) => void
   /** Guest: whether a body here can be on screen, from this frame's camera. Without it every mirror is posed every frame. */
   readonly bodyInView?: (position: THREE.Vector3, radius: number) => boolean
+  /** Host: its own body stands in for a guest's and is not shown. */
+  readonly hostBodyHidden?: boolean
   /** Scenes whose own loop never updates co-op puppets (Town, arena) let the host bridge do it. */
   readonly selfUpdatesPuppets?: boolean
   /** False where the scene has no shared projectile loop: projectile visuals are not mirrored. */
@@ -757,13 +759,7 @@ export class CoopHostMission {
       view.actorFrames.push({ id, x: p.x, y: p.y, z: p.z, yaw: npc.group.rotation.y, speed: npc.isMounted ? npc.mount!.movementSpeed : npc.networkMovementSpeed,
         action, flags, draw: action === 'bowAim' ? 1 : 0, hp: npc.hp, mountId: mountId(npc.mount) })
     }
-    const player = this.port.player
-    const avatarId = this.npcIds.ensure(this.hostAvatar as NPC).id
-    const feet = playerFeet(player)
-    const action = player.combatAnimationAction
-    view.actorFrames.push({ id: avatarId, x: feet.x, y: feet.y, z: feet.z, yaw: player.facingYaw,
-      speed: player.isMounted ? player.currentMount?.movementSpeed ?? 0 : this.playerSpeed(), action,
-      flags: playerActionFlags(this.port, action), draw: player.bowDrawRatio, hp: player.hp, mountId: mountId(player.isMounted ? player.currentMount : null) })
+    if (!this.port.hostBodyHidden) this.addHostAvatarFrame(view, mountId)
     for (const slot of this.slots.values()) {
       const { proxy, state } = slot
       if (!proxy || !state || !this.link.isPeer(slot.seat)) continue
@@ -771,6 +767,16 @@ export class CoopHostMission {
       view.partners.push({ slot, proxy, state, id: this.npcIds.ensure(proxy).id, mountId: own ? this.mountIds.ensure(own).id : null })
     }
     return view
+  }
+
+  private addHostAvatarFrame(view: HostWorldView, mountId: (mount: Mount | null | undefined) => number): void {
+    const player = this.port.player
+    const avatarId = this.npcIds.ensure(this.hostAvatar as NPC).id
+    const feet = playerFeet(player)
+    const action = player.combatAnimationAction
+    view.actorFrames.push({ id: avatarId, x: feet.x, y: feet.y, z: feet.z, yaw: player.facingYaw,
+      speed: player.isMounted ? player.currentMount?.movementSpeed ?? 0 : this.playerSpeed(), action,
+      flags: playerActionFlags(this.port, action), draw: player.bowDrawRatio, hp: player.hp, mountId: mountId(player.isMounted ? player.currentMount : null) })
   }
 
   private sendSpawns(slot: CoopGuestSlot, world: HostWorldView): void {
@@ -794,7 +800,7 @@ export class CoopHostMission {
     }
     const avatar = this.hostAvatarDescriptor()
     const avatarId = this.npcIds.ensure(this.hostAvatar as NPC).id
-    if (avatar.key !== slot.hostAvatarKey) {
+    if (!this.port.hostBodyHidden && avatar.key !== slot.hostAvatarKey) {
       slot.hostAvatarKey = avatar.key
       actors.push({ id: avatarId, hp: this.port.player.hp, avatar: true, d: avatar.d })
     }

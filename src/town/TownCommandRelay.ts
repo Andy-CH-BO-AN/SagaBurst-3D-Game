@@ -1,0 +1,230 @@
+import * as THREE from 'three'
+import type { ArmyCommandController, ArmyCommandTarget } from '../battle/ArmyCommandController'
+import type { ArmyHudMember, ArmyHudMemberState, ArmyHudRoster, ArmyHudUnitType } from '../battle/ArmyCommandHudRoster'
+import type { BattleFormationKind } from '../battle/BattleFormation'
+import type { BattleFormationMode } from '../battle/BattleFormationRuntime'
+import { matchesArmyCommandTarget, squadCommandTarget, type SquadIdentity } from '../battle/CommandTarget'
+import { FormationController, type FormationCommandResult, type FormationPlacementKind } from '../battle/FormationController'
+import type { TacticalOrder } from '../battle/TacticalOrder'
+import type { FourGateHudSource } from '../career/FourGateDefenseHudModel'
+import type { CoopMessage, CoopSession } from '../coop/CoopLink'
+import type { NPC } from '../world/NPC'
+
+/**
+ * The player's command menu runs in the page that draws the battle; the battle itself runs in a worker.
+ * Menu choices travel to the worker's own command controller, so every rule stays the single-player one,
+ * and the army's roster, orders and the siege score travel back.
+ */
+
+const REPORT_SECONDS = .25
+
+type RelayOrder = Exclude<TacticalOrder, 'formation'> | 'dismiss' | 'dissolve'
+type RelayCommand =
+  | { kind: 'order'; target: ArmyCommandTarget; order: RelayOrder }
+  | { kind: 'place'; target: ArmyCommandTarget; placement: FormationPlacementKind; point: number[]; forward: number[] }
+  | { kind: 'start' }
+  /** The page just started listening: it needs everyone, not changes. */
+  | { kind: 'sync' }
+type WireMember = [id: string, squadId: SquadIdentity, state: ArmyHudMemberState, order: TacticalOrder | null, unitType: ArmyHudUnitType | null]
+type WireChange = [index: number, state: ArmyHudMemberState, order: TacticalOrder | null]
+interface ArmyReport {
+  context: number
+  /** Everyone, when the army itself changed; otherwise only `changes`. */
+  members?: WireMember[]
+  changes: WireChange[]
+  formations: Array<[target: ArmyCommandTarget, kind: BattleFormationKind, mode: BattleFormationMode]>
+  labels: Array<[target: ArmyCommandTarget, label: string]>
+  enabled: boolean
+  hud?: FourGateHudSource
+}
+
+export interface CommandRelayHostPort {
+  commands(): ArmyCommandController | undefined
+  formation(): FormationController | undefined
+  roster(): ArmyHudRoster
+  enabled(): boolean
+  targetLabel(target: ArmyCommandTarget): string | undefined
+  hud(): FourGateHudSource | undefined
+  startBattle(): void
+}
+
+/** Battle side: carries out the page's commands and reports the army back. */
+export class CommandRelayHost {
+  private readonly queue: RelayCommand[] = []
+  private readonly unsubscribe: () => void
+  private contextId: string | null = null
+  private context = 0
+  private sent: ArmyHudMember[] = []
+  private elapsed = Infinity
+
+  constructor(private readonly port: CommandRelayHostPort, private readonly link: CoopSession) {
+    this.unsubscribe = link.on('armyCommand', message => { this.queue.push(message.c as RelayCommand) })
+  }
+
+  /** Call where the scene reads its own command menu, so orders reach the same frame the menu would. */
+  update(dt: number): void {
+    const issued = this.queue.length > 0
+    for (const command of this.queue.splice(0)) {
+      if (!this.run(command)) this.link.send({ t: 'armyCommandRefused', kind: command.kind })
+    }
+    this.elapsed += dt
+    if (!issued && this.elapsed < REPORT_SECONDS) return
+    this.elapsed = 0
+    this.report(issued)
+  }
+
+  dispose(): void { this.unsubscribe() }
+
+  private run(command: RelayCommand): boolean {
+    if (command.kind === 'start') { this.port.startBattle(); return true }
+    if (command.kind === 'sync') { this.contextId = null; return true }
+    const commands = this.port.commands()
+    if (!commands || !this.port.enabled()) return false
+    if (command.kind === 'order') return commands.commandFrom(command.target, command.order)
+    return commands.placeFrom(command.target, command.placement, new THREE.Vector3(...command.point), new THREE.Vector3(...command.forward))
+  }
+
+  /** `all`: after a command, every order goes out, so the page never keeps one it only assumed. */
+  private report(all: boolean): void {
+    const roster = this.port.roster(), formation = this.port.formation()
+    const changed = roster.contextId !== this.contextId || roster.members.length !== this.sent.length
+    if (changed) { this.contextId = roster.contextId; this.context++ }
+    const changes: WireChange[] = []
+    if (!changed) roster.members.forEach((member, index) => {
+      const before = this.sent[index]
+      if (all || before.state !== member.state || before.order !== member.order) changes.push([index, member.state, member.order ?? null])
+    })
+    this.sent = [...roster.members]
+    const squads = [...new Set(roster.members.map(member => member.squadId))]
+    const targets: ArmyCommandTarget[] = ['all', ...squads.map(squadCommandTarget)]
+    const report: ArmyReport = {
+      context: this.context, changes, enabled: this.port.enabled(),
+      ...(changed ? { members: roster.members.map((m): WireMember => [m.id, m.squadId, m.state, m.order ?? null, m.unitType ?? null]) } : {}),
+      formations: targets.flatMap(target => {
+        const live = formation?.battleFormationOf(target)
+        return live ? [[target, live.kind, live.mode] as ArmyReport['formations'][number]] : []
+      }),
+      labels: targets.flatMap(target => { const label = this.port.targetLabel(target); return label ? [[target, label] as [ArmyCommandTarget, string]] : [] }),
+      hud: this.port.hud(),
+    }
+    this.link.send({ t: 'army', a: report })
+  }
+}
+
+/** Page side: what the worker last said about the army, and the way to command it. */
+export class CommandRelayGuest {
+  /** Live list of the mirrors that stand for the commanded soldiers. */
+  readonly actors: NPC[] = []
+  enabled = false
+  hud?: FourGateHudSource
+  private readonly members = new Map<string, ArmyHudMember>()
+  private order: string[] = []
+  private context = -1
+  private formations = new Map<ArmyCommandTarget, { kind: BattleFormationKind; mode: BattleFormationMode }>()
+  private labels = new Map<ArmyCommandTarget, string>()
+  private snapshot: ArmyHudRoster = { contextId: 'relay', members: [] }
+  private readonly unsubscribe: Array<() => void>
+
+  constructor(private readonly link: CoopSession, private readonly mirrors: () => readonly NPC[],
+    onReport: () => void, onRefused: (kind: string) => void) {
+    this.unsubscribe = [
+      link.on('army', message => { this.apply(message); onReport() }),
+      link.on('armyCommandRefused', message => onRefused(String(message.kind))),
+    ]
+    this.send({ kind: 'sync' })
+  }
+
+  get roster(): ArmyHudRoster { return this.snapshot }
+  /** Stable, so the menu can hold it. */
+  readonly targetLabel = (target: ArmyCommandTarget): string | undefined => this.labels.get(target)
+  formationOf(target: ArmyCommandTarget): { kind: BattleFormationKind; mode: BattleFormationMode } | null { return this.formations.get(target) ?? null }
+  accepts(npc: NPC): boolean { return this.members.get(npc.combatantId)?.state === 'deployed' }
+
+  issue(target: ArmyCommandTarget, order: RelayOrder): void {
+    this.send({ kind: 'order', target, order })
+    // Shown at once; the worker's next report has the last word.
+    if (order === 'dismiss' || order === 'dissolve' || this.formations.has(target)) return
+    for (const member of this.members.values()) if (member.state === 'deployed' && matchesArmyCommandTarget(member, target)) member.order = order
+  }
+
+  place(target: ArmyCommandTarget, placement: FormationPlacementKind, aim: { point: THREE.Vector3; forward: THREE.Vector3 }, forms?: BattleFormationKind): void {
+    if (forms) this.formations.set(target, { kind: forms, mode: 'hold' })
+    this.send({ kind: 'place', target, placement, point: aim.point.toArray(), forward: aim.forward.toArray() })
+  }
+
+  startBattle(): void { this.send({ kind: 'start' }) }
+
+  dispose(): void { for (const off of this.unsubscribe) off() }
+
+  private send(c: RelayCommand): void { this.link.send({ t: 'armyCommand', c }) }
+
+  private apply(message: CoopMessage): void {
+    const report = message.a as ArmyReport
+    if (report.members) {
+      this.context = report.context
+      this.members.clear()
+      this.order = report.members.map(([id, squadId, state, order, unitType]) => {
+        this.members.set(id, { id, squadId, state, order: order ?? undefined, unitType: unitType ?? undefined })
+        return id
+      })
+    } else if (report.context !== this.context) return
+    for (const [index, state, order] of report.changes) {
+      const member = this.members.get(this.order[index])
+      if (member) { member.state = state; member.order = order ?? undefined }
+    }
+    this.snapshot = { contextId: `relay:${this.context}`, members: [...this.members.values()] }
+    this.formations = new Map(report.formations.map(([target, kind, mode]) => [target, { kind, mode }]))
+    this.labels = new Map(report.labels)
+    this.enabled = report.enabled
+    this.hud = report.hud
+    this.actors.length = 0
+    for (const npc of this.mirrors()) {
+      const member = this.members.get(npc.combatantId)
+      if (!member) continue
+      // The host regroups soldiers after they were created; the mirror follows its list.
+      if (typeof member.squadId === 'number') npc.setCommandSquad(member.squadId)
+      this.actors.push(npc)
+    }
+  }
+}
+
+/** The page's formation controller only aims: the worker owns every formation that comes of it. */
+export class RelayedFormationController extends FormationController {
+  relay?: CommandRelayGuest
+  private target: ArmyCommandTarget | null = null
+
+  override beginPlacement(target: ArmyCommandTarget, kind: FormationPlacementKind = 'gather'): void {
+    this.target = target
+    super.beginPlacement(target, kind)
+  }
+
+  override confirmPlacement(): FormationCommandResult {
+    const aim = this.placementAim, target = this.target
+    if (!aim || !target) return { accepted: false, count: 0, commandId: null, participants: [] }
+    const able = this.placingKind === 'gather' ? null : this.battleAvailability(target)
+    this.relay!.place(target, this.placingKind, aim, able && 'kind' in able ? able.kind : undefined)
+    this.cancelPlacement()
+    return { accepted: true, count: 0, commandId: null, participants: [] }
+  }
+
+  override battleFormationOf(target: ArmyCommandTarget): { kind: BattleFormationKind; mode: BattleFormationMode } | null {
+    return this.relay?.formationOf(target) ?? null
+  }
+
+  override commandBattleFormation(target: ArmyCommandTarget, order: 'attack' | 'charge' | 'defend' | 'follow'): 'accepted' | 'dissolved' | 'none' {
+    const live = this.battleFormationOf(target)
+    if (!live) return 'none'
+    // The caller goes on to issue this one as a normal charge; sending it here too would double it.
+    if (order === 'charge') return 'dissolved'
+    this.relay!.issue(target, order)
+    return 'accepted'
+  }
+
+  override dissolveBattleFormation(target: ArmyCommandTarget): boolean {
+    if (!this.battleFormationOf(target)) return false
+    this.relay!.issue(target, 'dissolve')
+    return true
+  }
+
+  override updateCompletion(): void {}
+}
