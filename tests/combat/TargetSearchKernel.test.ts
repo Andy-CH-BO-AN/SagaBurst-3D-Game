@@ -11,9 +11,20 @@ import {
   type DynamicObstaclePack,
 } from '../../src/combat/worker/ObstacleSnapshot'
 import {
+  CtrlSlot,
+  PROJ_CELL_SIZE,
+  PROJ_MAX_CANDIDATES,
+  ProjectileBroadPhaseKernel,
+  ShotScreenFlag,
+  TargetMetaFlag,
+  createSharedProjectileBuffers,
+  hashProjectileCell,
+} from '../../src/combat/worker/ProjectileBroadPhaseKernel'
+import {
   createSharedCollisionBuffers,
   createSharedTargetBuffers,
   isSharedArrayBufferAvailable,
+  isSyncSharedWorkerAvailable,
 } from '../../src/combat/worker/SharedBattleBuffers'
 import { TargetSearchKernel } from '../../src/combat/worker/TargetSearchKernel'
 import {
@@ -343,5 +354,76 @@ describe('TargetSearchKernel (Web Worker targeting & ballistic LOS)', () => {
     )
     expect(colBuf.outDeltaXZ[0]).toBeCloseTo(-0.3, 4)
     expect(colBuf.outDeltaXZ[2]).toBeCloseTo(0.3, 4)
+  })
+
+  it('screens clear vs obstacle/target/siege/terrain arrows with faction filtering in ProjectileBroadPhaseKernel', () => {
+    expect(isSyncSharedWorkerAvailable()).toBe(false)
+
+    const wall: ObstacleData = {
+      box: new THREE.Box3(new THREE.Vector3(10, 0, -2), new THREE.Vector3(12, 8, 2)),
+      isBarricade: false,
+    }
+    const pKernel = new ProjectileBroadPhaseKernel()
+    pKernel.obstacles.loadStatic(packStaticObstacles([wall], 7))
+
+    const buf = createSharedProjectileBuffers(1, 8, 8, 8, 8, 8, 4, 4, false)
+    buf.bucketHead.fill(-1)
+    buf.metaFloat[0] = 4
+    // Target 0 at (30, 14, 0) enemy foot, Target 1 at (31, 14, 0.5) enemy foot,
+    // Target 2 at (30.5, 14, 0) ally foot (must be skipped by ally arrow), Target 3 far away at (90, 14, 90)
+    const targets: [number, number, number, number, number][] = [
+      [30, 14, 0, 4, TargetMetaFlag.FOOT_ONLY | TargetMetaFlag.SIDE_ENEMY],
+      [31, 14, 0.5, 4, TargetMetaFlag.FOOT_ONLY | TargetMetaFlag.SIDE_ENEMY],
+      [30.5, 14, 0, 4, TargetMetaFlag.FOOT_ONLY | TargetMetaFlag.SIDE_ALLY],
+      [90, 14, 90, 4, TargetMetaFlag.FOOT_ONLY | TargetMetaFlag.SIDE_ENEMY],
+    ]
+    for (let ord = 0; ord < targets.length; ord++) {
+      const [x, y, z, r, meta] = targets[ord]
+      buf.targetXYZR[ord * 4] = x
+      buf.targetXYZR[ord * 4 + 1] = y
+      buf.targetXYZR[ord * 4 + 2] = z
+      buf.targetXYZR[ord * 4 + 3] = r
+      buf.targetMeta[ord] = meta
+      const b = hashProjectileCell(Math.floor(x / PROJ_CELL_SIZE), Math.floor(z / PROJ_CELL_SIZE))
+      buf.nextTarget[ord] = buf.bucketHead[b]
+      buf.bucketHead[b] = ord
+    }
+    buf.shotTargetMask.set([
+      TargetMetaFlag.SIDE_ALL,
+      TargetMetaFlag.SIDE_ALL,
+      TargetMetaFlag.SIDE_ENEMY | TargetMetaFlag.SIDE_OTHER,
+      TargetMetaFlag.SIDE_ALL,
+      TargetMetaFlag.SIDE_ALL,
+    ])
+    // Siege AABB at x=[46,54], y=[11,19], z=[-4,4]; practice target at (70, 5, 0)
+    buf.siegeBounds.set([46, 11, -4, 54, 19, 4])
+    buf.practiceCenters.set([70, 5, 0])
+
+    buf.shotSegments.set([
+      -20, 40, -20, -18, 40, -20,
+      8, 2, 0, 14, 2, 0,
+      28, 15.5, 0, 33, 15.5, 0,
+      44, 15, 0, 48, 15, 0,
+      69, 15, 0, 71, -5, 0,
+    ])
+    buf.ctrl[CtrlSlot.SHOT_COUNT] = 5
+    buf.ctrl[CtrlSlot.TARGET_COUNT] = 4
+    buf.ctrl[CtrlSlot.UNPLACED_COUNT] = 0
+    buf.ctrl[CtrlSlot.DYN_OBSTACLE_COUNT] = 0
+    buf.ctrl[CtrlSlot.SIEGE_COUNT] = 1
+    buf.ctrl[CtrlSlot.PRACTICE_COUNT] = 1
+    buf.ctrl[CtrlSlot.OBSTACLE_REVISION] = 7
+    buf.ctrl[CtrlSlot.UNBOUNDED_OBSTACLE] = 0
+
+    pKernel.screenRange(buf, 0, 5)
+    expect(buf.outFlags[0]).toBe(0)
+    expect(buf.outCandCounts[0]).toBe(0)
+    expect((buf.outFlags[1] & ShotScreenFlag.OBSTACLE) !== 0).toBe(true)
+    expect(buf.outFlags[2]).toBe(0)
+    expect(buf.outCandCounts[2]).toBe(2)
+    expect([buf.outCandIndices[2 * PROJ_MAX_CANDIDATES], buf.outCandIndices[2 * PROJ_MAX_CANDIDATES + 1]]).toEqual([0, 1])
+    expect((buf.outFlags[3] & ShotScreenFlag.SIEGE) !== 0).toBe(true)
+    expect((buf.outFlags[4] & ShotScreenFlag.TERRAIN) !== 0).toBe(true)
+    expect((buf.outFlags[4] & ShotScreenFlag.PRACTICE) !== 0).toBe(true)
   })
 })

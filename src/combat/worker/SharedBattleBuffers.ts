@@ -8,6 +8,19 @@ export function isSharedArrayBufferAvailable(): boolean {
   return typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated === true
 }
 
+/**
+ * Synchronous multi-core fork-join (`Atomics.wait`) is only legal inside a Web Worker
+ * (browsers throw a TypeError on the main Window thread) and requires cross-origin isolation.
+ */
+export function isSyncSharedWorkerAvailable(): boolean {
+  if (!isSharedArrayBufferAvailable()) return false
+  if (typeof Worker === 'undefined' || typeof Atomics === 'undefined' || typeof Atomics.wait !== 'function') {
+    return false
+  }
+  const scope = globalThis as { WorkerGlobalScope?: unknown }
+  return typeof scope.WorkerGlobalScope === 'function' && globalThis instanceof (scope.WorkerGlobalScope as new () => unknown)
+}
+
 export interface SharedTargetBuffers {
   readonly capacity: number
   readonly dynCapacity: number
