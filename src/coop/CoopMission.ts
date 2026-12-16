@@ -42,7 +42,8 @@ import { resolveEntityCollision, type ObstacleData } from '../world/Terrain'
 import { HERO_ASSETS } from '../world/HeroAssetCatalog'
 import { HumanoidAssetRegistry } from '../world/HumanoidAssetRegistry'
 import { prepareByzantineEquipment } from '../world/HighTierEquipment'
-import { gameplayNpcSpawns, type NpcSpawnBatch } from '../world/NpcSpawnScheduler'
+import { gameplayNpcSpawns, NPC_SPAWN_FRAME_BUDGET_MS, type NpcSpawnBatch } from '../world/NpcSpawnScheduler'
+import { MirrorReserve } from './MirrorReserve'
 import { followLocalOffset } from '../battle/FollowOrder'
 import type { TacticalOrder } from '../battle/TacticalOrder'
 import { parsePersonalSquad, type CareerPersonalSquadMember } from '../career/CareerPersonalSquad'
@@ -64,6 +65,12 @@ import { allegianceRimAttitude, type AllegianceRimAttitude } from '../rendering/
 import type { CombatAction } from '../world/CharacterCombatAnimator'
 
 /** What the co-op controllers may touch in a scene (Game, Town, arena); built with live getters. */
+/** Takes a freshly built body out of the scene it was built into. */
+function offScene<T extends { group: THREE.Object3D }>(body: T): T {
+  body.group.removeFromParent()
+  return body
+}
+
 export interface CoopGamePort {
   readonly scene: THREE.Scene
   readonly camera: THREE.Camera
@@ -85,6 +92,8 @@ export interface CoopGamePort {
   readonly registerMount: (mount: Mount) => void
   readonly unregisterMount: (mount: Mount) => void
   readonly markVisualArrow: (arrow: ArrowProjectile) => void
+  /** Host: bodies built but not in the world yet, so the guest can build its own ahead of their arrival. */
+  readonly reserves?: () => Iterable<{ npc: NPC; mount?: Mount }> | undefined
   /** Guest: whether a body here can be on screen, from this frame's camera. Without it every mirror is posed every frame. */
   readonly bodyInView?: (position: THREE.Vector3, radius: number) => boolean
   /** Host: its own body stands in for a guest's and is not shown. */
@@ -350,6 +359,7 @@ class CoopGuestSlot {
   /** Structure HP last sent to this guest, by structure key. */
   readonly sentStructureHp = new Map<string, number>()
   hostAvatarKey = ''
+  reservesSent = false
 
   constructor(readonly seat: number) {}
 
@@ -363,6 +373,7 @@ class CoopGuestSlot {
     this.sentPartnerMounts.clear()
     this.sentStructureHp.clear()
     this.hostAvatarKey = ''
+    this.reservesSent = false
   }
 }
 
@@ -618,6 +629,7 @@ export class CoopHostMission {
     const fire = this.fire
     this.fire = []
     for (const slot of ready) {
+      this.sendReserves(slot)
       this.sendSpawns(slot, world)
       this.sendRim(slot, world)
       this.sendSpare(slot, world)
@@ -779,6 +791,30 @@ export class CoopHostMission {
       flags: playerActionFlags(this.port, action), draw: player.bowDrawRatio, hp: player.hp, mountId: mountId(player.isMounted ? player.currentMount : null) })
   }
 
+  private describeMount(id: number, mount: Mount): SpawnMount {
+    const p = mount.group.position
+    return { id, type: mount.type, variant: mount.appearanceVariant, x: p.x, y: p.y, z: p.z, yaw: mount.group.rotation.y }
+  }
+
+  private describeActor(id: number, npc: NPC, slot: CoopGuestSlot): SpawnActor {
+    const d = npc.networkDescriptor, eq = npc.networkEquipment, p = npc.group.position
+    return { id, hp: npc.hp, ...(slot.squad.includes(npc) ? { own: true } : {}), ...(this.port.guestTarget?.(npc) ? { target: true } : {}), d: { ...d, x: p.x, z: p.z, y: undefined,
+      loadout: { ...d.loadout, meleeWeaponId: eq.melee, rangedWeaponId: eq.ranged, shieldId: eq.shield, mountId: null } } }
+  }
+
+  /** Sent once; each body keeps its wire id when it arrives as an ordinary spawn. */
+  private sendReserves(slot: CoopGuestSlot): void {
+    if (slot.reservesSent || !this.port.reserves) return
+    const actors: SpawnActor[] = [], mounts: SpawnMount[] = []
+    for (const { npc, mount } of this.port.reserves() ?? []) {
+      actors.push(this.describeActor(this.npcIds.ensure(npc).id, npc, slot))
+      if (mount) mounts.push(this.describeMount(this.mountIds.ensure(mount).id, mount))
+    }
+    if (!actors.length) return
+    slot.reservesSent = true
+    this.link.sendLarge({ t: 'reserve', actors, mounts })
+  }
+
   private sendSpawns(slot: CoopGuestSlot, world: HostWorldView): void {
     const actors: SpawnActor[] = [], mounts: SpawnMount[] = []
     const liveNpcs = new Set<number>(), liveMounts = new Set<number>(), livePartners = new Set<number>(), livePartnerMounts = new Set<number>()
@@ -786,17 +822,13 @@ export class CoopHostMission {
       liveMounts.add(id)
       if (slot.sentMounts.has(id)) continue
       slot.sentMounts.set(id, mount)
-      const p = mount.group.position
-      mounts.push({ id, type: mount.type, variant: mount.appearanceVariant, x: p.x, y: p.y, z: p.z, yaw: mount.group.rotation.y })
+      mounts.push(this.describeMount(id, mount))
     }
     for (const { id, npc, key } of world.npcs) {
       liveNpcs.add(id)
       if (slot.sentNpcs.get(id)?.key === key) continue
       slot.sentNpcs.set(id, { npc, key })
-      const d = npc.networkDescriptor, eq = npc.networkEquipment
-      const p = npc.group.position
-      actors.push({ id, hp: npc.hp, ...(slot.squad.includes(npc) ? { own: true } : {}), ...(this.port.guestTarget?.(npc) ? { target: true } : {}), d: { ...d, x: p.x, z: p.z, y: undefined,
-        loadout: { ...d.loadout, meleeWeaponId: eq.melee, rangedWeaponId: eq.ranged, shieldId: eq.shield, mountId: null } } })
+      actors.push(this.describeActor(id, npc, slot))
     }
     const avatar = this.hostAvatarDescriptor()
     const avatarId = this.npcIds.ensure(this.hostAvatar as NPC).id
@@ -1061,6 +1093,25 @@ export class CoopGuestMission {
   private readonly actors = new Map<number, MirrorActor>()
   private readonly mountsById = new Map<number, MirrorMount>()
   private readonly mountIdOf = new WeakMap<Mount, number>()
+  private readonly reserveMounts = new MirrorReserve<SpawnMount, Mount>(
+    spawn => offScene(this.buildMount(spawn)),
+    (mount, _announced, spawn) => {
+      this.port.scene.add(mount.group)
+      mount.relocateUnspawned(spawn.x, spawn.z)
+      mount.group.position.y = spawn.y
+      this.admitMount(spawn, mount)
+    })
+  private readonly reserveActors = new MirrorReserve<SpawnActor, NPC>(
+    spawn => offScene(NPC.fromNetworkDescriptor(this.port.scene, spawn.d)),
+    (npc, announced, spawn) => {
+      this.port.scene.add(npc.group)
+      npc.relocateUnspawned(spawn.d.x, spawn.d.z, spawn.d.y)
+      const { meleeWeaponId, rangedWeaponId, shieldId } = spawn.d.loadout ?? {}, was = announced.d.loadout
+      if (was?.meleeWeaponId !== meleeWeaponId || was?.rangedWeaponId !== rangedWeaponId || was?.shieldId !== shieldId) {
+        npc.reequipCoopMirror(meleeWeaponId ?? null, rangedWeaponId ?? null, shieldId ?? null)
+      }
+      this.admitActor(spawn, npc)
+    })
   private readonly actorIdOf = new WeakMap<NPC, number>()
   /** The host's rim attitude per wire id; outlives a mirror rebuilt for new equipment. */
   private readonly rimAttitudes = new Map<number, AllegianceRimAttitude>()
@@ -1096,6 +1147,10 @@ export class CoopGuestMission {
       link.on('launch', message => {
         const id = (message.payload as { id?: unknown } | null | undefined)?.id
         if (typeof id === 'string' && id === coopGuestLaunchId() && !this.ended) this.join()
+      }),
+      link.on('reserve', message => {
+        this.reserveMounts.announce((message.mounts as SpawnMount[] | undefined) ?? [])
+        this.reserveActors.announce((message.actors as SpawnActor[] | undefined) ?? [])
       }),
       link.on('spawn', message => this.applySpawns(message)),
       link.on('rim', message => this.applyRim(message.a)),
@@ -1178,6 +1233,8 @@ export class CoopGuestMission {
   dispose(): void {
     setDamageInterceptor(null)
     for (const off of this.unsubscribe) off()
+    this.reserveActors.dispose()
+    this.reserveMounts.dispose()
     this.siege?.dispose()
     this.siege = null
   }
@@ -1201,6 +1258,9 @@ export class CoopGuestMission {
 
   /** Guest replaces the NPC AI loop with this presentation pass. */
   updateWorld(dt: number): void {
+    const deadline = performance.now() + NPC_SPAWN_FRAME_BUDGET_MS
+    // Horses first: a rider whose horse is missing would be shown on foot.
+    if (this.reserveMounts.build(deadline)) this.reserveActors.build(deadline)
     const k = smoothing(dt)
     const camera = this.port.camera.position, inView = this.port.bodyInView
     const tick = ++this.tick
@@ -1280,19 +1340,13 @@ export class CoopGuestMission {
   }
 
   private applySpawns(message: CoopMessage): void {
-    for (const id of (message.goneNpcs as number[] | undefined) ?? []) { this.removeActor(id); this.rimAttitudes.delete(id); this.spared.delete(id) }
-    for (const id of (message.goneMounts as number[] | undefined) ?? []) this.removeMount(id)
+    for (const id of (message.goneNpcs as number[] | undefined) ?? []) { this.reserveActors.drop(id); this.removeActor(id); this.rimAttitudes.delete(id); this.spared.delete(id) }
+    for (const id of (message.goneMounts as number[] | undefined) ?? []) { this.reserveMounts.drop(id); this.removeMount(id) }
     for (const spawn of (message.mounts as SpawnMount[] | undefined) ?? []) {
-      if (this.mountsById.has(spawn.id)) continue
-      let type: MountType
-      try { type = mountTypeFromSave(spawn.type) } catch { continue }
-      const mount = new Mount(this.port.scene, type, spawn.x, spawn.z, spawn.y, spawn.variant as 0)
-      mount.coopPuppet = true
-      mount.group.rotation.y = spawn.yaw
-      this.mountsById.set(spawn.id, { mount, frame: null })
-      this.mountIdOf.set(mount, spawn.id)
-      this.port.mounts.push(mount)
-      this.port.registerMount(mount)
+      if (this.mountsById.has(spawn.id) || this.reserveMounts.arrive(spawn)) continue
+      let mount: Mount
+      try { mount = this.buildMount(spawn) } catch { continue }
+      this.admitMount(spawn, mount)
     }
     for (const spawn of (message.actors as SpawnActor[] | undefined) ?? []) {
       const previous = this.actors.get(spawn.id)
@@ -1303,28 +1357,46 @@ export class CoopGuestMission {
         previous.npc.reequipCoopMirror(meleeWeaponId ?? null, rangedWeaponId ?? null, shieldId ?? null)
         continue
       }
+      if (!previous && this.reserveActors.arrive(spawn)) continue
       this.removeActor(spawn.id)
       let npc: NPC
       try { npc = NPC.fromNetworkDescriptor(this.port.scene, spawn.d) } catch (error) { console.warn('[coop] could not mirror actor', error); continue }
-      npc.coopPuppet = true
-      // The host's body and the other guests keep the puppet rule (ally); world actors show the host's answer.
-      if (!spawn.avatar && !spawn.partner) npc.coopRimAttitude = this.rimAttitudes.get(spawn.id) ?? 'neutral'
-      if (spawn.hp < npc.maxHp) npc.takeFallDamage(Math.max(0, npc.maxHp - Math.max(1, spawn.hp)))
-      if (previous?.frame) npc.group.position.set(previous.frame.x, previous.frame.y, previous.frame.z)
-      this.actors.set(spawn.id, { npc, frame: previous?.frame ?? null, pending: 0 })
-      this.actorIdOf.set(npc, spawn.id)
-      if (spawn.target) this.targets.push(npc)
-      if (spawn.avatar) this.hostAvatar = npc
-      if (spawn.partner) this.partners.push(npc)
-      if (spawn.own) {
-        // Mirrors start following the guest, like the real members on the host.
-        npc.assignFollowTarget(this.port.player, this.ownSquad.length, followLocalOffset(this.ownSquad.length, npc.isMounted))
-        this.orderKeys.set(npc, this.orderKey(npc))
-        this.ownSquad.push(npc)
-      }
-      this.port.npcs.push(npc)
-      this.port.registerNpc(npc)
+      this.admitActor(spawn, npc, previous?.frame)
     }
+  }
+
+  private buildMount(spawn: SpawnMount): Mount {
+    return new Mount(this.port.scene, mountTypeFromSave(spawn.type), spawn.x, spawn.z, spawn.y, spawn.variant as 0)
+  }
+
+  private admitMount(spawn: SpawnMount, mount: Mount): void {
+    mount.coopPuppet = true
+    mount.group.rotation.y = spawn.yaw
+    this.mountsById.set(spawn.id, { mount, frame: null })
+    this.mountIdOf.set(mount, spawn.id)
+    this.port.mounts.push(mount)
+    this.port.registerMount(mount)
+  }
+
+  private admitActor(spawn: SpawnActor, npc: NPC, frame?: MirrorActor['frame']): void {
+    npc.coopPuppet = true
+    // The host's body and the other guests keep the puppet rule (ally); world actors show the host's answer.
+    if (!spawn.avatar && !spawn.partner) npc.coopRimAttitude = this.rimAttitudes.get(spawn.id) ?? 'neutral'
+    if (spawn.hp < npc.maxHp) npc.takeFallDamage(Math.max(0, npc.maxHp - Math.max(1, spawn.hp)))
+    if (frame) npc.group.position.set(frame.x, frame.y, frame.z)
+    this.actors.set(spawn.id, { npc, frame: frame ?? null, pending: 0 })
+    this.actorIdOf.set(npc, spawn.id)
+    if (spawn.target) this.targets.push(npc)
+    if (spawn.avatar) this.hostAvatar = npc
+    if (spawn.partner) this.partners.push(npc)
+    if (spawn.own) {
+      // Mirrors start following the guest, like the real members on the host.
+      npc.assignFollowTarget(this.port.player, this.ownSquad.length, followLocalOffset(this.ownSquad.length, npc.isMounted))
+      this.orderKeys.set(npc, this.orderKey(npc))
+      this.ownSquad.push(npc)
+    }
+    this.port.npcs.push(npc)
+    this.port.registerNpc(npc)
   }
 
   private applyRim(value: unknown): void {
