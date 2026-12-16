@@ -132,6 +132,7 @@ import { registerTownCombatDisplayName } from '../ui/CombatTargetDisplayName'
 import { CombatTargetHud } from '../ui/CombatTargetHud'
 import { CompassUI } from '../ui/CompassUI'
 import { FourGateDefenseHUD } from '../ui/FourGateDefenseHUD'
+import type { FourGateHudSource } from '../career/FourGateDefenseHudModel'
 import { DamageNumbers } from '../ui/DamageNumbers'
 import { EquipmentUI } from '../ui/EquipmentUI'
 import { HpBar } from '../ui/HpBar'
@@ -214,13 +215,14 @@ import { TownTutorialController } from './TownTutorialController'
 import { installTownStyles } from './TownUI'
 import { townWartimeHostile } from './TownWartime'
 import { TownWorld } from './TownWorld'
-import { coopSession } from '../coop/CoopLink'
+import { coopSession, type CoopSession } from '../coop/CoopLink'
 import { announceCoopScene, coopGuestCareerStorage, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
 import { commitCoopRaceAward, parseCoopRaceAward } from '../coop/CoopRaceAward'
 import { formatCoopTownResultNotice, parseCoopTownResult } from '../coop/CoopTownResult'
 import type { CombatDamageContext } from '../combat/CombatAttribution'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from '../coop/CoopMission'
 import { coopSiegePlacement } from '../coop/CoopSiegeMirror'
+import { CommandRelayGuest, CommandRelayHost, RelayedFormationController } from './TownCommandRelay'
 import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import { measureGpuRender } from '../debug/HeroBenchmarkRenderMetrics'
 import { countSkinnedMeshes, RenderSubmitProbe } from '../debug/RenderSubmitProbe'
@@ -412,6 +414,9 @@ export class TownScene {
   private fourGateHud?: FourGateDefenseHUD
   private fourGateHudElapsed = Infinity
   private commandRosterElapsed = Infinity
+  /** Set only when this scene simulates in a worker for another page, or draws for one (see startCommandRelay). */
+  private commandRelay?: CommandRelayHost
+  private relayedArmy?: CommandRelayGuest
   private commandRosterMissionId?: string
   private raceClockDt = 0
   private readonly preparationClock = new ActiveMissionClock()
@@ -1208,6 +1213,7 @@ export class TownScene {
       // The host reads every live actor in its Town; the guest only holds its mirrors.
       get npcs() { return guest ? town.coopGuestNpcs : NPC.live.collect(npc => inScene(npc.group), hostNpcs) },
       get mounts() { return guest ? town.coopGuestMounts : Mount.live.collect(mount => !mount.disposed && inScene(mount.group), hostMounts) },
+      get hostBodyHidden() { return Boolean(town.commandRelay) },
       arrows: this.coopVisualArrows, projectiles: true, selfUpdatesPuppets: true,
       // Guests bring their own squads into the host's Town missions (four-gate defense, field missions), not into peace.
       get guestSquad() { return town.coopMissionTakesGuestSquads() },
@@ -1403,6 +1409,64 @@ export class TownScene {
         },
       })
     this.commandSelectionMarker = new ArmyCommandSelectionMarker(this.scene, this.personalCommands)
+  }
+
+  /**
+   * One player, two copies of this scene: a worker's simulates (co-op host) and the page's draws (guest).
+   * The page's menu then commands the whole army there, and the simulation's player stands where the page's does.
+   */
+  startCommandRelay(): void {
+    const link = coopSession()
+    if (this.coopHost) {
+      this.commandRelay = new CommandRelayHost({
+        commands: () => this.personalCommands, formation: () => this.personalFormation,
+        roster: () => this.commandHudRoster(), enabled: () => this.commandsEnabled(),
+        targetLabel: target => this.personalCommandUI?.resolveSquadLabel(target),
+        hud: () => this.fourGateHudSource(),
+        startBattle: () => { if (this.defense instanceof CommanderFourGateDefenseController) this.defense.skipPreparation() },
+      }, link)
+      // Enemies face the page player's own stand-in; this one only leads followers.
+      this.player.spectatorOnly = true
+    } else if (this.coopGuest) this.bindRelayedCommands(link)
+  }
+
+  private bindRelayedCommands(link: CoopSession): void {
+    const faction = this.player.characterFaction
+    this.personalCommands?.close()
+    this.commandSelectionMarker?.dispose()
+    const ui = this.personalCommandUI ??= new ArmyCommandUI(faction, this.hud)
+    const army = this.relayedArmy = new CommandRelayGuest(link, () => this.coopGuestNpcs,
+      () => ui.setOfficialSquadLabel(army.targetLabel),
+      kind => ui.showFeedback(kind === 'place' ? '無法在此處列陣' : '命令沒有送達部隊'))
+    const formation = new RelayedFormationController(this.scene, this.camera, army.actors, this.world.terrainMesh,
+      this.world.obstacles, this.navigation, TOWN_NAVIGATION_BOUNDS)
+    formation.relay = army
+    this.personalFormation = formation
+    this.personalCommands = new ArmyCommandController(army.actors, faction, this.input, ui, formation,
+      (order, _target, issued) => {
+        const voice = commanderCommandVoice(order, issued)
+        if (voice) sound?.playCommanderCommand(faction, voice)
+      }, 'attack', null, this.inventory, 'squad', true, undefined, {
+        enabled: () => army.enabled && !this.player.dead && !this.panel && !this.equipment.visible,
+        accepts: npc => army.accepts(npc),
+        beforeIssue: (order, target) => { if (order !== 'formation') army.issue(target, order); return true },
+        issue: (order, target) => {
+          if (order === 'follow' || order === 'dismiss') this.playMissionVoice(order)
+          army.issue(target, order as Exclude<typeof order, 'formation'>)
+          return true
+        },
+      }, () => army.roster)
+    this.commandSelectionMarker = new ArmyCommandSelectionMarker(this.scene, this.personalCommands)
+  }
+
+  /** Relay host: this scene's own player stands where the page's does, so Follow and formations trail it. */
+  private leadFromRelayedPlayer(): void {
+    const seat = coopSession().peers[0], body = seat === undefined ? null : this.coopHost?.proxyOf(seat)
+    if (!body) return
+    const yaw = body.group.rotation.y
+    this.player.group.position.copy(body.combatPosition)
+    this.player.group.position.y += PLAYER_FOOT_OFFSET
+    this.player.faceDirection(Math.sin(yaw), Math.cos(yaw))
   }
 
   /** Guest: the host went into the tutorial; services stay open on the guest's own save until it returns. */
@@ -2062,7 +2126,8 @@ export class TownScene {
       return
     }
     // The co-op guest has no equipment, command or service access in the host's Town.
-    if (this.coopGuest && ['KeyQ', 'KeyG', 'KeyH'].includes(e.code)) { e.preventDefault(); e.stopImmediatePropagation(); return }
+    if (this.relayedArmy && e.code === 'KeyH' && !e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); this.relayedArmy.startBattle(); return }
+    if (this.coopGuest && !(this.relayedArmy && e.code === 'KeyQ') && ['KeyQ', 'KeyG', 'KeyH'].includes(e.code)) { e.preventDefault(); e.stopImmediatePropagation(); return }
     if (this.player.dead) {
       if (['Tab', 'KeyE', 'KeyQ', 'KeyG'].includes(e.code)) { e.preventDefault(); e.stopImmediatePropagation() }
       return
@@ -5053,17 +5118,27 @@ export class TownScene {
     else if (!active && this.fourGateHud) { this.fourGateHud.dispose(); this.fourGateHud = undefined }
   }
   private updateFourGateHud(dt: number, active: boolean): void {
+    if (active && !this.fourGateHud && this.relayedArmy) {
+      this.syncFourGateHud(true)
+      this.compass?.dispose()
+      this.compass = new CompassUI(this.camera, this.fourGateHud!.element)
+    }
     this.syncFourGateHud(active)
     // 4 Hz：倒數與人數對掃視足夠，且避免每幀掃描全部 NPC。
-    if (!this.fourGateHud || !(this.defense instanceof CommanderFourGateDefenseController)) return
+    if (!this.fourGateHud) return
     this.fourGateHudElapsed += dt
     if (this.fourGateHudElapsed < 0.25) return
     this.fourGateHudElapsed = 0
+    const source = this.relayedArmy ? this.relayedArmy.hud : this.fourGateHudSource()
+    if (source) this.fourGateHud.update(source)
+  }
+  private fourGateHudSource(): FourGateHudSource | undefined {
+    if (!(this.defense instanceof CommanderFourGateDefenseController)) return undefined
     const gates = this.world.gates
-    this.fourGateHud.update(this.defense.hudSource(Boolean(this.spectator) || this.player.dead, id => {
+    return this.defense.hudSource(Boolean(this.spectator) || this.player.dead, id => {
       const gate = gates.get(id)
       return gate ? { state: gate.state, hpRatio: gate.damageable.hpRatio } : undefined
-    }))
+    })
   }
 
   private veteranMissionHud(): string {
@@ -5084,6 +5159,7 @@ export class TownScene {
       return
     }
     this.synchronizeCommandActors()
+    if (this.commandRelay) { this.leadFromRelayedPlayer(); this.commandRelay.update(dt); return }
     if (this.commandsEnabled()) {
       // 4 Hz: head counts are for a glance; a new mission must reset command state at once.
       const missionId = (this.profile.activeMission ?? this.profile.activeOutpostMission)?.id
@@ -5341,7 +5417,7 @@ export class TownScene {
       return
     }
     const presentationStart = devProf ? performance.now() : 0
-    separateLocalPlayerFromPeers(this.player, this.coopHost?.guestProxies ?? this.coopGuest?.peerBodies ?? [],
+    if (!this.commandRelay) separateLocalPlayerFromPeers(this.player, this.coopHost?.guestProxies ?? this.coopGuest?.peerBodies ?? [],
       this.player.currentMount?.isFlyingMount ? this.world.airspaceObstacles : this.world.obstacles)
     // Lance hits suppress mount impact only for that simulation frame, as in Game.
     // Clear after all Career impact checks so subsequent guarded riding can hit again.
@@ -5389,7 +5465,7 @@ export class TownScene {
           this.mission.remainingEnemies,
         )
       : ''
-    const compactDefense = this.profile.activeMission?.kind === 'commander-four-gate-defense' && !this.coopGuest
+    const compactDefense = this.coopGuest ? Boolean(this.relayedArmy?.hud) : this.profile.activeMission?.kind === 'commander-four-gate-defense'
     const faction = this.sceneContext.worldFaction === 'viking' ? 'viking' : 'roman'
     if (this.retirementFinale?.active) {
       const seconds = Math.ceil(this.retirementFinale.remainingSeconds)
@@ -5536,6 +5612,8 @@ export class TownScene {
     sound?.updateEagleWingbeats([])
     if (this.disposed) return
     // Moving to another co-op scene announces itself; leaving Career entirely is announced by returnHome.
+    this.commandRelay?.dispose(); this.commandRelay = undefined
+    this.relayedArmy?.dispose(); this.relayedArmy = undefined
     this.coopHost?.dispose(false); this.coopHost = undefined
     this.coopGuest?.dispose(); this.coopGuest = undefined
     for (const off of this.coopUnsubscribe.splice(0)) off()

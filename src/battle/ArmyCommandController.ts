@@ -9,7 +9,8 @@ import {
 import type { TacticalOrder } from './TacticalOrder'
 import { armyHudCountSummary, armyHudUnitSummary, armyHudUnitType, countArmyHudRoster, type ArmyHudRoster } from './ArmyCommandHudRoster'
 import { ArmyCommandUI, type ArmyCommandHudEntry, type ArmyCommandHudOrder } from '../ui/ArmyCommandUI'
-import type { FormationCommandAssignment, FormationController, FormationPlacementKind } from './FormationController'
+import type { Vector3 } from 'three'
+import type { FormationCommandAssignment, FormationCommandResult, FormationController, FormationPlacementKind } from './FormationController'
 import { battleFormationUnavailableLabel, type BattleFormationKind } from './BattleFormation'
 import type { InventoryManager } from '../rpg/InventoryManager'
 import {
@@ -276,16 +277,7 @@ export class ArmyCommandController {
       } else if (confirmed) {
         const target = this.selectedTarget
         if (!target) return
-        const kind = this.formation.placingKind
-        const result = this.formation.confirmPlacement((participants, assignments) =>
-          this.commandAuthority?.beforeIssue?.('formation', target, participants, assignments) ?? true)
-        if (result.accepted) {
-          for (const npc of result.participants) npc.releaseOutpostRampartGarrison?.()
-          this._setFormationDesiredOrders(this.selectedTarget, result.participants, result.commandId)
-          this.onCommandIssued?.('formation', this.selectedTarget ?? undefined, kind)
-          const battle = kind !== 'gather' ? this.formation.battleFormationOf(target)?.kind : undefined
-          if (result.participants.length) this.onAccepted?.({ order: 'formation', target, participantCount: result.participants.length, battleKind: battle })
-          this.ui.showFeedback(`${this._targetLabel(this.selectedTarget)} → ${battle === 'testudo' ? '龜甲陣' : battle === 'circle' ? '圓陣' : battle === 'wedge' ? '錐形陣' : '集合'}`)
+        if (this._acceptPlacement(target, this.formation.placingKind, this.formation.confirmPlacement(this._claimPlacement(target)))) {
           this._closeSubmenu()
         } else {
           this.ui.showFeedback('無法在此處列陣')
@@ -386,6 +378,48 @@ export class ArmyCommandController {
     }
   }
 
+  private _claimPlacement(target: ArmyCommandTarget): Parameters<FormationController['confirmPlacement']>[0] {
+    return (participants, assignments) => this.commandAuthority?.beforeIssue?.('formation', target, participants, assignments) ?? true
+  }
+
+  private _acceptPlacement(target: ArmyCommandTarget, kind: FormationPlacementKind, result: FormationCommandResult): boolean {
+    if (!result.accepted) return false
+    for (const npc of result.participants) npc.releaseOutpostRampartGarrison?.()
+    this._setFormationDesiredOrders(target, result.participants, result.commandId)
+    this.onCommandIssued?.('formation', target, kind)
+    const battle = kind !== 'gather' ? this.formation?.battleFormationOf(target)?.kind : undefined
+    if (result.participants.length) this.onAccepted?.({ order: 'formation', target, participantCount: result.participants.length, battleKind: battle })
+    this.ui.showFeedback(`${this._targetLabel(target)} → ${battle === 'testudo' ? '龜甲陣' : battle === 'circle' ? '圓陣' : battle === 'wedge' ? '錐形陣' : '集合'}`)
+    return true
+  }
+
+  /** Runs an order chosen in another view's menu, by this menu's own rules. Whether anyone took it up. */
+  commandFrom(target: ArmyCommandTarget, order: Exclude<TacticalOrder, 'formation'> | 'dismiss' | 'dissolve'): boolean {
+    this.close()
+    if (order === 'dissolve') return this._dissolveFormation(target)
+    this.selectedTarget = target
+    const accepted = this._issue(order)
+    this.close()
+    return accepted
+  }
+
+  /** The same for a formation placed in another view. */
+  placeFrom(target: ArmyCommandTarget, kind: FormationPlacementKind, point: Vector3, forward: Vector3): boolean {
+    this.close()
+    if (!this.formation || this.canIssueOrder && !this.canIssueOrder('formation')) return false
+    const accepted = this._acceptPlacement(target, kind, this.formation.placeAt(target, kind, point, forward, this._claimPlacement(target)))
+    this._renderUi()
+    return accepted
+  }
+
+  private _dissolveFormation(target: ArmyCommandTarget): boolean {
+    if (!this.formation?.dissolveBattleFormation(target)) return false
+    this._clearFormationDesiredOrders(target)
+    this._setDesiredOrder(target, 'defend')
+    this.ui.showFeedback(`${this._targetLabel(target)} → 解除陣型`)
+    return true
+  }
+
   private _openSubmenu(target: ArmyCommandTarget): void {
     if (!this.rosterCurrent) {
       this._syncRosterSelection()
@@ -468,10 +502,7 @@ export class ArmyCommandController {
     if (choice === null) return
     this.highlightedCommandIndex = choice - 1
     if (choice === maxChoice) {
-      if (!formation.dissolveBattleFormation(target)) { this.ui.showFeedback('目前沒有兵陣可解除'); return }
-      this._clearFormationDesiredOrders(target)
-      this._setDesiredOrder(target, 'defend')
-      this.ui.showFeedback(`${this._targetLabel(target)} → 解除陣型`)
+      if (!this._dissolveFormation(target)) { this.ui.showFeedback('目前沒有兵陣可解除'); return }
       this._closeSubmenu()
       return
     }
@@ -517,20 +548,20 @@ export class ArmyCommandController {
     return digitPressed || numpadPressed
   }
 
-  private _issue(order: TacticalOrder | 'dismiss'): void {
+  private _issue(order: TacticalOrder | 'dismiss'): boolean {
     const target = this.selectedTarget
-    if (!target) return
-    if (this.commandAuthority && !this.commandAuthority.enabled()) { this.close(); return }
+    if (!target) return false
+    if (this.commandAuthority && !this.commandAuthority.enabled()) { this.close(); return false }
 
     if (order !== 'dismiss' && order !== 'follow' && this.canIssueOrder && !this.canIssueOrder(order)) {
       this.ui.showFeedback(this.personalCommands ? '先下令「跟隨」，讓私兵跟上你。' : '部署階段：敵軍尚未進場')
       this._closeSubmenu()
-      return
+      return false
     }
 
     if (order === 'charge') {
       const reason = this._chargeUnavailableReason(target)
-      if (reason) { this.ui.showFeedback(`${this._targetLabel(target)}：${reason}`); return }
+      if (reason) { this.ui.showFeedback(`${this._targetLabel(target)}：${reason}`); return false }
     }
 
     // A live battle formation takes Attack / Charge / Defend / Follow as its own movement.
@@ -545,7 +576,7 @@ export class ArmyCommandController {
       const label = order === 'attack' ? '結陣推進' : order === 'defend' ? '結陣固守' : '結陣跟隨'
       this.ui.showFeedback(`${this._targetLabel(target)} → ${label}`)
       this._closeSubmenu()
-      return
+      return true
     }
     if ((this.personalCommands || this.commandAuthority) && (order === 'follow' || order === 'dismiss')) {
       const participantCount = this.npcs.filter(npc => !npc.dead && this._acceptsNpc(npc) && matchesArmyCommandTarget(npc, target)).length
@@ -554,14 +585,14 @@ export class ArmyCommandController {
         : this.personalCommands!.issue(order)
       if (!accepted) {
         this._closeSubmenu()
-        return
+        return false
       }
       this._clearFormationDesiredOrders(target)
       this._setDesiredOrder(target, order === 'dismiss' ? 'defend' : order)
       if (participantCount) this.onAccepted?.({ order, target, participantCount })
       this.ui.showFeedback(`${this._targetLabel(target)} → ${order === 'follow' ? '跟隨' : '收隊'}`)
       this._closeSubmenu()
-      return
+      return true
     }
 
     if (this.campaignFollowEnabled && order === 'follow') {
@@ -574,20 +605,20 @@ export class ArmyCommandController {
       if (recipients.length) this.onAccepted?.({ order, target, participantCount: recipients.length })
       this.ui.showFeedback(`${this._targetLabel(target)} → 跟隨`)
       this._closeSubmenu()
-      return
+      return true
     }
 
-    if (order === 'dismiss') return
+    if (order === 'dismiss') return false
     // Career authority can retain living but returning (non-commandable) NPCs.
     // Do not claim an order succeeded when every recipient is currently ineligible.
     if (this.commandAuthority && !this._hasCommandRecipients(target)) {
       this._closeSubmenu()
-      return
+      return false
     }
     const participants = this.npcs.filter(npc => !npc.dead && this._acceptsNpc(npc) && matchesArmyCommandTarget(npc, target))
     if (this.commandAuthority?.beforeIssue && !this.commandAuthority.beforeIssue(order, target, participants)) {
       this._closeSubmenu()
-      return
+      return false
     }
     this._clearFormationDesiredOrders(target)
     this._setDesiredOrder(target, order)
@@ -605,6 +636,7 @@ export class ArmyCommandController {
     if (participants.length) this.onAccepted?.({ order, target, participantCount: participants.length })
     this.ui.showFeedback(`${this._targetLabel(target)} → ${ORDER_LABELS[order]}`)
     this._closeSubmenu()
+    return true
   }
 
   postUpdate(): void {

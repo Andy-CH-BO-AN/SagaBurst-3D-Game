@@ -160,6 +160,27 @@ export class FormationController {
 
   setParticipantPolicy(policy: (npc: NPC) => boolean): void { this.participantPolicy = policy }
 
+  /** Where the shown placement would form up; null while it cannot. */
+  get placementAim(): { point: THREE.Vector3; forward: THREE.Vector3 } | null {
+    return this.placementTarget !== null && this.previewInitialized && !this.previewBlocked
+      ? { point: this.previewHitCenter.clone(), forward: this.previewForward.clone() } : null
+  }
+
+  /** Confirms a placement aimed in another view; slots are resolved here, by the same checks. */
+  placeAt(target: ArmyCommandTarget, kind: FormationPlacementKind, point: THREE.Vector3, forward: THREE.Vector3,
+    beforeAssign?: Parameters<FormationController['confirmPlacement']>[0]): FormationCommandResult {
+    this.cancelPlacement()
+    this.placementTarget = target
+    this.placementKind = kind
+    this.previewHitCenter.copy(point)
+    this.previewForward.copy(forward)
+    this.previewBlocked = true
+    this.previewInitialized = true
+    const result = this.confirmPlacement(beforeAssign)
+    this.cancelPlacement()
+    return result
+  }
+
   get isPlacementMode(): boolean { return this.placementTarget !== null }
 
   beginPlacement(target: ArmyCommandTarget, kind: FormationPlacementKind = 'gather'): void {
