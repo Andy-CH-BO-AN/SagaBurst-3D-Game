@@ -14,9 +14,14 @@ import type { Player } from '../player/Player'
 import type { SpatialGrid } from '../world/SpatialGrid'
 import { isElevatedSiegeOrFlyingTarget } from '../navigation/PursuitPolicy'
 import type { ChaseTargetCoordinator } from '../navigation/ChaseTargetCoordinator'
+import {
+  CAVALRY_FORWARD_CONE_COS,
+  CAVALRY_SEARCH_MAX,
+  cavalryScoreFactor,
+  scoreCavalryTargetWithForward,
+} from './CavalryTargetScore'
 
 export const CAVALRY_PASSTHROUGH_DURATION = 1.0 // seconds
-export const CAVALRY_FORWARD_CONE_COS = 0.2 // ~78° forward cone
 
 /**
  * Determines whether an actor is an eligible ground melee cavalry for continuous charge combat.
@@ -66,38 +71,6 @@ export function isTargetInForwardCone(
   return cosAngle >= minCos
 }
 
-function scoreCavalryTargetWithForward(
-  cx: number,
-  cz: number,
-  forwardX: number,
-  forwardZ: number,
-  tx: number,
-  tz: number,
-  isPassthrough: boolean,
-): number {
-  const dx = tx - cx
-  const dz = tz - cz
-  const distSq = dx * dx + dz * dz
-  if (distSq < 0.0001) return isPassthrough ? Infinity : 1000
-
-  const dist = Math.sqrt(distSq)
-  const dot = (forwardX * dx + forwardZ * dz) / dist
-
-  if (isPassthrough) {
-    // In pass-through, ignore targets behind or far to the sides
-    if (dot < CAVALRY_FORWARD_CONE_COS) return Infinity
-    return dist * (1.2 - 0.7 * dot)
-  }
-
-  // Normal charge selection:
-  if (dot > 0) {
-    return dist * (1.2 - 0.6 * dot)
-  }
-
-  // Targets behind are heavily penalized so forward enemies take precedence
-  return dist * (3.5 - 2.0 * dot)
-}
-
 /**
  * Scores potential charge targets. Prioritizes forward targets, penalizes rearward targets,
  * and strictly filters out rearward targets during the pass-through phase.
@@ -126,6 +99,8 @@ export function findCavalryChargeTarget(
   isHostile?: (a: any, b: any) => boolean,
   allNPCs?: NPC[],
   acceptsTarget: (target: NPC | Player) => boolean = () => true,
+  /** The worker's best-scoring hostile out to `CAVALRY_SEARCH_MAX`; only trusted inside this rider's own radius. */
+  precomputed: NPC | null = null,
 ): { position: THREE.Vector3; isDead: boolean; isPlayer: boolean; npc?: NPC } | null {
   const checkHostile = isHostile ?? ((a: any, b: any) => a?.faction !== b?.faction || a?.isFriendly !== b?.isFriendly)
   const cx = cavalry.combatPosition.x
@@ -135,7 +110,7 @@ export function findCavalryChargeTarget(
   const forwardZ = Math.cos(yaw)
   const priorityFn = cavalry.combatTargetPriority
   const allowedFn = cavalry.combatTargetAllowed
-  const minFactor = isPassthrough ? 0.5 : 0.6
+  const minFactor = cavalryScoreFactor(isPassthrough)
 
   let bestPriority = Infinity
   let bestScore = Infinity
@@ -161,7 +136,7 @@ export function findCavalryChargeTarget(
 
   // Candidate search radius: ensures player and nearby NPCs compete within a consistent, fair range.
   // When player is eligible, candidate range expands to cover the player (up to 120m) so NPCs closer than the player are not overlooked.
-  const searchRadius = Math.max(64, Math.min(120, canTargetPlayer ? playerDist + 10 : 64))
+  const searchRadius = Math.max(64, Math.min(CAVALRY_SEARCH_MAX, canTargetPlayer ? playerDist + 10 : 64))
 
   const evaluateCandidate = (candidate: NPC): void => {
     if (candidate === cavalry || candidate.dead || !acceptsTarget(candidate)) return
@@ -199,8 +174,14 @@ export function findCavalryChargeTarget(
     }
   }
 
+  if (precomputed && !priorityFn
+    && cavalry.combatPosition.distanceToSquared(precomputed.combatPosition) <= searchRadius * searchRadius) {
+    evaluateCandidate(precomputed)
+  }
   // Query nearby candidates from spatial grid
-  if (hostileNpcGrid) {
+  if (bestTarget !== null) {
+    // The worker has already been through the grid.
+  } else if (hostileNpcGrid) {
     if (!priorityFn && typeof hostileNpcGrid.visitNearbyRings === 'function') {
       hostileNpcGrid.visitNearbyRings(
         cavalry.combatPosition,

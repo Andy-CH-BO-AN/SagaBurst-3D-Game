@@ -3,6 +3,11 @@ import {
   type StaticObstacleSnapshot,
 } from './ObstacleSnapshot'
 import {
+  CAVALRY_SEARCH_MAX,
+  cavalryScoreFactor,
+  scoreCavalryTargetWithForward,
+} from '../../movement/CavalryTargetScore'
+import {
   ActorFlag,
   GATE_INDEX_NONE,
   SightState,
@@ -323,7 +328,7 @@ export class TargetSearchKernel {
   ): void {
     const {
       count, startIndex, endIndex, gateBreachedMask, obstacleRevision, dynObstacleCount,
-      posXYZ, flags, sectorAndGate, alertRange, currentTargetIdx, rangedSpeed, rangedMaxDist,
+      posXYZ, flags, sectorAndGate, queryValue, currentTargetIdx, rangedSpeed, rangedMaxDist,
       dynBounds, dynSubBoxStart, dynSubBoxCount, dynSubBoxes, dynMatrixIndex, dynMatrices,
     } = req
     this.enemyGrid.rebuild(count, posXYZ, flags, true)
@@ -356,7 +361,8 @@ export class TargetSearchKernel {
       const wantsTarget = (f & ActorFlag.QUERY_TARGET) !== 0
       const wantsNearest = (f & ActorFlag.QUERY_NEAREST_HOSTILE) !== 0
       const isRanged = (f & ActorFlag.RANGED) !== 0
-      if (!wantsTarget && !wantsNearest && !isRanged) continue
+      const wantsEagle = (f & ActorFlag.QUERY_EAGLE) !== 0
+      if (!wantsTarget && !wantsNearest && !isRanged && !wantsEagle) continue
 
       const local = i - startIndex
       const hostileGrid = (f & ActorFlag.FACTION_ENEMY) !== 0 ? this.townGrid : this.enemyGrid
@@ -399,7 +405,7 @@ export class TargetSearchKernel {
       }
 
       if (hostileGrid.isEmpty) {
-        if (wantsTarget) outTargets[local] = TARGET_RESULT_NONE
+        if (wantsTarget || wantsEagle) outTargets[local] = TARGET_RESULT_NONE
         outNearestDistSq[local] = Infinity
         if (isRanged && obstaclesReady) outVisibleRanged[local] = TARGET_RESULT_NONE
         continue
@@ -407,7 +413,7 @@ export class TargetSearchKernel {
 
       if (wantsTarget) {
         if ((f & ActorFlag.RAMPART_GARRISON) !== 0) {
-          const res = hostileGrid.findNearest(qx, qy, qz, posXYZ, flags, i, false, alertRange[i])
+          const res = hostileGrid.findNearest(qx, qy, qz, posXYZ, flags, i, false, queryValue[i])
           outTargets[local] = res.index
           outNearestDistSq[local] = res.distSq
         } else if ((f & ActorFlag.HAS_PRIORITY) !== 0) {
@@ -526,6 +532,16 @@ export class TargetSearchKernel {
         outNearestDistSq[local] = nearest.distSq
       }
 
+      if ((f & ActorFlag.QUERY_CHARGE) !== 0) {
+        // Nobody to charge leaves the wider fallback search to the main thread.
+        const charge = this.findChargeTarget(
+          qx, qy, qz, queryValue[i], (f & ActorFlag.PASSTHROUGH) !== 0, hostileGrid, posXYZ, flags,
+        )
+        outTargets[local] = charge === TARGET_RESULT_NONE ? TARGET_RESULT_FALLBACK : charge
+      } else if (wantsEagle) {
+        outTargets[local] = this.findEagleTarget(qx, qy, qz, queryValue[i], hostileGrid, posXYZ, flags)
+      }
+
       // Parallel ballistic LOS & visible alternate target scan for ranged units.
       if (isRanged && obstaclesReady) {
         const speed = rangedSpeed[i]
@@ -565,6 +581,55 @@ export class TargetSearchKernel {
         }
       }
     }
+  }
+
+  /** The best-scoring hostile on the ground within the widest charge search. */
+  private findChargeTarget(
+    qx: number, qy: number, qz: number, yaw: number, passthrough: boolean,
+    hostileGrid: NumericSpatialGrid, posXYZ: Float32Array, flags: Uint32Array,
+  ): number {
+    const forwardX = Math.sin(yaw)
+    const forwardZ = Math.cos(yaw)
+    const factor = cavalryScoreFactor(passthrough)
+    let best = TARGET_RESULT_NONE
+    let bestScore = Infinity
+    hostileGrid.visitNearbyRings(qx, qz, CAVALRY_SEARCH_MAX, cand => {
+      if ((flags[cand] & ActorFlag.ELEVATED_OR_FLYING) !== 0) return false
+      const base = cand * 3
+      const dx = posXYZ[base] - qx
+      const dy = posXYZ[base + 1] - qy
+      const dz = posXYZ[base + 2] - qz
+      const flatSq = dx * dx + dz * dz
+      if (flatSq + dy * dy > CAVALRY_SEARCH_MAX * CAVALRY_SEARCH_MAX) return false
+      if (flatSq >= .0001 && flatSq * factor * factor >= bestScore * bestScore) return false
+      const score = scoreCavalryTargetWithForward(qx, qz, forwardX, forwardZ, posXYZ[base], posXYZ[base + 2], passthrough)
+      if (score < bestScore) { bestScore = score; best = cand }
+      return false
+    }, () => bestScore / factor)
+    return best
+  }
+
+  /** Nearest airborne hostile in range, else the nearest one on the ground. */
+  private findEagleTarget(
+    qx: number, qy: number, qz: number, range: number,
+    hostileGrid: NumericSpatialGrid, posXYZ: Float32Array, flags: Uint32Array,
+  ): number {
+    let best = TARGET_RESULT_NONE
+    let bestSq = range * range + 1e-6
+    let bestAirborne = false
+    hostileGrid.visitNearbyRings(qx, qz, range, cand => {
+      const airborne = (flags[cand] & ActorFlag.AIRBORNE) !== 0
+      if (bestAirborne && !airborne) return false
+      const base = cand * 3
+      const dx = posXYZ[base] - qx
+      const dy = posXYZ[base + 1] - qy
+      const dz = posXYZ[base + 2] - qz
+      const dSq = dx * dx + dy * dy + dz * dz
+      if (dSq > range * range || airborne === bestAirborne && dSq >= bestSq) return false
+      best = cand; bestSq = dSq; bestAirborne = airborne
+      return false
+    })
+    return best
   }
 
   private findNearestVisibleRangedTarget(

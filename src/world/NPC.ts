@@ -21,7 +21,7 @@ import { applyEquipmentAttachment } from './EquipmentAttachmentContract'
 import * as THREE from 'three'
 import { ShieldState, ShieldCollider, WeaponSweep } from '../combat/ShieldBlocking'
 import { DeathFadeController, skipHiddenCorpseMatrices, skipMatrixWorldWhenHidden } from './DeathFade'
-import { BOW_RELEASE_WINDUP, FAR_RIDER_CLEARANCE, FAR_SIGHT_REUSE_SCALE, FAR_THOUGHT_DISTANCE, farThoughtInterval } from '../combat/FarThought'
+import { BOW_RELEASE_WINDUP, FAR_RIDER_CLEARANCE, FAR_SIGHT_REUSE_SCALE, FAR_THOUGHT_DISTANCE, LONGEST_FRAME, farThoughtInterval } from '../combat/FarThought'
 import { farBodyLook, type FarCrowdAnimation } from './FarCrowd'
 import { carryRigidVisual } from './RigidVisualCarry'
 import { HeldItemDrop } from './HeldItemDrop'
@@ -233,6 +233,8 @@ const NPC_DETOUR_STUCK_SECONDS = 0.75
 const NPC_DETOUR_FOOT_PROGRESS_DISTANCE = 0.25
 const NPC_DETOUR_MOUNTED_PROGRESS_DISTANCE = 0.45
 const NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES = 24
+/** Frames a blocked archer waits for the worker to name another target before searching himself. */
+const NPC_RANGED_SCAN_MAX_WAITS = 3
 /** A blocked melee pursuit first takes a hostile it can walk straight to within this reach. */
 const NPC_ADJACENT_RETARGET_RANGE = 8
 /** Grid buckets hold frame-start positions; search this much wider so a body that just crossed a cell is not missed. */
@@ -912,6 +914,7 @@ export class NPC {
   private readonly _attackSight = new RangedSightReuse()
   private readonly _chaseBlockerReuse = new RangedValueReuse<ObstacleData | null>()
   private _chaseRangedScanFrames = 0
+  private _chaseRangedScanWaits = 0
   private _adjacentRetargetFrames = 0
   private readonly _adjacentRetargetCandidates: NPC[] = []
   private _chaseRangedScanStaggered = false
@@ -3423,8 +3426,14 @@ export class NPC {
   }
 
   /** Eagle sensors keep the scene's hostile grid/mission policy, with a bounded 3D search. */
+  /** A charging rider still carrying on past the enemy he struck. */
+  get ridesThrough(): boolean { return this.cavalryPassthroughTimer > 0 }
+  /** How far a flying rider looks for prey. */
+  get eagleSearchRange(): number {
+    return this.hasActiveRangedWeapon ? Math.max(DETECTION_RADIUS, this.maxRangedAttackDistance) : DETECTION_RADIUS
+  }
   private _isEagleTargetInBounds(position: THREE.Vector3): boolean {
-    const range = this.hasActiveRangedWeapon ? Math.max(DETECTION_RADIUS, this.maxRangedAttackDistance) : DETECTION_RADIUS
+    const range = this.eagleSearchRange
     return Number.isFinite(position.x + position.y + position.z)
       && Math.abs(position.x) <= this.playableWorldBound && Math.abs(position.z) <= this.playableWorldBound
       && this.combatPosition.distanceToSquared(position) <= range * range
@@ -3432,7 +3441,7 @@ export class NPC {
 
   private _findEagleTarget(player: Player, allNPCs: NPC[], grid: SpatialGrid<NPC> | null):
     { position: THREE.Vector3; isDead: boolean; isPlayer: boolean; npc?: NPC } | null {
-    const range = this.hasActiveRangedWeapon ? Math.max(DETECTION_RADIUS, this.maxRangedAttackDistance) : DETECTION_RADIUS
+    const range = this.eagleSearchRange
     let nearest: NPC | null = null
     let distanceSq = range * range + 1e-6
     let playerTarget = false
@@ -3454,7 +3463,11 @@ export class NPC {
       if (!combatAllegiancesHostile(this, candidate) || !this._isEagleTargetInBounds(candidate.combatPosition)) return
       nearest = candidate; distanceSq = candidateDistanceSq; playerTarget = false; airborneTarget = airborne
     }
-    if (grid) grid.visitNearbyRings(this.combatPosition, range, consider)
+    const found = this._precomputedTargetNpc
+    const answered = grid !== null && this._precomputedTargetReady
+      && (found === null || combatAllegiancesHostile(this, found) && this._isEagleTargetInBounds(found.combatPosition))
+    if (answered) { if (found) consider(found) }
+    else if (grid) grid.visitNearbyRings(this.combatPosition, range, consider)
     else allNPCs.forEach(consider)
     const npc = nearest as NPC | null
     return playerTarget ? { position: playerPosition, isDead: false, isPlayer: true }
@@ -3522,7 +3535,10 @@ export class NPC {
         combatAllegiancesHostile,
         allNPCs,
         target => this._pursuitTargetAllowed(target),
+        this._precomputedTargetReady ? this._precomputedTargetNpc : null,
       )
+      // What the worker found was whom to charge, not who stands nearest.
+      this._precomputedTargetReady = false
       if (chargeTarget !== null) return chargeTarget
       if (this.cavalryPassthroughTimer > 0) return null
     }
@@ -3785,7 +3801,7 @@ export class NPC {
       && this._outerSiegeTierSafeFrames > 0 && !this.mount && this.onGround && this.currentHp > 0 && this.canArmOuterSiegeTier
     this._sightReuseScale = cameraDistance > FAR_THOUGHT_DISTANCE ? FAR_SIGHT_REUSE_SCALE : 1
     const interval = defer ? OFFSCREEN_SIEGE_STEP_INTERVAL
-      : this._farThoughtInterval(cameraDistance, inFrustum, this._savedStepSeconds + dt)
+      : this._farThoughtInterval(cameraDistance, inFrustum, this._savedStepSeconds + dt, visible)
     const step = this._offscreenSiegeCadence.advance(dt, interval)
     if (step === null) {
       this._savedStepSeconds += dt
@@ -3805,19 +3821,27 @@ export class NPC {
   }
 
   /**
-   * Seconds a far soldier may go between two thoughts; 0 keeps him on every frame. Swings, releases,
-   * stairs and anything falling are never stepped, nor is a visible body that is moving or a rider about to strike.
+   * Seconds a far soldier may go between two thoughts; 0 keeps him on every frame. Releases, stairs and
+   * anything falling are never stepped, nor is a visible body that is moving or swinging, or a rider about to strike.
    */
-  private _farThoughtInterval(cameraDistance: number, inFrustum: boolean, savedSeconds: number): number {
+  private _farThoughtInterval(cameraDistance: number, inFrustum: boolean, savedSeconds: number, visible: boolean): number {
     if (cameraDistance <= FAR_THOUGHT_DISTANCE || inFrustum && this._lastControlledSpeed !== 0
       || (this.mount ? !this._riderHasRoom : !this.onGround) || this.dead || this.currentHp <= 0 || this.isFalling || this.pendingFall.active
-      || this.siegeTransport || this.siegeEvacuation || this.layeredCombatMovement || this.animator.busy
+      || this.siegeTransport || this.siegeEvacuation || this.layeredCombatMovement
       || this.missionCombatTarget && typeof this.missionCombatTarget === 'object'
       || this._cachedTargetNpc?.dead || this._battleTargetNpc?.dead) return 0
+    if (this.animator.busy) return visible ? 0 : this._unseenSwingInterval(savedSeconds)
     if (this.state !== AIState.ATTACK) return farThoughtInterval(Infinity, savedSeconds)
     if (!this.hasActiveRangedWeapon) return farThoughtInterval(this.attackTimer, savedSeconds)
     return this.rangedCombatKind === 'bow'
       ? farThoughtInterval(this._rangedCooldown - BOW_RELEASE_WINDUP - this.attackTimer, savedSeconds) : 0
+  }
+
+  /** The blow itself is always simulated frame by frame, and the swing ends on the frame it would have. */
+  private _unseenSwingInterval(savedSeconds: number): number {
+    if (this.state !== AIState.ATTACK) return 0
+    const quiet = this.animator.quietSwingSeconds
+    return farThoughtInterval(this.animator.swingHasLanded ? quiet : quiet - LONGEST_FRAME, savedSeconds)
   }
 
   /** A rider chasing an enemy he is still well short of. */
@@ -4690,6 +4714,14 @@ export class NPC {
         // structure becomes a fallback target.
         let switchedToVisible = false
         if (--this._chaseRangedScanFrames <= 0) {
+          // The worker has him in its snapshot but not yet this target: its answer is a frame away.
+          if (this._precomputedSepReady && !this._precomputedVisibleRangedReady
+            && this._chaseRangedScanWaits < NPC_RANGED_SCAN_MAX_WAITS) {
+            this._chaseRangedScanWaits++
+            this._chaseRangedScanFrames = 0
+            return
+          }
+          this._chaseRangedScanWaits = 0
           if (!this._chaseRangedScanStaggered) {
             this._chaseRangedScanStaggered = true
             this._chaseRangedScanFrames = 1 + Math.floor(this._initialStaggerPhase * NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES)

@@ -42,7 +42,7 @@ interface WorkerSlot {
   posXYZ: Float32Array | null
   flags: Uint32Array | null
   sectorAndGate: Uint8Array | null
-  alertRange: Float32Array | null
+  queryValue: Float32Array | null
   currentTargetIdx: Int32Array | null
   rangedSpeed: Float32Array | null
   rangedMaxDist: Float32Array | null
@@ -112,7 +112,7 @@ export class CombatTargetWorkerPool {
   private stagingPosXYZ = new Float32Array(0)
   private stagingFlags = new Uint32Array(0)
   private stagingSectorAndGate = new Uint8Array(0)
-  private stagingAlertRange = new Float32Array(0)
+  private stagingQueryValue = new Float32Array(0)
   private stagingCurrentTargetIdx = new Int32Array(0)
   private stagingRangedSpeed = new Float32Array(0)
   private stagingRangedMaxDist = new Float32Array(0)
@@ -169,7 +169,7 @@ export class CombatTargetWorkerPool {
         posXYZ: null,
         flags: null,
         sectorAndGate: null,
-        alertRange: null,
+        queryValue: null,
         currentTargetIdx: null,
         rangedSpeed: null,
         rangedMaxDist: null,
@@ -334,7 +334,7 @@ export class CombatTargetWorkerPool {
     const posXYZ = this.stagingPosXYZ
     const flags = this.stagingFlags
     const sectorAndGate = this.stagingSectorAndGate
-    const alertRange = this.stagingAlertRange
+    const queryValue = this.stagingQueryValue
     const currentTargetIdx = this.stagingCurrentTargetIdx
     const rangedSpeed = this.stagingRangedSpeed
     const rangedMaxDist = this.stagingRangedMaxDist
@@ -418,7 +418,7 @@ export class CombatTargetWorkerPool {
       const isRampart = actor.isTownRampartGarrisonActive
       if (isRampart) {
         f |= ActorFlag.RAMPART_GARRISON
-        alertRange[i] = actor.alertRange
+        queryValue[i] = actor.alertRange
       }
 
       const eligibleCavalry = isEligibleMeleeCavalry(
@@ -432,8 +432,19 @@ export class CombatTargetWorkerPool {
       if (!actor.hasMissionCombatTargetOverride && !isFlying && !eligibleCavalry) {
         f |= ActorFlag.QUERY_TARGET
       }
-      if (!isFlying) {
+      if (isFlying) {
+        if (actor.mount!.isAirborne) f |= ActorFlag.AIRBORNE
+        if (!actor.hasMissionCombatTargetOverride) {
+          f |= ActorFlag.QUERY_EAGLE
+          queryValue[i] = actor.eagleSearchRange
+        }
+      } else {
         f |= ActorFlag.QUERY_NEAREST_HOSTILE
+        if (eligibleCavalry && !hasPriority && !isRampart && !actor.hasMissionCombatTargetOverride) {
+          f |= ActorFlag.QUERY_CHARGE
+          if (actor.ridesThrough) f |= ActorFlag.PASSTHROUGH
+          queryValue[i] = actor.mount!.group.rotation.y
+        }
       }
 
       flags[i] = f
@@ -465,7 +476,7 @@ export class CombatTargetWorkerPool {
       const wPos = this.acquireFloat32(slot.posXYZ, count * 3)
       const wFlags = this.acquireUint32(slot.flags, count)
       const wSector = this.acquireUint8(slot.sectorAndGate, count)
-      const wAlert = this.acquireFloat32(slot.alertRange, count)
+      const wQueryValue = this.acquireFloat32(slot.queryValue, count)
       const wCurTarget = this.acquireInt32(slot.currentTargetIdx, count)
       const wSpeed = this.acquireFloat32(slot.rangedSpeed, count)
       const wMaxDist = this.acquireFloat32(slot.rangedMaxDist, count)
@@ -478,7 +489,7 @@ export class CombatTargetWorkerPool {
       slot.posXYZ = null
       slot.flags = null
       slot.sectorAndGate = null
-      slot.alertRange = null
+      slot.queryValue = null
       slot.currentTargetIdx = null
       slot.rangedSpeed = null
       slot.rangedMaxDist = null
@@ -492,7 +503,7 @@ export class CombatTargetWorkerPool {
       wPos.set(posXYZ.subarray(0, count * 3))
       wFlags.set(flags.subarray(0, count))
       wSector.set(sectorAndGate.subarray(0, count))
-      wAlert.set(alertRange.subarray(0, count))
+      wQueryValue.set(queryValue.subarray(0, count))
       wCurTarget.set(currentTargetIdx.subarray(0, count))
       wSpeed.set(rangedSpeed.subarray(0, count))
       wMaxDist.set(rangedMaxDist.subarray(0, count))
@@ -518,7 +529,7 @@ export class CombatTargetWorkerPool {
         posXYZ: wPos,
         flags: wFlags,
         sectorAndGate: wSector,
-        alertRange: wAlert,
+        queryValue: wQueryValue,
         currentTargetIdx: wCurTarget,
         rangedSpeed: wSpeed,
         rangedMaxDist: wMaxDist,
@@ -534,7 +545,7 @@ export class CombatTargetWorkerPool {
         wPos.buffer,
         wFlags.buffer,
         wSector.buffer,
-        wAlert.buffer,
+        wQueryValue.buffer,
         wCurTarget.buffer,
         wSpeed.buffer,
         wMaxDist.buffer,
@@ -577,7 +588,7 @@ export class CombatTargetWorkerPool {
       slot.posXYZ = res.posXYZ
       slot.flags = res.flags
       slot.sectorAndGate = res.sectorAndGate
-      slot.alertRange = res.alertRange
+      slot.queryValue = res.queryValue
       slot.currentTargetIdx = res.currentTargetIdx
       slot.rangedSpeed = res.rangedSpeed
       slot.rangedMaxDist = res.rangedMaxDist
@@ -636,7 +647,7 @@ export class CombatTargetWorkerPool {
       this.stagingPosXYZ = new Float32Array(cap * 3)
       this.stagingFlags = new Uint32Array(cap)
       this.stagingSectorAndGate = new Uint8Array(cap)
-      this.stagingAlertRange = new Float32Array(cap)
+      this.stagingQueryValue = new Float32Array(cap)
       this.stagingCurrentTargetIdx = new Int32Array(cap)
       this.stagingRangedSpeed = new Float32Array(cap)
       this.stagingRangedMaxDist = new Float32Array(cap)

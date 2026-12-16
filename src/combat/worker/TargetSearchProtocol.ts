@@ -38,6 +38,13 @@ export const ActorFlag = {
   QUERY_NEAREST_HOSTILE: 1 << 11,
   MOUNTED_HIGH: 1 << 12,
   HOLDS_RAMPART_FIRE: 1 << 13,
+  /** Mounted melee rider choosing whom to charge (`findCavalryChargeTarget`). */
+  QUERY_CHARGE: 1 << 14,
+  /** That rider is still riding through, so nobody behind him counts. */
+  PASSTHROUGH: 1 << 15,
+  /** Flying rider choosing whom to hunt (`NPC._findEagleTarget`). */
+  QUERY_EAGLE: 1 << 16,
+  AIRBORNE: 1 << 17,
 } as const
 
 export const GATE_INDEX_NONE = 0x0f
@@ -100,7 +107,8 @@ export interface TargetSearchWorkerRequest {
   readonly posXYZ: Float32Array
   readonly flags: Uint32Array
   readonly sectorAndGate: Uint8Array
-  readonly alertRange: Float32Array
+  /** Alert range for a rampart guard, heading for `QUERY_CHARGE`, search range for `QUERY_EAGLE`. */
+  readonly queryValue: Float32Array
   readonly currentTargetIdx: Int32Array
   readonly rangedSpeed: Float32Array
   readonly rangedMaxDist: Float32Array
@@ -131,7 +139,7 @@ export interface TargetSearchWorkerResponse {
   readonly posXYZ: Float32Array
   readonly flags: Uint32Array
   readonly sectorAndGate: Uint8Array
-  readonly alertRange: Float32Array
+  readonly queryValue: Float32Array
   readonly currentTargetIdx: Int32Array
   readonly rangedSpeed: Float32Array
   readonly rangedMaxDist: Float32Array
