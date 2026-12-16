@@ -1,6 +1,7 @@
 /** Guest entries for host scenes that are not Game battlefields (Town, duel arena, squad trial, prison break). */
 import { CareerProfileStore } from '../career/CareerProfileStore'
 import { TownScene } from '../town/TownScene'
+import { isWorkerBattleActive, preloadWorkerBattleHeroAssets, setWorkerBattleProgressHandler, terminateWorkerBattle, waitForWorkerBattleReady } from '../town/worker/WorkerBattleLaunch'
 import { showCoopGuestEnd } from './CoopLaunch'
 
 function loadingOverlay(text: string): { set(text: string): void; remove(): void } {
@@ -15,19 +16,32 @@ function loadingOverlay(text: string): { set(text: string): void; remove(): void
 
 /** The host's Town, built from the in-memory copy of the host's save installed by the launch. */
 export async function launchCoopGuestTown(container: HTMLElement): Promise<void> {
-  const loading = loadingOverlay('正在進入主機的城鎮…')
+  const workerBattle = isWorkerBattleActive()
+  const loading = loadingOverlay(workerBattle ? '正在部署攻守部隊與城防…' : '正在進入主機的城鎮…')
+  if (workerBattle) setWorkerBattleProgressHandler(text => loading.set(text))
   try {
     const profile = new CareerProfileStore().loadChecked().profile
     if (!profile) throw new Error('主機的生涯資料無法讀取')
     const ignore = (): void => {}
-    const town = await TownScene.create(container, profile, ignore, ignore, ignore, text => loading.set(text))
+    const heroPreload = workerBattle ? preloadWorkerBattleHeroAssets() : Promise.resolve()
+    const town = await TownScene.create(container, profile, ignore, ignore, ignore, text => {
+      if (!workerBattle) loading.set(text)
+    })
+    await Promise.all([heroPreload, workerBattle ? waitForWorkerBattleReady() : Promise.resolve()])
+    if (workerBattle) setWorkerBattleProgressHandler(undefined)
     loading.remove()
     if (import.meta.env.DEV) (window as unknown as { town?: TownScene }).town = town
     town.startCoopGuest()
+    if (workerBattle) town.startCommandRelay()
   } catch (error) {
+    if (workerBattle) {
+      setWorkerBattleProgressHandler(undefined)
+      terminateWorkerBattle()
+      sessionStorage.removeItem('sagaburst_coop_guest_launch')
+    }
     loading.remove()
     console.error('[coop] guest Town failed', error)
-    showCoopGuestEnd('無法載入主機的城鎮')
+    showCoopGuestEnd(workerBattle ? '無法載入守城戰鬥（請重新載入或加上 ?noworkerbattle 改用單機）' : '無法載入主機的城鎮')
   }
 }
 
