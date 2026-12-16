@@ -9,7 +9,7 @@ import { NpcSpawnScheduler } from '../../src/world/NpcSpawnScheduler'
 import { Faction } from '../../src/world/NPC'
 import type { NpcSpawnSpec } from '../../src/battle/BattleSpawner'
 import { careerRankFixture } from '../helpers/careerRankFixture'
-import { createCommanderFourGateDefenseRoster } from '../../src/career/CommanderFourGateDefenseRoster'
+import { commanderFourGateDefenseSlots } from '../../src/career/CommanderFourGateDefenseRoster'
 import { createFourGateDefenseProfile } from '../helpers/commanderFourGateDefenseFixture'
 import { fourGateDefenseRuntime } from '../helpers/fourGateDefenseRuntime'
 import { ActorDouble, asNpc, asPlayer, PlayerDouble, recordingActorFactory, residentSpec } from '../helpers/careerActorDoubles'
@@ -72,10 +72,11 @@ describe('Town gameplay deployment readiness', () => {
   it('builds four-gate attackers behind loading, out of the scene, and arrival places those same bodies', async () => {
     // Attackers with a saved body are restored, never prebuilt: saving all but a few riders and infantry
     // keeps the case to the bodies it checks (prebuilding one attacker or 900 is the same loop).
-    const profile = createFourGateDefenseProfile('PREPARING'), mission = profile.activeMission!, all = createCommanderFourGateDefenseRoster(mission.id, 'viking').all
-    const unsaved = [...all.filter(spec => spec.loadout?.mountId).slice(0, 9), ...all.filter(spec => !spec.loadout?.mountId).slice(0, 24)]
-    const unsavedIds = new Set(unsaved.map(spec => spec.actorId!))
-    for (const spec of all) if (!unsavedIds.has(spec.actorId!)) mission.fourGateDefense!.actors[spec.actorId!] = { status: 'deployed', hp: 100, position: { x: 0, y: 0, z: 0, yaw: 0 } }
+    const profile = createFourGateDefenseProfile('DEPLOYING'), mission = profile.activeMission!, slots = commanderFourGateDefenseSlots(mission.id)
+    const unsaved = [...slots.filter(slot => slot.role === 'heavy-cavalry').slice(0, 2), ...slots.filter(slot => slot.role !== 'heavy-cavalry').slice(0, 2)]
+    const unsavedIds = new Set(unsaved.map(slot => slot.actorId))
+    const saved = { status: 'deployed' as const, hp: 100, position: { x: 0, y: 0, z: 0, yaw: 0 } }
+    for (const slot of slots) if (!unsavedIds.has(slot.actorId)) mission.fourGateDefense!.actors[slot.actorId] = saved
     const h = fourGateDefenseRuntime(profile, { autoSave: false, prebuildAttackers: true })
     let frame = 0
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { queueMicrotask(() => cb(frame += 16)); return frame })
@@ -86,11 +87,11 @@ describe('Town gameplay deployment readiness', () => {
     const owner = h.controller as unknown as { roster: { all: NpcSpawnSpec[] }; materializeEnemy(spec: NpcSpawnSpec, crew: boolean): void }
     const specs = owner.roster.all.filter(spec => unsavedIds.has(spec.actorId!)), built = specs.map(spec => h.factory.actors.get(spec.actorId!)!)
     expect(progress).toHaveBeenLastCalledWith(unsaved.length, unsaved.length)
-    expect(all.filter(spec => !unsavedIds.has(spec.actorId!) && h.factory.actors.has(spec.actorId!))).toEqual([])
+    expect(slots.filter(slot => !unsavedIds.has(slot.actorId) && h.factory.actors.has(slot.actorId))).toEqual([])
     expect(built.every(actor => actor.group.parent === null && actor.relocations === 0)).toBe(true)
     expect(built.some(actor => actor.mount)).toBe(false)
     const riders = specs.filter(spec => spec.loadout?.mountId)
-    expect(riders).toHaveLength(9)
+    expect(riders).toHaveLength(2)
     expect(riders.every(spec => h.factory.mounts.get(spec.actorId!)!.group.parent === null)).toBe(true)
 
     // Arrival moves each spec to its planned point first; the first rider stays unplaced to check cleanup.
