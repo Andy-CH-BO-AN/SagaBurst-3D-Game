@@ -895,6 +895,7 @@ export class TownScene {
         hitNpc: (target, damage, method, source) => this.hitFieldNpc(target, damage, method, source),
         damagePlayer: (source, damage, method) => this.damagePlayerFromNpc(source, damage, method),
         coopPartners: () => this.coopPartners,
+        singlePlayerRelay: () => Boolean(this.commandRelay),
         isInFrustum: (position, radius = 6) => this.isPointInFrustum(position, radius),
         isHidden: position => this.horizon.hides(position, HIDDEN_BODY_RADIUS, HIDDEN_BODY_HEIGHT),
         gateBreachedMask: () => {
@@ -1790,6 +1791,7 @@ export class TownScene {
     this.keepCoopBorrowedMount()
     this.careerMounts.update(dt)
     this.updateCameraFrustum()
+    this.relayedArmy?.syncCamera(this.camera, dt)
     this.coopGuest!.updateWorld(dt)
     this.personalCommands?.postUpdate()
     this.updateCoopAwayStandIns(dt)
@@ -5499,7 +5501,9 @@ export class TownScene {
     if (ready) this.beginReadyFrame(dt)
     this.updatePlayerCommands(dt)
     this.updateSergeantReturnRetry(dt)
-    if (!this.spectator) this.orbit.update(this.input, dt, this.world.obstacles)
+    if (this.commandRelay?.applyCamera(this.camera)) {
+      // Page camera drives frustum and occlusion in single-player worker relay.
+    } else if (!this.spectator) this.orbit.update(this.input, dt, this.world.obstacles)
     if (!this.player.dead) this.player.update(dt, this.input, this.orbit.cameraYaw,
       this.orbit.getAimPoint(new THREE.Vector3()), this.player.currentMount?.isFlyingMount ? this.world.airspaceObstacles : this.world.obstacles, this.stamina,
       this.quiver, sound, this.inventory, this.skills.getRangedMultiplier(), ready && !this.fourGateCombatHeld)

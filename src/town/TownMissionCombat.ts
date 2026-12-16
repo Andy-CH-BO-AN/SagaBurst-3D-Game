@@ -100,6 +100,8 @@ interface TownCombatScene {
   fireNpc(origin: THREE.Vector3, direction: THREE.Vector3, kind: 'arrow' | 'pilum', source: NPC, lifecycle?: ProjectileFlightBudget): boolean | void
   /** Co-op host: the guests' bodies, targets for whoever is hostile to them; never updated here. */
   coopPartners?(): readonly NPC[]
+  /** Single-player worker relay: the one guest is this player, whose camera is mirrored into this scene. */
+  singlePlayerRelay?(): boolean
   isInFrustum?(position: THREE.Vector3, radius?: number): boolean
   /** Covered by walls or buildings although the camera points his way. */
   isHidden?(position: THREE.Vector3): boolean
@@ -1436,10 +1438,12 @@ export class TownMissionCombat {
     workerPool?.beginFrame(gateBreachedMask, obstacleRevision)
     this.escortTurn = 0
     // A co-op partner looks from elsewhere: bodies off this camera may be in plain view there.
+    // Single-player worker relay mirrors the page's camera directly, so single-player offscreen culling applies.
     const coopPartners = this.livingCoopPartners()
-    this.offscreenSiegeSteps = isFourGateCombat && coopPartners.length === 0
+    const singlePlayerRelay = Boolean(this.town.singlePlayerRelay?.())
+    this.offscreenSiegeSteps = isFourGateCombat && (singlePlayerRelay || coopPartners.length === 0)
     // Their bodies also keep the frame skipping below from freezing what they are looking at.
-    this.coopViewPoints = coopPartners.map(partner => partner.combatPosition)
+    this.coopViewPoints = singlePlayerRelay ? [] : coopPartners.map(partner => partner.combatPosition)
     const playerRef = this.town.player()
     const cameraPos = this.town.cameraPosition
     const playerPos = playerRef.combatPosition
