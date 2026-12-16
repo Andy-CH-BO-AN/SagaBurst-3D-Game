@@ -2738,8 +2738,10 @@ export class TownScene {
     if (uuid) {
       let root = this.feedbackObjects.get(uuid)
       if (root === undefined) {
-        // Walking the whole scene for a uuid is only left for structures; a battle strikes new mounts every frame.
-        root = this.feedbackMounts.find(uuid, mount => this.isInScene(mount.group))?.group ?? this.scene.getObjectByProperty('uuid', uuid) ?? null
+        // Walking the whole scene for a uuid stalls a battle for tens of milliseconds, so it is the last resort.
+        root = this.feedbackMounts.find(uuid, mount => this.isInScene(mount.group))?.group
+          ?? this.world.obstacles.find(obstacle => obstacle.damageable?.root.uuid === uuid)?.damageable!.root
+          ?? this.scene.getObjectByProperty('uuid', uuid) ?? null
         this.feedbackObjects.set(uuid, root)
       }
       if (!root?.parent) return false

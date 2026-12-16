@@ -225,8 +225,10 @@ export class CommanderFourGateDefenseController {
   get assault(): boolean { return false }
   get ready(): boolean { return Boolean(this.startedMissionId && this.spawnBatch?.status !== 'failed') }
   private get attackersReady(): boolean {
-    return Boolean(this.startedMissionId && this.fourGateSiege?.ready && this.spawnBatch
-      && this.spawnBatch.pending === 0 && (this.spawnBatch.ready || this.spawnBatch.status === 'pending'))
+    const batch = this.spawnBatch
+    // Asked many times a frame: a finished batch has nobody left to count.
+    return Boolean(this.startedMissionId && this.fourGateSiege?.ready && batch
+      && (batch.ready || batch.status === 'pending' && batch.pending === 0))
   }
   get combatEnabled(): boolean {
     return this.attackersReady && this.state?.attackStarted === true && this.phase === 'ATTACKING' && !this.active?.result

@@ -2500,6 +2500,7 @@ export class NPC {
 
   private _getElevatedRangedAimPoint(targetWorld: THREE.Vector3): THREE.Vector3 {
     const origin = this._tmpRangedOrigin
+    this.settlePose()
     if (this.bowVisual) this.bowVisual.getNockPosition(origin)
     else origin.copy(this.group.position).setY(this.group.position.y + 1.0)
 
@@ -4262,6 +4263,7 @@ export class NPC {
         const aimPoint = targetInfo
           ? this._getElevatedRangedAimPoint(targetInfo.position)
           : this.pendingPilumTarget
+        this.settlePose()
         origin.copy(this.bowGripPivot.getWorldPosition(origin))
         direction.copy(aimPoint).sub(origin).normalize()
         const accepted = onFireArrow(origin, direction, 'pilum')
