@@ -5,6 +5,7 @@ import { proceduralMaterial } from './ProceduralMaterials'
 import { DEFAULT_BOW_GRIP_PROFILE } from './BowAttachmentContract'
 import { equipmentDetail, equipmentLod2Proxy, equipmentShadowUntil } from './EquipmentVisualLODController'
 import { shareEquipmentGeometry } from './EquipmentGeometryRegistry'
+import { addAuthoredLod2Proxies } from './AuthoredEquipmentLod2'
 import { LANCE_RADIUS } from './EquipmentAttachmentContract'
 import { WEAPONS } from '../rpg/WeaponDatabase'
 import { createPaladinEquipment } from './PaladinEquipment'
@@ -311,15 +312,17 @@ function hangBannerByGravity(roll: THREE.Group, model: THREE.Object3D): void {
 }
 
 /** Gameplay frames exist at once; the real model joins this holder when loaded, unless the pivot was rebuilt meanwhile.
- * A failure leaves the holder empty, never another model. Actors only reach this once the item is usable. */
-function attachByzantineEquipment(id: ByzantineEquipmentId, pivot: THREE.Group, onModel?: (holder: THREE.Group, model: THREE.Group) => void): void {
+ * A failure leaves the holder empty, never another model. Actors only reach this once the item is usable.
+ * Returns the model when it was already loaded and placed synchronously. */
+function attachByzantineEquipment(id: ByzantineEquipmentId, pivot: THREE.Group, onModel?: (holder: THREE.Group, model: THREE.Group) => void): THREE.Group | undefined {
   const holder = equipmentDetail(new THREE.Group(), 1)
   holder.name = `${id}-holder`
   pivot.add(holder)
   const place = (model: THREE.Group) => { holder.add(model); onModel?.(holder, model) }
   const loaded = createByzantineEquipment(id)
-  if (loaded) { place(loaded); return }
+  if (loaded) { place(loaded); return loaded }
   requestByzantineEquipment(id).then(model => { if (holder.parent) place(model) }, () => {})
+  return undefined
 }
 
 /** Public builders share byte-identical rigid geometry across actors (EquipmentGeometryRegistry). */
@@ -981,25 +984,33 @@ export class WeaponMeshFactory {
     const eagleShield = shieldId === 'byzantine_eagle_shield_t5' || shieldId === 'centurion_aquila_shield_t4' || shieldId === 'viking_dragonward_shield_t4'
     if (shieldId === 'paladin_shield_t4' || shieldId === 'commander_shield_t5' || factionShield || eagleShield) {
       const commander = shieldId === 'commander_shield_t5'
-      if (eagleShield) attachByzantineEquipment(shieldId, pivot)
-      else pivot.add(equipmentDetail(factionShield ? createFactionShield(shieldId) : commander ? createT5Shield() : createPaladinEquipment('paladin_shield_t4'), 1))
-      const mats = highTierMaterials()
-      const isRound = shieldId === 'viking_berserker_shield_t5' || shieldId === 'viking_dragonward_shield_t4' || shieldId === 'byzantine_eagle_shield_t5'
-      const proxy = createSharedLod2ProxyMesh(
-        isRound ? 'high-tier-round-shield' : 'high-tier-scutum-shield',
-        () => isRound
-          ? new THREE.CylinderGeometry(0.41, 0.41, 0.052, 8)
-          : bendShieldGeometry(new THREE.BoxGeometry(0.56, 0.94, 0.05, 2, 2, 1), 0.56, 0.11),
-        shieldId === 'commander_shield_t5' || shieldId === 'paladin_shield_t4' ? mats.steel
-          : shieldId === 'byzantine_eagle_shield_t5' || shieldId === 'viking_dragonward_shield_t4' ? mats.blue : mats.bronze,
-      )
-      if (isRound) {
-        proxy.rotation.x = Math.PI / 2
-        proxy.position.z = 0.16
-      } else {
-        proxy.position.z = 0.14
+      let model: THREE.Group | undefined
+      if (eagleShield) model = attachByzantineEquipment(shieldId, pivot)
+      else {
+        model = factionShield ? createFactionShield(shieldId) : commander ? createT5Shield() : createPaladinEquipment('paladin_shield_t4')
+        pivot.add(equipmentDetail(model, 1))
       }
-      pivot.add(proxy)
+      // Far view (> 30 m): the GLB's own reduced triangles with its own textures. The generic
+      // silhouette stays only as a fallback (on-demand model still loading, or no authored LOD2).
+      if (!model || addAuthoredLod2Proxies(model, pivot) === 0) {
+        const mats = highTierMaterials()
+        const isRound = shieldId === 'viking_berserker_shield_t5' || shieldId === 'viking_dragonward_shield_t4' || shieldId === 'byzantine_eagle_shield_t5'
+        const proxy = createSharedLod2ProxyMesh(
+          isRound ? 'high-tier-round-shield' : 'high-tier-scutum-shield',
+          () => isRound
+            ? new THREE.CylinderGeometry(0.41, 0.41, 0.052, 8)
+            : bendShieldGeometry(new THREE.BoxGeometry(0.56, 0.94, 0.05, 2, 2, 1), 0.56, 0.11),
+          shieldId === 'commander_shield_t5' || shieldId === 'paladin_shield_t4' ? mats.steel
+            : shieldId === 'byzantine_eagle_shield_t5' || shieldId === 'viking_dragonward_shield_t4' ? mats.blue : mats.bronze,
+        )
+        if (isRound) {
+          proxy.rotation.x = Math.PI / 2
+          proxy.position.z = 0.16
+        } else {
+          proxy.position.z = 0.14
+        }
+        pivot.add(proxy)
+      }
       // Laurelguard's front is +Z, but its central rear is near Z=0 rather than
       // Paladin's +.13. Keep the original GLB axes and move only its rear grip.
       const gripZ = commander ? -.085 : .085
