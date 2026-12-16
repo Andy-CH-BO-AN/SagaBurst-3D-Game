@@ -23,15 +23,12 @@ it('assigns every native retirement humanoid exactly once and stops preparation 
     ]
     const formations = retirementAssaultFormations([...natives, ...excluded])!
     const actorIds = formations.flatMap(formation => formation.actorIds)
-    expect(actorIds).toHaveLength(237)
-    expect(new Set(actorIds).size).toBe(237)
+    // The planner refuses an incomplete Town, so the input is the whole roster; the rule is each native
+    // exactly once, not how many stand in each formation.
+    expect(new Set(actorIds).size).toBe(actorIds.length)
     expect(new Set(actorIds)).toEqual(new Set(natives.filter(actor => actor.role !== 'cat').map(actor => actor.id)))
     const ground = formations.filter(formation => formation.source === 'town-ground')
-    expect(ground).toHaveLength(8)
-    expect(ground.flatMap(formation => formation.actorIds)).toHaveLength(206)
     expect(ground.map(formation => formation.actorIds)).toEqual(commanderGateDefenseSlots().map(squad => squad.actorIds))
-    expect(formations.find(formation => formation.source === 'town-air')?.actorIds).toHaveLength(5)
-    expect(formations.find(formation => formation.source === 'native-guard')?.actorIds).toHaveLength(5)
     const auxiliary = formations.filter(formation => formation.source === 'auxiliary')
     expect(auxiliary.map(formation => formation.actorIds)).toEqual([
       [...Array.from({ length: 20 }, (_, index) => `civilian-${index}`), 'merchant'].sort(),

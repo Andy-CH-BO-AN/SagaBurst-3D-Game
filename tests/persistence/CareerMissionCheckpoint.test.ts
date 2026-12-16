@@ -104,13 +104,14 @@ describe('CareerMissionCheckpoint', () => {
     const gateOf = () => undefined
     const before = controller.hudSource(false, gateOf)
     expect(before.gates.map(gate => gate.id)).toEqual(['south'])
-    expect(before.enemyGroups.map(group => [group.key, group.total])).toEqual([['climbers', 400], ['vanguard', 300], ['archers', 190], ['heavy-cavalry', 30]])
+    // Group sizes are the roster's balance; the rule is that one archer's death counts only in the archers.
+    expect(before.enemyGroups.map(group => group.key)).toEqual(['climbers', 'vanguard', 'archers', 'heavy-cavalry'])
+    const alive = (groups: typeof before.enemyGroups) => Object.fromEntries(groups.map(group => [group.key, group.alive]))
+    const aliveBefore = alive(before.enemyGroups)
     const active = h.profile().activeMission!
     const archer = active.targetActorIds.find(id => id.endsWith(':south:archer:1'))!
     active.deadTargetActorIds = [...active.deadTargetActorIds ?? [], archer]
-    const after = controller.hudSource(false, gateOf).enemyGroups
-    expect(after.find(group => group.key === 'archers')!.alive).toBe(189)
-    expect(after.find(group => group.key === 'climbers')!.alive).toBe(400)
+    expect(alive(controller.hudSource(false, gateOf).enemyGroups)).toEqual({ ...aliveBefore, archers: aliveBefore.archers - 1 })
   })
 
   it('writes the latest Four-gate death snapshot on manual save and preserves the earlier save during regular frames', () => {
