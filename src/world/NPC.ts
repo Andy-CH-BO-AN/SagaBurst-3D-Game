@@ -1742,10 +1742,7 @@ export class NPC {
     if (this.selectedMeleeWeaponId !== this.heldMeleeWeaponId || this.selectedShieldId !== this.heldShieldId) this._adoptLoadedEquipment()
     const wantsRanged = frame.ranged && Boolean(this.rangedWeaponId)
     if (wantsRanged) this.arrows = Math.max(this.arrows, 1)
-    if (wantsRanged !== this.rangedActive && !this.animator.busy) {
-      if (wantsRanged) { this.rangedActive = true; this._restoreCombatReadyRangedVisual() }
-      else this._switchToMelee(false)
-    }
+    this._adoptPeerWeaponMode(wantsRanged)
     const shieldOn = this.shield.active && frame.shieldStowed !== true
     this.shield.shieldRaised = shieldOn && frame.shieldRaised
     this.shieldCollider.refreshVisibility()
@@ -1775,6 +1772,16 @@ export class NPC {
     // A player's put-away weapons stay out of its hands on the peer's screen too.
     if (frame.meleeStowed !== undefined) this.swordPivot.visible = !frame.meleeStowed && this.meleeWeaponId !== null && !this.rangedActive
     if (frame.shieldStowed !== undefined) this.shieldPivot.visible = shieldOn
+  }
+
+  /**
+   * Co-op mirror: take up the peer's weapon once its committed release or swing ends. A drawn bow
+   * is not committed, so putting the bow away also ends its aim; the peer did the same on its side.
+   */
+  private _adoptPeerWeaponMode(wantsRanged: boolean): void {
+    if (wantsRanged === this.rangedActive || this.animator.busy) return
+    if (wantsRanged) { this.rangedActive = true; this._restoreCombatReadyRangedVisual() }
+    else this._switchToMelee()
   }
 
   /** A mirror never takes the peer's hits itself, so a drop in its HP is what makes it flinch. */
