@@ -124,6 +124,7 @@ export class BattleStatsTracker {
     private readonly acceptEvent: (event: CombatEvent) => boolean = () => true,
     initialPlayerTotals: Partial<PlayerBattleStatsCheckpoint> = {},
     private readonly commandMerit?: PlayerCommandMeritPolicy,
+    private readonly isPlayerActorId?: (actorId: string) => boolean,
   ) {
     const value = (input: number | undefined): number => Number.isFinite(input) && (input ?? 0) > 0 ? input! : 0
     this.playerTotals = {
@@ -267,21 +268,22 @@ export class BattleStatsTracker {
     if (!this.acceptEvent(event)) return
     this.highlights.record(event)
     const meritEvent = this.commandMerit?.acceptsEvent?.(event) ?? true
-    const commandSource = event.source.actorType !== 'player' && this.commandMerit?.acceptsSource(event.source) && meritEvent
-    const officialSource = event.source.actorType !== 'player' && !commandSource
+    const isPlayerSource = event.source.actorType === 'player' || Boolean(this.isPlayerActorId?.(event.source.actorId))
+    const commandSource = !isPlayerSource && this.commandMerit?.acceptsSource(event.source) && meritEvent
+    const officialSource = !isPlayerSource && !commandSource
       && this.commandMerit?.official?.acceptsSource(event.source) && meritEvent
     const contribution = commandSource ? this.commandContribution : officialSource ? this.officialContribution : undefined
     const squadSource = this._sourceCountsForSquad(event.source, Boolean(commandSource), Boolean(officialSource))
     if (event.type === 'damage_applied') {
       if (contribution) contribution.damageDealt += event.appliedDamage
-      if (event.source.actorType === 'player') {
+      if (isPlayerSource) {
         this.playerTotals.damageDealt += event.appliedDamage
       }
       if (squadSource && event.source.squadId !== undefined) {
         this._squad(event.source.squadId).damageDealt += event.appliedDamage
       }
 
-      if (event.target.targetId === 'player') {
+      if (event.target.targetId === 'player' || Boolean(this.isPlayerActorId?.(event.target.targetId))) {
         this.playerTotals.damageTaken += event.appliedDamage
       }
       if (this._targetCountsForSquad(event.target) && event.target.squadId !== undefined && event.target.targetType !== 'mount') {
@@ -292,7 +294,7 @@ export class BattleStatsTracker {
 
     if (event.type === 'actor_killed') {
       if (contribution) contribution.kills++
-      if (event.source.actorType === 'player') this.playerTotals.kills++
+      if (isPlayerSource) this.playerTotals.kills++
       if (squadSource && event.source.squadId !== undefined) this._squad(event.source.squadId).kills++
       return
     }
@@ -301,7 +303,7 @@ export class BattleStatsTracker {
 
     if (event.type === 'structure_damaged') {
       if (contribution) contribution.structureDamage += event.appliedDamage
-      if (event.source.actorType === 'player') {
+      if (isPlayerSource) {
         this.playerTotals.structureDamage += event.appliedDamage
       }
       if (squadSource && event.source.squadId !== undefined) {
@@ -316,7 +318,7 @@ export class BattleStatsTracker {
         contribution.structuresDestroyed++
         if (gate) contribution.gateBreaches++
       }
-      if (event.source.actorType === 'player') {
+      if (isPlayerSource) {
         this.playerTotals.structuresDestroyed++
         if (gate) this.playerTotals.gateBreaches++
       }

@@ -917,6 +917,17 @@ export class CoopHostMission {
     return coopSiegeStructures(this.port.siegeRamps?.() ?? [], this.port.siegeGates?.() ?? new Map(), new Map(this.port.structures?.() ?? []))
   }
 
+  /** Push the latest siege ramp & gate wire state to every ready guest immediately (e.g. after KeyG gate toggle). */
+  flushSiegeNow(): void {
+    if (!this.port.siegeRamps && !this.port.siegeGates) return
+    const ready = [...this.slots.values()].filter(slot => slot.ready && this.link.isPeer(slot.seat))
+    if (!ready.length) return
+    this.siegeTimer = 0
+    const siege = coopSiegeWire(this.port.siegeRamps?.() ?? [], this.port.siegeGates?.() ?? new Map()) ?? null
+    if (!siege) return
+    for (const slot of ready) this.link.send({ t: 'siege', siege }, slot.seat)
+  }
+
   private siegeWire(dt: number): ReturnType<typeof coopSiegeWire> | null {
     if (!this.port.siegeRamps && !this.port.siegeGates) return null
     this.siegeTimer += dt
@@ -1180,7 +1191,8 @@ export class CoopGuestMission {
     this.join()
   }
 
-  private join(): void {
+  /** Re-announces guest readiness to the host (used when a background simulation worker finishes booting after the page). */
+  join(): void {
     this.link.send({ t: 'ready' })
     if (this.squadMembers.length) this.link.send({ t: 'guestSquad', members: this.squadMembers })
   }
@@ -1518,6 +1530,7 @@ export class CoopGuestMission {
 
   private sendState(dt: number): void {
     const player = this.port.player
+    if (player.spectatorOnly) return
     const p = playerFeet(player)
     if (dt > 0) this.speed = this.speed + (Math.hypot(p.x - this.lastPos.x, p.z - this.lastPos.z) / dt - this.speed) * Math.min(1, dt * 10)
     this.lastPos.set(p.x, p.y, p.z)

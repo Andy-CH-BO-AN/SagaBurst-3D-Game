@@ -1,88 +1,46 @@
+import { validateBattleConfig, type BattleConfig } from '../../battle/BattleConfig'
+import { isDefenseCampaignStageUnlocked } from '../../campaign/CampaignProgress'
+import { validateDefenseCampaignLaunchConfig, type DefenseCampaignLaunchConfig } from '../../campaign/DefenseCampaignLaunch'
 import type { CareerProfile } from '../../career/CareerProfile'
-import { CAREER_STORAGE_KEY, CareerProfileStore } from '../../career/CareerProfileStore'
-import { commanderFourGateHeroAssetIds } from '../../career/CommanderFourGateDefenseRoster'
+import { CareerProfileStore } from '../../career/CareerProfileStore'
+import { shouldResumeCareerTown } from '../../career/CareerResumeRouting'
 import type { CoopMessage } from '../../coop/CoopLink'
 import { COOP_PROTOCOL_VERSION } from '../../coop/CoopProtocol'
-import { HERO_ASSETS } from '../../world/HeroAssetCatalog'
-import { HumanoidAssetRegistry } from '../../world/HumanoidAssetRegistry'
+import {
+  WORKER_BATTLE_LAUNCH_ID,
+  WORKER_FALLBACK_ONCE_KEY,
+  buildWorkerBattlePeaceLocal,
+  getActiveWorkerSession,
+  setActiveWorkerSession,
+  shouldLaunchGameWorkerBattle,
+  shouldLaunchWorkerBattle,
+  terminateWorkerBattle,
+  type ActiveGameWorkerLaunch,
+  type ActiveWorkerSession,
+} from '../../worker/WorkerBattleState'
 
-export const WORKER_BATTLE_LAUNCH_ID = 'worker-battle'
+export {
+  GAME_WORKER_MIN_TOTAL_UNITS,
+  WORKER_BATTLE_LAUNCH_ID,
+  buildWorkerBattlePeaceLocal,
+  countBattleConfigUnits,
+  countDefenseCampaignUnits,
+  getActiveGameWorkerLaunch,
+  isWorkerBattleActive,
+  markWorkerBattleFallbackOnce,
+  preloadWorkerBattleHeroAssets,
+  setWorkerBattleProgressHandler,
+  shouldLaunchGameWorkerBattle,
+  shouldLaunchWorkerBattle,
+  terminateWorkerBattle,
+  waitForWorkerBattleReady,
+  type ActiveGameWorkerLaunch,
+  type GameWorkerBattleGateInput,
+  type WorkerBattleGateInput,
+} from '../../worker/WorkerBattleState'
+
 const GUEST_LAUNCH_KEY = 'sagaburst_coop_guest_launch'
 const COOP_LINK_KEY = 'sagaburst_coop_link'
-
-export interface WorkerBattleGateInput {
-  profile: Pick<CareerProfile, 'activeMission'> | null | undefined
-  townEntry: boolean
-  search: string
-  hasCoopLink: boolean
-  hasGuestLaunch: boolean
-  hasWindowCoop: boolean
-  supportsWorker: boolean
-}
-
-/** Single-player four-gate & full-siege missions run their simulation in a Web Worker by default. */
-export function shouldLaunchWorkerBattle(input: WorkerBattleGateInput): boolean {
-  if (!input.supportsWorker || !input.townEntry) return false
-  if (input.hasCoopLink || input.hasGuestLaunch || input.hasWindowCoop) return false
-  if (input.profile?.activeMission?.kind !== 'commander-four-gate-defense') return false
-  const query = new URLSearchParams(input.search)
-  if (query.has('noworkerbattle') || query.has('careerQa')) return false
-  return true
-}
-
-/** Strip `activeMission` from the Career save copy used to build the page's mirror Town scene. */
-export function buildWorkerBattlePeaceLocal(local: Record<string, string>): Record<string, string> {
-  const peace = { ...local }
-  const raw = peace[CAREER_STORAGE_KEY]
-  if (!raw) return peace
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>
-    const target = (parsed && typeof parsed === 'object' && parsed.profile && typeof parsed.profile === 'object'
-      ? parsed.profile : parsed) as Record<string, unknown> | null
-    if (target && 'activeMission' in target) {
-      delete target.activeMission
-      peace[CAREER_STORAGE_KEY] = JSON.stringify(parsed)
-    }
-  } catch { /* Keep raw bytes untouched if unparseable. */ }
-  return peace
-}
-
-interface ActiveWorkerSession {
-  worker: Worker
-  missionId: string
-  started: Promise<void>
-  onProgress?: (text: string) => void
-  lastProgress?: string
-}
-
-let activeSession: ActiveWorkerSession | null = null
-
-export function isWorkerBattleActive(): boolean {
-  return activeSession !== null
-}
-
-export function terminateWorkerBattle(): void {
-  if (!activeSession) return
-  try { activeSession.worker.terminate() } catch { /* ignore */ }
-  activeSession = null
-}
-
-export function setWorkerBattleProgressHandler(handler: ((text: string) => void) | undefined): void {
-  if (!activeSession) return
-  activeSession.onProgress = handler
-  if (handler && activeSession.lastProgress) handler(activeSession.lastProgress)
-}
-
-export async function preloadWorkerBattleHeroAssets(): Promise<void> {
-  if (!activeSession) return
-  const ids = commanderFourGateHeroAssetIds(activeSession.missionId)
-  await Promise.all(ids.map(id => HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[id].descriptor)))
-}
-
-export async function waitForWorkerBattleReady(): Promise<void> {
-  if (!activeSession) return
-  await activeSession.started
-}
 
 function snapshotStorage(storage: Storage): Record<string, string> {
   const out: Record<string, string> = {}
@@ -103,42 +61,75 @@ function hasExternalGuestLaunch(): boolean {
   return true
 }
 
-/**
- * Called at top-level startup before `coopSession().init()`.
- * When the stored Career is in a single-player four-gate defense, spins up the simulation worker,
- * installs the in-page `window.sagaburstCoop` postMessage bridge, and parks the peace launch payload.
- */
-export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise<boolean> {
-  if (activeSession) return true
-  const profile = new CareerProfileStore(localStorage).loadChecked().profile
-  const allowed = shouldLaunchWorkerBattle({
-    profile,
-    townEntry: sessionStorage.getItem(townEntryKey) === '1',
-    search: window.location.search,
-    hasCoopLink: sessionStorage.getItem(COOP_LINK_KEY) !== null,
-    hasGuestLaunch: hasExternalGuestLaunch(),
-    hasWindowCoop: Boolean((window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop),
-    supportsWorker: typeof Worker !== 'undefined',
-  })
-  if (!allowed || !profile?.activeMission) {
-    // A battle this tab ran earlier leaves its launch behind; startup would take it for a lost co-op room
-    // and clear the tab's way back into the town.
-    if (sessionStorage.getItem(GUEST_LAUNCH_KEY) !== null && !hasExternalGuestLaunch()) sessionStorage.removeItem(GUEST_LAUNCH_KEY)
-    return false
-  }
+function isNonGameWorkerStartupQuery(query: URLSearchParams): boolean {
+  return query.get('menu') === '1'
+    || query.get('training') === '1'
+    || query.get('freeride') === '1'
+    || query.has('devcombat')
+    || query.has('devmodels')
+    || query.has('damageabletest')
+    || query.has('campaignoutpost')
+    || query.has('bridgepreview')
+    || query.has('devbowqa')
+    || query.has('devhero')
+    || query.has('duelarena')
+    || query.has('townarchitecture')
+    || query.get('fourgatepreview') === '1'
+}
 
-  const local = snapshotStorage(localStorage)
-  const session = snapshotStorage(sessionStorage)
-  const peaceLocal = buildWorkerBattlePeaceLocal(local)
-  sessionStorage.setItem(GUEST_LAUNCH_KEY, JSON.stringify({
-    id: WORKER_BATTLE_LAUNCH_ID,
-    version: COOP_PROTOCOL_VERSION,
-    scene: 'town',
-    local: peaceLocal,
-    session,
-  }))
+function readStoredGameWorkerLaunch(profile: CareerProfile | null, townEntryKey: string): ActiveGameWorkerLaunch | null {
+  const query = new URLSearchParams(window.location.search)
+  if (isNonGameWorkerStartupQuery(query)) return null
+  const completedCareer = profile?.careerRetirement?.phase === 'completed'
+  const hasPendingCareer = !completedCareer && Boolean(
+    profile?.activeMission
+    || profile?.activeOutpostMission
+    || profile?.tutorial?.session
+    || shouldResumeCareerTown(profile, sessionStorage.getItem(townEntryKey) === '1'),
+  )
+  if (hasPendingCareer) return null
 
-  const worker = new Worker(new URL('./TownBattleWorker.ts', import.meta.url), { type: 'module' })
+  try {
+    const rawCampaign = sessionStorage.getItem('sagaburst_campaign_config_v2')
+    if (rawCampaign) {
+      const parsed = JSON.parse(rawCampaign) as DefenseCampaignLaunchConfig
+      const validation = validateDefenseCampaignLaunchConfig(parsed)
+      if (
+        validation.valid
+        && !parsed.careerMissionId
+        && !parsed.careerMissionKind
+        && !parsed.careerReliefPhase
+        && !parsed.careerVeteranOutpost
+        && !parsed.careerCommanderOutpost
+        && !parsed.careerPersonalSquad
+        && parsed.capabilities === undefined
+        && parsed.deploymentSeconds === undefined
+        && isDefenseCampaignStageUnlocked(parsed.defenderFaction, parsed.stageId)
+      ) {
+        return { campaignConfig: parsed }
+      }
+    }
+  } catch { /* ignore malformed campaign storage */ }
+
+  try {
+    const rawBattle = sessionStorage.getItem('sagaburst_battle_config_v2')
+    if (rawBattle) {
+      const parsed = JSON.parse(rawBattle) as BattleConfig
+      const validation = validateBattleConfig(parsed)
+      if (validation.valid && !parsed.careerEagleMissionId && !parsed.careerFelineMissionId) {
+        return { battleConfig: parsed }
+      }
+    }
+  } catch { /* ignore malformed battle storage */ }
+
+  return null
+}
+
+async function mountWorkerSession(
+  worker: Worker,
+  startPayload: unknown,
+  options: { missionId: string | null; gameLaunch?: ActiveGameWorkerLaunch },
+): Promise<void> {
   const heard = new Set<(frame: string | Uint8Array) => void>()
   const heardPosts = new Set<(message: CoopMessage, from: number) => void>()
   let resolveReady!: () => void
@@ -148,11 +139,17 @@ export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise
   const ready = new Promise<void>((res, rej) => { resolveReady = res; rejectReady = rej })
   const started = new Promise<void>((res, rej) => { resolveStarted = res; rejectStarted = rej })
 
-  const state: ActiveWorkerSession = { worker, missionId: profile.activeMission.id, started }
-  activeSession = state
+  const state: ActiveWorkerSession = {
+    worker,
+    missionId: options.missionId,
+    gameLaunch: options.gameLaunch,
+    started,
+  }
+  setActiveWorkerSession(state)
 
   worker.onerror = event => {
     const err = new Error(event.message || 'Worker 執行失敗')
+    console.error('[worker-battle] worker error:', err)
     rejectReady(err)
     rejectStarted(err)
   }
@@ -183,6 +180,7 @@ export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise
     if (data.started) { resolveStarted(); return }
     if (data.error) {
       const err = new Error(data.error)
+      console.error('[worker-battle] worker error:', data.error)
       rejectReady(err)
       rejectStarted(err)
     }
@@ -205,6 +203,93 @@ export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise
   window.addEventListener('pagehide', () => terminateWorkerBattle(), { once: true })
 
   await ready
-  worker.postMessage({ start: { local, session } })
-  return true
+  worker.postMessage({ start: startPayload })
+}
+
+/**
+ * Called at top-level startup before `coopSession().init()`.
+ * Spins up the simulation worker, installs the in-page `window.sagaburstCoop` postMessage bridge,
+ * and parks the guest launch payload for:
+ * - single-player Town four-gate / full-siege defense (`TownBattleWorker`)
+ * - single-player Custom Battle & Defense Campaign >= 300 units (`GameBattleWorker`)
+ */
+export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise<boolean> {
+  if (getActiveWorkerSession()) return true
+  if (sessionStorage.getItem(WORKER_FALLBACK_ONCE_KEY) !== null) {
+    sessionStorage.removeItem(WORKER_FALLBACK_ONCE_KEY)
+    if (sessionStorage.getItem(GUEST_LAUNCH_KEY) !== null && !hasExternalGuestLaunch()) {
+      sessionStorage.removeItem(GUEST_LAUNCH_KEY)
+    }
+    return false
+  }
+  const profile = new CareerProfileStore(localStorage).loadChecked().profile
+  const hasCoopLink = sessionStorage.getItem(COOP_LINK_KEY) !== null
+  const hasGuestLaunch = hasExternalGuestLaunch()
+  const hasWindowCoop = Boolean((window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop)
+  const supportsWorker = typeof Worker !== 'undefined'
+
+  const townAllowed = shouldLaunchWorkerBattle({
+    profile,
+    townEntry: sessionStorage.getItem(townEntryKey) === '1',
+    search: window.location.search,
+    hasCoopLink,
+    hasGuestLaunch,
+    hasWindowCoop,
+    supportsWorker,
+  })
+  if (townAllowed && profile?.activeMission) {
+    const local = snapshotStorage(localStorage)
+    const session = snapshotStorage(sessionStorage)
+    const peaceLocal = buildWorkerBattlePeaceLocal(local)
+    sessionStorage.setItem(GUEST_LAUNCH_KEY, JSON.stringify({
+      id: WORKER_BATTLE_LAUNCH_ID,
+      version: COOP_PROTOCOL_VERSION,
+      scene: 'town',
+      local: peaceLocal,
+      session,
+    }))
+    const worker = new Worker(new URL('./TownBattleWorker.ts', import.meta.url), { type: 'module' })
+    await mountWorkerSession(worker, { local, session }, { missionId: profile.activeMission.id })
+    return true
+  }
+
+  const gameLaunch = readStoredGameWorkerLaunch(profile, townEntryKey)
+  const gameAllowed = gameLaunch !== null && shouldLaunchGameWorkerBattle({
+    battleConfig: gameLaunch.battleConfig,
+    campaignConfig: gameLaunch.campaignConfig,
+    search: window.location.search,
+    hasCoopLink,
+    hasGuestLaunch,
+    hasWindowCoop,
+    supportsWorker,
+  })
+  if (gameAllowed && gameLaunch) {
+    const local = snapshotStorage(localStorage)
+    const session = snapshotStorage(sessionStorage)
+    sessionStorage.setItem(GUEST_LAUNCH_KEY, JSON.stringify({
+      id: WORKER_BATTLE_LAUNCH_ID,
+      version: COOP_PROTOCOL_VERSION,
+      scene: 'game',
+      config: { kind: 'worker-game' },
+      local,
+      session,
+    }))
+    const worker = new Worker(new URL('../../battle/worker/GameBattleWorker.ts', import.meta.url), { type: 'module' })
+    await mountWorkerSession(
+      worker,
+      {
+        local,
+        session,
+        ...(gameLaunch.battleConfig ? { battleConfig: gameLaunch.battleConfig } : {}),
+        ...(gameLaunch.campaignConfig ? { campaignConfig: gameLaunch.campaignConfig } : {}),
+      },
+      { missionId: null, gameLaunch },
+    )
+    return true
+  }
+
+  // A battle this tab ran earlier leaves its launch behind; startup would take it for a lost co-op room
+  // and clear the tab's way back into the town or menu.
+  if (sessionStorage.getItem(GUEST_LAUNCH_KEY) !== null && !hasExternalGuestLaunch()) sessionStorage.removeItem(GUEST_LAUNCH_KEY)
+  return false
 }

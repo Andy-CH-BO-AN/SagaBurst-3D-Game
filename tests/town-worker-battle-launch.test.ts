@@ -1,7 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createEmptyBattleConfig, type BattleConfig } from '../src/battle/BattleConfig'
+import { createDefaultDefensePlayerLoadout, type DefenseCampaignLaunchConfig } from '../src/campaign/DefenseCampaignLaunch'
 import { CAREER_STORAGE_KEY } from '../src/career/CareerProfileStore'
 import { MemoryStorage } from '../src/save/GameStorage'
-import { WORKER_BATTLE_LAUNCH_ID, buildWorkerBattlePeaceLocal, prepareWorkerBattleIfNeeded, shouldLaunchWorkerBattle } from '../src/town/worker/WorkerBattleLaunch'
+import {
+  WORKER_BATTLE_LAUNCH_ID,
+  buildWorkerBattlePeaceLocal,
+  countBattleConfigUnits,
+  countDefenseCampaignUnits,
+  prepareWorkerBattleIfNeeded,
+  shouldLaunchGameWorkerBattle,
+  shouldLaunchWorkerBattle,
+} from '../src/town/worker/WorkerBattleLaunch'
 
 describe('WorkerBattleLaunch routing and peace save copy', () => {
   it('enables worker simulation only for single-player four-gate missions and strips activeMission from the mirror save', () => {
@@ -55,5 +65,57 @@ describe('WorkerBattleLaunch routing and peace save copy', () => {
     }
     expect(await leftAfter(WORKER_BATTLE_LAUNCH_ID)).toBeNull()
     expect(await leftAfter('a-real-room')).not.toBeNull()
+  })
+
+  it('routes Custom Battle and Defense Campaign to GameBattleWorker only at >= 300 single-player units', () => {
+    const customConfig = (vikingCount: number, romanCount: number, spectator = false): BattleConfig => {
+      const cfg = createEmptyBattleConfig()
+      cfg.spectator = spectator
+      cfg.viking.viking_berserker = { 1: vikingCount, 2: 0, 3: 0, 4: 0, 5: 0 }
+      cfg.roman.roman_heavy_infantry = { 1: romanCount, 2: 0, 3: 0, 4: 0, 5: 0 }
+      return cfg
+    }
+    const campaignConfig = (stageId: DefenseCampaignLaunchConfig['stageId'], defenders: number): DefenseCampaignLaunchConfig => ({
+      type: 'defense',
+      defenderFaction: 'roman',
+      stageId,
+      defenderArmy: { roman_heavy_infantry: { 1: defenders, 2: 0, 3: 0 } },
+      playerLoadout: createDefaultDefensePlayerLoadout('roman'),
+    })
+    const base = {
+      search: '',
+      hasCoopLink: false,
+      hasGuestLaunch: false,
+      hasWindowCoop: false,
+      supportsWorker: true,
+    }
+
+    // 299 total (149 + 149 + 1 player) stays single-player; 300 total (150 + 149 + 1 player) enters worker.
+    expect(countBattleConfigUnits(customConfig(149, 149))).toBe(299)
+    expect(countBattleConfigUnits(customConfig(150, 149))).toBe(300)
+    expect(shouldLaunchGameWorkerBattle({ ...base, battleConfig: customConfig(149, 149) })).toBe(false)
+    expect(shouldLaunchGameWorkerBattle({ ...base, battleConfig: customConfig(150, 149) })).toBe(true)
+    // Spectator omits the player combatant: 150 + 149 = 299 stays single-player, 150 + 150 = 300 enters worker.
+    expect(shouldLaunchGameWorkerBattle({ ...base, battleConfig: customConfig(150, 149, true) })).toBe(false)
+    expect(shouldLaunchGameWorkerBattle({ ...base, battleConfig: customConfig(150, 150, true) })).toBe(true)
+
+    // Defense Campaign: Stage 6 with 90 defenders = 90 + 150 + 2 + 50 + 1 = 293 (< 300); Stage 7 with 90 defenders = 303 (>= 300).
+    expect(countDefenseCampaignUnits(campaignConfig(6, 90))).toBe(293)
+    expect(countDefenseCampaignUnits(campaignConfig(7, 90))).toBe(303)
+    expect(shouldLaunchGameWorkerBattle({ ...base, campaignConfig: campaignConfig(6, 90) })).toBe(false)
+    expect(shouldLaunchGameWorkerBattle({ ...base, campaignConfig: campaignConfig(7, 90) })).toBe(true)
+
+    // Opt-out, co-op, training, and Career standalone missions stay off the Custom/Campaign worker gate.
+    expect(shouldLaunchGameWorkerBattle({ ...base, search: '?noworkerbattle', battleConfig: customConfig(150, 150) })).toBe(false)
+    expect(shouldLaunchGameWorkerBattle({ ...base, hasCoopLink: true, battleConfig: customConfig(150, 150) })).toBe(false)
+    expect(shouldLaunchGameWorkerBattle({ ...base, trainingGround: true, battleConfig: customConfig(150, 150) })).toBe(false)
+    expect(shouldLaunchGameWorkerBattle({
+      ...base,
+      battleConfig: { ...customConfig(150, 150), careerFelineMissionId: 'm-feline' },
+    })).toBe(false)
+    expect(shouldLaunchGameWorkerBattle({
+      ...base,
+      campaignConfig: { ...campaignConfig(9, 90), careerMissionId: 'm-outpost' },
+    })).toBe(false)
   })
 })

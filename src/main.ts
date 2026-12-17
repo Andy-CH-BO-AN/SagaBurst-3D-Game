@@ -33,7 +33,16 @@ import { coopSession } from './coop/CoopLink'
 import { announceCoopHostAway, announceCoopLaunch, consumeCoopGuestLaunch, isCoopGuestLaunch, listenForCoopLaunch, showCoopGuestEnd } from './coop/CoopLaunch'
 import { mountCoopBadge, showCoopGuestWaiting, showCoopLobby } from './coop/CoopLobbyUI'
 import { enterCareerTown,recoverSettledStartupMissionReturn,TOWN_ENTRY_KEY } from './town/CareerTownEntry'
-import { prepareWorkerBattleIfNeeded, terminateWorkerBattle } from './town/worker/WorkerBattleLaunch'
+import {
+  getActiveGameWorkerLaunch,
+  isWorkerBattleActive,
+  markWorkerBattleFallbackOnce,
+  prepareWorkerBattleIfNeeded,
+  setWorkerBattleProgressHandler,
+  shouldLaunchGameWorkerBattle,
+  terminateWorkerBattle,
+  waitForWorkerBattleReady,
+} from './town/worker/WorkerBattleLaunch'
 import { markCareerMissionReturnToSergeant } from './town/SergeantReturn'
 import { BattleReferenceUI } from './ui/BattleReferenceUI'
 import { BattleSetupUI } from './ui/BattleSetupUI'
@@ -176,13 +185,30 @@ async function launchGame(
   try {
     // Let the overlay paint before cached assets lead into synchronous scene creation.
     await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    const workerBattle = isWorkerBattleActive()
+    if (workerBattle) setWorkerBattleProgressHandler(text => { loading.textContent = text })
     const game = await Game.create(container!, battleConfig, campaignConfig, text => { loading.textContent = text }, trainingGround, bridgeLaunch, tutorialLaunch)
+    if (workerBattle && game instanceof Game) {
+      await waitForWorkerBattleReady()
+      game.startCommandRelay()
+      setWorkerBattleProgressHandler(undefined)
+    }
     ;(window as unknown as { game: unknown }).game = game
     if (missionId && game instanceof Game) game.onCareerDeploymentError = error => handleCareerMissionError(missionId, error)
     loading.remove()
   } catch (error: unknown) {
     const e = error instanceof Error ? error : new Error(String(error))
+    setWorkerBattleProgressHandler(undefined)
     loading.remove()
+    if (isWorkerBattleActive()) {
+      console.error('[worker-battle] Game worker failed; falling back to single-player', e)
+      terminateWorkerBattle()
+      sessionStorage.removeItem('sagaburst_coop_guest_launch')
+      delete (window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop
+      markWorkerBattleFallbackOnce()
+      window.location.reload()
+      return
+    }
     if (e instanceof HorseAssetLoadError) {
       showCareerRecoveryError(e.message, () => { void launchGame(battleConfig, campaignConfig, trainingGround, bridgeLaunch, tutorialLaunch) }, '重試載入')
       return
@@ -236,7 +262,9 @@ async function bootstrap(): Promise<void> {
   listenForCoopLaunch()
   const coopLaunch = consumeCoopGuestLaunch(coop.isGuest)
   if (coopLaunch) {
-    if (coopLaunch.scene === 'game' && coopLaunch.config) await launchCareerCombat(coopLaunch.config)
+    const workerGame = isWorkerBattleActive() ? getActiveGameWorkerLaunch() : null
+    if (coopLaunch.scene === 'game' && workerGame) await launchGame(workerGame.battleConfig, workerGame.campaignConfig)
+    else if (coopLaunch.scene === 'game' && coopLaunch.config) await launchCareerCombat(coopLaunch.config)
     else if (coopLaunch.scene === 'town') await (await import('./coop/CoopGuestScenes')).launchCoopGuestTown(container!)
     else if (coopLaunch.scene === 'trial') await (await import('./coop/CoopGuestScenes')).launchCoopGuestTrial(container!)
     else if (coopLaunch.scene === 'prison') await (await import('./coop/CoopGuestScenes')).launchCoopGuestPrison(container!)
@@ -502,6 +530,17 @@ async function bootstrap(): Promise<void> {
         } catch (e) {
           console.warn('sessionStorage set error', e)
         }
+        if (shouldLaunchGameWorkerBattle({
+          campaignConfig: config,
+          search: window.location.search,
+          hasCoopLink: sessionStorage.getItem('sagaburst_coop_link') !== null,
+          hasGuestLaunch: isCoopGuestLaunch(),
+          hasWindowCoop: Boolean((window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop),
+          supportsWorker: typeof Worker !== 'undefined',
+        })) {
+          window.location.reload()
+          return
+        }
         await launchGame(undefined, config)
       },
       () => {
@@ -523,6 +562,17 @@ async function bootstrap(): Promise<void> {
           sessionStorage.setItem('sagaburst_battle_config_v2', JSON.stringify(config))
         } catch (e) {
           console.warn('sessionStorage set error', e)
+        }
+        if (shouldLaunchGameWorkerBattle({
+          battleConfig: config,
+          search: window.location.search,
+          hasCoopLink: sessionStorage.getItem('sagaburst_coop_link') !== null,
+          hasGuestLaunch: isCoopGuestLaunch(),
+          hasWindowCoop: Boolean((window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop),
+          supportsWorker: typeof Worker !== 'undefined',
+        })) {
+          window.location.reload()
+          return
         }
         await launchGame(config)
       },

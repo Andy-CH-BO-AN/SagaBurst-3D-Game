@@ -1,7 +1,7 @@
 /** Guest entries for host scenes that are not Game battlefields (Town, duel arena, squad trial, prison break). */
 import { CareerProfileStore } from '../career/CareerProfileStore'
 import { TownScene } from '../town/TownScene'
-import { isWorkerBattleActive, preloadWorkerBattleHeroAssets, setWorkerBattleProgressHandler, terminateWorkerBattle, waitForWorkerBattleReady } from '../town/worker/WorkerBattleLaunch'
+import { isWorkerBattleActive, preloadWorkerBattleHeroAssets, setWorkerBattleProgressHandler, terminateWorkerBattle, waitForWorkerBattleReady } from '../worker/WorkerBattleState'
 import { showCoopGuestEnd } from './CoopLaunch'
 
 function loadingOverlay(text: string): { set(text: string): void; remove(): void } {
