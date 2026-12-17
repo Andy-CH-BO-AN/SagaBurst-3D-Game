@@ -84,6 +84,8 @@ interface ArmyReport {
   formations: Array<[target: ArmyCommandTarget, kind: BattleFormationKind, mode: BattleFormationMode]>
   labels: Array<[target: ArmyCommandTarget, label: string]>
   enabled: boolean
+  /** Personal soldiers still on standby take field orders now (four-gate defense), not only Follow. */
+  standbyOrders?: boolean
   activeMission?: boolean
   hud?: FourGateHudSource
   missionBanner?: RelayMissionBanner
@@ -95,6 +97,7 @@ export interface CommandRelayHostPort {
   formation(): FormationController | undefined
   roster(): ArmyHudRoster
   enabled(): boolean
+  standbyOrders?(): boolean
   targetLabel(target: ArmyCommandTarget): string | undefined
   hud(): FourGateHudSource | undefined
   missionBanner?(): RelayMissionBanner | undefined
@@ -217,6 +220,7 @@ export class CommandRelayHost {
     const targets: ArmyCommandTarget[] = ['all', ...squads.map(squadCommandTarget)]
     const report: ArmyReport = {
       context: this.context, changes, enabled: this.port.enabled(),
+      ...(this.port.standbyOrders?.() ? { standbyOrders: true } : {}),
       ...(this.port.hasActiveMission ? { activeMission: this.port.hasActiveMission() } : {}),
       ...(changed ? { members: roster.members.map((m): WireMember => [m.id, m.squadId, m.state, m.order ?? null, m.unitType ?? null]) } : {}),
       formations: targets.flatMap(target => {
@@ -248,6 +252,7 @@ export class CommandRelayGuest {
   /** Live list of the mirrors that stand for the commanded soldiers. */
   readonly actors: NPC[] = []
   enabled = false
+  private standbyOrders = false
   activeMission = false
   hud?: FourGateHudSource
   missionBanner?: RelayMissionBanner
@@ -297,7 +302,10 @@ export class CommandRelayGuest {
   /** Stable, so the menu can hold it. */
   readonly targetLabel = (target: ArmyCommandTarget): string | undefined => this.labels.get(target)
   formationOf(target: ArmyCommandTarget): { kind: BattleFormationKind; mode: BattleFormationMode } | null { return this.formations.get(target) ?? null }
-  accepts(npc: NPC): boolean { return this.members.get(npc.combatantId)?.state === 'deployed' }
+  accepts(npc: NPC): boolean {
+    const state = this.members.get(npc.combatantId)?.state
+    return state === 'deployed' || state === 'reserve' && this.standbyOrders
+  }
 
   issue(target: ArmyCommandTarget, order: RelayOrder): void {
     this.send({ kind: 'order', target, order })
@@ -386,6 +394,7 @@ export class CommandRelayGuest {
     this.formations = new Map(report.formations.map(([target, kind, mode]) => [target, { kind, mode }]))
     this.labels = new Map(report.labels)
     this.enabled = report.enabled
+    this.standbyOrders = report.standbyOrders === true
     if (report.activeMission !== undefined) this.activeMission = report.activeMission
     this.hud = report.hud
     this.missionBanner = report.missionBanner
@@ -394,8 +403,9 @@ export class CommandRelayGuest {
     for (const npc of this.mirrors()) {
       const member = this.members.get(npc.combatantId)
       if (!member) continue
-      // The host regroups soldiers after they were created; the mirror follows its list.
-      if (typeof member.squadId === 'number') npc.setCommandSquad(member.squadId)
+      // The host regroups soldiers after they were created; the mirror follows its list. This includes the
+      // named squads (personal, civilians): a mirror without its squad never answers that squad's menu.
+      npc.setCommandSquad(member.squadId)
       this.actors.push(npc)
     }
   }

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { matchesArmyCommandTarget, type SquadIdentity } from '../src/battle/CommandTarget'
 import { createCareerProfile, promoteCareer } from '../src/career/CareerProfile'
 import { CAREER_STORAGE_KEY, CareerProfileStore } from '../src/career/CareerProfileStore'
 import type { CoopMessage, CoopSession } from '../src/coop/CoopLink'
 import { MemoryStorage } from '../src/save/GameStorage'
 import { CommandRelayGuest, CommandRelayHost, type RelayMissionResult, type RelayPlayerState } from '../src/town/TownCommandRelay'
 import { grantStarter } from '../src/town/TownRules'
+import type { NPC } from '../src/world/NPC'
 
 function createLinkedPair(): { host: CoopSession; guest: CoopSession } {
   const hostListeners = new Map<string, Set<(message: CoopMessage, from: number) => void>>()
@@ -241,6 +243,38 @@ describe('TownCommandRelay mission save and settlement', () => {
     expect(retirementCompleted).toBe(true)
     expect(persisted).toEqual([exitRaw, completedRaw])
 
+    guest.dispose()
+    host.dispose()
+  })
+})
+
+describe('TownCommandRelay squad membership', () => {
+  it('lets the page menu address the personal squad, on standby only while the host takes its field orders', () => {
+    const { host: hostLink, guest: guestLink } = createLinkedPair()
+    const mirror = (combatantId: string) => ({
+      combatantId, squadId: undefined as SquadIdentity | undefined,
+      setCommandSquad(id: SquadIdentity | undefined) { this.squadId = id },
+    })
+    const mirrors = [mirror('guard'), mirror('hire')]
+    let standbyOrders = true
+    const host = new CommandRelayHost({
+      commands: () => undefined, formation: () => undefined, enabled: () => true, standbyOrders: () => standbyOrders,
+      roster: () => ({ contextId: 'siege', members: [
+        { id: 'guard', squadId: 1, state: 'deployed' }, { id: 'hire', squadId: 'personal', state: 'reserve' },
+      ] }),
+      targetLabel: () => undefined, hud: () => undefined, startBattle: () => {},
+    }, hostLink)
+    const guest = new CommandRelayGuest(guestLink, () => mirrors as unknown as NPC[], () => {}, () => {})
+    host.update(0)
+
+    const addressed = (target: 'squad:1' | 'squad:personal') =>
+      guest.actors.filter(npc => guest.accepts(npc) && matchesArmyCommandTarget(npc, target)).map(npc => npc.combatantId)
+    expect(addressed('squad:personal')).toEqual(['hire'])
+    expect(addressed('squad:1')).toEqual(['guard'])
+
+    standbyOrders = false
+    host.update(1)
+    expect(addressed('squad:personal')).toEqual([])
     guest.dispose()
     host.dispose()
   })
