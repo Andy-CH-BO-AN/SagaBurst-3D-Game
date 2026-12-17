@@ -33,6 +33,16 @@ interface FinaleDependencies {
   failed(message: string): void
 }
 
+/**
+ * Which Town scene runs the retirement: the player's own home Town, unless this page only mirrors a battle
+ * simulated elsewhere (a worker or a co-op host). Such a page later reads the full save of its own, final
+ * stand included; a runtime of its own would never advance and would hide the clock and kills it is sent.
+ */
+export function ownsTownRetirementRuntime(scene: { worldFaction: string; profileFaction: string
+  missionOnlyResidents: boolean; mirrorsRemoteBattle: boolean }): boolean {
+  return !scene.mirrorsRemoteBattle && scene.worldFaction === scene.profileFaction && !scene.missionOnlyResidents
+}
+
 /** Dedicated finale runtime. Native actors/combat stay with their existing owners. */
 export class TownRetirementFinaleController {
   private readonly owner = new CareerRetirementFinaleOwner()

@@ -33,7 +33,7 @@ describe('WorkerBattleLaunch routing and peace save copy', () => {
     expect(shouldLaunchWorkerBattle(base)).toBe(true)
     expect(shouldLaunchWorkerBattle({ ...base, profile: { activeMission: { kind: 'commander-sky-raid' } } as unknown as typeof base.profile })).toBe(true)
     expect(shouldLaunchWorkerBattle({ ...base, profile: { activeMission: { kind: 'commander-decapitation' } } as unknown as typeof base.profile })).toBe(true)
-    expect(shouldLaunchWorkerBattle({ ...base, profile: { careerRetirement: { phase: 'final-stand' } } as unknown as typeof base.profile })).toBe(true)
+    expect(shouldLaunchWorkerBattle({ ...base, profile: { careerRetirement: { phase: 'final-stand' } } as unknown as typeof base.profile })).toBe(false)
     expect(shouldLaunchWorkerBattle({ ...base, profile: { careerRetirement: { phase: 'mobilizing' } } as unknown as typeof base.profile })).toBe(false)
     expect(shouldLaunchWorkerBattle({ ...base, profile: { careerRetirement: { phase: 'completed' } } as unknown as typeof base.profile })).toBe(false)
     expect(shouldLaunchWorkerBattle({ ...base, search: '?nolock' })).toBe(true)

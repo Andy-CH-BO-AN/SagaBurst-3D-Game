@@ -65,6 +65,7 @@ import { RACE_STORY_RACE_ID, raceDefinitionForSchedule, raceReasonLabel, type Ra
 import { resolvePersonalRecruitment, type PersonalRecruitmentChoice } from '../career/CareerRecruitmentCatalog'
 import { areOrdinaryTownServicesPeaceful, canStartOrdinaryTownHostility, startCommanderRetirement } from '../career/CareerRetirement'
 import { isTownCommandRevokedByRetirement } from '../career/CareerRetirementCommand'
+import { RETIREMENT_ENDING_KEY } from '../career/CareerResumeRouting'
 import { XONGKORO_PRODUCT } from '../career/CareerShopCatalog'
 import { careerStoryPurchaseLine } from '../career/CareerStoryEvents'
 import { applyT4Class, isT4ClassId, T4_CLASS_FIRST_MERIT, T4_CLASSES_BY_FACTION, t4ClassOffer, type T4ClassId } from '../career/CareerT4Promotion'
@@ -208,7 +209,7 @@ import { TownProjectileObstacles } from './TownProjectileObstacles'
 import { appendPersonalRecruitmentConfigurator } from './TownRecruitmentPanel'
 import { createTierSeal } from '../ui/TierSeal'
 import { warmTownRenderResources } from './TownRenderWarmup'
-import { TownRetirementFinaleController } from './TownRetirementFinaleController'
+import { ownsTownRetirementRuntime, TownRetirementFinaleController } from './TownRetirementFinaleController'
 import { TownRetirementMobilizationController } from './TownRetirementMobilizationController'
 import { appendCommanderRetirementOption } from './TownRetirementUI'
 import { deferTownResult, isCivilian, isTownProductOwned, productStatus, purchaseTownEquipment, purchaseTownMount, sellTownProduct, sellTownProducts, stableHorsePositions, TOWN_RESALE_PERCENT, TOWN_RULES, townActorHeroProfile, townCaptainProfile, TownEvent, townHoldingText, townMilitaryEquipment, townName, townOfficerPreload, townPlayerEntryPoint, townProductUnit, townResalePrice, townRoster, townSaleStatus, townShopProducts, townSitePoint, updateRangerMount, withTownCommandSquadRoster, type TownActorSpec, type TownResult } from './TownRules'
@@ -230,7 +231,7 @@ import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type C
 import { coopSiegePlacement } from '../coop/CoopSiegeMirror'
 import { CommandRelayGuest, CommandRelayHost, RelayedFormationController, type RelayFinaleHud, type RelayMissionBanner, type RelayMissionResult } from './TownCommandRelay'
 import { PlayerFeedbackRelay, showPlayerFeedback, SimulatedPlayerHost, SimulatedPlayerView } from '../coop/SimulatedPlayer'
-import { getActiveWorkerSession, isWorkerBattleActive, shouldLaunchWorkerBattle, WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY } from '../worker/WorkerBattleState'
+import { getActiveWorkerSession, isWorkerBattleActive } from '../worker/WorkerBattleState'
 import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import { measureGpuRender } from '../debug/HeroBenchmarkRenderMetrics'
 import { countSkinnedMeshes, RenderSubmitProbe } from '../debug/RenderSubmitProbe'
@@ -1013,7 +1014,8 @@ export class TownScene {
     if (this.profile.activeMission?.kind !== 'commander-four-gate-defense' || this.profile.activeMission.result) this.restoreTownCasualties()
     if (profile.activeMission?.kind !== 'commander-four-gate-defense') this.civilianCommand.restore()
     this.townCommand.resumeRefits()
-    if (this.world.faction === this.profile.faction && !this.sceneContext.missionOnlyResidents) {
+    if (ownsTownRetirementRuntime({ worldFaction: this.world.faction, profileFaction: this.profile.faction,
+      missionOnlyResidents: Boolean(this.sceneContext.missionOnlyResidents), mirrorsRemoteBattle: isCoopGuestLaunch() })) {
       this.retirementMobilization = new TownRetirementMobilizationController({
         residents: this.residents, read: () => this.profile,
         save: next => {
@@ -1054,22 +1056,6 @@ export class TownScene {
           this.target = null
           if (restored) {
             this.notice = '最後的退休命令 · 撐過最後一戰'
-          } else if (!this.commandRelay && !this.coopGuest && typeof window !== 'undefined' && typeof Worker !== 'undefined' && !coopSession().role
-            && shouldLaunchWorkerBattle({
-              profile: this.profile,
-              townEntry: true,
-              search: window.location?.search ?? '',
-              hasCoopLink: sessionStorage.getItem('sagaburst_coop_link') !== null,
-              hasGuestLaunch: sessionStorage.getItem('sagaburst_coop_guest_launch') !== null,
-              hasWindowCoop: Boolean((window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop),
-              supportsWorker: true,
-            })) {
-            try {
-              sessionStorage.setItem(TOWN_ENTRY_KEY, '1')
-              sessionStorage.setItem(WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY, '1')
-            } catch { /* ignore */ }
-            this.dispose()
-            window.location.reload()
           } else if (!this.commandRelay) {
             sound.playCommanderCommand(this.profile.faction, 'charge')
             this.openPanel('最後的退休命令', '城鎮隊長：奉城鎮議會命令！\n退役指揮官私帶武裝離城，意圖叛亂！\n全軍進攻，不留活口！\n\n私人隊長：他們早就決定了。\n這不是退休。這是清算。')
@@ -1476,13 +1462,6 @@ export class TownScene {
         },
       })
     this.commandSelectionMarker = new ArmyCommandSelectionMarker(this.scene, this.personalCommands)
-    try {
-      if (sessionStorage.getItem(WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY) === '1') {
-        sessionStorage.removeItem(WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY)
-        sound?.playCommanderCommand(this.profile.faction, 'charge')
-        this.openPanel('最後的退休命令', '城鎮隊長：奉城鎮議會命令！\n退役指揮官私帶武裝離城，意圖叛亂！\n全軍進攻，不留活口！\n\n私人隊長：他們早就決定了。\n這不是退休。這是清算。')
-      }
-    } catch { /* ignore */ }
   }
 
   /**
@@ -1557,7 +1536,7 @@ export class TownScene {
         onExitHomeResult: ok => this.showRelayedExitHomeResult(ok),
         onMissionResult: payload => this.openRelayedMissionResult(payload),
         onReturnedToTown: () => this.completeRelayedReturnToTown(),
-        onRetirementCompleted: () => this.completeRelayedReturnToTown(),
+        onRetirementCompleted: () => this.completeRelayedRetirement(),
         onSaveRetryNeeded: (purpose, retry) => this.openRelayedSaveRetry(purpose, retry),
       })
     const formation = new RelayedFormationController(this.scene, this.camera, army.actors, this.world.terrainMesh,
@@ -1579,13 +1558,6 @@ export class TownScene {
         },
       }, () => army.roster)
     this.commandSelectionMarker = new ArmyCommandSelectionMarker(this.scene, this.personalCommands)
-    try {
-      if (sessionStorage.getItem(WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY) === '1') {
-        sessionStorage.removeItem(WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY)
-        sound?.playCommanderCommand(this.profile.faction, 'charge')
-        this.openPanel('最後的退休命令', '城鎮隊長：奉城鎮議會命令！\n退役指揮官私帶武裝離城，意圖叛亂！\n全軍進攻，不留活口！\n\n私人隊長：他們早就決定了。\n這不是退休。這是清算。')
-      }
-    } catch { /* ignore */ }
   }
 
   private relayedMissionBanner(): RelayMissionBanner | undefined {
@@ -1750,6 +1722,12 @@ export class TownScene {
     this.missionResultOpen = false
     this.dispose()
     exitRelayedGuestToPage('town', TOWN_ENTRY_KEY)
+  }
+
+  /** The ending is saved: reopen the page on its retirement statistics, not on the main menu. */
+  private completeRelayedRetirement(): void {
+    try { sessionStorage.setItem(RETIREMENT_ENDING_KEY, '1') } catch { /* The Career entry still shows it. */ }
+    this.completeRelayedReturnToTown()
   }
 
   /** Guest: the host went into the tutorial; services stay open on the guest's own save until it returns. */

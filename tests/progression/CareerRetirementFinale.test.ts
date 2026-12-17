@@ -8,7 +8,7 @@ import type { CombatActorRef, CombatEvent, CombatTargetRef } from '../../src/com
 import { Faction } from '../../src/combat/CombatFaction'
 import { emptyPersonalContribution } from '../../src/combat/CommandMerit'
 import { TOWN_RETIREMENT_EXTRACTION } from '../../src/town/TownBounds'
-import { TownRetirementFinaleController } from '../../src/town/TownRetirementFinaleController'
+import { ownsTownRetirementRuntime, TownRetirementFinaleController } from '../../src/town/TownRetirementFinaleController'
 
 // This suite owns phase/clock/latch decisions; native schema/store validation has
 // real coverage in CareerRetirementMobilization and CareerRetirementPersistence. Keep that dependency explicit and isolated.
@@ -142,4 +142,11 @@ it('gives total friendly defeat priority over simultaneous enemy wipeout without
   const fallen = defeatOwner.retryCompletion(() => true)!
   expect(fallen.careerRetirement).toMatchObject({ phase: 'completed', outcome: 'fallen', combatElapsedSeconds: 12.5 })
 
+})
+
+it('leaves the final stand to the worker when this page only mirrors it, though its own save is in the final stand', () => {
+  const home = { worldFaction: 'roman', profileFaction: 'roman', missionOnlyResidents: false }
+  expect(ownsTownRetirementRuntime({ ...home, mirrorsRemoteBattle: false })).toBe(true)
+  // A runtime here would never advance: its clock would stay at 05:00 and its kills at 0 over the worker's report.
+  expect(ownsTownRetirementRuntime({ ...home, mirrorsRemoteBattle: true })).toBe(false)
 })
