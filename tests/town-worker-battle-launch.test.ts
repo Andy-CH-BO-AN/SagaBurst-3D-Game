@@ -181,7 +181,8 @@ describe('WorkerBattleLaunch routing and peace save copy', () => {
 
     const lastStand = acceptCommanderMission(commander, COMMANDER_LAST_STAND_ID, 'm-last')!
     expect(countCareerGameBattleUnits(lastStand)).toBe(221)
-    expect(shouldLaunchCareerGameWorkerBattle({ ...base, profile: lastStand })).toBe(false)
+    expect(shouldLaunchCareerGameWorkerBattle({ ...base, profile: lastStand })).toBe(true)
+    expect(shouldLaunchCareerGameWorkerBattle({ ...base, search: '?noworkerbattle', profile: lastStand })).toBe(false)
 
     const eagle = acceptCaptainEagle(commander, 'm-eagle')!
     expect(countCareerGameBattleUnits(eagle)).toBe(60)

@@ -175,7 +175,7 @@ export function countCareerGameBattleUnits(profile: CareerProfile | null | undef
   return 0
 }
 
-/** Single-player Career standalone Game battlefields at or above 300 total combatants run in GameBattleWorker. */
+/** Single-player Career standalone Game battlefields at or above 300 total combatants (plus Commander Last Stand) run in GameBattleWorker. */
 export function shouldLaunchCareerGameWorkerBattle(input: CareerGameWorkerBattleGateInput): boolean {
   if (!input.supportsWorker || !input.profile) return false
   if (input.hasCoopLink || input.hasGuestLaunch || input.hasWindowCoop) return false
@@ -186,6 +186,7 @@ export function shouldLaunchCareerGameWorkerBattle(input: CareerGameWorkerBattle
   } catch {
     return false
   }
+  if (isCareerCommanderOutpostMission(input.profile.activeMission)) return true
   return countCareerGameBattleUnits(input.profile) >= GAME_WORKER_MIN_TOTAL_UNITS
 }
 
