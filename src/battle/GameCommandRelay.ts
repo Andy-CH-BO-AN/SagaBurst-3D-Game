@@ -10,11 +10,9 @@ import type { TacticalOrder } from './TacticalOrder'
 import type { CampaignFaction } from '../campaign/CampaignConfig'
 import type { CampaignGateState } from '../campaign/CampaignGate'
 import type { DefenseCampaignRuntimeSnapshot } from '../campaign/DefenseCampaignRuntime'
-import type { CaptainEagleCheckpoint } from '../career/CaptainEagleCheckpoint'
 import type { BridgeBattleDeployment, CareerMissionOutcome } from '../career/CareerMissionState'
 import type { BattleStatsSnapshot } from '../combat/BattleStatsTracker'
 import type { CoopMessage, CoopSession } from '../coop/CoopLink'
-import type { SkillState } from '../rpg/SkillManager'
 import type { DefenseCampaignResult, DefenseCampaignSquadCount } from '../ui/DefenseCampaignHUD'
 import type { NPC } from '../world/NPC'
 
@@ -34,11 +32,6 @@ type RelayCameraPose = [px: number, py: number, pz: number, qx: number, qy: numb
 
 export type GameRelayOrder = Exclude<TacticalOrder, 'formation'> | 'dismiss' | 'dissolve'
 
-export type GameRelayCareerPlayerState = CaptainEagleCheckpoint['player'] & {
-  shieldDurability?: Readonly<Record<string, number>>
-  skills?: SkillState
-}
-
 export type GameRelaySavePurpose = 'manual' | 'settlement' | 'return'
 
 export interface GameRelaySaveMessage {
@@ -55,9 +48,8 @@ export type GameRelayCommand =
   | { kind: 'toggleGate' }
   | { kind: 'skipPrep' }
   | { kind: 'sync' }
-  | { kind: 'syncSkills'; skills: SkillState }
-  | { kind: 'save'; requestId: number; player: GameRelayCareerPlayerState }
-  | { kind: 'returnToTown'; requestId: number; skills?: SkillState }
+  | { kind: 'save'; requestId: number }
+  | { kind: 'returnToTown'; requestId: number }
 
 export type GameRelayHud =
   | {
@@ -143,10 +135,8 @@ export interface GameRelayHostPort {
   skipPreparation?(): void
   roster?(): ArmyHudRoster | undefined
   targetLabel?(target: ArmyCommandTarget): string | undefined
-  initialPlayerState?(): GameRelayCareerPlayerState | undefined
   settledResult?(): GameRelayResult | undefined
-  syncSkills?(skills: SkillState): void
-  saveManual?(player: GameRelayCareerPlayerState): { ok: boolean; raw?: string }
+  saveManual?(): { ok: boolean; raw?: string }
   returnToTown?(): { ok: boolean; raw?: string; returnToSergeant?: boolean }
 }
 
@@ -236,8 +226,6 @@ export class GameRelayHost {
   private run(command: GameRelayCommand): boolean {
     if (command.kind === 'sync') {
       this.contextId = null
-      const initialPlayer = this.port.initialPlayerState?.()
-      if (initialPlayer) this.link.send({ t: 'gamePlayerRestore', p: initialPlayer })
       const settled = this.lastResult ?? this.port.settledResult?.()
       if (settled) this.link.send({ t: 'gameResult', r: settled })
       return true
@@ -250,19 +238,13 @@ export class GameRelayHost {
       this.port.skipPreparation?.()
       return true
     }
-    if (command.kind === 'syncSkills') {
-      if (command.skills && typeof command.skills === 'object') this.port.syncSkills?.(command.skills)
-      return true
-    }
     if (command.kind === 'save') {
-      if (command.player.skills) this.port.syncSkills?.(command.player.skills)
-      const saved = this.port.saveManual?.(command.player)
+      const saved = this.port.saveManual?.()
       if (saved?.ok && saved.raw) this.publishSave(saved.raw, 'manual', { id: command.requestId })
       else this.link.send({ t: 'gameSaveFailed', id: command.requestId, purpose: 'manual' })
       return true
     }
     if (command.kind === 'returnToTown') {
-      if (command.skills) this.port.syncSkills?.(command.skills)
       const returned = this.port.returnToTown?.()
       if (returned?.ok && returned.raw) {
         this.publishSave(returned.raw, 'return', { id: command.requestId, returnToSergeant: returned.returnToSergeant })
@@ -342,7 +324,6 @@ export interface GameRelayGuestHandlers {
   onNotify?(text: string, durationMs: number): void
   onResult?(result: GameRelayResult): void
   onRefused?(kind: string): void
-  onRestorePlayer?(player: GameRelayCareerPlayerState): void
   onPersistSave?(raw: string, returnToSergeant: boolean): boolean
   onManualSaveResult?(ok: boolean): void
   onReturnedToTown?(): void
@@ -363,7 +344,6 @@ export class GameRelayGuest {
   private readonly unsubscribe: Array<() => void>
   private cameraElapsed = Infinity
   private nextRequestId = 1
-  private playerRestored = false
 
   constructor(private readonly link: CoopSession, private readonly handlers: GameRelayGuestHandlers) {
     this.unsubscribe = [
@@ -377,11 +357,6 @@ export class GameRelayGuest {
       }),
       link.on('gameResult', message => {
         if (message.r && typeof message.r === 'object') this.handlers.onResult?.(message.r as GameRelayResult)
-      }),
-      link.on('gamePlayerRestore', message => {
-        if (this.playerRestored || !message.p || typeof message.p !== 'object') return
-        this.playerRestored = true
-        this.handlers.onRestorePlayer?.(message.p as GameRelayCareerPlayerState)
       }),
       link.on('gameRelaySave', message => {
         const save = message.s as GameRelaySaveMessage | undefined
@@ -431,16 +406,12 @@ export class GameRelayGuest {
     this.send({ kind: 'skipPrep' })
   }
 
-  syncSkills(skills: SkillState): void {
-    this.send({ kind: 'syncSkills', skills })
+  requestSave(): void {
+    this.send({ kind: 'save', requestId: this.nextRequestId++ })
   }
 
-  requestSave(player: GameRelayCareerPlayerState): void {
-    this.send({ kind: 'save', requestId: this.nextRequestId++, player })
-  }
-
-  requestReturnToTown(skills?: SkillState): void {
-    this.send({ kind: 'returnToTown', requestId: this.nextRequestId++, ...(skills ? { skills } : {}) })
+  requestReturnToTown(): void {
+    this.send({ kind: 'returnToTown', requestId: this.nextRequestId++ })
   }
 
   syncCamera(camera: THREE.Camera, dt: number): void {

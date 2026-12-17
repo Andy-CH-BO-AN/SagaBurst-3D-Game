@@ -98,6 +98,8 @@ export interface CoopGamePort {
   readonly bodyInView?: (position: THREE.Vector3, radius: number) => boolean
   /** Host: its own body stands in for a guest's and is not shown. */
   readonly hostBodyHidden?: boolean
+  /** Guest side of a single-player Worker: the host simulates this page's own player too (see SimulatedPlayer). */
+  readonly playerSimulatedByHost?: boolean
   /** Scenes whose own loop never updates co-op puppets (Town, arena) let the host bridge do it. */
   readonly selfUpdatesPuppets?: boolean
   /** False where the scene has no shared projectile loop: projectile visuals are not mirrored. */
@@ -496,6 +498,9 @@ export class CoopHostMission {
     const slot = this.slots.get(seat), key = slot?.state?.borrowed
     return slot?.proxy && this.link.isPeer(seat) && typeof key === 'string' ? key : null
   }
+
+  /** The wire id a guest knows this mount by. */
+  mountIdFor(mount: Mount): number { return this.mountIds.ensure(mount).id }
 
   /** A connected guest's puppet by seat. */
   proxyOf(seat: number): NPC | null { return this.slots.get(seat)?.proxy ?? null }
@@ -1273,6 +1278,11 @@ export class CoopGuestMission {
   }
 
   isMirrorMount(mount: Mount): boolean { return this.mountIdOf.has(mount) }
+  mirrorMountId(mount: Mount): number | undefined { return this.mountIdOf.get(mount) }
+  mirrorMount(id: number): Mount | null {
+    const mount = this.mountsById.get(id)?.mount
+    return mount && !mount.dead && !mount.disposed ? mount : null
+  }
 
   /** The other players' bodies here: the host's and every other guest's. */
   get peerBodies(): NPC[] { return this.hostAvatar ? [this.hostAvatar, ...this.partners] : [...this.partners] }
@@ -1290,6 +1300,12 @@ export class CoopGuestMission {
       const p = mount.group.position
       const far = Math.abs(p.x - frame.x) + Math.abs(p.z - frame.z) > TELEPORT_DISTANCE
       mount.setCameraDistance(p.distanceTo(camera))
+      if (mount.riderPlayer && (frame.flags & MOUNT_DEAD) === 0) {
+        // Ridden by this page's player, which moves it.
+        mount.group.visible = true
+        mount.setInFrustum(true)
+        continue
+      }
       if (!mount.dead) mount.group.visible = (frame.flags & MOUNT_HIDDEN) === 0
       if (inView) {
         const seen = inView(p, 6)
@@ -1339,8 +1355,9 @@ export class CoopGuestMission {
       })
     }
     this.siege?.update(dt)
-    this.applyHostHp()
     this.sendSquadOrders()
+    if (this.port.playerSimulatedByHost) return
+    this.applyHostHp()
     this.sendState(dt)
   }
 
@@ -1626,7 +1643,7 @@ export class CoopGuestMission {
 
   /** Only the guest's own environment hurts it locally; everything else comes from host HP. */
   private localPlayerDamage(damage: number, context?: CombatDamageContext): DamageResult | undefined {
-    if (context?.method === 'fall') {
+    if (context?.method === 'fall' && !this.port.playerSimulatedByHost) {
       this.pendingSelfDamageUntil = performance.now() + COOP_SELF_DAMAGE_HOLD_MS
       this.pendingSelfDamageHp = Math.max(0, this.port.player.hp - damage)
       this.link.send({ t: 'selfDamage', damage })

@@ -45,9 +45,9 @@ description: 開發與驗證 SagaBurst「戰鬥在 Web Worker 模擬、頁面只
 
 ### 玩家
 
-- 跟隨與兵陣領隊讀的是 Worker 自己的 `player`。每輪把它移到頁面玩家的位置與朝向，換算腳底與中心的高度差。
-- Worker 的玩家設 `spectatorOnly`，避免被選為目標或受傷；不送出主機分身，也略過玩家互推，否則它會被頁面玩家的替身推開。
-- **讀檔後須把恢復的傷勢回填到座位 1 `proxy`。** Worker 讀檔恢復 `this.player.hp`／`dead` 後，`coopHost` 新建的 `proxy` 仍是滿血，下一幀快照會把頁面玩家蓋回滿血；首次取得 `proxy` 時須以 `NPC.restoreCoopHealth()`（`NPC.hp` 為唯讀 getter）回填。
+- 跟隨與兵陣領隊讀的是 Worker 自己的 `player`。這名玩家與士兵同一輪模擬：頁面只送按鍵、視角與換裝（`playerControls`），Worker 回傳該步的位置與狀態（`playerStep`），頁面用自己的 `Player.update` 播放。
+- 頁面玩家設 `simulatedElsewhere`，本機不扣血、不判定命中。Worker 的玩家就是正式玩家，會被選為目標也會受傷。不送出主機分身。
+- 存檔、結算與返城由 Worker 用自己的玩家組裝。頁面不再把血量或技能送回去，讀檔也不再把傷勢回填到座位 1 的 proxy。
 
 ### 自動操作
 

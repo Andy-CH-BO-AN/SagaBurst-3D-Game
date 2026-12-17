@@ -1,8 +1,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
-import { GameRelayGuest, GameRelayHost, type GameRelayCareerPlayerState, type GameRelayHud, type GameRelayResult } from '../src/battle/GameCommandRelay'
+import { GameRelayGuest, GameRelayHost, type GameRelayHud, type GameRelayResult } from '../src/battle/GameCommandRelay'
 import type { CoopMessage, CoopSession } from '../src/coop/CoopLink'
-import { normalizeSkillState } from '../src/rpg/SkillManager'
 
 function createLinkedSessions(): { host: CoopSession; guest: CoopSession } {
   const hostListeners = new Map<string, Set<(msg: CoopMessage, from: number) => void>>()
@@ -133,11 +132,9 @@ describe('GameCommandRelay', () => {
     relayHost.dispose()
   })
 
-  it('relays Career restore, KeyH skipPrep, manual save, settlement retry without double claim, and return-to-town', () => {
+  it('relays KeyH skipPrep, manual save, settlement retry without double claim, and return-to-town', () => {
     const { host: hostLink, guest: guestLink } = createLinkedSessions()
     const skipPreparation = vi.fn()
-    const syncedSkills: unknown[] = []
-    const restored: GameRelayCareerPlayerState[] = []
     const manualResults: boolean[] = []
     const results: GameRelayResult[] = []
     const retries: Array<{ purpose: 'settlement' | 'return'; retry: () => void }> = []
@@ -146,18 +143,7 @@ describe('GameCommandRelay', () => {
     let persistSucceeds = true
     let returnedToTown = false
 
-    const initialPlayer: GameRelayCareerPlayerState = {
-      hp: 180,
-      stamina: 92,
-      dead: false,
-      position: { x: 4, y: 1.2, z: -28, yaw: Math.PI },
-      ammo: 18,
-      shieldImpact: 80,
-    }
-    const saveManual = vi.fn((player: GameRelayCareerPlayerState) => ({
-      ok: true,
-      raw: JSON.stringify({ manualHp: player.hp }),
-    }))
+    const saveManual = vi.fn(() => ({ ok: true, raw: JSON.stringify({ manual: true }) }))
     const returnToTown = vi.fn(() => ({
       ok: true,
       raw: JSON.stringify({ returned: true }),
@@ -177,14 +163,11 @@ describe('GameCommandRelay', () => {
       }),
       toggleGate: () => {},
       skipPreparation,
-      initialPlayerState: () => initialPlayer,
-      syncSkills: skills => syncedSkills.push(skills),
       saveManual,
       returnToTown,
     }, hostLink)
 
     const relayGuest = new GameRelayGuest(guestLink, {
-      onRestorePlayer: player => restored.push(player),
       onPersistSave: (raw, returnToSergeant) => {
         if (!persistSucceeds) return false
         persistedRaw = raw
@@ -197,19 +180,13 @@ describe('GameCommandRelay', () => {
       onSaveRetryNeeded: (purpose, retry) => retries.push({ purpose, retry }),
     })
 
-    // Initial sync restores player state once.
-    relayHost.update(0.016)
-    expect(restored).toEqual([initialPlayer])
-
     // KeyH skipPreparation and manual save flow.
-    const skills = normalizeSkillState({ oneHanded: { level: 5, xp: 40 } })
     relayGuest.skipPreparation()
-    relayGuest.requestSave({ ...initialPlayer, hp: 140, skills })
+    relayGuest.requestSave()
     relayHost.update(0.016)
     expect(skipPreparation).toHaveBeenCalledTimes(1)
-    expect(syncedSkills).toHaveLength(1)
     expect(saveManual).toHaveBeenCalledTimes(1)
-    expect(persistedRaw).toBe(JSON.stringify({ manualHp: 140 }))
+    expect(persistedRaw).toBe(JSON.stringify({ manual: true }))
     expect(manualResults).toEqual([true])
 
     // Settlement write failure asks page to retry persisting the same raw save without re-settling.
@@ -234,7 +211,7 @@ describe('GameCommandRelay', () => {
     expect(results).toEqual([fieldResult])
 
     // Return-to-town persists cleared career save and returnToSergeant flag.
-    relayGuest.requestReturnToTown(skills)
+    relayGuest.requestReturnToTown()
     relayHost.update(0.016)
     expect(returnToTown).toHaveBeenCalledTimes(1)
     expect(persistedRaw).toBe(JSON.stringify({ returned: true }))

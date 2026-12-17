@@ -28,6 +28,11 @@ const LEGACY_LOADOUT: InitialPlayerLoadout = {
   shieldId: 'round_shield_t3',
 }
 
+export interface HandState {
+  melee: string | null; ranged: string | null; shield: string | null
+  meleeOut: boolean; rangedOut: boolean; shieldOut: boolean
+}
+
 export class InventoryManager {
   protected get combatRestricted(): boolean { return false }
   private drawnRanged = true
@@ -112,6 +117,28 @@ export class InventoryManager {
       equippedShieldId: this.equippedShieldId,
       rangedEnabled: this.rangedEnabled,
     }
+  }
+
+  /** What is selected for each hand slot and whether it is out. */
+  get handState(): HandState {
+    return { melee: this.equippedMeleeId || null, ranged: this.equippedRangedId || null, shield: this.equippedShieldId,
+      meleeOut: this.meleeEnabled, rangedOut: this.rangedEnabled, shieldOut: this.shieldEnabled }
+  }
+
+  /** Follows another copy of the same character, through the ordinary equip rules of this one. */
+  adoptHandState(next: HandState): void {
+    const now = this.handState
+    if (now.shield && !next.shield) this.unequipShield()
+    if (now.melee && !next.melee) this.unequipWeapon(now.melee)
+    if (now.ranged && !next.ranged) this.unequipWeapon(now.ranged)
+    for (const [id, out, held, wasOut] of [
+      [next.melee, next.meleeOut, now.melee, now.meleeOut],
+      [next.ranged, next.rangedOut, now.ranged, now.rangedOut],
+      [next.shield, next.shieldOut, now.shield, now.shieldOut],
+    ] as const) if (id && out && (id !== held || !wasOut)) this.equipWeapon(id)
+    this.meleeEnabled = next.meleeOut
+    this.rangedEnabled = next.rangedOut
+    this.shieldEnabled = next.shieldOut
   }
 
   /** A loaded save is a fresh selection: nothing held before it may stand in for an item still loading. */

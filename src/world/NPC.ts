@@ -1737,7 +1737,7 @@ export class NPC {
       return
     }
     if (this.dead) this.respawn({ x: frame.x, y: frame.y, z: frame.z, yaw: frame.yaw })
-    this.currentHp = Math.max(1, Math.min(this.maxHp, frame.hp))
+    this._adoptPeerHp(frame.hp)
     if (this.mount?.dead) this.dismountFromMount()
     if (this.selectedMeleeWeaponId !== this.heldMeleeWeaponId || this.selectedShieldId !== this.heldShieldId) this._adoptLoadedEquipment()
     const wantsRanged = frame.ranged && Boolean(this.rangedWeaponId)
@@ -1777,6 +1777,13 @@ export class NPC {
     if (frame.shieldStowed !== undefined) this.shieldPivot.visible = shieldOn
   }
 
+  /** A mirror never takes the peer's hits itself, so a drop in its HP is what makes it flinch. */
+  private _adoptPeerHp(hp: number): void {
+    const next = Math.max(1, Math.min(this.maxHp, hp))
+    if (next < this.currentHp - .5 && this.currentLod < 2) this.rig.animation?.playHitReaction?.()
+    this.currentHp = next
+  }
+
   /** Co-op mirror: the same body takes up other weapons. */
   reequipCoopMirror(melee: string | null, ranged: string | null, shield: string | null): void {
     this._cancelEquipmentCombatState()
@@ -1800,7 +1807,7 @@ export class NPC {
 
   /** Co-op mirror: a frame that only moves the body; its action and pose catch up with the next updateCoopPuppet. */
   moveCoopPuppet(x: number, y: number, z: number, yaw: number, hp: number, seen: boolean): void {
-    this.currentHp = Math.max(1, Math.min(this.maxHp, hp))
+    this._adoptPeerHp(hp)
     if (this.isMounted) { if (seen) this._syncToMount(); return }
     this.group.position.set(x, y, z)
     this.group.rotation.set(0, yaw, 0)

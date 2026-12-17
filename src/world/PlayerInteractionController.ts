@@ -42,6 +42,8 @@ export interface PlayerInteractionPorts<P extends InteractionPickup, M extends I
   /** Runs after the player has left the mount (tutorial, aim registry, mount HUD). */
   onDismounted(mount: M): void
   mountPlayer(mount: M): void
+  /** Page of a Worker battle: riding and taking things happen there, and the rideable mounts here are its mirrors. */
+  remote?(): { ride(mount: M | null): void; pickUp(pickup: P): void } | undefined
 }
 
 /** Chooses, displays and applies the single pickup / mount / dismount action the player may press E for. */
@@ -60,14 +62,18 @@ export class PlayerInteractionController<P extends InteractionPickup, M extends 
   /** The press belongs to the target and action displayed in the preceding frame. */
   update(pressed: boolean, viewYaw: number): void {
     const { ports } = this
-    const player = ports.player()
+    const player = ports.player(), remote = ports.remote?.()
     const action = this.focus.pressed(pressed, this.candidates(), player.position)
     if (action?.action === 'dismount') {
-      const prevMount = player.currentMount!
-      player.dismountFromMount()
-      ports.onDismounted(prevMount)
+      if (remote) remote.ride(null)
+      else {
+        const prevMount = player.currentMount!
+        player.dismountFromMount()
+        ports.onDismounted(prevMount)
+      }
     } else if (action && (action.action === 'arrows' || action.action === 'equip' || action.action === 'backpack')) {
       const pickup = action.target as P
+      remote?.pickUp(pickup)
       if (pickup.isArrowPack) {
         player.setArrowCount(player.arrowCount + pickup.arrowQuantity)
         ports.quiver.setArrowCount(player.arrowCount)
@@ -83,7 +89,8 @@ export class PlayerInteractionController<P extends InteractionPickup, M extends 
       const idx = pickups.indexOf(pickup)
       if (idx !== -1) pickups.splice(idx, 1)
     } else if (action?.action === 'mount') {
-      ports.mountPlayer(action.target as M)
+      if (remote) remote.ride(action.target as M)
+      else ports.mountPlayer(action.target as M)
     }
 
     const selected = this.focus.select(this.candidates(), player.position,
@@ -107,7 +114,8 @@ export class PlayerInteractionController<P extends InteractionPickup, M extends 
         : `${action === 'equip' ? '拾起並裝備' : '收進背包'} · ${pickup.name}`
       items.push({ target: pickup, position: pickup.position, range: 2.5, action, prompt: `[E] ${text}` })
     }
-    for (const mount of ports.mounts()) if (mount.availableForPlayer && !mount.coopPuppet) items.push({
+    const remote = Boolean(ports.remote?.())
+    for (const mount of ports.mounts()) if (mount.availableForPlayer && mount.coopPuppet === remote) items.push({
       target: mount, position: mount.group.position, range: 2.5, action: 'mount', prompt: `[E] 騎乘：${mount.displayName}`,
     })
     return items

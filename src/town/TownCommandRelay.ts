@@ -6,12 +6,12 @@ import type { BattleFormationMode } from '../battle/BattleFormationRuntime'
 import { matchesArmyCommandTarget, squadCommandTarget, type SquadIdentity } from '../battle/CommandTarget'
 import { FormationController, type FormationCommandResult, type FormationPlacementKind } from '../battle/FormationController'
 import type { TacticalOrder } from '../battle/TacticalOrder'
-import type { CaptainEagleCheckpoint } from '../career/CaptainEagleCheckpoint'
 import type { ActiveCareerMission, CareerMissionResult } from '../career/CareerMissionState'
 import type { CareerProfile } from '../career/CareerProfile'
 import type { FourGateHudSource } from '../career/FourGateDefenseHudModel'
 import type { PersonalSquadSkillXp } from '../career/PersonalSquadSkills'
 import type { CoopMessage, CoopSession } from '../coop/CoopLink'
+import type { HorseAppearanceVariant } from '../world/HorseAssetRegistry'
 import type { NPC } from '../world/NPC'
 
 /**
@@ -24,11 +24,6 @@ const REPORT_SECONDS = .25
 const CAMERA_SYNC_SECONDS = .1
 
 type RelayCameraPose = [px: number, py: number, pz: number, qx: number, qy: number, qz: number, qw: number]
-
-export type RelayPlayerState = CaptainEagleCheckpoint['player'] & {
-  mountState?: ActiveCareerMission['mountState']
-  shieldDurability?: Readonly<Record<string, number>>
-}
 
 export interface RelayMissionResult {
   missionId: string
@@ -64,6 +59,21 @@ interface RelaySaveMessage {
   missionResult?: RelayMissionResult
 }
 
+/** What the page's equipment menu asks of the player's own mounts. */
+export type RelayMountRequest =
+  | { do: 'activate'; id: string }
+  | { do: 'release'; id: string }
+  | { do: 'dismiss' }
+  | { do: 'appearance'; variant: HorseAppearanceVariant }
+export interface RelayMountState {
+  activeId: string | null
+  selectedId: string | null
+  loadingId: string | null
+  status: string
+  appearance?: HorseAppearanceVariant
+  outing: NonNullable<ActiveCareerMission['mountState']>
+}
+
 type RelayOrder = Exclude<TacticalOrder, 'formation'> | 'dismiss' | 'dissolve'
 type RelayCommand =
   | { kind: 'order'; target: ArmyCommandTarget; order: RelayOrder }
@@ -71,9 +81,10 @@ type RelayCommand =
   | { kind: 'start' }
   /** The page just started listening: it needs everyone, not changes. */
   | { kind: 'sync' }
-  | { kind: 'save'; requestId: number; player: RelayPlayerState }
-  | { kind: 'exitHome'; requestId: number; player: RelayPlayerState }
+  | { kind: 'save'; requestId: number }
+  | { kind: 'exitHome'; requestId: number }
   | { kind: 'returnToTown'; requestId: number }
+  | { kind: 'mount'; request: RelayMountRequest }
 type WireMember = [id: string, squadId: SquadIdentity, state: ArmyHudMemberState, order: TacticalOrder | null, unitType: ArmyHudUnitType | null]
 type WireChange = [index: number, state: ArmyHudMemberState, order: TacticalOrder | null]
 interface ArmyReport {
@@ -90,6 +101,7 @@ interface ArmyReport {
   hud?: FourGateHudSource
   missionBanner?: RelayMissionBanner
   finaleHud?: RelayFinaleHud
+  mounts?: RelayMountState
 }
 
 export interface CommandRelayHostPort {
@@ -104,10 +116,11 @@ export interface CommandRelayHostPort {
   finaleHud?(): RelayFinaleHud | undefined
   startBattle(): void
   hasActiveMission?(): boolean
-  initialPlayerState?(): RelayPlayerState | undefined
   settledResult?(): RelayMissionResult | undefined
-  saveManual?(player: RelayPlayerState): { ok: boolean; raw?: string }
-  saveExitHome?(player: RelayPlayerState): { ok: boolean; raw?: string }
+  saveManual?(): { ok: boolean; raw?: string }
+  saveExitHome?(): { ok: boolean; raw?: string }
+  mounts?(): RelayMountState | undefined
+  requestMount?(request: RelayMountRequest): void
   returnToTown?(): { ok: boolean; raw?: string; returnToSergeant?: boolean }
 }
 
@@ -175,20 +188,19 @@ export class CommandRelayHost {
     if (command.kind === 'start') { this.port.startBattle(); return true }
     if (command.kind === 'sync') {
       this.contextId = null
-      const initialPlayer = this.port.initialPlayerState?.()
-      if (initialPlayer) this.link.send({ t: 'relayPlayerRestore', p: initialPlayer })
       const settled = this.port.settledResult?.()
       if (settled) this.link.send({ t: 'relayMissionResult', r: settled })
       return true
     }
+    if (command.kind === 'mount') { this.port.requestMount?.(command.request); return true }
     if (command.kind === 'save') {
-      const saved = this.port.saveManual?.(command.player)
+      const saved = this.port.saveManual?.()
       if (saved?.ok && saved.raw) this.publishSave(saved.raw, 'manual', { id: command.requestId })
       else this.link.send({ t: 'relaySaveFailed', id: command.requestId, purpose: 'manual' })
       return true
     }
     if (command.kind === 'exitHome') {
-      const saved = this.port.saveExitHome?.(command.player)
+      const saved = this.port.saveExitHome?.()
       if (saved?.ok && saved.raw) this.publishSave(saved.raw, 'exitHome', { id: command.requestId })
       else this.link.send({ t: 'relaySaveFailed', id: command.requestId, purpose: 'exitHome' })
       return true
@@ -231,13 +243,14 @@ export class CommandRelayHost {
       hud: this.port.hud(),
       missionBanner: this.port.missionBanner?.(),
       finaleHud: this.port.finaleHud?.(),
+      mounts: this.port.mounts?.(),
     }
     this.link.send({ t: 'army', a: report })
   }
 }
 
 export interface CommandRelayGuestMissionHandlers {
-  onRestorePlayer?(player: RelayPlayerState): void
+  onMounts?(state: RelayMountState): void
   onPersistSave?(raw: string, returnToSergeant: boolean): boolean
   onManualSaveResult?(ok: boolean): void
   onExitHomeResult?(ok: boolean): void
@@ -265,7 +278,6 @@ export class CommandRelayGuest {
   private snapshot: ArmyHudRoster = { contextId: 'relay', members: [] }
   private readonly unsubscribe: Array<() => void>
   private nextRequestId = 1
-  private playerRestored = false
   private cameraElapsed = Infinity
 
   constructor(private readonly link: CoopSession, private readonly mirrors: () => readonly NPC[],
@@ -274,11 +286,6 @@ export class CommandRelayGuest {
     this.unsubscribe = [
       link.on('army', message => { this.apply(message); onReport() }),
       link.on('armyCommandRefused', message => onRefused(String(message.kind))),
-      link.on('relayPlayerRestore', message => {
-        if (this.playerRestored || !message.p || typeof message.p !== 'object') return
-        this.playerRestored = true
-        this.missionHandlers?.onRestorePlayer?.(message.p as RelayPlayerState)
-      }),
       link.on('relaySave', message => {
         const save = message.s as RelaySaveMessage | undefined
         if (!save || typeof save.raw !== 'string') return
@@ -321,13 +328,15 @@ export class CommandRelayGuest {
 
   startBattle(): void { this.send({ kind: 'start' }) }
 
-  requestSave(player: RelayPlayerState): void {
-    this.send({ kind: 'save', requestId: this.nextRequestId++, player })
+  requestSave(): void {
+    this.send({ kind: 'save', requestId: this.nextRequestId++ })
   }
 
-  requestExitHome(player: RelayPlayerState): void {
-    this.send({ kind: 'exitHome', requestId: this.nextRequestId++, player })
+  requestExitHome(): void {
+    this.send({ kind: 'exitHome', requestId: this.nextRequestId++ })
   }
+
+  requestMount(request: RelayMountRequest): void { this.send({ kind: 'mount', request }) }
 
   requestReturnToTown(): void {
     this.send({ kind: 'returnToTown', requestId: this.nextRequestId++ })
@@ -399,6 +408,7 @@ export class CommandRelayGuest {
     this.hud = report.hud
     this.missionBanner = report.missionBanner
     this.finaleHud = report.finaleHud
+    if (report.mounts) this.missionHandlers?.onMounts?.(report.mounts)
     this.actors.length = 0
     for (const npc of this.mirrors()) {
       const member = this.members.get(npc.combatantId)
