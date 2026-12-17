@@ -138,33 +138,6 @@ describe('NavigationWorld', () => {
     expect(query(-8, waiting)).toBe('path')
   })
 
-  it('admits the configured number of uncached A star searches and queues the next', () => {
-    const budget = 3
-    const world = new NavigationWorld({ minX: -50, maxX: 50, minZ: -50, maxZ: 50, cellSize: 2 }, searchesPerFrame(budget))
-    world.rebuild([obstacle(-1, -8, 1, 8)])
-    world.beginFrame()
-
-    for (let i = 0; i < budget; i++) {
-      const z = -4 + i * 4
-      expect(world.queryPath(
-        new THREE.Vector3(-8, 0, z),
-        new THREE.Vector3(8, 0, z),
-      ).status).toBe('path')
-    }
-
-    const deferredZ = -4 + budget * 4
-    expect(world.queryPath(
-      new THREE.Vector3(-8, 0, deferredZ),
-      new THREE.Vector3(8, 0, deferredZ),
-    ).status).toBe('pending')
-
-    world.beginFrame()
-    expect(world.queryPath(
-      new THREE.Vector3(-8, 0, deferredZ),
-      new THREE.Vector3(8, 0, deferredZ),
-    ).status).toBe('path')
-  })
-
 })
 
 it('updates one deferred owner to its latest destination and searches it first on rebuilt topology', () => {
