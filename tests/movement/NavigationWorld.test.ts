@@ -7,6 +7,7 @@ import {
 import {
   type ObstacleData
 } from '../../src/world/Terrain'
+import { markObstacleTopologyChanged } from '../../src/world/ObstacleTopology'
 
 function obstacle(
   minX: number,
@@ -146,7 +147,7 @@ describe('NavigationWorld', () => {
 
 })
 
-it('updates one deferred owner to its latest destination and discards deferred work after topology changes', () => {
+it('updates one deferred owner to its latest destination and searches it first on rebuilt topology', () => {
   const world = new NavigationWorld({ minX: 0, maxX: 100, minZ: 0, maxZ: 100, cellSize: 2 }, 2)
   world.rebuild([]); world.beginFrame()
   const find = vi.spyOn(world.grid, 'findPathCells'); onTestFinished(() => find.mockRestore())
@@ -163,10 +164,33 @@ it('updates one deferred owner to its latest destination and discards deferred w
   if (result.status === 'path') expect(result.path.at(-1)).toEqual({ x: 17, z: 12 })
   world.queryPath({ x: 5, z: 45 }, { x: 35, z: 45 })
   expect(world.queryPath({ x: 5, z: 65 }, { x: 35, z: 65 }, owner).status).toBe('pending')
-  world.rebuild([obstacle(48, 0, 52, 100)])
-  const afterRebuild = find.mock.calls.length
+  world.rebuild([obstacle(18, 55, 22, 80)])
+  const beforeDrain = find.mock.calls.length
   world.beginFrame()
-  expect(find.mock.calls.length).toBe(afterRebuild)
+  // The waiting owner keeps its turn: its search runs before anyone else asks this frame.
+  expect(find.mock.calls.length - beforeDrain).toBe(1)
+  const rebuilt = world.queryPath({ x: 5, z: 65 }, { x: 35, z: 65 }, owner)
+  expect(find.mock.calls.length - beforeDrain).toBe(1)
+  expect(rebuilt.status).toBe('path')
+  if (rebuilt.status === 'path') expect(rebuilt.path.every(cell => !world.grid.isBlocked(cell))).toBe(true)
+})
+
+it('serves every waiting owner when the topology is rebuilt each frame by a destroyed obstacle', () => {
+  const world = new NavigationWorld({ minX: -20, maxX: 20, minZ: -20, maxZ: 20 }, 1)
+  const obstacles: ObstacleData[] = [obstacle(-12, -1, 12, 1), obstacle(14, 10, 15, 11)]
+  world.sync(obstacles)
+  const owners = [-8, 0, 8].map(x => ({ start: { x, z: -10 }, goal: { x, z: 10 } }))
+  const served = new Set<number>()
+  for (let frame = 0; frame < 4; frame++) {
+    // A felled tree or broken caltrop changes topology between frames.
+    if (frame > 0) obstacles.push(obstacles.shift()!) && markObstacleTopologyChanged(obstacles)
+    world.sync(obstacles)
+    world.beginFrame()
+    owners.forEach((owner, index) => {
+      if (world.queryPath(owner.start, owner.goal, owner).status === 'path') served.add(index)
+    })
+  }
+  expect([...served].sort()).toEqual([0, 1, 2])
 })
 
 it('serves the waiting FIFO after eight moving footprints change every frame without spending another budget', () => {

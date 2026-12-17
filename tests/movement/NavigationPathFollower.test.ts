@@ -65,16 +65,7 @@ describe('NavigationPathFollower', () => {
       true,
       new THREE.Vector3(),
     )
-
-    expect(follower.resolveMoveTarget(start, goal, world, true, out)).toBe('path')
-    expect(out.toArray()).toEqual(safeWaypoint.toArray())
-
-    // Block a cell directly on the follower's remaining path and exhaust the budget again.
-    world.rebuild([
-      wall,
-      obstacle(safeWaypoint.x - 1.5, safeWaypoint.z - 1.5, safeWaypoint.x + 1.5, safeWaypoint.z + 1.5),
-    ])
-    world.beginFrame()
+    // Another actor queues ahead, so the next frame's single search is its turn.
     new NavigationPathFollower().resolveMoveTarget(
       new THREE.Vector3(20, 0, -20),
       new THREE.Vector3(20, 0, 20),
@@ -82,6 +73,16 @@ describe('NavigationPathFollower', () => {
       true,
       new THREE.Vector3(),
     )
+
+    expect(follower.resolveMoveTarget(start, goal, world, true, out)).toBe('path')
+    expect(out.toArray()).toEqual(safeWaypoint.toArray())
+
+    // Block a cell directly on the follower's remaining path while it still waits its turn.
+    world.rebuild([
+      wall,
+      obstacle(safeWaypoint.x - 1.5, safeWaypoint.z - 1.5, safeWaypoint.x + 1.5, safeWaypoint.z + 1.5),
+    ])
+    world.beginFrame()
 
     expect(follower.resolveMoveTarget(start, goal, world, true, out)).toBe('pending')
   })

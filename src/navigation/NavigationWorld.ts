@@ -138,7 +138,6 @@ export class NavigationWorld {
    * obstacle collection revision or length. Rebuild only when topology changes.
    */
   sync(obstacles: readonly ObstacleData[]): boolean {
-    let movingFootprint = false
     if (obstacles === this.obstacleSource && obstacles.length === this.obstacleCount
       && obstacleTopologyRevision(obstacles) === this.obstacleRevision) {
       // Only blocking dynamic bodies need observation. Sub-cell motion and
@@ -159,13 +158,12 @@ export class NavigationWorld {
         }
       }
       if (!changed) return false
-      movingFootprint = true
     }
-    this.rebuild(obstacles, movingFootprint)
+    this.rebuild(obstacles)
     return true
   }
 
-  rebuild(obstacles: readonly ObstacleData[], preserveWaitingOwners = false): void {
+  rebuild(obstacles: readonly ObstacleData[]): void {
     this.grid.clear()
     this.dynamicFootprints.clear()
     this.solidFootprints = obstacles.flatMap(obstacle =>
@@ -206,9 +204,10 @@ export class NavigationWorld {
     }
     this._rebuildComponents()
     this.sharedPathCache.clear()
-    // Waiting work stores coordinates, never a path through old topology.
-    // Moving vehicles must not repeatedly send later actors to the queue's end.
-    if (!preserveWaitingOwners) this.pendingPathOwners.clear()
+    // Waiting work stores coordinates, never a path through old topology, so it
+    // keeps its place: a felled tree or moving vehicle must not send everyone
+    // still waiting behind actors that already hold a route, or frequent
+    // rebuilds starve the rear of a large order indefinitely.
     this.obstacleCount = obstacles.length
     this.obstacleSource = obstacles
     this.obstacleRevision = obstacleTopologyRevision(obstacles)
