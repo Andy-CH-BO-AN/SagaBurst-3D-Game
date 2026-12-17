@@ -37,10 +37,15 @@ export async function launchCoopGuestTown(container: HTMLElement): Promise<void>
     })
     await Promise.all([heroPreload, workerBattle ? waitForWorkerBattleReady() : Promise.resolve()])
     if (workerBattle) setWorkerBattleProgressHandler(undefined)
-    loading.remove()
     if (import.meta.env.DEV) (window as unknown as { town?: TownScene }).town = town
     town.startCoopGuest()
-    if (workerBattle) town.startCommandRelay()
+    if (workerBattle) {
+      town.startCommandRelay()
+      // The simulation has its army; keep the loading screen until this page shows every soldier and siege engine too.
+      loading.set('部隊正在就位…')
+      await town.waitForCoopMirror()
+    }
+    loading.remove()
   } catch (error) {
     if (workerBattle) {
       setWorkerBattleProgressHandler(undefined)

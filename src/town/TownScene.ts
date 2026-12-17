@@ -1434,6 +1434,9 @@ export class TownScene {
     this.start()
   }
 
+  /** Guest: settles once the host's army and siege, as of joining, stand on this page (at once when not a guest). */
+  waitForCoopMirror(): Promise<void> { return this.coopGuest?.mirrored ?? Promise.resolve() }
+
   /**
    * Guest: the command menu drives only this guest's own squad mirrors; each order is forwarded to the host,
    * which applies it to the real members (as on a battlefield, `Game._bindCoopGuestCommands`).

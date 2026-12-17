@@ -185,6 +185,24 @@ describe('Co-op host mission seats', () => {
     } finally { guest.dispose() }
   })
 
+  it("reports the host's world mirrored only after a later snapshot proves the first world view arrived", async () => {
+    const { session, receiveBinary } = await connectedCoopSession('guest', [0])
+    // The guest only touches its Player's position at construction; the join handshake is the contract here.
+    const guest = new CoopGuestMission({ player: { position: new Vector3() } } as unknown as CoopGamePort, () => {}, session)
+    let mirrored = false
+    void guest.mirrored.then(() => { mirrored = true })
+    const snapshot = () => receiveBinary(0, encodeSnapshot({ time: 0, guestHp: -1, guestMaxHp: 0, actors: [], mounts: [] }))
+    try {
+      snapshot()
+      await Promise.resolve()
+      // The first world view's siege and structures follow its snapshot.
+      expect(mirrored).toBe(false)
+      snapshot()
+      await Promise.resolve()
+      expect(mirrored).toBe(true)
+    } finally { guest.dispose() }
+  })
+
   it('applies coopBlockingLevel and armorBreakLevel in DamageRouter shield absorption', () => {
     const shield = new ShieldState()
     shield.equip('commander_shield_t5')
