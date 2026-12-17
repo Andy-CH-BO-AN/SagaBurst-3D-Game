@@ -4942,7 +4942,9 @@ export class TownScene {
         let mask: number = TargetMetaFlag.SIDE_ALL
         if (!s.player && s.source) {
           const sf = s.source.faction
+          // combat-faction: broad-phase side mask for worker screening; acceptsShotTarget decides hostility on the main thread.
           if (sf === Faction.ENEMY) mask = TargetMetaFlag.SIDE_ALLY | TargetMetaFlag.SIDE_OTHER
+          // combat-faction: broad-phase side mask for worker screening; acceptsShotTarget decides hostility on the main thread.
           else if (sf === Faction.TOWN || sf === Faction.PLAYER) mask = TargetMetaFlag.SIDE_ENEMY | TargetMetaFlag.SIDE_OTHER
         }
         activeMasks.push(mask)

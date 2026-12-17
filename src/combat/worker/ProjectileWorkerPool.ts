@@ -234,27 +234,20 @@ export class ProjectileWorkerPool<T extends ScreenableTarget> {
         tXYZR[tBase + 2] = p.z
         tXYZR[tBase + 3] = reach
 
+        const f = isMount
+          ? (target.riderPlayer ? Faction.PLAYER : (target.riderNpc?.faction ?? target.combatOwner?.allegiance))
+          : target.faction
         let sideBit: number
-        if (isMount) {
-          if (target.riderPlayer) {
-            sideBit = TargetMetaFlag.SIDE_ALLY
-          } else {
-            const rf = target.riderNpc?.faction ?? target.combatOwner?.allegiance
-            sideBit = rf === Faction.ENEMY
-              ? TargetMetaFlag.SIDE_ENEMY
-              : (rf === Faction.TOWN || rf === Faction.PLAYER)
-                ? TargetMetaFlag.SIDE_ALLY
-                : TargetMetaFlag.SIDE_OTHER
-          }
+        if (f === undefined) {
+          sideBit = isMount ? TargetMetaFlag.SIDE_OTHER : TargetMetaFlag.SIDE_ALLY
+        // combat-faction: packs the target's side bit for worker broad-phase; acceptsTarget decides hostility on the main thread.
+        } else if (f === Faction.ENEMY) {
+          sideBit = TargetMetaFlag.SIDE_ENEMY
+        // combat-faction: packs the target's side bit for worker broad-phase; acceptsTarget decides hostility on the main thread.
+        } else if (f === Faction.TOWN || f === Faction.PLAYER) {
+          sideBit = TargetMetaFlag.SIDE_ALLY
         } else {
-          const f = target.faction
-          sideBit = f === undefined
-            ? TargetMetaFlag.SIDE_ALLY
-            : f === Faction.ENEMY
-              ? TargetMetaFlag.SIDE_ENEMY
-              : (f === Faction.TOWN || f === Faction.PLAYER)
-                ? TargetMetaFlag.SIDE_ALLY
-                : TargetMetaFlag.SIDE_OTHER
+          sideBit = TargetMetaFlag.SIDE_OTHER
         }
         tMeta[ord] = sideBit | (!isMount && !target.isMounted ? TargetMetaFlag.FOOT_ONLY : 0)
 
