@@ -3,6 +3,7 @@ import { createCareerProfile } from '../../src/career/CareerProfile'
 import { CareerProfileStore } from '../../src/career/CareerProfileStore'
 import { launchCoopGuestTown } from '../../src/coop/CoopGuestScenes'
 import { TownScene } from '../../src/town/TownScene'
+import { showsEntryLockOverlay } from '../../src/worker/WorkerBattleEntry'
 import { MemoryStorage } from '../helpers/memoryStorage'
 
 vi.mock('../../src/town/TownScene', () => ({ TownScene: { create: vi.fn() } }))
@@ -18,7 +19,7 @@ vi.mock('../../src/worker/WorkerBattleState', () => ({
 
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
 
-describe('Worker siege guest Town entry', () => {
+describe('Worker battle page entry', () => {
   it('keeps the loading screen up until the siege army is mirrored on the page', async () => {
     const overlay = { textContent: '', style: { cssText: '' }, setAttribute() {}, remove: vi.fn() }
     vi.stubGlobal('document', { createElement: () => overlay, body: { append() {} } })
@@ -43,5 +44,10 @@ describe('Worker siege guest Town entry', () => {
     mirrored()
     await entry
     expect(overlay.remove).toHaveBeenCalledOnce()
+    // The page reloaded into the worker battle, so the mission's click can no longer lock the mouse:
+    // a Game battlefield opens without its click-to-enter screen, unlike a plain battle.
+    const unlocked = { noLock: false, modelStudio: false, locked: false }
+    expect(showsEntryLockOverlay({ ...unlocked, workerBattle: true })).toBe(false)
+    expect(showsEntryLockOverlay({ ...unlocked, workerBattle: false })).toBe(true)
   })
 })
