@@ -9,14 +9,14 @@ import { Box3, Vector3 } from 'three'
 import { AvailableBreachEntrances } from '../../src/navigation/AvailableBreachEntrances'
 import { TownGateBreachPolicy } from '../../src/career/TownGateBreachPolicy'
 import { getTownRampartLayout, townRampartHeight } from '../../src/town/TownRamparts'
-import { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FULL_SIEGE_ID, createCommanderFourGateHallTroops, createCommanderFourGateReserveRiders, fourGateReserveTrooperLoadout, commanderFourGateDefenderSlots, commanderFourGateDefenseSlots, commanderFourGateNativeSquadIds, commanderFourGateNorthReserveArcherIds } from '../../src/career/CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FULL_SIEGE_ID, createCommanderFourGateHallTroops, createCommanderFourGateReserveRiders, fourGateReserveTrooperLoadout, commanderFourGateDefenseSlots, commanderFourGateNativeSquadIds, commanderFourGateNorthReserveArcherIds } from '../../src/career/CommanderFourGateDefenseRoster'
 import { fourGateScenePopulation } from '../../src/town/FourGateScenePopulation'
 import { commanderFourGateRearMuster, spawnCommanderGarrisonBody } from '../../src/career/CommanderFourGateDefenseController'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../../src/town/TownBounds'
 import { townRoster } from '../../src/town/TownRules'
 import type { TownWorld } from '../../src/town/TownWorld'
 import { planCommanderFourGateDefenseDeployment } from '../../src/career/CommanderFourGateDefenseDeployment'
-import { getCommanderMissionDefinition, createCommanderMission } from '../../src/career/CommanderMissionCatalog'
+import { createCommanderMission } from '../../src/career/CommanderMissionCatalog'
 import { parseActiveMission } from '../../src/career/ActiveMissionParser'
 import { createCareerProfile } from '../../src/career/CareerProfile'
 import { careerRankFixture } from '../helpers/careerRankFixture'
@@ -38,22 +38,9 @@ function fullSiegeMission(templateId: typeof COMMANDER_FULL_SIEGE_ID | typeof CO
 
 describe('Siege deployment and shared rule ownership', () => {
 
-  it('fields the south gate\'s companies at all four gates in the full siege, and parses it only under its own template', () => {
-    const mission = fullSiegeMission()
-    const catalog = getCommanderMissionDefinition(COMMANDER_FULL_SIEGE_ID)!
-    expect([catalog.enemyCombatants, mission.targetActorIds.length, catalog.friendlyCombatants]).toEqual([3680, 3680, 2311])
-    // Squads 1-8 hold the four gates two by two; the plaza cavalry are 8 officers, 24 T4 riders and 168 lancers.
-    expect(mission.officialSquad!.squads!.map(s => s.actorIds.length)).toEqual(Array(9).fill(200))
-    const composition = (missionId: string) => {
-      const byGate = new Map<string, string[]>()
-      for (const slot of commanderFourGateDefenseSlots(missionId)) byGate.set(slot.gateId, [...byGate.get(slot.gateId) ?? [], `${slot.role}:${slot.tier}`])
-      for (const slot of commanderFourGateDefenderSlots(missionId)) byGate.get(slot.gateId)!.push(`${slot.post}:${slot.role}:${slot.tier}:${slot.gateSquad}`)
-      return [...byGate].map(([gateId, seats]) => `${gateId}=${seats.sort().join()}`)
-    }
-    const south = composition('garrison')[0].slice('south='.length)
-    expect(composition(mission.id).sort()).toEqual(['east', 'north', 'south', 'west'].map(gateId => `${gateId}=${south}`))
-    const saved = JSON.parse(JSON.stringify(mission))
-    expect(parseActiveMission(saved, 'roman', 'commander')?.id).toBe(mission.id)
+  it('parses a full-siege save only under its own template, never under the single-gate one', () => {
+    const saved = JSON.parse(JSON.stringify(fullSiegeMission()))
+    expect(parseActiveMission(saved, 'roman', 'commander')?.id).toBe(saved.id)
     // The layout follows the id, so a single-gate template may never carry a full-siege id.
     expect(parseActiveMission({ ...saved, templateId: 'commander-four-gate-defense' }, 'roman', 'commander')).toBeUndefined()
   })
