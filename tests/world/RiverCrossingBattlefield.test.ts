@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { searchesPerFrame } from '../helpers/navigationBudget'
 import { expect, it, onTestFinished } from 'vitest'
 import { resolveCameraDistance } from '../../src/camera/ThirdPersonCamera'
 import {
@@ -43,7 +44,7 @@ function createCrossingWorld(obstacles: ObstacleData[]): NavigationWorld {
     minZ: -48,
     maxZ: 48,
     cellSize: 2,
-  }, 4)
+  }, searchesPerFrame(4))
   world.rebuild(obstacles)
   world.beginFrame()
   return world

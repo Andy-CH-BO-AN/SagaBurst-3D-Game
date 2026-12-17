@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { searchesPerFrame } from '../helpers/navigationBudget'
 import { describe, expect, it } from 'vitest'
 import { NavigationPathFollower } from '../../src/navigation/NavigationPathFollower'
 import { NavigationWorld } from '../../src/navigation/NavigationWorld'
@@ -42,7 +43,7 @@ describe('NavigationPathFollower', () => {
 
   it('keeps following a clear existing path when unrelated topology changes hit a pending replan, and pauses only when a remaining cell becomes blocked', () => {
     const budget = 1
-    const world = new NavigationWorld({ minX: -40, maxX: 40, minZ: -40, maxZ: 40, cellSize: 2 }, budget)
+    const world = new NavigationWorld({ minX: -40, maxX: 40, minZ: -40, maxZ: 40, cellSize: 2 }, searchesPerFrame(budget))
     const wall = obstacle(-1, -8, 1, 8)
     world.rebuild([wall])
     world.beginFrame()
