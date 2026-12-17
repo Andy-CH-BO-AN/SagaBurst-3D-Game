@@ -231,7 +231,7 @@ import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type C
 import { coopSiegePlacement } from '../coop/CoopSiegeMirror'
 import { CommandRelayGuest, CommandRelayHost, RelayedFormationController, type RelayFinaleHud, type RelayMissionBanner, type RelayMissionResult } from './TownCommandRelay'
 import { PlayerFeedbackRelay, showPlayerFeedback, SimulatedPlayerHost, SimulatedPlayerView } from '../coop/SimulatedPlayer'
-import { getActiveWorkerSession, isWorkerBattleActive, shouldLaunchWorkerBattle, WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY } from '../worker/WorkerBattleState'
+import { getActiveWorkerSession, isWorkerBattleActive } from '../worker/WorkerBattleState'
 import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import { measureGpuRender } from '../debug/HeroBenchmarkRenderMetrics'
 import { countSkinnedMeshes, RenderSubmitProbe } from '../debug/RenderSubmitProbe'
@@ -1056,22 +1056,6 @@ export class TownScene {
           this.target = null
           if (restored) {
             this.notice = '最後的退休命令 · 撐過最後一戰'
-          } else if (!this.commandRelay && !this.coopGuest && typeof window !== 'undefined' && typeof Worker !== 'undefined' && !coopSession().role
-            && shouldLaunchWorkerBattle({
-              profile: this.profile,
-              townEntry: true,
-              search: window.location?.search ?? '',
-              hasCoopLink: sessionStorage.getItem('sagaburst_coop_link') !== null,
-              hasGuestLaunch: sessionStorage.getItem('sagaburst_coop_guest_launch') !== null,
-              hasWindowCoop: Boolean((window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop),
-              supportsWorker: true,
-            })) {
-            try {
-              sessionStorage.setItem(TOWN_ENTRY_KEY, '1')
-              sessionStorage.setItem(WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY, '1')
-            } catch { /* ignore */ }
-            this.dispose()
-            window.location.reload()
           } else if (!this.commandRelay) {
             sound.playCommanderCommand(this.profile.faction, 'charge')
             this.openPanel('最後的退休命令', '城鎮隊長：奉城鎮議會命令！\n退役指揮官私帶武裝離城，意圖叛亂！\n全軍進攻，不留活口！\n\n私人隊長：他們早就決定了。\n這不是退休。這是清算。')
@@ -1478,13 +1462,6 @@ export class TownScene {
         },
       })
     this.commandSelectionMarker = new ArmyCommandSelectionMarker(this.scene, this.personalCommands)
-    try {
-      if (sessionStorage.getItem(WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY) === '1') {
-        sessionStorage.removeItem(WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY)
-        sound?.playCommanderCommand(this.profile.faction, 'charge')
-        this.openPanel('最後的退休命令', '城鎮隊長：奉城鎮議會命令！\n退役指揮官私帶武裝離城，意圖叛亂！\n全軍進攻，不留活口！\n\n私人隊長：他們早就決定了。\n這不是退休。這是清算。')
-      }
-    } catch { /* ignore */ }
   }
 
   /**
@@ -1581,13 +1558,6 @@ export class TownScene {
         },
       }, () => army.roster)
     this.commandSelectionMarker = new ArmyCommandSelectionMarker(this.scene, this.personalCommands)
-    try {
-      if (sessionStorage.getItem(WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY) === '1') {
-        sessionStorage.removeItem(WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY)
-        sound?.playCommanderCommand(this.profile.faction, 'charge')
-        this.openPanel('最後的退休命令', '城鎮隊長：奉城鎮議會命令！\n退役指揮官私帶武裝離城，意圖叛亂！\n全軍進攻，不留活口！\n\n私人隊長：他們早就決定了。\n這不是退休。這是清算。')
-      }
-    } catch { /* ignore */ }
   }
 
   private relayedMissionBanner(): RelayMissionBanner | undefined {

@@ -23,9 +23,7 @@ export async function launchCoopGuestTown(container: HTMLElement): Promise<void>
     ? '正在進入主機的城鎮…'
     : workerKind === 'commander-sky-raid' || workerKind === 'commander-decapitation'
       ? '正在部署敵城戰場…'
-      : workerKind === 'retirement-final-stand'
-        ? '正在部署最後一戰…'
-        : '正在部署攻守部隊與城防…'
+      : '正在部署攻守部隊與城防…'
   const loading = loadingOverlay(loadingText)
   if (workerBattle) setWorkerBattleProgressHandler(text => loading.set(text))
   try {

@@ -18,13 +18,11 @@ import { HumanoidAssetRegistry } from '../world/HumanoidAssetRegistry'
 export const WORKER_BATTLE_LAUNCH_ID = 'worker-battle'
 export const GAME_WORKER_MIN_TOTAL_UNITS = 300
 export const WORKER_FALLBACK_ONCE_KEY = 'sagaburst_worker_battle_fallback_once'
-export const WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY = 'sagaburst_worker_retirement_betrayal_notice'
 
 export type WorkerTownMissionKind =
   | 'commander-four-gate-defense'
   | 'commander-sky-raid'
   | 'commander-decapitation'
-  | 'retirement-final-stand'
 
 export interface WorkerBattleGateInput {
   profile: Pick<CareerProfile, 'activeMission' | 'careerRetirement'> | null | undefined
@@ -84,13 +82,12 @@ export function resolveWorkerTownMissionKind(
   if (kind === 'commander-four-gate-defense' || kind === 'commander-sky-raid' || kind === 'commander-decapitation') {
     return kind
   }
-  if (!profile.activeMission && profile.careerRetirement?.phase === 'final-stand') {
-    return 'retirement-final-stand'
-  }
+  // The retirement final stand stays on the page: switching to the worker at the rally point
+  // reloaded the page and replayed the deployment screens in the middle of one walk into battle.
   return null
 }
 
-/** Large single-player Town battles (four-gate siege, sky raid, decapitation, retirement finale) run in TownBattleWorker by default. */
+/** Large single-player Town battles (four-gate siege, sky raid, decapitation) run in TownBattleWorker by default. */
 export function shouldLaunchWorkerBattle(input: WorkerBattleGateInput): boolean {
   if (!input.supportsWorker || !input.townEntry) return false
   if (input.hasCoopLink || input.hasGuestLaunch || input.hasWindowCoop) return false
