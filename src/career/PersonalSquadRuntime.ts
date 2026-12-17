@@ -162,7 +162,7 @@ export class PersonalSquadRuntime {
    * Personal soldiers already standing at HR during the four-gate defense take every field order,
    * Follow included: any order but Dismiss leaves standby.
    */
-  private get appearedFieldOrders(): boolean {
+  get appearedFieldOrders(): boolean {
     return this.read().activeMission?.kind === 'commander-four-gate-defense'
       && this.hasHR && this.state === 'RESERVE' && this.actors.some(actor => !actor.dead)
   }

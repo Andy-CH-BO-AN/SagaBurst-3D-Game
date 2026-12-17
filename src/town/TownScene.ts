@@ -1484,6 +1484,7 @@ export class TownScene {
       this.commandRelay = new CommandRelayHost({
         commands: () => this.personalCommands, formation: () => this.personalFormation,
         roster: () => this.commandHudRoster(), enabled: () => this.commandsEnabled(),
+        standbyOrders: () => this.personalSquad?.appearedFieldOrders ?? false,
         targetLabel: target => this.personalCommandUI?.resolveSquadLabel(target),
         hud: () => this.fourGateHudSource(),
         missionBanner: () => this.relayedMissionBanner(),
@@ -3062,7 +3063,8 @@ export class TownScene {
       && accepted.memberIds.length === live.memberIds.length
       && accepted.memberIds.every((id, index) => id === live.memberIds[index]))
     const personal: PersonalSquadMission | undefined = accepted
-      ? sameRoster ? { ...accepted, members: live!.members } : accepted
+      // The saved state lags the runtime until the next save; a squad already given an order is no longer in reserve.
+      ? sameRoster ? { ...accepted, state: live!.state, members: live!.members } : accepted
       : !active ? live ? { ...live } : snapshotPersonalMission(this.profile) : undefined
     return careerCommandHudRoster({
       careerRetirement: this.profile.careerRetirement,
