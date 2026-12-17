@@ -30,6 +30,7 @@ import { createCareerVeteranOutpostLaunch } from './career/CareerVeteranOutpost'
 import { createCareerCommanderOutpostLaunch,isCareerCommanderOutpostMission } from './career/CommanderOutpost'
 import { Game } from './Game'
 import { coopSession } from './coop/CoopLink'
+import { enterMirroredWorkerBattle } from './worker/WorkerBattleEntry'
 import { announceCoopHostAway, announceCoopLaunch, consumeCoopGuestLaunch, isCoopGuestLaunch, listenForCoopLaunch, showCoopGuestEnd } from './coop/CoopLaunch'
 import { mountCoopBadge, showCoopGuestWaiting, showCoopLobby } from './coop/CoopLobbyUI'
 import { enterCareerTown,recoverSettledStartupMissionReturn,TOWN_ENTRY_KEY } from './town/CareerTownEntry'
@@ -191,8 +192,9 @@ async function launchGame(
     const game = await Game.create(container!, battleConfig, campaignConfig, text => { loading.textContent = text }, trainingGround, bridgeLaunch, tutorialLaunch)
     if (workerBattle && game instanceof Game) {
       await waitForWorkerBattleReady()
-      game.startCommandRelay()
       setWorkerBattleProgressHandler(undefined)
+      // The worker has its army; keep the loading screen until this page shows every soldier too.
+      await enterMirroredWorkerBattle(game, text => { loading.textContent = text })
     }
     ;(window as unknown as { game: unknown }).game = game
     if (missionId && game instanceof Game) game.onCareerDeploymentError = error => handleCareerMissionError(missionId, error)

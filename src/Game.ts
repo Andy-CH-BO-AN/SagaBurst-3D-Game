@@ -190,6 +190,7 @@ import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type C
 import { announceCoopTownReturn, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, mergeSkillProgress, showCoopGuestEnd, type CoopPlayerSource } from './coop/CoopLaunch'
 import { setCoopBadgeHidden } from './coop/CoopLobbyUI'
 import { isWorkerBattleActive, terminateWorkerBattle } from './worker/WorkerBattleState'
+import { showsEntryLockOverlay } from './worker/WorkerBattleEntry'
 import { appendCombatPresentationToggles } from './ui/CombatPresentationToggles'
 import { retainCorpsesWhile } from './world/DeathFade'
 
@@ -454,6 +455,9 @@ export class Game {
    * Single-player Worker battle: wire the authoritative worker (coopHost) and the rendering page (coopGuest)
    * with full-army commands, formations, KeyG gate control, KeyH bridge prep skip, HUD, save, settlement, and return relay.
    */
+  /** Worker battle page: settles once the worker's whole army as of joining is on this screen. */
+  waitForCoopMirror(): Promise<void> { return this.coopGuest?.mirrored ?? Promise.resolve() }
+
   startCommandRelay(): void {
     const link = coopSession()
     if (this.coopHost) {
@@ -5424,11 +5428,8 @@ export class Game {
     this.renderer.domElement.addEventListener('click', unlockAudio, { signal: this.sceneListeners.signal })
     window.addEventListener('pointerdown', unlockAudio, { once: true, signal: this.sceneListeners.signal })
 
-    if (this.isModelStudio || isNoLock) {
-      this.lockOverlay.style.display = 'none'
-      this.lockOverlay.classList.add('hidden')
-    } else if (document.pointerLockElement) {
-      // If pointer lock was already acquired from user gesture, enter directly without overlay
+    if (!showsEntryLockOverlay({ noLock: isNoLock, modelStudio: this.isModelStudio, locked: Boolean(document.pointerLockElement), workerBattle: isWorkerBattleActive() })) {
+      // Already locked by the click that chose the battle, or a worker battle whose first click on the field locks it.
       this.lockOverlay.style.display = 'none'
       this.lockOverlay.classList.add('hidden')
     } else {
