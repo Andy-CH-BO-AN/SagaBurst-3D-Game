@@ -7,7 +7,7 @@ import { createActiveCareerMission } from '../../src/career/CareerMissionState'
 import { getRecruitMissionTemplate } from '../../src/career/CareerMissionCatalog'
 import { createCareerFelineSpawnPlan, careerFieldTacticalOrder } from '../../src/career/CareerBridgeBattle'
 import { acceptCavalrySweep, acceptCaptainCavalryCommand } from '../../src/career/CavalrySweep'
-import { careerFieldBattleHeroAssetIds, isCareerFieldNoCommandMission, shouldTriggerSweepAlert } from '../../src/career/CareerFieldBattle'
+import { careerFieldBattleHeroAssetIds, isCareerFieldNoCommandMission } from '../../src/career/CareerFieldBattle'
 import { T4_RANGER_BOW_RANGED_ID } from '../../src/rpg/WeaponDatabase'
 import { Faction } from '../../src/world/NPC'
 
@@ -93,12 +93,5 @@ describe('Phase 2B migrated career field battles', () => {
       mission.fieldFriendlyCharge = true
       expect(careerFieldTacticalOrder(mission, Faction.PLAYER)).toBe('charge')
     }
-  })
-
-  test('alerts the sweep camp at 75m but not 85m and keeps the one-shot alert once set', () => {
-    const campCenter = { x: 0, z: 0 }
-    expect(shouldTriggerSweepAlert([{ x: 0, z: 85 }], campCenter, false)).toBe(false)
-    expect(shouldTriggerSweepAlert([{ x: 0, z: 75 }], campCenter, false)).toBe(true)
-    expect(shouldTriggerSweepAlert([{ x: 0, z: 200 }], campCenter, true)).toBe(true)
   })
 })

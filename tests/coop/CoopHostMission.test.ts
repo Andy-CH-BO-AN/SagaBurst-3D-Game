@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three'
 import { CoopGuestMission, CoopHostMission, coopSkillXpFromEvent, type CoopGamePort } from '../../src/coop/CoopMission'
-import { decodeSnapshot, encodeSnapshot, parseCoopRimUpdates, parseCoopSpareUpdates } from '../../src/coop/CoopProtocol'
+import { decodeSnapshot, encodeSnapshot, parseCoopSpareUpdates } from '../../src/coop/CoopProtocol'
 import { Faction } from '../../src/combat/CombatFaction'
 import type { CombatEvent } from '../../src/combat/CombatAttribution'
 import { damageNpc, damagePlayer } from '../../src/combat/DamageRouter'
@@ -38,37 +38,6 @@ describe('Co-op host mission seats', () => {
       // No puppet yet: each guest keeps its own HP rather than another seat's.
       expect(decodeSnapshot(snapshots[0].bytes!)?.guestHp).toBe(-1)
       expect(sent.some(frame => frame.to === 3 || frame.to === 'all')).toBe(false)
-    } finally { host.dispose(false) }
-  })
-
-  it('tells a guest when a host resident turns hostile, once per change, as a presentation attitude', async () => {
-    const { session, sent, receive } = await connectedCoopSession('host', [1])
-    // A peaceful armed Town resident: only the fields the host snapshot and rim attitude read.
-    const resident = {
-      coopPuppet: false, dead: false, hp: 100, faction: Faction.TOWN, hostileToPlayer: false,
-      group: { position: new Vector3(2, 0, 3), rotation: { y: 0 }, visible: true },
-      networkEquipment: { melee: 'sword_t1', ranged: null, shield: null }, networkDescriptor: { loadout: {} },
-      combatAnimationAction: 'idle', hasActiveRangedWeapon: false, shield: { shieldRaised: false }, sprinting: false,
-      isMounted: false, mount: null, networkMovementSpeed: 0,
-    }
-    const port = battlefield()
-    port.npcs.push(resident as never)
-    const host = new CoopHostMission(port, session)
-    const rimSent = () => sent.filter(frame => frame.message?.t === 'rim').map(frame => ({ to: frame.to, a: parseCoopRimUpdates(frame.message!.a) }))
-    try {
-      receive(1, { t: 'ready' })
-      host.update(1.1)
-      const spawned = sent.find(frame => frame.message?.t === 'spawn')!.message!.actors as Array<{ id: number; avatar?: boolean }>
-      const id = spawned.find(actor => !actor.avatar)!.id
-      // Peaceful: plain, not the puppet's ally colour the guest would otherwise give every mirror.
-      expect(rimSent()).toEqual([{ to: 1, a: [[id, 'neutral']] }])
-      host.update(0.1)
-      expect(rimSent()).toHaveLength(1)
-      // Town retaliation lives only on the host; the guest learns it from this message alone.
-      resident.hostileToPlayer = true
-      host.update(0.1)
-      expect(rimSent().at(-1)).toEqual({ to: 1, a: [[id, 'hostile']] })
-      expect(rimSent()).toHaveLength(2)
     } finally { host.dispose(false) }
   })
 

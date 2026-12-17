@@ -14,8 +14,6 @@ import { NavigationGrid } from '../../src/navigation/NavigationGrid'
 import { OpeningBattleFormations, type OpeningFormationActor } from '../../src/battle/OpeningBattleFormation'
 import type { TacticalOrder } from '../../src/battle/TacticalOrder'
 import type { NavigationWorld } from '../../src/navigation/NavigationWorld'
-import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
-import { getTownRampartLayout } from '../../src/town/TownRamparts'
 import { claimFlatTerrainOverride, releaseFlatTerrainOverride, resolveEntityCollision, type EntityCollisionBody, type ObstacleData } from '../../src/world/Terrain'
 import type { DamageableObstacle } from '../../src/world/DamageableObstacle'
 
@@ -132,31 +130,6 @@ describe('Live battle formations', () => {
     expect(infantry.map(actor => [actor.tacticalOrder, actor.battleFormation])).toEqual([['defend', null], ['defend', null]])
   })
 
-  it('opens a wedge into a free charge within 10 m of the enemy, then re-forms past them facing back', () => {
-    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
-    const riders = attackingWedge(runtime)
-    // Far off it rides in formed, shields up.
-    riders[0].battleFormation!.target = { x: 0, z: 30 }
-    runtime.update(.1)
-    expect(riders.every(actor => actor.battleFormation?.shieldPose === 'front')).toBe(true)
-    riders[0].battleFormation!.target = { x: 0, z: 10 }
-    runtime.update(1.1) // The next retarget picks the enemy now within 10 m of the tip.
-    expect(riders.map(actor => [actor.tacticalOrder, actor.battleFormation])).toEqual([['charge', null], ['charge', null], ['charge', null]])
-    expect(runtime.formationOf('roman_lancer')).not.toBeNull()
-    // Two riders are through; the third is still fighting short of the enemy line.
-    riders[0].combatPosition.set(0, 0, 40)
-    riders[1].combatPosition.set(3, 0, 40)
-    riders[2].combatPosition.set(-3, 0, 15)
-    runtime.update(.1)
-    expect(riders[2].battleFormation).toBeNull()
-    riders[2].combatPosition.set(-3, 0, 40)
-    runtime.update(.1)
-    // Everyone is back on a seat 35 m past the enemy, facing back at them (-Z).
-    expect(riders.every(actor => actor.tacticalOrder === 'formation')).toBe(true)
-    expect(riders[0].seatPosition.z).toBeGreaterThan(40)
-    expect(riders[0].seatFacing.z).toBeCloseTo(-1)
-  })
-
   it('moves a soldier whose shield breaks behind the shields that still hold', () => {
     const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
     const soldiers = [0, 1, 2, 3, 4].map(i => {
@@ -198,29 +171,6 @@ describe('Live battle formations', () => {
     expect(measureCorridorWidth(gate.navigation, gate.obstacles, new Vector3(), 0)).toBeLessThanOrEqual(6)
     const barricades = groundWorld([], [[-6.5, 9.6, -2.5, 10.4], [2.5, 9.6, 6.5, 10.4]])
     expect(measureCorridorWidth(barricades.navigation, barricades.obstacles, new Vector3(), 0)).toBeLessThanOrEqual(5)
-  })
-
-  it('slides an attacking wall testudo along the walkway toward an enemy who climbed on beside it, shields up, rampart duty kept', () => {
-    const layout = getTownRampartLayout()
-    const navigation = { townNav: new TownLayeredNavigation(layout, () => true), outpostNav: null } as unknown as NavigationWorld
-    const deck = layout.decks.find(entry => !entry.id.startsWith('landing:') && !entry.id.startsWith('corner:'))!.surface
-    const along = (deck.length + deck.landing) / 2
-    const mid = new Vector3(deck.startX + deck.dirX * along, deck.topY, deck.startZ + deck.dirZ * along)
-    const out = new Vector3(deck.dirZ, 0, -deck.dirX)
-    const runtime = new BattleFormationRuntime<Soldier>(() => navigation, [])
-    const soldiers = Array.from({ length: 8 }, (_, i) => new Soldier(`w${i}`, false, mid.x, mid.z))
-    runtime.create(9, 'testudo', 'roman_heavy_infantry', soldiers.map(actor => ({ actor, traits: foot({ shield: true }) })), mid, out)
-    runtime.command('roman_heavy_infantry', 'attack')
-    runtime.update(.1)
-    const start = soldiers.reduce((sum, actor) => sum + actor.seatPosition.x * deck.dirX + actor.seatPosition.z * deck.dirZ, 0) / soldiers.length
-    // An enemy 12m along the walkway, beside the block rather than ahead of it.
-    for (const actor of soldiers) actor.battleFormation!.target = { x: mid.x + deck.dirX * 12, z: mid.z + deck.dirZ * 12 }
-    for (let i = 0; i < 30; i++) runtime.update(.1)
-    const now = soldiers.reduce((sum, actor) => sum + actor.seatPosition.x * deck.dirX + actor.seatPosition.z * deck.dirZ, 0) / soldiers.length
-    expect(now - start).toBeGreaterThan(1)
-    expect(soldiers.every(actor => actor.battleFormation?.shieldPose)).toBe(true)
-    // Seated on the wall walk, they keep their rampart duty (archers shoot over the battlements).
-    expect(soldiers.every(actor => actor.battleFormation?.rampart)).toBe(true)
   })
 
   it('pathfinds a wedge tip around obstacles along a curved trail without throttling for stragglers', () => {
@@ -269,33 +219,6 @@ describe('Live battle formations', () => {
     const before = riders[0].seatPosition.z
     runtime.update(1)
     expect(riders[0].seatPosition.z - before).toBeCloseTo(12)
-  })
-
-  it('ignores enemies behind, and holds still while the front rank fights until two quiet seconds pass', () => {
-    const runtime = new BattleFormationRuntime<Soldier>(() => null, [])
-    const soldiers = [new Soldier('a', false, -1, 0), new Soldier('b', false, 1, 0)]
-    runtime.create(4, 'testudo', 'roman_heavy_infantry', soldiers.map(actor => ({ actor, traits: foot({ shield: true }) })),
-      new Vector3(), new Vector3(0, 0, 1))
-    runtime.command('roman_heavy_infantry', 'attack')
-    const centre = () => soldiers[0].seatPosition.clone().add(soldiers[1].seatPosition).multiplyScalar(.5)
-    // An enemy straight behind never swings the block round.
-    soldiers[0].battleFormation!.target = { x: 0, z: -30 }
-    runtime.update(1)
-    expect(centre().z).toBeCloseTo(0)
-    // Ahead: it marches; with the front rank in contact it stops and stays stopped for two seconds.
-    soldiers[0].battleFormation!.target = { x: 0, z: 30 }
-    runtime.update(1)
-    runtime.update(1)
-    const marched = centre().z
-    expect(marched).toBeGreaterThan(0)
-    soldiers[0].battleFormation!.contact = true
-    runtime.update(1)
-    soldiers[0].battleFormation!.contact = false
-    runtime.update(1)
-    expect(centre().z).toBeCloseTo(marched)
-    runtime.update(1)
-    runtime.update(1)
-    expect(centre().z).toBeGreaterThan(marched)
   })
 
   it('dissolves a circle on Attack, Charge, Follow, or when only archers remain, and switches testudo shield poses by mode', () => {

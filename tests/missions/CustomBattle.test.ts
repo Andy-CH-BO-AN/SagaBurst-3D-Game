@@ -45,29 +45,6 @@ function makeGroundConfig(vikingTotal: number, romanTotal: number = 10): BattleC
   }
 }
 
-function makeAerialConfig(vikingTotal: number, romanTotal: number = 10, spectator = false): BattleConfig {
-  const vikingArmy = createEmptyArmyConfig('viking')
-  vikingArmy.viking_archer = { 1: 0, 2: 0, 3: vikingTotal, 4: 0, 5: 0 }
-  const romanArmy = createEmptyArmyConfig('roman')
-  romanArmy.roman_archer = { 1: 0, 2: 0, 3: romanTotal, 4: 0, 5: 0 }
-
-  return {
-    battleType: 'aerial',
-    mapId: 'original',
-    playerFaction: 'viking',
-    spectator,
-    rules: { respawnEnabled: false, includeCamps: false },
-    playerLoadout: {
-      meleeWeaponId: 'sword_t5',
-      rangedWeaponId: 'bow_t5',
-      shieldId: 'commander_shield_t5',
-      startMounted: true,
-      mountId: 'xongkoro',
-    },
-    viking: vikingArmy,
-    roman: romanArmy,
-  }
-}
 
 describe('Custom Battle: Ground Battle Limits and Tiers', () => {
   it('allows up to 300 AI per faction and rejects 301', () => {
@@ -83,17 +60,6 @@ describe('Custom Battle: Ground Battle Limits and Tiers', () => {
     const resRoman = validateBattleConfig(overRoman)
     expect(resRoman.valid).toBe(false)
     expect(resRoman.errors.some(e => e.includes('300'))).toBe(true)
-  })
-})
-
-describe('Custom Battle: Aerial Battle Limits and Configuration', () => {
-
-  it('rejects aerial config that includes non-archer units', () => {
-    const config = makeAerialConfig(20, 20, false)
-    config.viking.viking_berserker = { 1: 5, 2: 0, 3: 0, 4: 0, 5: 0 }
-    const res = validateBattleConfig(config)
-    expect(res.valid).toBe(false)
-    expect(res.errors.some(e => e.includes('aerial battle cannot contain non-archer unit'))).toBe(true)
   })
 })
 

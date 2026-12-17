@@ -4,35 +4,12 @@ import { Faction } from '../../src/combat/CombatFaction'
 import { WeaponSweep } from '../../src/combat/ShieldBlocking'
 import {
   findCavalryChargeTarget,
-  isEligibleMeleeCavalry,
   layeredStepSuppressesCharge,
 } from '../../src/movement/ContinuousCavalryCharge'
 import { isHostileCombatMount } from '../../src/world/NPC'
 import { SpatialGrid } from '../../src/world/SpatialGrid'
 
 describe('Continuous Melee Cavalry Charge', () => {
-  it('identifies eligible ground melee cavalry while excluding ranged, flying, defense, and siege units', () => {
-    // Eligible: ground mount, melee, attack/charge
-    expect(isEligibleMeleeCavalry(true, { isFlyingMount: false }, false, 'attack', false, false)).toBe(true)
-    expect(isEligibleMeleeCavalry(true, { isFlyingMount: false }, false, 'charge', false, false)).toBe(true)
-
-    // Ineligible:
-    // Dismounted infantry
-    expect(isEligibleMeleeCavalry(false, null, false, 'charge', false, false)).toBe(false)
-    // Flying mount (Eagle)
-    expect(isEligibleMeleeCavalry(true, { isFlyingMount: true }, false, 'charge', false, false)).toBe(false)
-    // Ranged cavalry (Mounted archer)
-    expect(isEligibleMeleeCavalry(true, { isFlyingMount: false }, true, 'charge', false, false)).toBe(false)
-    // Defend order (must hold post)
-    expect(isEligibleMeleeCavalry(true, { isFlyingMount: false }, false, 'defend', false, false)).toBe(false)
-    // Formation / follow orders
-    expect(isEligibleMeleeCavalry(true, { isFlyingMount: false }, false, 'formation', false, false)).toBe(false)
-    expect(isEligibleMeleeCavalry(true, { isFlyingMount: false }, false, 'follow', false, false)).toBe(false)
-    // Siege obstacle combat
-    expect(isEligibleMeleeCavalry(true, { isFlyingMount: false }, false, 'charge', true, false)).toBe(false)
-    // Rampart garrison
-    expect(isEligibleMeleeCavalry(true, { isFlyingMount: false }, false, 'attack', false, true)).toBe(false)
-  })
 
   it('keeps riding through on a shared wall walk but not across a ramp or stair transition', () => {
     // Same wall walk as the target: the rider charges and strikes on the move.

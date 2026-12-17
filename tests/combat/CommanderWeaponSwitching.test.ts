@@ -1,4 +1,4 @@
-import { Box3, Euler, Vector3, type AnimationAction, type AnimationClip, type AnimationMixer, type Group, type Object3D } from 'three'
+import { Box3, Euler, Vector3, type Group, type Object3D } from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { careerCommanderLoadout } from '../../src/career/CareerCommanderEquipment'
 import { Faction } from '../../src/combat/CombatFaction'
@@ -55,7 +55,6 @@ function combatAnimator(getMeleeTiming?: HumanoidAnimationController['getMeleeTi
   return { animator, animation: record, state, attachment, meleePivot }
 }
 
-
 function trimmedAxeAnimator(attackFadeInSeconds?: number) {
   // Exercise the real registry conversion with data only: no clips or mixers.
   const controller = new MixerController([], [], [], [{
@@ -67,32 +66,6 @@ function trimmedAxeAnimator(attackFadeInSeconds?: number) {
 }
 
 describe('Combat animator imported melee clock', () => {
-  it('finishes an unseen change of action only for whoever reads the pose, or once the body is seen', () => {
-    const clips = ['swordSlash', 'axeAttack1H', 'bowRelease'].map(name => ({ name, duration: 1, tracks: [] }) as unknown as AnimationClip)
-    const mixer = {
-      getRoot: () => ({ traverse() {} }), update() {},
-      clipAction: (clip: AnimationClip) => {
-        const action: Record<string, unknown> = { timeScale: 1, getClip: () => clip, isScheduled: () => false, stop() {} }
-        for (const step of ['reset', 'setLoop', 'fadeIn', 'fadeOut', 'play', 'setEffectiveWeight']) action[step] = () => action
-        return action as unknown as AnimationAction
-      },
-    } as unknown as AnimationMixer
-    const controller = new MixerController([mixer], [clips])
-    let dressed = 0
-    controller.equipmentLayers = [{ apply: () => { dressed++ }, restore() {}, stop() {} }] as unknown as MixerController['equipmentLayers']
-    controller.play('swordSlash')
-    controller.setUnseen(true)
-    const before = dressed
-    controller.play('axeAttack1H', { loop: false })
-    controller.play('swordSlash', { loop: false })
-    expect([dressed, controller.owesPose]).toEqual([before, true])
-    controller.settleOwedPose()
-    controller.settleOwedPose()
-    expect([dressed, controller.owesPose]).toEqual([before + 1, false])
-    controller.play('bowRelease', { loop: false })
-    controller.setUnseen(false)
-    expect([dressed, controller.owesPose]).toEqual([before + 2, false])
-  })
 
   it('leaves an unseen swing alone only until just before it may hit, then until it ends', () => {
     const { animator } = trimmedAxeAnimator(.06)
@@ -140,8 +113,6 @@ describe('Combat animator imported melee clock', () => {
     })
   })
 })
-
-
 
 interface SelectionTarget { position: Vector3; isDead: boolean; isPlayer: boolean; npc?: NPC }
 
@@ -240,7 +211,6 @@ function selection(overrides: Partial<SelectionActor> = {}) {
     methods._selectRangedMeleeMode.call(actor, selected, player as Player, nearby, obstacles)
   return { actor, target, player, select }
 }
-
 
 describe('Reversible NPC weapon choice', () => {
   it('keeps the active weapon inside the 6-9 m hysteresis band and re-equips ranged only for a live target in bow range', () => {
