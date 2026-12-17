@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { Box3, Vector3 } from 'three'
+import { Vector3 } from 'three'
 import { TownMissionCombat } from '../../src/town/TownMissionCombat'
 import type { NPC } from '../../src/world/NPC'
 import { Faction } from '../../src/combat/CombatFaction'
-import type { ObstacleData } from '../../src/world/Terrain'
 
 type Inputs = ConstructorParameters<typeof TownMissionCombat>
 /** Grid entries only read liveness and position; no actor or scene is built. */
@@ -27,26 +26,6 @@ describe('Town runtime combat roster', () => {
     combat['prepareOutskirtsFrame'](1 / 60)
     expect(combat.runtimeParticipants).toEqual([squadMember, second])
     expect(combat.runtimeGrid.getNearby(partner.combatPosition, 1)).toEqual([])
-  })
-
-  it('separates overlapping combat actors without pushing them into adjacent solid obstacles', () => {
-    const skirt: ObstacleData = { box: new Box3(new Vector3(-2.5, 0, -0.25), new Vector3(2.5, 9, 0)), isBarricade: true }
-    const obstacles = [skirt]
-    const combat = new TownMissionCombat({
-      field: { fieldNpcs: [], ambientBandits: [] }, defense: { fieldNpcs: [] },
-      duel: { fieldNpcs: [], isParkedResident: () => false },
-    } as unknown as Inputs[0], {
-      residents: [], obstacles,
-    } as unknown as Inputs[1])
-
-    const a = { dead: false, isFalling: false, isMounted: false, siegeTransport: null, combatPosition: new Vector3(0, 0, 0.55) } as unknown as NPC
-    const b = { dead: false, isFalling: false, isMounted: false, siegeTransport: null, combatPosition: new Vector3(0.2, 0, 0.55) } as unknown as NPC
-    const resolve = combat as unknown as { resolveCombatActorCollisions(actors: readonly NPC[]): void }
-    resolve.resolveCombatActorCollisions([a, b])
-
-    expect(a.combatPosition.distanceTo(b.combatPosition)).toBeGreaterThanOrEqual(1 - 1e-6)
-    expect(a.combatPosition.z).toBeGreaterThanOrEqual(0.5 - 1e-6)
-    expect(b.combatPosition.z).toBeGreaterThanOrEqual(0.5 - 1e-6)
   })
 })
 

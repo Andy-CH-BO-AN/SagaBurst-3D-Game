@@ -4,7 +4,6 @@ import type { CareerDuelController } from '../career/CareerDuelController'
 import type { CareerMountController } from '../career/CareerMountController'
 import type { CommanderTownMissionController } from '../career/CommanderTownMissionController'
 import type { CombatDamageMethod, CombatEvent } from '../combat/CombatAttribution'
-import { COMBAT_BALANCE } from '../combat/CombatBalance'
 import { combatAllegiancesHostile } from '../combat/CombatFaction'
 import { CombatTargetWorkerPool, isWorkerTargetSearchEnabled } from '../combat/worker/CombatTargetWorkerPool'
 import { EntityCollisionWorkerClient, isWorkerCollisionEnabled } from '../combat/worker/EntityCollisionWorkerClient'
@@ -17,12 +16,12 @@ import { emptyPopulation, noteNpcPopulation, resetPopulation, type ActorOtherPar
 import type { TownDevProfiler } from '../debug/TownDevProfiler'
 import type { Player } from '../player/Player'
 import type { HpBar } from '../ui/HpBar'
-import { EntityCollisionBroadPhase } from '../world/EntityCollisionBroadPhase'
+import { CombatActorCollisionSolver } from '../world/CombatActorCollisions'
 import { obstacleTopologyRevision } from '../world/ObstacleTopology'
 import type { Mount } from '../world/Mount'
 import { AIState, Faction, type NPC } from '../world/NPC'
 import { SpatialGrid } from '../world/SpatialGrid'
-import { getTerrainHeight, resolveObstacleCollision, type EntityCollisionBody, type ObstacleData } from '../world/Terrain'
+import { getTerrainHeight, type ObstacleData } from '../world/Terrain'
 import { TownActorUpdates, type TownActorUpdate } from './TownActorUpdates'
 import { TOWN_PLAYABLE_WORLD_BOUND } from './TownBounds'
 import type { TownCavalryPatrolController } from './TownCavalryPatrolController'
@@ -149,12 +148,7 @@ export class TownMissionCombat {
   private eagleSensorReady = true
   private readonly individualThreats = new Map<NPC, number>()
   private static readonly EMPTY_NPCS: NPC[] = []
-  private readonly bodyCollisionBroadPhase = new EntityCollisionBroadPhase()
-  private readonly bodyCollisionList: EntityCollisionBody[] = []
-  private readonly bodyCollisionPool: EntityCollisionBody[] = []
-  private readonly bodyCollisionActors: NPC[] = []
-  private readonly bodyCollisionPrevX: number[] = []
-  private readonly bodyCollisionPrevZ: number[] = []
+  private readonly bodyCollisions = new CombatActorCollisionSolver()
   private targetWorkerPool: CombatTargetWorkerPool | null = null
   private targetWorkerPoolFailed = false
   private collisionWorker: EntityCollisionWorkerClient | null = null
@@ -1666,70 +1660,6 @@ export class TownMissionCombat {
   }
 
   private resolveCombatActorCollisions(actors: readonly NPC[]): void {
-    const obstacles = this.town.obstacles
-    if (!obstacles || actors.length < 2) return
-    const bodies = this.bodyCollisionList
-    const pool = this.bodyCollisionPool
-    const refs = this.bodyCollisionActors
-    const prevX = this.bodyCollisionPrevX
-    const prevZ = this.bodyCollisionPrevZ
-    bodies.length = 0
-    refs.length = 0
-    prevX.length = 0
-    prevZ.length = 0
-    for (const actor of actors) {
-      if (actor.dead || actor.isFalling || actor.mount?.isFlyingMount) continue
-      const mounted = Boolean(actor.isMounted && actor.mount && !actor.mount.dead)
-      const position = mounted ? actor.mount?.group?.position : actor.combatPosition
-      if (!position) continue
-      const index = bodies.length
-      let body = pool[index]
-      if (!body) {
-        body = { position, anchored: false, radius: 0.5, height: 2.3, bottomOffset: 0, pushWeight: 1.0 }
-        pool[index] = body
-      }
-      body.position = position
-      body.anchored = Boolean(actor.siegeTransport)
-      body.formationId = actor.battleFormation?.commandId
-      body.formationMoving = Boolean(actor.battleFormation && actor.tacticalOrder === 'formation' && actor.currentState !== AIState.IDLE)
-      if (mounted) {
-        body.radius = 1.0
-        body.height = 2.6
-        body.bottomOffset = 0
-        body.mountedSurfaces = true
-        body.walkSurfaces = undefined
-        body.pushWeight = (actor.mount!.movementSpeed ?? 0) > COMBAT_BALANCE.mountImpact.minSpeed ? 4.0 : 2.0
-      } else {
-        body.radius = 0.5
-        body.height = 2.3
-        body.bottomOffset = 0
-        body.walkSurfaces = true
-        body.mountedSurfaces = undefined
-        body.pushWeight = 1.0
-      }
-      bodies.push(body)
-      refs.push(actor)
-      prevX.push(position.x)
-      prevZ.push(position.z)
-    }
-    if (bodies.length < 2) return
-    this.bodyCollisionBroadPhase.resolve(bodies, obstacles)
-    for (let i = 0; i < bodies.length; i++) {
-      const body = bodies[i]
-      const actor = refs[i]
-      const moved = body.position.x !== prevX[i] || body.position.z !== prevZ[i]
-      if (!body.anchored && moved) {
-        const mount = body.mountedSurfaces ? actor.mount : null
-        const collision = resolveObstacleCollision(body.position, body.position, mount?.velY ?? 0, mount?.onGround ?? true,
-          body.radius, body.height, body.bottomOffset, obstacles, { walkSurfaces: body.walkSurfaces, mountedSurfaces: body.mountedSurfaces })
-        if (collision.recovered) mount?.applyObstacleRecovery(collision)
-      }
-      if (body.mountedSurfaces && actor.group?.position && moved) {
-        const dx = body.position.x - prevX[i]
-        const dz = body.position.z - prevZ[i]
-        actor.group.position.x += dx
-        actor.group.position.z += dz
-      }
-    }
+    this.bodyCollisions.resolve(actors, this.town.obstacles)
   }
 }

@@ -79,6 +79,8 @@ import { preloadPaladinEquipment } from '../world/PaladinEquipment'
 import { PLAYER_FOOT_OFFSET } from '../player/PlayerFootBody'
 import { MOUNT_BODY_HEIGHT, MOUNT_MOVEMENT_RADIUS } from '../world/MountGroundBody'
 import { resolveEntityCollision, type ObstacleData } from '../world/Terrain'
+import { CombatActorCollisionSolver } from '../world/CombatActorCollisions'
+import { retainCorpsesWhile } from '../world/DeathFade'
 import { coopSession, type CoopSession } from '../coop/CoopLink'
 import { announceCoopScene, coopGuestCharacterAssets, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from '../coop/CoopMission'
@@ -156,6 +158,10 @@ export class CareerArenaCombatScene {
   private tracker!: BattleStatsTracker
   private formation!: ArenaTrialFormation
   private bodies: Body[] = []
+  /** Living bodies push each other apart; without it allies stand inside one another. */
+  private readonly bodyCollisions = new CombatActorCollisionSolver()
+  /** A prison break keeps its dead, and the weapons they drop, on the floor until the scene ends. */
+  private releaseCorpseRetention?: () => void
   /** The friendly NPCs' opening testudo (trial tiers that ask for one); never on a co-op guest's mirror. */
   private trialFormations?: OpeningBattleFormations<NPC>
   /** Everyone out of the fight, including bodies knocked before a reload (those are never rebuilt). */
@@ -312,6 +318,7 @@ export class CareerArenaCombatScene {
       this.prisonHud.style.cssText = 'position:fixed;top:24px;left:50%;transform:translateX(-50%);color:#ffe1a0;font:700 23px/1.6 system-ui;text-align:center;white-space:pre-line;text-shadow:0 2px 5px #000;z-index:9991;pointer-events:none'
       document.body.append(this.prisonHud)
       this.encounter = new PrisonBreakEncounter(this.prisonHost(this.props, this.pickupHud, this.prisonHud))
+      this.releaseCorpseRetention = retainCorpsesWhile(() => !this.disposed)
     }
     this.player = new Player(this.scene, body.faction, resolveCareerHeroAsset(body), resolveCareerOrdinaryTier(body))
     const maxHp = resolveCareerPlayerMaxHp(body, DEFAULT_PLAYER_MAX_HP)
@@ -563,7 +570,7 @@ export class CareerArenaCombatScene {
     }
     this.updateBodies(dt)
     if (fighting) this.trialFormations?.update(dt)
-    if (fighting) { this.melee(); this.resolveBodies(); this.mountImpacts(); this.encounter?.pickupSwords(pickupPressed) }
+    if (fighting) { this.bodyCollisions.resolve(this.bodies.map(body => body.npc), this.arena.obstacles); this.melee(); this.resolveBodies(); this.mountImpacts(); this.encounter?.pickupSwords(pickupPressed) }
     separateLocalPlayerFromPeers(this.player, this.coopHost?.guestProxies ?? [], this.arena.obstacles)
     if (this.pickupRetry) return
     // A living teammate who has already crossed wins before any in-flight shot
@@ -1181,6 +1188,7 @@ export class CareerArenaCombatScene {
     for (const marker of this.coopMarkers.values()) marker.removeFromParent()
     this.coopMarkers.clear()
     this.disposed = true
+    this.releaseCorpseRetention?.(); this.releaseCorpseRetention = undefined
     cancelAnimationFrame(this.raf)
     this.listeners.abort()
     this.equipment?.dispose()
