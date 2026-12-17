@@ -54,7 +54,7 @@
 
 ## 導航與接戰
 
-- `NavigationWorld` 統一管理每影格 A* 預算；`NavigationPathFollower` 以自身作為 pending owner，超額時保存最新起終點、下個 `beginFrame` 依 FIFO 優先處理，避免固定順序讓後段 actor 永遠拿不到路徑。起終點落在被封格（純導航封鎖帶或牆壓到的 2m 格）時，先在 `NAV_ESCAPE_RADIUS_CELLS` 內找直線不穿過實體障礙的最近可走格，找不到才退回一般最近可走格，避免原地放棄或吸附到牆後。拓樸重建清除 deferred 工作與 cache；移動 blocker 跨格只失效路徑並保留 FIFO。四門戰鬥在同一預算內先完成車輛移動再受理等待者，不另重置額度。
+- `NavigationWorld` 統一管理每影格 A* 預算；`NavigationPathFollower` 以自身作為 pending owner，超額時保存最新起終點、下個 `beginFrame` 依 FIFO 優先處理，避免固定順序讓後段 actor 永遠拿不到路徑。起終點落在被封格（純導航封鎖帶或牆壓到的 2m 格）時，先在 `NAV_ESCAPE_RADIUS_CELLS` 內找直線不穿過實體障礙的最近可走格，找不到才退回一般最近可走格，避免原地放棄或吸附到牆後。拓樸重建（樹木或拒馬被打掉、移動 blocker 跨格）只清 cache 並失效路徑，deferred 工作一律保留 FIFO 順序，否則頻繁重建會讓大批同時下令的後段士兵一直排不到路而原地不動。四門戰鬥在同一預算內先完成車輛移動再受理等待者，不另重置額度。
 - `TownLayeredNavigation` 以小型環狀路徑銜接既有地面 A*，處理上下層、騎乘轉向與 Follow／Formation，**不建立第二套網格**。`LayeredNavigationRoute` 是 Town／Outpost 共用的高架與地面接續，沿用各 actor 原有 `NavigationPathFollower`；保留有效入口 ID，撤銷後重新選路；mounted 旗標、寬度、sector、支撐與地面連通都須有效。不可達快取觀察 live 入口版本。
 - Town hostile collision cache 保留完整 ObstacleData，只在拓樸變更時刷新。
 - `NPC.enableBattlefieldEngagement` 以場景邊界決定一般地面 `attack` 的接戰與追擊中止；不覆寫保存命令、目標授權、Follow／駐軍／Encounter 或巨鷹政策，武器距離與高差另行判斷。
