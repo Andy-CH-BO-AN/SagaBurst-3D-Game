@@ -1,3 +1,17 @@
+import { SHIELD_BASH_KEY } from '../combat/ShieldBash'
+
+/** What one moment of input asks of the player's body: held controls plus the attack edges since the last one. */
+export interface PlayerActions {
+  held: string[]
+  left: boolean
+  right: boolean
+  click: boolean
+  release: boolean
+  bash: boolean
+}
+export const IDLE_ACTIONS: Readonly<PlayerActions> = { held: [], left: false, right: false, click: false, release: false, bash: false }
+const BODY_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'Space'] as const
+
 /**
  * PlayerInput.ts
  * Centralised keyboard & mouse event manager.
@@ -179,6 +193,14 @@ export class PlayerInput {
     if (!this._keyPresses.has(code)) return false
     this._keyPresses.delete(code)
     return true
+  }
+
+  /** Takes the body's share of the input; whatever a menu consumed first is not in it. */
+  takeActions(): PlayerActions {
+    return {
+      held: BODY_KEYS.filter(key => this.keys[key]), left: this.isLeftMouseDown, right: this.isRightMouseDown,
+      click: this.consumeLeftClick(), release: this.consumeLeftClickRelease(), bash: this.consumeKeyPress(SHIELD_BASH_KEY),
+    }
   }
 
   /** Returns and resets accumulated mouse delta. */

@@ -124,7 +124,6 @@ export class BattleStatsTracker {
     private readonly acceptEvent: (event: CombatEvent) => boolean = () => true,
     initialPlayerTotals: Partial<PlayerBattleStatsCheckpoint> = {},
     private readonly commandMerit?: PlayerCommandMeritPolicy,
-    private readonly isPlayerActorId?: (actorId: string) => boolean,
   ) {
     const value = (input: number | undefined): number => Number.isFinite(input) && (input ?? 0) > 0 ? input! : 0
     this.playerTotals = {
@@ -268,7 +267,7 @@ export class BattleStatsTracker {
     if (!this.acceptEvent(event)) return
     this.highlights.record(event)
     const meritEvent = this.commandMerit?.acceptsEvent?.(event) ?? true
-    const isPlayerSource = event.source.actorType === 'player' || Boolean(this.isPlayerActorId?.(event.source.actorId))
+    const isPlayerSource = event.source.actorType === 'player'
     const commandSource = !isPlayerSource && this.commandMerit?.acceptsSource(event.source) && meritEvent
     const officialSource = !isPlayerSource && !commandSource
       && this.commandMerit?.official?.acceptsSource(event.source) && meritEvent
@@ -283,7 +282,7 @@ export class BattleStatsTracker {
         this._squad(event.source.squadId).damageDealt += event.appliedDamage
       }
 
-      if (event.target.targetId === 'player' || Boolean(this.isPlayerActorId?.(event.target.targetId))) {
+      if (event.target.targetId === 'player') {
         this.playerTotals.damageTaken += event.appliedDamage
       }
       if (this._targetCountsForSquad(event.target) && event.target.squadId !== undefined && event.target.targetType !== 'mount') {
