@@ -1,4 +1,5 @@
 import { Box3, Vector3 } from 'three'
+import { searchesPerFrame } from '../helpers/navigationBudget'
 import { expect, it, vi } from 'vitest'
 import { getOutpostWalkwayLayout, type OutpostWalkwayLayout } from '../../src/campaign/CampaignOutpostWalkways'
 import { LayeredNavigationRoute } from '../../src/navigation/LayeredNavigationRoute'
@@ -135,7 +136,7 @@ function outpostTransferFixture() {
   start.y = getTerrainHeight(start.x, start.z)
   const goal = approach.clone().add(new Vector3(0, 0, 4)); goal.y = getTerrainHeight(goal.x, goal.z)
   const minX = Math.min(start.x, goal.x) - 10, maxX = Math.max(start.x, goal.x) + 10
-  const world = new NavigationWorld({ minX, maxX, minZ: Math.min(start.z, goal.z) - 10, maxZ: Math.max(start.z, goal.z) + 10 }, 2)
+  const world = new NavigationWorld({ minX, maxX, minZ: Math.min(start.z, goal.z) - 10, maxZ: Math.max(start.z, goal.z) + 10 }, searchesPerFrame(2))
   world.setOutpostWalkways(layout)
   const obstacles: ObstacleData[] = [...layout.decks.map(d => d.walkSurface), layout.bridge.walkSurface, s, bridge]
     .map(surface => ({ box: surfaceBox(surface), walkSurface: surface, navigationPassable: true, isBarricade: false }))
@@ -182,7 +183,7 @@ it('Town 封門時沿原生坡道與 Dock 塔完整往返，撤銷或 sector 不
   const start = native.entrance.clone(), goal = approach.clone().addScaledVector(new Vector3(s.dirX, 0, s.dirZ), -4); goal.y = getTerrainHeight(goal.x, goal.z)
   const points = [start, native.landing, native.connection, entry.exit, approach, goal]
   const minZ = Math.min(...points.map(p => p.z)) - 10, maxZ = Math.max(...points.map(p => p.z)) + 10
-  const world = new NavigationWorld({ minX: Math.min(...points.map(p => p.x)) - 10, maxX: Math.max(...points.map(p => p.x)) + 10, minZ, maxZ }, 2)
+  const world = new NavigationWorld({ minX: Math.min(...points.map(p => p.x)) - 10, maxX: Math.max(...points.map(p => p.x)) + 10, minZ, maxZ }, searchesPerFrame(2))
   world.setTownRamparts(layout); const nav = world.townNav!; nav.siegeActive = true
   const obstacles: ObstacleData[] = [...layout.decks.map(d => d.surface), ...layout.ramps.map(r => r.surface), s, bridge]
     .map(surface => ({ box: surfaceBox(surface), walkSurface: surface, navigationPassable: true, isBarricade: false }))
@@ -201,7 +202,7 @@ it('Town 封門時沿原生坡道與 Dock 塔完整往返，撤銷或 sector 不
 
 /** Closed east gate between a roman pursuer and a guard behind the wall. */
 function closedGatePursuit() {
-  const world = new NavigationWorld({ minX: 130, maxX: 300, minZ: 20, maxZ: 70, cellSize: 2 }, 2)
+  const world = new NavigationWorld({ minX: 130, maxX: 300, minZ: 20, maxZ: 70, cellSize: 2 }, searchesPerFrame(2))
   world.setTownRamparts({ decks: [], ramps: [], corners: [], lengths: [], perimeter: 1, wallSpans: [] })
   const baseY = getTerrainHeight(150, 45)
   const gateObstacle = { box: new Box3(new Vector3(149, baseY, 38), new Vector3(151, baseY + 8, 52)), isBarricade: true,
@@ -250,7 +251,7 @@ it('Town 封門追擊沿共用 A* 走到合法城門 approach，突破後釋放�
 
 it('Outpost 前牆與側牆木牆破口在城門關閉時仍由共用 A* 引出城，不要求重下命令', () => {
   for (const side of ['front', 'side'] as const) {
-    const world = new NavigationWorld({ minX: -18, maxX: 18, minZ: -6, maxZ: 30, cellSize: 1 }, 2)
+    const world = new NavigationWorld({ minX: -18, maxX: 18, minZ: -6, maxZ: 30, cellSize: 1 }, searchesPerFrame(2))
     world.setOutpostWalkways(getOutpostWalkwayLayout({ centerX: 0, halfWidth: 12, frontZ: 0, backZ: 24, gateWidth: 8, stakeLineZ: -7 }))
     const nav = world.outpostNav!
     // The perimeter with each removable section sealed; only the tested one opens, and the front gate stays shut.

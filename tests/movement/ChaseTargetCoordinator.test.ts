@@ -1,4 +1,5 @@
 import { NavigationWorld } from '../../src/navigation/NavigationWorld'
+import { searchesPerFrame } from '../helpers/navigationBudget'
 import { NavigationPathFollower } from '../../src/navigation/NavigationPathFollower'
 import { LayeredNavigationRoute } from '../../src/navigation/LayeredNavigationRoute'
 import { PursuitBlockList } from '../../src/navigation/PursuitBlockList'
@@ -79,7 +80,7 @@ it('NPC 依重掃節奏改選更近目標，無法抵達的目標被擱置並在
 /** Production navigation + NPC pursuit methods; only animation-free actor data. */
 function blockedTownPursuit(order: NPC['tacticalOrder'], ranged = false) {
   const { body, actor } = pursuitActor(order), methods = NPC.prototype
-  const world = new NavigationWorld({ minX: 130, maxX: 300, minZ: 20, maxZ: 70, cellSize: 2 }, 2)
+  const world = new NavigationWorld({ minX: 130, maxX: 300, minZ: 20, maxZ: 70, cellSize: 2 }, searchesPerFrame(2))
   world.setTownRamparts({ decks: [], ramps: [], corners: [], lengths: [], perimeter: 1, wallSpans: [] })
   const baseY = getTerrainHeight(150, 45)
   const gateObstacle = { box: new THREE.Box3(new THREE.Vector3(149, baseY, 38), new THREE.Vector3(151, baseY + 8, 52)), isBarricade: true,

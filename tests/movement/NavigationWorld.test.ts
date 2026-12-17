@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { searchesPerFrame } from '../helpers/navigationBudget'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { NavigationPathFollower } from '../../src/navigation/NavigationPathFollower'
 import {
@@ -77,7 +78,7 @@ describe('NavigationWorld', () => {
 
   it('rejects disconnected regions before spending an A star request', () => {
     const budget = 2
-    const world = new NavigationWorld({ minX: -50, maxX: 50, minZ: -50, maxZ: 50, cellSize: 2 }, budget)
+    const world = new NavigationWorld({ minX: -50, maxX: 50, minZ: -50, maxZ: 50, cellSize: 2 }, searchesPerFrame(budget))
     world.rebuild([
       obstacle(-1, -50, 1, 50),
     ])
@@ -118,37 +119,29 @@ describe('NavigationWorld', () => {
     expect(first.x).toBeGreaterThan(10)
   })
 
-  it('admits the configured number of uncached A star searches and queues the next', () => {
-    const budget = 3
-    const world = new NavigationWorld({ minX: -50, maxX: 50, minZ: -50, maxZ: 50, cellSize: 2 }, budget)
+  it('spends a frame budget in search time: one long search ends the frame, cheap ones share it, and the first always runs', () => {
+    let clock = 0, read = 0
+    const cost = [5, 1, 1, 1, 1]
+    // Each search reads the clock twice; the second read adds that search's cost.
+    const world = new NavigationWorld({ minX: -50, maxX: 50, minZ: -50, maxZ: 50, cellSize: 2 },
+      { msPerFrame: 3, now: () => (read++ % 2 ? clock += cost.shift()! : clock) })
     world.rebuild([obstacle(-1, -8, 1, 8)])
+    const query = (z: number, owner?: object) => world.queryPath({ x: -8, z }, { x: 8, z }, owner).status
+    const waiting = {}
     world.beginFrame()
-
-    for (let i = 0; i < budget; i++) {
-      const z = -4 + i * 4
-      expect(world.queryPath(
-        new THREE.Vector3(-8, 0, z),
-        new THREE.Vector3(8, 0, z),
-      ).status).toBe('path')
-    }
-
-    const deferredZ = -4 + budget * 4
-    expect(world.queryPath(
-      new THREE.Vector3(-8, 0, deferredZ),
-      new THREE.Vector3(8, 0, deferredZ),
-    ).status).toBe('pending')
-
-    world.beginFrame()
-    expect(world.queryPath(
-      new THREE.Vector3(-8, 0, deferredZ),
-      new THREE.Vector3(8, 0, deferredZ),
-    ).status).toBe('path')
+    expect(query(-16)).toBe('path') // 5ms, over budget, still runs as the frame's first
+    expect(query(-8, waiting)).toBe('pending')
+    world.beginFrame() // the waiting owner's 1ms search runs first
+    expect(query(0)).toBe('path')
+    expect(query(8)).toBe('path')
+    expect(query(16)).toBe('pending')
+    expect(query(-8, waiting)).toBe('path')
   })
 
 })
 
 it('updates one deferred owner to its latest destination and searches it first on rebuilt topology', () => {
-  const world = new NavigationWorld({ minX: 0, maxX: 100, minZ: 0, maxZ: 100, cellSize: 2 }, 2)
+  const world = new NavigationWorld({ minX: 0, maxX: 100, minZ: 0, maxZ: 100, cellSize: 2 }, searchesPerFrame(2))
   world.rebuild([]); world.beginFrame()
   const find = vi.spyOn(world.grid, 'findPathCells'); onTestFinished(() => find.mockRestore())
   world.queryPath({ x: 5, z: 5 }, { x: 15, z: 5 })
@@ -176,7 +169,7 @@ it('updates one deferred owner to its latest destination and searches it first o
 })
 
 it('serves every waiting owner when the topology is rebuilt each frame by a destroyed obstacle', () => {
-  const world = new NavigationWorld({ minX: -20, maxX: 20, minZ: -20, maxZ: 20 }, 1)
+  const world = new NavigationWorld({ minX: -20, maxX: 20, minZ: -20, maxZ: 20 }, searchesPerFrame(1))
   const obstacles: ObstacleData[] = [obstacle(-12, -1, 12, 1), obstacle(14, 10, 15, 11)]
   world.sync(obstacles)
   const owners = [-8, 0, 8].map(x => ({ start: { x, z: -10 }, goal: { x, z: 10 } }))
@@ -195,7 +188,7 @@ it('serves every waiting owner when the topology is rebuilt each frame by a dest
 
 it('serves the waiting FIFO after eight moving footprints change every frame without spending another budget', () => {
   const budget = 2
-  const world = new NavigationWorld({ minX: -20, maxX: 20, minZ: -20, maxZ: 20 }, budget)
+  const world = new NavigationWorld({ minX: -20, maxX: 20, minZ: -20, maxZ: 20 }, searchesPerFrame(budget))
   const obstacles = Array.from({ length: 8 }, (_, i) => ({
     ...obstacle(-18 + i * 4, -8 + i * .25, -16 + i * 4, -2 + i * .25), dynamic: true,
   }))

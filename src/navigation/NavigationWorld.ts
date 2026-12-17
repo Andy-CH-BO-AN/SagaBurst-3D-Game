@@ -20,7 +20,19 @@ export type NavigationPathQueryResult =
   | { status: 'pending' }
   | { status: 'unreachable' }
 
-export const NAV_PATH_REQUESTS_PER_FRAME = 10
+/**
+ * A* searches may start while this frame's searches have spent less than this many
+ * milliseconds; the first search of a frame always runs so the queue keeps moving.
+ * Counting searches instead under-serves open ground (~0.1ms each) and lets a few
+ * long detours (several ms each) stall a large battle's frame.
+ */
+export const NAV_PATH_SEARCH_MS_PER_FRAME = 3
+
+export interface NavigationPathBudget {
+  msPerFrame: number
+  /** Monotonic milliseconds; production uses performance.now. */
+  now?: () => number
+}
 export const NAV_PATH_GROUP_CELLS = 2
 export const NAV_SHARED_PATH_CACHE_LIMIT = 2048
 
@@ -53,10 +65,12 @@ export class NavigationWorld {
   private readonly scratchFootprint = new Int32Array(4)
   private componentIds: Int32Array
   private readonly componentQueue: Int32Array
-  private pathRequestsThisFrame = 0
+  private pathSearchesThisFrame = 0
+  private pathSearchMsThisFrame = 0
   private pathSearchesDeferred = false
   /** A production default with a per-world override for tests and platform profiles. */
-  private readonly pathRequestsPerFrame: number
+  private readonly pathSearchMsPerFrame: number
+  private readonly now: () => number
   private readonly sharedPathCache = new Map<number | string, NavigationCell[] | null>()
   private readonly pendingPathOwners = new Map<object, { start: { x: number; z: number }; goal: { x: number; z: number } }>()
   /** Physically solid ground footprints (walls, posts, props), for the sealed-cell escape. */
@@ -92,9 +106,10 @@ export class NavigationWorld {
     maxX: PLAYABLE_WORLD_BOUND,
     minZ: -PLAYABLE_WORLD_BOUND,
     maxZ: PLAYABLE_WORLD_BOUND,
-  }, pathRequestsPerFrame = NAV_PATH_REQUESTS_PER_FRAME) {
-    if (!Number.isInteger(pathRequestsPerFrame) || pathRequestsPerFrame < 1) throw new RangeError('pathRequestsPerFrame must be a positive integer')
-    this.pathRequestsPerFrame = pathRequestsPerFrame
+  }, budget: NavigationPathBudget = { msPerFrame: NAV_PATH_SEARCH_MS_PER_FRAME }) {
+    if (!Number.isFinite(budget.msPerFrame) || budget.msPerFrame <= 0) throw new RangeError('msPerFrame must be a positive number')
+    this.pathSearchMsPerFrame = budget.msPerFrame
+    this.now = budget.now ?? (() => performance.now())
     this.grid = new NavigationGrid(bounds)
     this.componentIds = new Int32Array(this.grid.cellCount)
     this.componentIds.fill(-1)
@@ -106,7 +121,8 @@ export class NavigationWorld {
   }
 
   beginFrame(deferSearches = false): void {
-    this.pathRequestsThisFrame = 0
+    this.pathSearchesThisFrame = 0
+    this.pathSearchMsThisFrame = 0
     this.pathSearchesDeferred = deferSearches
     if (!deferSearches) this.drainWaitingOwners()
   }
@@ -119,12 +135,17 @@ export class NavigationWorld {
     this.drainWaitingOwners()
   }
 
+  /** Time spent in this frame's searches, not wall time, so other frame work never starves A*. */
+  private searchBudgetLeft(): boolean {
+    return this.pathSearchesThisFrame === 0 || this.pathSearchMsThisFrame < this.pathSearchMsPerFrame
+  }
+
   private drainWaitingOwners(): void {
     // Admit deferred followers before earlier actors can consume this frame's
     // budget again. Map insertion order gives each waiting owner a turn;
     // repeated requests update its destination without moving it to the rear.
     const waiting = this.pendingPathOwners.size
-    for (let index = 0; index < waiting && this.pathRequestsThisFrame < this.pathRequestsPerFrame; index++) {
+    for (let index = 0; index < waiting && this.searchBudgetLeft(); index++) {
       const next = this.pendingPathOwners.entries().next().value
       if (!next) break
       const [owner, request] = next
@@ -258,12 +279,13 @@ export class NavigationWorld {
         : { status: 'unreachable' }
     }
 
-    if (this.pathSearchesDeferred || this.pathRequestsThisFrame >= this.pathRequestsPerFrame) {
+    if (this.pathSearchesDeferred || !this.searchBudgetLeft()) {
       return { status: 'pending' }
     }
-    this.pathRequestsThisFrame++
-
+    const searchStart = this.now()
     const path = this.grid.findPathCells(startCell, goalCell)
+    this.pathSearchesThisFrame++
+    this.pathSearchMsThisFrame += Math.max(0, this.now() - searchStart)
     if (!this.sharedPathCache.has(cacheKey) && this.sharedPathCache.size >= NAV_SHARED_PATH_CACHE_LIMIT) {
       const oldest = this.sharedPathCache.keys().next().value
       if (oldest !== undefined) this.sharedPathCache.delete(oldest)
