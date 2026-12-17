@@ -49,7 +49,7 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: node .github/scripts/lint-session-links.cjs "$RANGE_BASE" "$RANGE_HEAD"
   pr-title:
-    # Pull request titles must be `<TYPE>: <summary>` from git-change-conventions.
+    # Pull request titles and descriptions must follow git-change-conventions.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -60,9 +60,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Require a git-change-conventions pull request title
+      - name: Require a git-change-conventions pull request title and description
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
         run: node .github/scripts/lint-pr-title.cjs
   web:
     needs: [logic, session-links, pr-title]
