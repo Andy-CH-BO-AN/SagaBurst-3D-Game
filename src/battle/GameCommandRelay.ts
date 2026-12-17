@@ -47,6 +47,7 @@ export type GameRelayCommand =
   | { kind: 'place'; target: ArmyCommandTarget; placement: FormationPlacementKind; point: number[]; forward: number[] }
   | { kind: 'toggleGate' }
   | { kind: 'skipPrep' }
+  | { kind: 'begin' }
   | { kind: 'sync' }
   | { kind: 'save'; requestId: number }
   | { kind: 'returnToTown'; requestId: number }
@@ -133,6 +134,8 @@ export interface GameRelayHostPort {
   hud(): GameRelayHud | undefined
   toggleGate(): void
   skipPreparation?(): void
+  /** The page player took control (first click on the field): the battle may start moving. */
+  beginBattle?(): void
   roster?(): ArmyHudRoster | undefined
   targetLabel?(target: ArmyCommandTarget): string | undefined
   settledResult?(): GameRelayResult | undefined
@@ -236,6 +239,10 @@ export class GameRelayHost {
     }
     if (command.kind === 'skipPrep') {
       this.port.skipPreparation?.()
+      return true
+    }
+    if (command.kind === 'begin') {
+      this.port.beginBattle?.()
       return true
     }
     if (command.kind === 'save') {
@@ -404,6 +411,11 @@ export class GameRelayGuest {
 
   skipPreparation(): void {
     this.send({ kind: 'skipPrep' })
+  }
+
+  /** The page player took control; the worker holds the battle still until then. */
+  beginBattle(): void {
+    this.send({ kind: 'begin' })
   }
 
   requestSave(): void {

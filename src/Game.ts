@@ -191,7 +191,7 @@ import { PlayerFeedbackRelay, showPlayerFeedback, SimulatedPlayerHost, Simulated
 import { announceCoopTownReturn, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from './coop/CoopLaunch'
 import { setCoopBadgeHidden } from './coop/CoopLobbyUI'
 import { isWorkerBattleActive, terminateWorkerBattle } from './worker/WorkerBattleState'
-import { showsEntryLockOverlay } from './worker/WorkerBattleEntry'
+import { showsEntryLockOverlay, showWorkerBattleStartPrompt } from './worker/WorkerBattleEntry'
 import { appendCombatPresentationToggles } from './ui/CombatPresentationToggles'
 import { retainCorpsesWhile } from './world/DeathFade'
 
@@ -479,6 +479,7 @@ export class Game {
         },
         hud: () => this._relayedHud(),
         toggleGate: () => this._toggleCampaignGate(),
+        beginBattle: () => { this.relayAwaitingPlayer = false },
         skipPreparation: () => {
           if (this.bridgeRuntime?.deployment.phase === 'preparing' && !this.fieldResultPending && this.bridgeRuntime.skipPreparation()) {
             this._showNotify('已跳過準備，南岸敵騎即將進場', 1500)
@@ -495,6 +496,7 @@ export class Game {
           returnToTown: () => this._returnRelayedCareerToTown(),
         } : {}),
       }, link)
+      this.relayAwaitingPlayer = true
       if (!this.player.spectatorOnly) this._simulatePagePlayer(this.coopHost, link)
       if (this.battleController) {
         this.battleController.onBattleEnded = (result, stats) => {
@@ -588,6 +590,9 @@ export class Game {
       onReturnedToTown: () => this._completeRelayedReturnToTown(),
       onSaveRetryNeeded: (purpose, retry) => this._showRelayedSaveRetry(purpose, retry),
     })
+    // The reloaded page cannot lock the mouse by itself, so the worker waits for the player's first click.
+    if (window.location.search.includes('nolock')) relay.beginBattle()
+    else this.relayStartPrompt = showWorkerBattleStartPrompt()
     const commandActors = careerCommand ? relay.actors : this.npcs
     const formation = this.commandTerrainMesh
       ? new GameRelayedFormationController(this.scene, this.camera, commandActors, this.commandTerrainMesh, this.obstacles, this.navigationWorld, careerCommand ? null : this.commandFormationRegion)
@@ -894,6 +899,8 @@ export class Game {
     this.simulatedView = undefined
     this.coopGuest?.dispose()
     this.coopGuest = undefined
+    this.relayStartPrompt?.remove()
+    this.relayStartPrompt = null
     terminateWorkerBattle()
     try {
       sessionStorage.removeItem('sagaburst_coop_guest_launch')
@@ -1208,6 +1215,10 @@ export class Game {
   private coopGuest?: CoopGuestMission
   private gameRelayHost?: GameRelayHost
   private gameRelayGuest?: GameRelayGuest
+  /** Worker: the battle holds still until the page player's first click on the field. */
+  private relayAwaitingPlayer = false
+  /** Page: the prompt over the field until that first click. */
+  private relayStartPrompt: { remove(): void } | null = null
   /** The single player: simulated by the Worker's scene, shown by the page's. */
   private simulatedPlayer?: SimulatedPlayerHost
   private playerFeedback?: PlayerFeedbackRelay
@@ -5340,6 +5351,11 @@ export class Game {
       const locked = Boolean(document.pointerLockElement)
       const released = this.careerPointerWasLocked && !locked
       this.careerPointerWasLocked = locked
+      if (document.pointerLockElement && this.relayStartPrompt) {
+        this.relayStartPrompt.remove()
+        this.relayStartPrompt = null
+        this.gameRelayGuest?.beginBattle()
+      }
       if (document.pointerLockElement || isNoLock || this.isModelStudio) {
         this.lockOverlay.style.display = 'none'
         this.lockOverlay.classList.add('hidden')
@@ -6442,6 +6458,13 @@ export class Game {
     // Final-blow slow motion stays offline: co-op peers share real time.
     const dt = this.coopHost || this.coopGuest ? realDt : this.combatFeedback?.simulationDt(realDt) ?? realDt
     this._updateCareerTutorial(dt)
+
+    if (this.relayAwaitingPlayer) {
+      // Nothing moves until the page player clicks into the battle; commands, reports and snapshots still flow.
+      this.gameRelayHost?.update(realDt)
+      this.coopHost?.update(realDt)
+      return
+    }
 
     if (this.trainingUI?.paused || this.careerPausePanel || this.isTrainingGround && this.equipmentUI.visible) {
       this.soundManager.updateEagleWingbeats([])

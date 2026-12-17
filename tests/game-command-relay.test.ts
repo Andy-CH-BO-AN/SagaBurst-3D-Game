@@ -132,9 +132,10 @@ describe('GameCommandRelay', () => {
     relayHost.dispose()
   })
 
-  it('relays KeyH skipPrep, manual save, settlement retry without double claim, and return-to-town', () => {
+  it('relays the first-click battle start, KeyH skipPrep, manual save, settlement retry without double claim, and return-to-town', () => {
     const { host: hostLink, guest: guestLink } = createLinkedSessions()
     const skipPreparation = vi.fn()
+    const beginBattle = vi.fn()
     const manualResults: boolean[] = []
     const results: GameRelayResult[] = []
     const retries: Array<{ purpose: 'settlement' | 'return'; retry: () => void }> = []
@@ -163,6 +164,7 @@ describe('GameCommandRelay', () => {
       }),
       toggleGate: () => {},
       skipPreparation,
+      beginBattle,
       saveManual,
       returnToTown,
     }, hostLink)
@@ -179,6 +181,11 @@ describe('GameCommandRelay', () => {
       onReturnedToTown: () => { returnedToTown = true },
       onSaveRetryNeeded: (purpose, retry) => retries.push({ purpose, retry }),
     })
+
+    // The worker battle holds still until the page player's first click.
+    relayGuest.beginBattle()
+    relayHost.update(0.016)
+    expect(beginBattle).toHaveBeenCalledTimes(1)
 
     // KeyH skipPreparation and manual save flow.
     relayGuest.skipPreparation()
