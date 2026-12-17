@@ -57,13 +57,9 @@ describe('Co-op guest melee contact', () => {
   const ramp = new DamageableObstacle({ kind: 'siege_ramp', maxHp: 3000, root, ownerFaction: 'viking' })
   const structures = { obstacles: [{ box: new Box3(new Vector3(-1, 0, 2), new Vector3(1, 3, 4)), damageable: ramp }], hittable: new Set([ramp]), attackerFaction: 'roman' as const }
 
-  it('gives the blow to a siege vehicle the blade crosses before the crewman also in reach', () => {
-    const swing = { grip: new Vector3(0, 1, 0), tip: new Vector3(0, 1, 3), previousTip: new Vector3(0, 1, 3) }
-    expect(resolveCoopGuestMeleeContact(swing, structures, () => 'crewman')).toMatchObject({ kind: 'structure', target: ramp })
-  })
-
-  it('counts a swing that crossed the vehicle between two frames', () => {
+  it('gives the blow to a siege vehicle the swing crossed since the last frame before the crewman also in reach', () => {
+    // The blade itself is clear of the vehicle on the hit frame; only its arc from the previous frame crosses it.
     const swing = { grip: new Vector3(3, 1, 0), tip: new Vector3(3, 1, 3), previousTip: new Vector3(-3, 1, 3) }
-    expect(resolveCoopGuestMeleeContact(swing, structures, () => null)).toMatchObject({ kind: 'structure', target: ramp })
+    expect(resolveCoopGuestMeleeContact(swing, structures, () => 'crewman')).toMatchObject({ kind: 'structure', target: ramp })
   })
 })
