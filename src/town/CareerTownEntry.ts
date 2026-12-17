@@ -35,7 +35,7 @@ import { announceCoopSceneEarly } from '../coop/CoopLaunch'
 import { coopSession } from '../coop/CoopLink'
 import { TownScene } from './TownScene'
 import { installTownStyles } from './TownUI'
-import { shouldLaunchWorkerBattle } from './worker/WorkerBattleLaunch'
+import { shouldLaunchWorkerBattle } from '../worker/WorkerBattleState'
 export const TOWN_ENTRY_KEY = 'sagaburst_career_town'
 
 export function recoverSettledStartupMissionReturn(

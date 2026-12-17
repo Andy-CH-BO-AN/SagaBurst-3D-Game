@@ -38,6 +38,8 @@ export interface ArmyCommandShortcut {
 export interface ArmyCommandAuthority {
   accepts(npc: NPC): boolean
   enabled(): boolean
+  /** False for Custom Battle / Defense Campaign relays that do not expose Follow/Dismiss party commands. */
+  readonly partyCommands?: boolean
   /** Owns Follow/Dismiss destinations and mission-specific handoff policy. */
   issue?(order: TacticalOrder | 'dismiss', target: ArmyCommandTarget): boolean
   /** Persist direct-order ownership before mutations; Follow/Dismiss are owned by issue. */
@@ -435,14 +437,14 @@ export class ArmyCommandController {
   }
 
   private _maxSubmenuCommands(): number {
-    if (this.personalCommands || this.commandAuthority) return 6
+    if (this._hasPartyCommands()) return 6
     if (this.campaignFollowEnabled) return 5
     return 4
   }
 
   private _selectHighlightedCommand(): void {
     const commands: readonly (TacticalOrder | 'dismiss')[] =
-      this.personalCommands || this.commandAuthority
+      this._hasPartyCommands()
         ? [...WHEEL_COMMANDS, 'follow', 'dismiss']
         : this.campaignFollowEnabled
           ? [...WHEEL_COMMANDS, 'follow']
@@ -578,7 +580,7 @@ export class ArmyCommandController {
       this._closeSubmenu()
       return true
     }
-    if ((this.personalCommands || this.commandAuthority) && (order === 'follow' || order === 'dismiss')) {
+    if (this._hasPartyCommands() && (order === 'follow' || order === 'dismiss')) {
       const participantCount = this.npcs.filter(npc => !npc.dead && this._acceptsNpc(npc) && matchesArmyCommandTarget(npc, target)).length
       const accepted = this.commandAuthority
         ? this.commandAuthority.issue?.(order, target) ?? false
@@ -1042,6 +1044,6 @@ export class ArmyCommandController {
     return this.npcs.some(npc => !npc.dead && this._acceptsNpc(npc) && matchesArmyCommandTarget(npc, target))
   }
 
-  private _hasPartyCommands(): boolean { return Boolean(this.personalCommands || this.commandAuthority) }
+  private _hasPartyCommands(): boolean { return Boolean(this.personalCommands || (this.commandAuthority && this.commandAuthority.partyCommands !== false)) }
 
 }
