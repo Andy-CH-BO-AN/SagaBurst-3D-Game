@@ -172,6 +172,7 @@ interface SelectionActor {
 interface SelectionMethods extends Pick<SelectionActor, '_cancelEquipmentCombatState' | '_switchToMelee' | '_isRampartMeleeThreat' | '_isRangedMeleeThreat' | '_refreshActiveShield' | '_usesReversibleRangedSwitch' | '_restoreCombatReadyRangedVisual' | '_findRangedTrajectoryBlocker' | '_traceRangedTrajectoryBlocker' | '_isAttackableObstacle'> {
   _selectRangedMeleeMode(this: SelectionActor, target: SelectionTarget | null,
     player: Player, nearby: readonly NPC[], obstacles: ObstacleData[]): void
+  _adoptPeerWeaponMode(this: SelectionActor, wantsRanged: boolean): void
 }
 // The existing decision entry needs state and narrow animation/visibility boundaries only.
 // Its production cancellation and mode-switch methods run without constructing an actor.
@@ -266,6 +267,18 @@ describe('Reversible NPC weapon choice', () => {
     h.select(nearby)
     expect(h.actor.rangedActive).toBe(false)
     expect(iterate).not.toHaveBeenCalled()
+  })
+
+  it('lowers a mirrored archer\'s drawn bow as soon as the peer switches it to melee', () => {
+    // Worker battles and co-op guests show every soldier through this mirror path.
+    const { animator, animation } = combatAnimator()
+    const h = selection({ animator: animator as unknown as SelectionActor['animator'] })
+    animator.poseBow(1)
+    methods._adoptPeerWeaponMode.call(h.actor, false)
+    expect(h.actor.rangedActive).toBe(false)
+    expect(animator.currentAction).toBe('idle')
+    animator.setLocomotion(2)
+    expect(animation.lastPlay?.clip).toBe('walk')
   })
 
   it('ignores peaceful, dead and below-rampart threats until a live hostile reaches the deck', () => {
