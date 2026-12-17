@@ -1149,6 +1149,14 @@ export class CoopGuestMission {
   private squadMembers: readonly CareerPersonalSquadMember[] = []
   /** The host's siege vehicles and gates on this screen, once the host sends them. */
   private siege: CoopSiegeMirror | null = null
+  private snapshotsSinceJoin = 0
+  private resolveMirrored!: () => void
+  /**
+   * Settles once the host's whole world as of this guest's join is on this screen (or the mission ended).
+   * The host sends a tick's spawns, siege and structures before that tick's snapshot, so a second snapshot
+   * proves everything the first world view carried has arrived and been built.
+   */
+  readonly mirrored = new Promise<void>(resolve => { this.resolveMirrored = resolve })
 
   constructor(private readonly port: CoopGamePort, private readonly onEnd: (reason: string) => void, private readonly link: CoopSession = coopSession()) {
     if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { coopGuestMission?: CoopGuestMission }).coopGuestMission = this
@@ -1193,6 +1201,7 @@ export class CoopGuestMission {
 
   /** Re-announces guest readiness to the host (used when a background simulation worker finishes booting after the page). */
   join(): void {
+    this.snapshotsSinceJoin = 0
     this.link.send({ t: 'ready' })
     if (this.squadMembers.length) this.link.send({ t: 'guestSquad', members: this.squadMembers })
   }
@@ -1343,6 +1352,7 @@ export class CoopGuestMission {
   private end(reason: string): void {
     if (this.ended) return
     this.ended = true
+    this.resolveMirrored()
     this.onEnd(reason)
   }
 
@@ -1461,6 +1471,7 @@ export class CoopGuestMission {
     for (const frame of snapshot.actors) { const actor = this.actors.get(frame.id); if (actor) actor.frame = frame }
     for (const frame of snapshot.mounts) { const entry = this.mountsById.get(frame.id); if (entry) entry.frame = frame }
     this.hostHp = snapshot.guestHp >= 0 ? snapshot.guestHp : null
+    if (++this.snapshotsSinceJoin >= 2) this.resolveMirrored()
   }
 
   private applyEvents(message: CoopMessage): void {
