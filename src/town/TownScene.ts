@@ -152,6 +152,7 @@ import { ProjectileInstanceBatch } from '../world/ProjectileInstanceBatch'
 import { BlackCatVisual, FELINE_MOUNT_VARIANTS } from '../world/BlackCatVisual'
 import { CorgiVisual } from '../world/CorgiVisual'
 import { resolveStructureAttackerFaction, type DamageableObstacle } from '../world/DamageableObstacle'
+import { resolveCoopGuestMeleeContact } from '../coop/CoopGuestMeleeContact'
 import { eagleLandingFootprint } from '../world/EagleLanding'
 import { isEagleLandingClearOfMounts } from '../world/EagleLandingOccupants'
 import { EagleLandingQueue } from '../world/EagleLandingQueue'
@@ -2150,7 +2151,7 @@ export class TownScene {
       if (!arrow.isAlive) this.coopGuestArrows.splice(i, 1)
     }
     const shieldBashLanded = player.consumeShieldBashImpact()
-    if (player.dead) { player.consumeFistStrikes(); return }
+    if (player.dead) { player.consumeFistStrikes(); this.hasPreviousTip = false; return }
     const source = createPlayerCombatActorRef(player)
     // A charge tramples like the host's own: the hit goes to the host, which applies it under the Town's rules.
     const playerMount = player.currentMount
@@ -2172,6 +2173,7 @@ export class TownScene {
     })
     const weapon = this.inventory.activeMelee
     if (!weapon) {
+      this.hasPreviousTip = false
       for (const strike of player.consumeFistStrikes()) {
         const contact = traceFistStrike(strike, player.position, [...targets, ...mounts], this.world.obstacles)
         if (!contact) continue
@@ -2182,6 +2184,9 @@ export class TownScene {
       }
       return
     }
+    const tip = player.getSwordTipPosition().clone()
+    const previousTip = this.hasPreviousTip ? this.previousTip.clone() : tip.clone()
+    this.previousTip.copy(tip); this.hasPreviousTip = true
     if (!player.isHitFrame(this.inventory.equippedMelee)) return
     const damage = calculatePlayerMeleeDamage({
       baseDamage: weapon.damageMax, combatKind: weapon.combatKind, isLance: weapon.isLance === true,
@@ -2189,16 +2194,22 @@ export class TownScene {
       oneHandedMultiplier: this.skills.getMultiplier(resolveCombatSkill('melee', weapon, Boolean(this.inventory.shieldEnabled && this.inventory.equippedShield))!),
       faction: player.characterFaction, hasShield: this.inventory.shieldEnabled, heroAssetId: player.heroAssetId ?? undefined,
     })
-    const contact = player.weaponSweep.traceFirst(targets, mounts, player.currentMount)
-    if (!contact) {
-      // Siege vehicles and gates: the host judges the hit by its own siege rules.
-      const structure = this.coopGuestStructureContact(player.getWeaponGripPosition(new THREE.Vector3()), player.getSwordTipPosition())
-      if (!structure) return
+    // Siege vehicles and gates first, as on the host; the host judges the hit by its own siege rules.
+    const hit = resolveCoopGuestMeleeContact({ grip: player.getWeaponGripPosition(new THREE.Vector3()), tip, previousTip },
+      { obstacles: this.world.obstacles, hittable: new Set(this.coopGuest?.structures().values() ?? []), attackerFaction: this.world.faction },
+      () => player.weaponSweep.traceFirst(targets, mounts, player.currentMount))
+    if (!hit) return
+    if (hit.kind === 'structure') {
       player.markHitProcessed()
-      const result = damageObstacle(structure.target, damage.damage, { source, method: 'melee', weaponId: weapon.id })
-      if (result.appliedDamage > 0) { this.damageNumbers.spawn(result.appliedDamage, structure.point); sound?.playSwordHit(0, true, structure.point) }
+      const result = damageObstacle(hit.target, damage.damage, { source, method: 'melee', weaponId: weapon.id })
+      if (result.appliedDamage > 0) {
+        this.damageNumbers.spawn(result.appliedDamage, hit.point)
+        this.showCombatTarget(hit.target.displayName, result.hpRatio)
+        sound?.playSwordHit(0, true, hit.point)
+      }
       return
     }
+    const contact = hit.contact
     player.markHitProcessed()
     const target = contact.target as NPC | Mount
     const amount = Math.round(damage.damage * getAntiCavalryMultiplier(weapon.combatKind, player.isMounted, contact.kind === 'mount' || target.isMounted))
@@ -2209,21 +2220,6 @@ export class TownScene {
       this.damageNumbers.spawn(result.appliedDamage, struck.clone().add(new THREE.Vector3(0, 1, 0)))
       sound?.playSwordHit(0, true, struck)
     }
-  }
-
-  /** Guest: the first mirrored siege vehicle or gate box the blade crosses. */
-  private coopGuestStructureContact(from: THREE.Vector3, to: THREE.Vector3): { target: DamageableObstacle; point: THREE.Vector3 } | null {
-    const structures = new Set(this.coopGuest?.structures().values() ?? [])
-    if (!structures.size) return null
-    const direction = to.clone().sub(from), length = direction.length()
-    if (length < 1e-6) return null
-    const ray = new THREE.Ray(from, direction.multiplyScalar(1 / length)), box = new THREE.Box3(), point = new THREE.Vector3()
-    for (const obstacle of this.world.obstacles) {
-      const target = obstacle.damageable
-      if (!target || target.destroyed || !structures.has(target) || !target.isDamageableBy(this.world.faction)) continue
-      if (ray.intersectBox(box.copy(obstacle.box).expandByScalar(.45), point) && point.distanceTo(from) <= length) return { target, point: point.clone() }
-    }
-    return null
   }
 
   private openCoopGuestMenu(): void {
