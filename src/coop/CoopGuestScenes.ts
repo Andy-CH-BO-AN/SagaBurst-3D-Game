@@ -1,7 +1,7 @@
 /** Guest entries for host scenes that are not Game battlefields (Town, duel arena, squad trial, prison break). */
 import { CareerProfileStore } from '../career/CareerProfileStore'
 import { TownScene } from '../town/TownScene'
-import { isWorkerBattleActive, preloadWorkerBattleHeroAssets, setWorkerBattleProgressHandler, terminateWorkerBattle, waitForWorkerBattleReady } from '../worker/WorkerBattleState'
+import { getActiveWorkerSession, isWorkerBattleActive, preloadWorkerBattleHeroAssets, setWorkerBattleProgressHandler, terminateWorkerBattle, waitForWorkerBattleReady } from '../worker/WorkerBattleState'
 import { showCoopGuestEnd } from './CoopLaunch'
 
 function loadingOverlay(text: string): { set(text: string): void; remove(): void } {
@@ -17,7 +17,15 @@ function loadingOverlay(text: string): { set(text: string): void; remove(): void
 /** The host's Town, built from the in-memory copy of the host's save installed by the launch. */
 export async function launchCoopGuestTown(container: HTMLElement): Promise<void> {
   const workerBattle = isWorkerBattleActive()
-  const loading = loadingOverlay(workerBattle ? '正在部署攻守部隊與城防…' : '正在進入主機的城鎮…')
+  const workerKind = getActiveWorkerSession()?.townMissionKind
+  const loadingText = !workerBattle
+    ? '正在進入主機的城鎮…'
+    : workerKind === 'commander-sky-raid' || workerKind === 'commander-decapitation'
+      ? '正在部署敵城戰場…'
+      : workerKind === 'retirement-final-stand'
+        ? '正在部署最後一戰…'
+        : '正在部署攻守部隊與城防…'
+  const loading = loadingOverlay(loadingText)
   if (workerBattle) setWorkerBattleProgressHandler(text => loading.set(text))
   try {
     const profile = new CareerProfileStore().loadChecked().profile

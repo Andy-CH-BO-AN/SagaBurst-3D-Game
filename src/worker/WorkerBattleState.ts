@@ -12,14 +12,22 @@ import { createCareerVeteranOutpostLaunch } from '../career/CareerVeteranOutpost
 import { commanderFourGateHeroAssetIds } from '../career/CommanderFourGateDefenseRoster'
 import { createCareerCommanderOutpostLaunch, isCareerCommanderOutpostMission } from '../career/CommanderOutpost'
 import { HERO_ASSETS } from '../world/HeroAssetCatalog'
+import type { CharacterFaction } from '../world/CharacterVisuals'
 import { HumanoidAssetRegistry } from '../world/HumanoidAssetRegistry'
 
 export const WORKER_BATTLE_LAUNCH_ID = 'worker-battle'
 export const GAME_WORKER_MIN_TOTAL_UNITS = 300
 export const WORKER_FALLBACK_ONCE_KEY = 'sagaburst_worker_battle_fallback_once'
+export const WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY = 'sagaburst_worker_retirement_betrayal_notice'
+
+export type WorkerTownMissionKind =
+  | 'commander-four-gate-defense'
+  | 'commander-sky-raid'
+  | 'commander-decapitation'
+  | 'retirement-final-stand'
 
 export interface WorkerBattleGateInput {
-  profile: Pick<CareerProfile, 'activeMission'> | null | undefined
+  profile: Pick<CareerProfile, 'activeMission' | 'careerRetirement'> | null | undefined
   townEntry: boolean
   search: string
   hasCoopLink: boolean
@@ -59,17 +67,34 @@ export interface ActiveGameWorkerLaunch {
 export interface ActiveWorkerSession {
   worker: Worker
   missionId: string | null
+  townMissionKind?: WorkerTownMissionKind
+  townWorldFaction?: CharacterFaction
   gameLaunch?: ActiveGameWorkerLaunch
   started: Promise<void>
   onProgress?: (text: string) => void
   lastProgress?: string
 }
 
-/** Single-player four-gate & full-siege missions run their simulation in a Web Worker by default. */
+/** Identify which large single-player Town battle this profile should run inside TownBattleWorker. */
+export function resolveWorkerTownMissionKind(
+  profile: Pick<CareerProfile, 'activeMission' | 'careerRetirement'> | null | undefined,
+): WorkerTownMissionKind | null {
+  if (!profile) return null
+  const kind = profile.activeMission?.kind
+  if (kind === 'commander-four-gate-defense' || kind === 'commander-sky-raid' || kind === 'commander-decapitation') {
+    return kind
+  }
+  if (!profile.activeMission && profile.careerRetirement?.phase === 'final-stand') {
+    return 'retirement-final-stand'
+  }
+  return null
+}
+
+/** Large single-player Town battles (four-gate siege, sky raid, decapitation, retirement finale) run in TownBattleWorker by default. */
 export function shouldLaunchWorkerBattle(input: WorkerBattleGateInput): boolean {
   if (!input.supportsWorker || !input.townEntry) return false
   if (input.hasCoopLink || input.hasGuestLaunch || input.hasWindowCoop) return false
-  if (input.profile?.activeMission?.kind !== 'commander-four-gate-defense') return false
+  if (!resolveWorkerTownMissionKind(input.profile)) return false
   const query = new URLSearchParams(input.search)
   if (query.has('noworkerbattle') || query.has('careerQa')) return false
   return true
@@ -196,7 +221,7 @@ export function careerCombatLaunchToGameArgs(config: CareerCombatLaunch): Active
   return { campaignConfig: config, careerLaunch: config }
 }
 
-/** Strip `activeMission` from the Career save copy used to build the page's mirror Town scene. */
+/** Strip active battle & retirement finale state from the Career save copy used to build the page's mirror Town scene. */
 export function buildWorkerBattlePeaceLocal(local: Record<string, string>): Record<string, string> {
   const peace = { ...local }
   const raw = peace[CAREER_STORAGE_KEY]
@@ -205,9 +230,15 @@ export function buildWorkerBattlePeaceLocal(local: Record<string, string>): Reco
     const parsed = JSON.parse(raw) as Record<string, unknown>
     const target = (parsed && typeof parsed === 'object' && parsed.profile && typeof parsed.profile === 'object'
       ? parsed.profile : parsed) as Record<string, unknown> | null
-    if (target && 'activeMission' in target) {
-      delete target.activeMission
-      peace[CAREER_STORAGE_KEY] = JSON.stringify(parsed)
+    if (target) {
+      let changed = false
+      for (const key of ['activeMission', 'careerRetirement', 'retirementRuntime', 'retirementTowerGuards'] as const) {
+        if (key in target) {
+          delete target[key]
+          changed = true
+        }
+      }
+      if (changed) peace[CAREER_STORAGE_KEY] = JSON.stringify(parsed)
     }
   } catch { /* Keep raw bytes untouched if unparseable. */ }
   return peace
@@ -248,7 +279,7 @@ export function setWorkerBattleProgressHandler(handler: ((text: string) => void)
 }
 
 export async function preloadWorkerBattleHeroAssets(): Promise<void> {
-  if (!activeSession?.missionId) return
+  if (!activeSession?.missionId || activeSession.townMissionKind !== 'commander-four-gate-defense') return
   const ids = commanderFourGateHeroAssetIds(activeSession.missionId)
   await Promise.all(ids.map(id => HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[id].descriptor)))
 }
