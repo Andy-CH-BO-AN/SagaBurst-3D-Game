@@ -72,6 +72,7 @@ const PRESENTATION_ONLY_MODULES = [
   '/src/audio/UiSounds',
   '/src/combat/CombatFeedback',
   '/src/career/FourGateDefenseHudModel',
+  '/src/ui/CombatTargetHud',
 ]
 // A save-format conversion case: the current schema never reads, converts or rewrites history.
 const HISTORICAL_MIGRATION_TITLE = /\bmigrat(?:es?|ion|ing)\b|遷移|\b(?:adapts?|converts?|upgrades?)\b[^,.;]{0,40}\b(?:legacy|old|historical)\b/i
@@ -94,7 +95,7 @@ const PROTOTYPE_HARNESS_BASELINE = new Map([
   ['tests/integration/MissionModeRouting.test.ts', 3],
   ['tests/integration/PersonalSquadCommandRouting.test.ts', 1],
   ['tests/integration/ReliefResultSettlement.test.ts', 1],
-  ['tests/missions/ArenaSquadTrials.test.ts', 2],
+  ['tests/missions/ArenaSquadTrials.test.ts', 1],
   ['tests/missions/CareerDuelState.test.ts', 2],
   ['tests/missions/SiegeRampPolicy.test.ts', 1],
   ['tests/missions/TownDefenseOutcome.test.ts', 1],

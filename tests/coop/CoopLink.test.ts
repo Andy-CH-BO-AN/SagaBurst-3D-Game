@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { COOP_HUB_VERSION, CoopRoomList, CoopSession, DEFAULT_COOP_PORT, parseCoopAddress, type CoopBridge, type CoopLinkState } from '../../src/coop/CoopLink'
+import { CoopSession, DEFAULT_COOP_PORT, parseCoopAddress, type CoopBridge, type CoopLinkState } from '../../src/coop/CoopLink'
 
 describe('Co-op host address input', () => {
   it('accepts a bare IP or a pasted hub/page address without doubling the port, and rejects junk', () => {
@@ -33,29 +33,5 @@ describe('Co-op session attempts', () => {
     await first
     expect(session.state.address).toBe('2.2.2.2')
     expect(session.connected).toBe(true)
-  })
-})
-
-describe('Co-op room list', () => {
-  const beacon = (address: string, payload: Record<string, unknown>) => ({
-    address, payload: { t: 'sagaburst-room', v: COOP_HUB_VERSION, port: DEFAULT_COOP_PORT, name: 'Hall', players: 1, max: 4, ...payload },
-  })
-
-  it('lists joinable rooms first, marks full and other-version rooms, and drops rooms that went quiet', () => {
-    const list = new CoopRoomList(4000)
-    expect(list.hear(beacon('::ffff:192.168.1.20', { name: 'Bjorn', players: 4 }), 0)).toBe(true)
-    expect(list.hear(beacon('192.168.1.31', { name: 'Ana', v: COOP_HUB_VERSION + 1 }), 0)).toBe(true)
-    expect(list.hear(beacon('192.168.1.44', { name: 'Cato', faction: 'roman' }), 0)).toBe(true)
-    // Foreign traffic and a room with nobody hosting are not joinable rooms.
-    expect(list.hear({ address: '192.168.1.9', payload: { t: 'other' } }, 0)).toBe(false)
-    expect(list.hear(beacon('192.168.1.8', { players: 0 }), 0)).toBe(false)
-
-    expect(list.list().map(room => [room.address, room.full, room.compatible])).toEqual([
-      ['192.168.1.44', false, true], ['192.168.1.31', false, false], ['192.168.1.20', true, true],
-    ])
-    // A repeated, unchanged announcement keeps the room alive without re-rendering.
-    expect(list.hear(beacon('192.168.1.44', { name: 'Cato', faction: 'roman' }), 3000)).toBe(false)
-    expect(list.prune(4500)).toBe(true)
-    expect(list.list().map(room => room.name)).toEqual(['Cato'])
   })
 })

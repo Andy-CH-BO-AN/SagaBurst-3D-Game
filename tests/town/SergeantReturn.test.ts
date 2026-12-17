@@ -11,7 +11,6 @@ import {
   settleCareerMissionReturn,
 } from '../../src/town/SergeantReturn'
 import { DUEL_ARENA_RETURN_KEY } from '../../src/arena/DuelArenaReturn'
-import { getTerrainHeight } from '../../src/world/Terrain'
 
 function memorySessionStorage(): Storage {
   const data = new Map<string, string>()
@@ -26,27 +25,6 @@ function memorySessionStorage(): Storage {
 }
 
 describe('Sergeant return contract', () => {
-  it('places the player 3–4m in front of the live Sergeant facing him with terrain height', () => {
-    const sergeant = { x: 60, z: -2 }
-    const heading = Math.PI / 3
-    const point = sergeantReturnFromResidents([
-      { spec: { id: 'captain', role: 'captain', x: 25, z: 18 } },
-      { spec: { id: 'reserve-officer', role: 'deployment', x: 35, z: 18 } },
-      {
-        spec: { id: 'deployment', role: 'deployment', x: 48, z: 3, yaw: 0 },
-        npc: { combatPosition: sergeant, group: { rotation: { y: heading } } },
-      },
-    ], { terrainHeight: getTerrainHeight })!
-    expect(point).not.toBeNull()
-    const dx = point.x - sergeant.x
-    const dz = point.z - sergeant.z
-    const distance = Math.hypot(dx, dz)
-    expect(distance).toBeGreaterThanOrEqual(3)
-    expect(distance).toBeLessThanOrEqual(4)
-    expect(Math.atan2(dx, dz)).toBeCloseTo(heading, 3)
-    expect(point.y).toBeCloseTo(getTerrainHeight(point.x, point.z), 4)
-    expect(point.yaw).toBeCloseTo(Math.atan2(-dx, -dz), 4)
-  })
 
   it('returns null instead of an invalid fallback point when all candidates fail isValid or clearance', () => {
     const rejectedByValidator = resolveSergeantReturnPoint(

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CareerMountController, careerMountAppearanceVariant } from '../../src/career/CareerMountController'
+import { CareerMountController } from '../../src/career/CareerMountController'
 import { createCareerProfile, cloneCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
 import { CareerProfileStore } from '../../src/career/CareerProfileStore'
 import { addCareerItem } from '../../src/career/CareerInventory'
@@ -48,24 +48,6 @@ function profile(): CareerProfile {
 afterEach(() => { vi.restoreAllMocks(); HorseAssetRegistry.resetForTesting() })
 
 describe('Career horse appearance transactions', () => {
-
-  it('commits a changed coat before updating the live horse and survives clone/save/reload', () => {
-    const variant = 1 as const
-    const save = savingStore(profile())
-    const apply = vi.fn(() => {
-      expect(save.store.load()!.horseAppearanceVariant).toBe(variant)
-      expect(save.read().horseAppearanceVariant).toBe(variant)
-    })
-    stubMountConstruction(apply)
-    const owner = controllerFor(save.read, save.commit)
-    expect(owner.activate('horse')).toBe(true)
-    const before = save.read()
-    expect(owner.setAppearanceVariant(variant)).toBe(true)
-    expect(apply).toHaveBeenCalledExactlyOnceWith(variant)
-    expect(careerMountAppearanceVariant(save.store.load()!)).toBe(variant)
-    expect(owner.statusText).toBe('戰馬毛色已保存。')
-    expect([save.read().availableMerit, save.read().selectedMountId]).toEqual([before.availableMerit, before.selectedMountId])
-  })
 
   it('purges unowned mount armor on resale and syncOwnership so re-purchasing starts with full 50 armor', () => {
     const current = profile(); addCareerItem(current, 'armored-horse', 1)

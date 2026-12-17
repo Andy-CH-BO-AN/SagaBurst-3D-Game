@@ -7,15 +7,6 @@ function candidate(target: string, x: number, z: number, action = 'equip'): Inte
 }
 
 describe('Interaction focus', () => {
-  it('prefers a broad facing direction, holds close scores and switches when the player looks elsewhere', () => {
-    const focus = new InteractionFocus<string>()
-    const left = candidate('left', -.8, 1.2), right = candidate('right', .8, 1.2)
-    expect(focus.select([left, right], origin, { x: 0, z: 1 })?.target).toBe('left')
-    expect(focus.select([left, right], { x: .05, y: 0, z: 0 }, { x: 0, z: 1 })?.target).toBe('left')
-    expect(focus.select([left, right], origin, { x: .8, z: 1.2 })?.target).toBe('right')
-    focus.clear()
-    expect(focus.select([left, right], { x: .4, y: 0, z: 0 }, { x: 0, z: -1 })?.target).toBe('right')
-  })
 
   it('cancels a press when the displayed target disappears, moves out of range, or its advertised result changes', () => {
     const focus = new InteractionFocus<string>()

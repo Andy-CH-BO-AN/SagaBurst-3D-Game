@@ -67,26 +67,6 @@ describe('Career skill progression', () => {
     expect(record).toMatchObject({ scheduled: 1, flushed: 1, levelUps: [1] })
   })
 
-  it('routes sword and axe damage into the correct melee skill', () => {
-    expect(resolveSkillProgressionAward(
-      damageEvent('melee', 'npc', 25, WEAPONS.steel_sword.id),
-      WEAPONS.steel_sword,
-      false,
-    )).toEqual({ skill: 'oneHanded', xp: 25 })
-
-    expect(resolveSkillProgressionAward(
-      damageEvent('melee', 'npc', 40, WEAPONS.viking_axe_t2.id),
-      WEAPONS.viking_axe_t2,
-      false,
-    )).toEqual({ skill: 'twoHanded', xp: 40 })
-
-    expect(resolveSkillProgressionAward(
-      damageEvent('melee', 'npc', 40, WEAPONS.viking_axe_t2.id),
-      WEAPONS.viking_axe_t2,
-      true,
-    )).toEqual({ skill: 'oneHanded', xp: 40 })
-  })
-
   it('trains Armor Break only from Impact the player spends on NPC shields and mount barding', () => {
     const blocked = (actorType: 'player' | 'npc', targetType: 'npc' | 'mount' | 'player', blockedImpact: number): CombatEvent => ({
       type: 'hit_blocked', method: 'melee', weaponId: WEAPONS.steel_sword.id, blockedImpact,

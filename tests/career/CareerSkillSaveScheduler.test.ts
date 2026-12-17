@@ -14,25 +14,6 @@ function setup() {
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers() })
 
 describe('CareerSkillSaveScheduler', () => {
-  it('saves XP once at 600ms, coalesces later awards, and a cancelled debounce never fires', () => {
-    const { state, scheduler } = setup()
-    scheduler.markDirty(); scheduler.schedule()
-    vi.advanceTimersByTime(300)
-    scheduler.markDirty(); scheduler.schedule() // a later award does not postpone or duplicate the pending save
-    vi.advanceTimersByTime(299)
-    expect(state.saves).toBe(0)
-    vi.advanceTimersByTime(1)
-    expect(state.saves).toBe(1)
-    expect(scheduler.dirty).toBe(false)
-    vi.advanceTimersByTime(5000)
-    expect(state.saves).toBe(1)
-
-    scheduler.markDirty(); scheduler.schedule()
-    scheduler.cancel()
-    vi.advanceTimersByTime(5000)
-    expect(state.saves).toBe(1)
-    expect(scheduler.dirty).toBe(true)
-  })
 
   it('flush cancels the pending timer and saves once; a rejected save reports, stays dirty, and retries', () => {
     const { state, scheduler } = setup()

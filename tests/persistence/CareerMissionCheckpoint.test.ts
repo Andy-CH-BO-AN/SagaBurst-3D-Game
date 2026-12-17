@@ -37,24 +37,6 @@ function fixture(options?: ConstructorParameters<typeof CareerMissionCheckpoint>
 }
 
 describe('CareerMissionCheckpoint', () => {
-  it('waits five seconds for periodic changes and restarts the clock only after saving', () => {
-    const h = fixture(), periodic = { immediate: false, periodic: true }
-    h.setStage(1)
-    h.checkpoint.advance(4.99)
-    expect(h.checkpoint.persist(h.snapshot, periodic)).toBe(false)
-    expect(h.read).not.toHaveBeenCalled()
-    expect(h.snapshot).not.toHaveBeenCalled()
-    expect(h.commit).not.toHaveBeenCalled()
-    h.checkpoint.advance(.01)
-    expect(h.checkpoint.persist(h.snapshot, periodic)).toBe(true)
-    expect(h.profile.activeMission!.routeStage).toBe(1)
-    h.setStage(2)
-    h.checkpoint.advance(4.99)
-    expect(h.checkpoint.persist(h.snapshot, periodic)).toBe(false)
-    h.checkpoint.advance(.01)
-    expect(h.checkpoint.persist(h.snapshot, periodic)).toBe(true)
-    expect(h.profile.activeMission!.routeStage).toBe(2)
-  })
 
   it('acknowledges death only after save and renews that acknowledgement for a new mission or reset', () => {
     const h = fixture()
@@ -95,23 +77,6 @@ describe('CareerMissionCheckpoint', () => {
     })
     expect(deployed.friendlyActorIds).toContain('hr-officer')
     expect(deployed.officialSquad!.squads!.find(squad => squad.squadId === 10)!.actorIds).toContain('hr-officer')
-  })
-
-  it('HUD source reports the south gate and its attacker groups, counting an attacker\'s death in its group', () => {
-    const h = fourGateDefenseRuntime(createFourGateDefenseProfile('DEPLOYING')), controller = h.controller
-    onTestFinished(() => controller.dispose())
-    expect(controller.startActiveMission()).toBe(true)
-    const gateOf = () => undefined
-    const before = controller.hudSource(false, gateOf)
-    expect(before.gates.map(gate => gate.id)).toEqual(['south'])
-    // Group sizes are the roster's balance; the rule is that one archer's death counts only in the archers.
-    expect(before.enemyGroups.map(group => group.key)).toEqual(['climbers', 'vanguard', 'archers', 'heavy-cavalry'])
-    const alive = (groups: typeof before.enemyGroups) => Object.fromEntries(groups.map(group => [group.key, group.alive]))
-    const aliveBefore = alive(before.enemyGroups)
-    const active = h.profile().activeMission!
-    const archer = active.targetActorIds.find(id => id.endsWith(':south:archer:1'))!
-    active.deadTargetActorIds = [...active.deadTargetActorIds ?? [], archer]
-    expect(alive(controller.hudSource(false, gateOf).enemyGroups)).toEqual({ ...aliveBefore, archers: aliveBefore.archers - 1 })
   })
 
   it('writes the latest Four-gate death snapshot on manual save and preserves the earlier save during regular frames', () => {

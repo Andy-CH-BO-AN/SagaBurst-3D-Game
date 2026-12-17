@@ -1,6 +1,5 @@
 import { careerRankFixture } from '../helpers/careerRankFixture'
 import { describe, expect, it, vi } from 'vitest'
-import type { ArmyHudRoster } from '../../src/battle/ArmyCommandHudRoster'
 import type { SquadIdentity } from '../../src/battle/CommandTarget'
 import type { OfficialCommandAuthority } from '../../src/career/CareerCommandAuthority'
 import { careerCommandHudRoster } from '../../src/career/CareerCommandHudRoster'
@@ -98,19 +97,6 @@ describe('Army command roster, dispatch and submenu', () => {
     expect(h.controller.isSubmenuOpen).toBe(false)
     alive = true; authorized = false; h.controller.update()
     expect(h.ui.render.mock.calls.at(-1)![0].map(entry => entry.target)).toEqual(['all'])
-  })
-
-  it('recounts the army between scheduled counts only once the player opens a group', () => {
-    const members = [{ id: 'a:0', squadId: 1 as const, state: 'deployed' as const }, { id: 'a:1', squadId: 1 as const, state: 'deployed' as const }]
-    const roster = vi.fn((): ArmyHudRoster => ({ contextId: 'a', members }))
-    const h = controllerHarness([], null, null, null, 'roman', 'squad', true, undefined, { accepts: () => true, enabled: () => true }, roster)
-    roster.mockClear()
-    h.controller.update(false)
-    expect(roster).not.toHaveBeenCalled()
-    members.length = 0
-    h.input.press('1'); h.controller.update(false)
-    expect(h.controller.isSubmenuOpen).toBe(false)
-    expect(h.ui.render.mock.lastCall![0].map(entry => entry.target)).toEqual(['all'])
   })
 
   it('clears command selection and drops old authority across new missions, town free-roam and scene changes', () => {

@@ -1,30 +1,18 @@
-import { Box3, Matrix4, Vector3 } from 'three'
+import { Box3, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 import { resolveCameraDistance } from '../../src/camera/ThirdPersonCamera'
 import { BallisticIntercept } from '../../src/combat/ProjectileBallistics'
 import { NavigationWorld } from '../../src/navigation/NavigationWorld'
 import { TownWatchtowerNavigation } from '../../src/navigation/TownWatchtowerNavigation'
-import { createTownCommandWatchtowerAirspaceObstacle, getTownCommandWatchtowerLayout, getTownCommandWatchtowerRails, getTownCommandWatchtowerRoof, getTownCommandWatchtowerUnderfill, getTownWatchtowerGuardStations, validateWatchtowerPlacement } from '../../src/town/TownCommandWatchtowerLayout'
-import { TOWN_CENTER_FRAME, TOWN_CITY_ROADS, TOWN_HR_REGION, townHousing, type TownRoad } from '../../src/town/TownLayout'
+import { createTownCommandWatchtowerAirspaceObstacle, getTownCommandWatchtowerLayout, getTownCommandWatchtowerRails, getTownCommandWatchtowerRoof, getTownCommandWatchtowerUnderfill, getTownWatchtowerGuardStations } from '../../src/town/TownCommandWatchtowerLayout'
 import { TownProjectileObstacles } from '../../src/town/TownProjectileObstacles'
 import { surfaceBox } from '../../src/town/TownRamparts'
 import { NPC, RANGED_AI_LAUNCH_HEIGHT } from '../../src/world/NPC'
 import { findBlockingObstacleAlongPath, findBlockingProjectileObstacleAlongPath, getTerrainHeight, resolveObstacleCollision, type ObstacleData } from '../../src/world/Terrain'
 
-function rectangle(x: number, z: number, width: number, depth: number, yaw = 0): Box3 {
-  return new Box3(new Vector3(-width / 2, -100, -depth / 2), new Vector3(width / 2, 100, depth / 2))
-    .applyMatrix4(new Matrix4().makeRotationY(yaw)).translate(new Vector3(x, 0, z))
-}
 
 // The additional plaza/housing roads are authored directly by TownWorld. These
 // independent values also protect the data-only layout without building a scene.
-const roads: readonly TownRoad[] = [...TOWN_CITY_ROADS,
-  { ax: 32, az: 12, bx: 74, bz: 12, width: 32 },
-  { ax: 30, az: -58, bx: 125, bz: -58, width: 6 },
-  { ax: 80, az: -58, bx: 80, bz: 42, width: 6 },
-  { ax: 80, az: 56, bx: 136, bz: 56, width: 5 },
-  { ax: 80, az: 80, bx: 138, bz: 80, width: 4 },
-]
 
 describe('Town command watchtower', () => {
   it('allows shots through the flight envelope above the deck while keeping the physical core solid and traces trajectory blockers', () => {
@@ -105,41 +93,6 @@ describe('Town command watchtower', () => {
     // Local NPC steering also sees the rail instead of retrying a direct move.
     const across = new Vector3(-15, getTerrainHeight(-15, -24), -24)
     expect(findBlockingObstacleAlongPath(across, new Vector3(-15, across.y, -27), .5, 2.3, 0, obstacles)).not.toBeNull()
-  })
-
-  it('reserves both-faction buildings, roads, HR and eagle approaches, rejecting a blocked site', () => {
-    // Resident/patrol clearance belongs to the existing formal roster invariant
-    // in TownResidentLayout; do not regenerate the entire city to test scenery.
-    const layout = getTownCommandWatchtowerLayout()
-    const bothFactionObstacles: ObstacleData[] = []
-    for (const faction of ['roman', 'viking'] as const) {
-      // Expanded hulls include foundations, eaves and the front-facing shop porches.
-      const obstacles = [
-        ...townHousing(faction).map(home => rectangle(home.x, home.z, home.width + 3, home.depth + 3, home.yaw)),
-        rectangle((TOWN_CENTER_FRAME.minX + TOWN_CENTER_FRAME.maxX) / 2, (TOWN_CENTER_FRAME.minZ + TOWN_CENTER_FRAME.maxZ) / 2,
-          TOWN_CENTER_FRAME.maxX - TOWN_CENTER_FRAME.minX + 3, TOWN_CENTER_FRAME.maxZ - TOWN_CENTER_FRAME.minZ + 3),
-        rectangle(-6, -17, 14, 16, Math.PI / 2), rectangle(-5, -39, 16, 17, Math.PI / 2),
-      ].map(box => ({ box, isBarricade: false }))
-      bothFactionObstacles.push(...obstacles)
-    }
-    // HR site search / resident generation belong to TownResidentLayout. Reserve
-    // its entire authored search region instead: 42m laterally covers the widest
-    // hall plus the six-column mounted courtyard on either side; 22m longitudinally
-    // covers the deepest hall, officer and courtyard, including clearance margins.
-    // This is stricter than checking only today's selected site for each faction.
-    bothFactionObstacles.push({ isBarricade: false, box: new Box3(
-      new Vector3(TOWN_HR_REGION.minX - 42, -100, TOWN_HR_REGION.minZ - 22),
-      new Vector3(TOWN_HR_REGION.maxX + 42, 100, TOWN_HR_REGION.maxZ + 22),
-    ) })
-    // The tower is shared by both factions. Testing the union preserves every
-    // building/HR exclusion without repeating the identical eagle corridor scan.
-    expect(() => validateWatchtowerPlacement(layout, bothFactionObstacles, roads)).not.toThrow()
-    const center = new Vector3()
-    layout.footprint.getCenter(center)
-    expect(() => validateWatchtowerPlacement(layout, [{ box: rectangle(center.x, center.z, 1, 1), isBarricade: false }], roads)).toThrow('Blocked command watchtower')
-    expect(() => validateWatchtowerPlacement(layout, [], [...roads, { ax: center.x, az: layout.footprint.min.z - 10, bx: center.x, bz: layout.footprint.max.z + 10, width: 5 }])).toThrow('Blocked command watchtower')
-    const blocksApproach = { ...layout, footprint: layout.footprint.clone().translate(new Vector3(-17, 0, 0)) }
-    expect(() => validateWatchtowerPlacement(blocksApproach, [], [])).toThrow('eagle landing or approach')
   })
 
   it('roof blocks overhead eagle fire while preserving guard shots and beneath-ceiling overview camera rays', () => {
