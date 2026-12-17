@@ -6,6 +6,7 @@ import { createCareerProfile, type CareerProfile } from '../../src/career/Career
 import { CAREER_STORAGE_KEY, CareerProfileStore } from '../../src/career/CareerProfileStore'
 import { COMMANDER_FOUR_GATE_DEFENSE_ID } from '../../src/career/CommanderFourGateDefenseRoster'
 import { enterCareerTown } from '../../src/town/CareerTownEntry'
+import { shouldResumeCareerTown } from '../../src/career/CareerResumeRouting'
 import { showCommanderRetirementEnding } from '../../src/town/TownRetirementUI'
 import { TownScene } from '../../src/town/TownScene'
 import { HorseAssetLoadError } from '../../src/world/HorseAssetRegistry'
@@ -291,6 +292,14 @@ describe('Captain battlefield Career entry routing', () => {
 })
 
 describe('Retirement ending lifecycle', () => {
+  it('reopens on the ending once, right after a worker final battle saved it, and on the main menu after that', () => {
+    const profile = createCareerProfile('roman')
+    profile.careerRetirement = { version: 1, phase: 'completed', acceptedAt: 1, combatElapsedSeconds: 300, outcome: 'escaped' }
+    // The worker page always leaves with the Town flag set; only the ending flag may route into Career.
+    expect(shouldResumeCareerTown(profile, true, true)).toBe(true)
+    expect(shouldResumeCareerTown(profile, true, false)).toBe(false)
+  })
+
   it('disposes replaced and departed overlays and rejects callbacks retained by detached buttons', () => {
     const body = element(), home = vi.fn(), newCareer = vi.fn()
     vi.stubGlobal('document', { body, createElement: (tag: string) => element(tag) })

@@ -23,7 +23,7 @@ import { createCareerOutpostLaunch } from './career/CareerOutpostLaunch'
 import { CAREER_OUTPOST_SESSION_KEY,clearCareerOutpost } from './career/CareerOutpostMission'
 import { clearCareerMission } from './career/CareerProfile'
 import { CareerProfileStore } from './career/CareerProfileStore'
-import { careerVeteranOutpostResumeAction,shouldResumeCareerTown } from './career/CareerResumeRouting'
+import { careerVeteranOutpostResumeAction,RETIREMENT_ENDING_KEY,shouldResumeCareerTown } from './career/CareerResumeRouting'
 import { commitCareerTutorial,deferCareerTutorial } from './career/CareerTutorial'
 import { createCareerCaptainTutorialConfig,type CareerTutorialLaunch } from './career/CareerTutorialLaunch'
 import { createCareerVeteranOutpostLaunch } from './career/CareerVeteranOutpost'
@@ -490,7 +490,10 @@ async function bootstrap(): Promise<void> {
     console.warn('Failed to parse sessionStorage campaign config:', err)
   }
 
-  const careerResume = !menuOnly && shouldResumeCareerTown(outpostProfile, sessionStorage.getItem(TOWN_ENTRY_KEY) === '1')
+  // Consumed here: only the reload right after the final battle opens the ending; a later one goes home.
+  const endingJustSaved = sessionStorage.getItem(RETIREMENT_ENDING_KEY) === '1'
+  sessionStorage.removeItem(RETIREMENT_ENDING_KEY)
+  const careerResume = !menuOnly && shouldResumeCareerTown(outpostProfile, sessionStorage.getItem(TOWN_ENTRY_KEY) === '1', endingJustSaved)
   if (savedCampaign && !careerResume) {
     await launchGame(undefined, savedCampaign)
     return
