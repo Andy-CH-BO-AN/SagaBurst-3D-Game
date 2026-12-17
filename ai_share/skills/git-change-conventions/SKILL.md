@@ -31,6 +31,8 @@ Pull Request 標題必須遵循以下格式：
 - `CHORE:` 維護、設定、相依套件更新或雜項庶務 (Maintenance or housekeeping)
 - `CI:` 持續整合設定檔或自動化腳本 (Continuous Integration configuration or scripts)
 
+CI 的 `pr-title` job（`.github/scripts/lint-pr-title.cjs`）在每個 pull request 檢查兩件事：標題符合 `^(FEATURE|FIX|REFACTOR|DOCS|TEST|STYLE|PERF|CHORE|CI):\s+\S`，內文有「摘要」「原因」「變更內容」「驗證方式」「刻意未包含內容」五個段落標題（中文或括號裡的英文都算，寫在程式碼區塊裡不算）。缺任一項時該 job 失敗，並請改 PR 的人閱讀本 skill；必要的 `web` 檢查也會失敗。Push 與手動 workflow 沒有 PR，不檢查。本機可先執行 `PR_TITLE='FIX: example' PR_BODY='## 摘要 (Summary)' node .github/scripts/lint-pr-title.cjs`（只給摘要時會列出另外四個缺的段落）。
+
 ## 分支命名格式 (Branch Format)
 
 由於 Git 分支名稱不能包含冒號 `:` 或空格，分支必須使用以下格式：
