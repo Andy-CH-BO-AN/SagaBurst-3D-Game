@@ -2,6 +2,7 @@
 import { CareerProfileStore } from '../career/CareerProfileStore'
 import { TownScene } from '../town/TownScene'
 import { getActiveWorkerSession, isWorkerBattleActive, preloadWorkerBattleHeroAssets, setWorkerBattleProgressHandler, terminateWorkerBattle, waitForWorkerBattleReady } from '../worker/WorkerBattleState'
+import { enterMirroredWorkerBattle } from '../worker/WorkerBattleEntry'
 import { showCoopGuestEnd } from './CoopLaunch'
 
 function loadingOverlay(text: string): { set(text: string): void; remove(): void } {
@@ -39,12 +40,8 @@ export async function launchCoopGuestTown(container: HTMLElement): Promise<void>
     if (workerBattle) setWorkerBattleProgressHandler(undefined)
     if (import.meta.env.DEV) (window as unknown as { town?: TownScene }).town = town
     town.startCoopGuest()
-    if (workerBattle) {
-      town.startCommandRelay()
-      // The simulation has its army; keep the loading screen until this page shows every soldier and siege engine too.
-      loading.set('部隊正在就位…')
-      await town.waitForCoopMirror()
-    }
+    // The simulation has its army; keep the loading screen until this page shows every soldier and siege engine too.
+    if (workerBattle) await enterMirroredWorkerBattle(town, loading.set)
     loading.remove()
   } catch (error) {
     if (workerBattle) {
