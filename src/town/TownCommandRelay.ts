@@ -40,7 +40,21 @@ export interface RelayMissionResult {
   personalSkillXp?: PersonalSquadSkillXp
 }
 
-export type RelaySavePurpose = 'manual' | 'settlement' | 'return'
+export interface RelayMissionBanner {
+  title: string
+  detail?: string
+}
+
+export interface RelayFinaleHud {
+  clock: string
+  playerKills: number
+  squadKills: number
+  aliveSquad: number
+  frozen: boolean
+  notice?: string
+}
+
+export type RelaySavePurpose = 'manual' | 'settlement' | 'return' | 'exitHome' | 'retirementComplete'
 
 interface RelaySaveMessage {
   id: number
@@ -58,6 +72,7 @@ type RelayCommand =
   /** The page just started listening: it needs everyone, not changes. */
   | { kind: 'sync' }
   | { kind: 'save'; requestId: number; player: RelayPlayerState }
+  | { kind: 'exitHome'; requestId: number; player: RelayPlayerState }
   | { kind: 'returnToTown'; requestId: number }
 type WireMember = [id: string, squadId: SquadIdentity, state: ArmyHudMemberState, order: TacticalOrder | null, unitType: ArmyHudUnitType | null]
 type WireChange = [index: number, state: ArmyHudMemberState, order: TacticalOrder | null]
@@ -71,6 +86,8 @@ interface ArmyReport {
   enabled: boolean
   activeMission?: boolean
   hud?: FourGateHudSource
+  missionBanner?: RelayMissionBanner
+  finaleHud?: RelayFinaleHud
 }
 
 export interface CommandRelayHostPort {
@@ -80,11 +97,14 @@ export interface CommandRelayHostPort {
   enabled(): boolean
   targetLabel(target: ArmyCommandTarget): string | undefined
   hud(): FourGateHudSource | undefined
+  missionBanner?(): RelayMissionBanner | undefined
+  finaleHud?(): RelayFinaleHud | undefined
   startBattle(): void
   hasActiveMission?(): boolean
   initialPlayerState?(): RelayPlayerState | undefined
   settledResult?(): RelayMissionResult | undefined
   saveManual?(player: RelayPlayerState): { ok: boolean; raw?: string }
+  saveExitHome?(player: RelayPlayerState): { ok: boolean; raw?: string }
   returnToTown?(): { ok: boolean; raw?: string; returnToSergeant?: boolean }
 }
 
@@ -164,6 +184,12 @@ export class CommandRelayHost {
       else this.link.send({ t: 'relaySaveFailed', id: command.requestId, purpose: 'manual' })
       return true
     }
+    if (command.kind === 'exitHome') {
+      const saved = this.port.saveExitHome?.(command.player)
+      if (saved?.ok && saved.raw) this.publishSave(saved.raw, 'exitHome', { id: command.requestId })
+      else this.link.send({ t: 'relaySaveFailed', id: command.requestId, purpose: 'exitHome' })
+      return true
+    }
     if (command.kind === 'returnToTown') {
       const returned = this.port.returnToTown?.()
       if (returned?.ok && returned.raw) this.publishSave(returned.raw, 'return', { id: command.requestId, returnToSergeant: returned.returnToSergeant })
@@ -199,6 +225,8 @@ export class CommandRelayHost {
       }),
       labels: targets.flatMap(target => { const label = this.port.targetLabel(target); return label ? [[target, label] as [ArmyCommandTarget, string]] : [] }),
       hud: this.port.hud(),
+      missionBanner: this.port.missionBanner?.(),
+      finaleHud: this.port.finaleHud?.(),
     }
     this.link.send({ t: 'army', a: report })
   }
@@ -208,9 +236,11 @@ export interface CommandRelayGuestMissionHandlers {
   onRestorePlayer?(player: RelayPlayerState): void
   onPersistSave?(raw: string, returnToSergeant: boolean): boolean
   onManualSaveResult?(ok: boolean): void
+  onExitHomeResult?(ok: boolean): void
   onMissionResult?(payload: RelayMissionResult): void
   onReturnedToTown?(): void
-  onSaveRetryNeeded?(purpose: 'settlement' | 'return', retry: () => void): void
+  onRetirementCompleted?(): void
+  onSaveRetryNeeded?(purpose: 'settlement' | 'return' | 'retirementComplete', retry: () => void): void
 }
 
 /** Page side: what the worker last said about the army, and the way to command it. */
@@ -220,6 +250,8 @@ export class CommandRelayGuest {
   enabled = false
   activeMission = false
   hud?: FourGateHudSource
+  missionBanner?: RelayMissionBanner
+  finaleHud?: RelayFinaleHud
   private readonly members = new Map<string, ArmyHudMember>()
   private order: string[] = []
   private context = -1
@@ -250,6 +282,7 @@ export class CommandRelayGuest {
       link.on('relaySaveFailed', message => {
         const purpose = message.purpose as RelaySavePurpose | undefined
         if (purpose === 'manual') this.missionHandlers?.onManualSaveResult?.(false)
+        else if (purpose === 'exitHome') this.missionHandlers?.onExitHomeResult?.(false)
         else if (purpose === 'return') this.missionHandlers?.onSaveRetryNeeded?.('return', () => this.requestReturnToTown())
       }),
       link.on('relayMissionResult', message => {
@@ -284,6 +317,10 @@ export class CommandRelayGuest {
     this.send({ kind: 'save', requestId: this.nextRequestId++, player })
   }
 
+  requestExitHome(player: RelayPlayerState): void {
+    this.send({ kind: 'exitHome', requestId: this.nextRequestId++, player })
+  }
+
   requestReturnToTown(): void {
     this.send({ kind: 'returnToTown', requestId: this.nextRequestId++ })
   }
@@ -308,12 +345,21 @@ export class CommandRelayGuest {
       this.missionHandlers?.onManualSaveResult?.(ok)
       return
     }
+    if (save.purpose === 'exitHome') {
+      this.missionHandlers?.onExitHomeResult?.(ok)
+      return
+    }
     if (save.purpose === 'settlement') {
       if (ok) {
         if (save.missionResult) this.missionHandlers?.onMissionResult?.(save.missionResult)
       } else {
         this.missionHandlers?.onSaveRetryNeeded?.('settlement', () => this.persistWorkerSave(save))
       }
+      return
+    }
+    if (save.purpose === 'retirementComplete') {
+      if (ok) this.missionHandlers?.onRetirementCompleted?.()
+      else this.missionHandlers?.onSaveRetryNeeded?.('retirementComplete', () => this.persistWorkerSave(save))
       return
     }
     if (save.purpose === 'return') {
@@ -342,6 +388,8 @@ export class CommandRelayGuest {
     this.enabled = report.enabled
     if (report.activeMission !== undefined) this.activeMission = report.activeMission
     this.hud = report.hud
+    this.missionBanner = report.missionBanner
+    this.finaleHud = report.finaleHud
     this.actors.length = 0
     for (const npc of this.mirrors()) {
       const member = this.members.get(npc.combatantId)

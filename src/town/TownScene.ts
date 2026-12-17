@@ -227,7 +227,8 @@ import { formatCoopTownResultNotice, parseCoopTownResult } from '../coop/CoopTow
 import type { CombatDamageContext } from '../combat/CombatAttribution'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from '../coop/CoopMission'
 import { coopSiegePlacement } from '../coop/CoopSiegeMirror'
-import { CommandRelayGuest, CommandRelayHost, RelayedFormationController, type RelayMissionResult, type RelayPlayerState } from './TownCommandRelay'
+import { CommandRelayGuest, CommandRelayHost, RelayedFormationController, type RelayFinaleHud, type RelayMissionBanner, type RelayMissionResult, type RelayPlayerState } from './TownCommandRelay'
+import { getActiveWorkerSession, isWorkerBattleActive, shouldLaunchWorkerBattle, WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY } from '../worker/WorkerBattleState'
 import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import { measureGpuRender } from '../debug/HeroBenchmarkRenderMetrics'
 import { countSkinnedMeshes, RenderSubmitProbe } from '../debug/RenderSubmitProbe'
@@ -252,6 +253,19 @@ function stableIndex(key: string | null | undefined): number {
 
 /** Events already shown by hit feel and feedback; each emitted event is a fresh object owned by one scene. */
 const presentedCombatEvents = new WeakSet<CombatEvent>()
+
+/** Resolve Town scene context, preserving the opposing enemy town when building a Worker guest mirror from a stripped peace save. */
+function resolveWorkerAwareTownSceneContext(profile: Pick<CareerProfile, 'faction' | 'activeMission'>) {
+  const base = resolveCareerTownSceneContext(profile)
+  if (!isWorkerBattleActive()) return base
+  const worldFaction = getActiveWorkerSession()?.townWorldFaction
+  if (!worldFaction || worldFaction === base.worldFaction) return base
+  return {
+    ...base,
+    worldFaction,
+    residentFaction: worldFaction,
+  }
+}
 
 export class TownScene {
   private eagleGarrison?: TownEagleGarrisonController
@@ -482,7 +496,7 @@ export class TownScene {
     return this.profile.activeMission?.kind === 'commander-four-gate-defense'
       && (!(this.defense instanceof CommanderFourGateDefenseController) || !this.defense.combatEnabled)
   }
-  private get sceneContext() { return resolveCareerTownSceneContext(this.profile) }
+  private get sceneContext() { return resolveWorkerAwareTownSceneContext(this.profile) }
   private pointerWasLocked = false
   private careerSaveFailures = 0
   private spawnErrorShown = false
@@ -512,13 +526,15 @@ export class TownScene {
         prepareByzantineEquipment(coopCharacter.equipmentIds),
         ...coopSquad.map(member => preloadPersonalSquadMember(member, member.characterFaction)),
         ...(coopSquad.some(member => member.equipment.mount === 'armored-horse') ? [HorseAssetRegistry.preloadArmored(renderer)] : [])] : []
-      const sceneContext = resolveCareerTownSceneContext(profile)
+      const sceneContext = resolveWorkerAwareTownSceneContext(profile)
       // Veteran VI includes the opposing native population and may borrow home
       // residents. Resolve their actual civilian styles before queued spawning.
-      const civilianFactions = new Set(careerTownSceneRoster(profile).filter(entry => isCivilian(entry.spec.role)).map(entry =>
+      const civilianFactions = new Set(careerTownSceneRoster(profile, undefined, sceneContext).filter(entry => isCivilian(entry.spec.role)).map(entry =>
         sceneContext.missionOnlyResidents && !entry.borrowed ? sceneContext.worldFaction : sceneContext.residentFaction))
       const commanderHero = shouldSpawnTownCommander(profile) ? townCommanderHeroAsset(sceneContext.residentFaction) : null
-      const formerCommanderHero = profile.activeMission?.kind === 'commander-decapitation' ? townCommanderHeroAsset(profile.faction) : null
+      const formerCommanderHero = profile.activeMission?.kind === 'commander-decapitation'
+        || (isWorkerBattleActive() && getActiveWorkerSession()?.townMissionKind === 'commander-decapitation')
+        ? townCommanderHeroAsset(profile.faction) : null
       // Every hero body the siege troops may wear (crews, heavy cavalry, garrison, hall) is resident before they queue.
       const siegeHeroes = profile.activeMission?.kind === 'commander-four-gate-defense'
         ? commanderFourGateHeroAssetIds(profile.activeMission.id).map(id => HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[id].descriptor)) : []
@@ -577,7 +593,7 @@ export class TownScene {
     const siege = profile.activeMission?.kind === 'commander-four-gate-defense' ? profile.activeMission : undefined
     if (!siege) assignTownCivilianHomes(population, this.world.airspaceObstacles, this.navigation)
     const residents = siege ? fourGateScenePopulation(siege.id, population, this.world) : population
-    this.residentRoster = careerTownSceneRoster(profile, residents)
+    this.residentRoster = careerTownSceneRoster(profile, residents, context)
     const residentIds = new Set(this.residentRoster.map(entry => entry.spec.id))
     this.event = new TownEvent(context.missionOnlyResidents ? this.residentRoster.map(entry => entry.spec)
       : population.filter(spec => spec.role === 'cat' || residentIds.has(spec.id)))
@@ -1026,13 +1042,37 @@ export class TownScene {
           this.inventory.prepareForCombat()
           this.clearMissionCombatShots()
           this.target = null
-          if (restored) this.notice = '最後的退休命令 · 撐過最後一戰'
-          else {
+          if (restored) {
+            this.notice = '最後的退休命令 · 撐過最後一戰'
+          } else if (!this.commandRelay && !this.coopGuest && typeof window !== 'undefined' && typeof Worker !== 'undefined' && !coopSession().role
+            && shouldLaunchWorkerBattle({
+              profile: this.profile,
+              townEntry: true,
+              search: window.location?.search ?? '',
+              hasCoopLink: sessionStorage.getItem('sagaburst_coop_link') !== null,
+              hasGuestLaunch: sessionStorage.getItem('sagaburst_coop_guest_launch') !== null,
+              hasWindowCoop: Boolean((window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop),
+              supportsWorker: true,
+            })) {
+            try {
+              sessionStorage.setItem(TOWN_ENTRY_KEY, '1')
+              sessionStorage.setItem(WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY, '1')
+            } catch { /* ignore */ }
+            this.dispose()
+            window.location.reload()
+          } else if (!this.commandRelay) {
             sound.playCommanderCommand(this.profile.faction, 'charge')
             this.openPanel('最後的退休命令', '城鎮隊長：奉城鎮議會命令！\n退役指揮官私帶武裝離城，意圖叛亂！\n全軍進攻，不留活口！\n\n私人隊長：他們早就決定了。\n這不是退休。這是清算。')
           }
         },
-        complete: next => { this.dispose(); this.onRestart(next) },
+        complete: next => {
+          if (this.commandRelay) {
+            const raw = gameStorage().getItem(CAREER_STORAGE_KEY)
+            if (raw) this.commandRelay.publishSave(raw, 'retirementComplete')
+            return
+          }
+          this.dispose(); this.onRestart(next)
+        },
         failed: message => { this.notice = message },
       })
       if (!this.retirementFinale.reconcile()) this.notice = '最後一戰的紀錄還沒讀回來，請重新載入。'
@@ -1338,9 +1378,11 @@ export class TownScene {
     const ownStore = new CareerProfileStore(ownStorage), ownProfile = ownStore.loadChecked().profile
     if (ownProfile) { this.store = ownStore; this.profile = ownProfile; this.coopPlayerSource = null; this.coopOwnSave = true }
     this.coopSessionCareer = Boolean(ownProfile) && ownStorage !== localStorage
-    // Stand beside the host instead of inside it.
-    if (this.player.currentMount) { this.player.currentMount.group.position.x += 2.5; this.player.syncMountTransform() }
-    else this.player.group.position.x += 2.5
+    // Stand beside the host instead of inside it (skipped for single-player worker relay).
+    if (!isWorkerBattleActive()) {
+      if (this.player.currentMount) { this.player.currentMount.group.position.x += 2.5; this.player.syncMountTransform() }
+      else this.player.group.position.x += 2.5
+    }
     this.coopGuest = new CoopGuestMission(this.coopPort(true), reason => showCoopGuestEnd(reason))
     // The host takes the squad only while it runs a Town mission; this guest commands it there like on a battlefield.
     this.coopGuest.deploySquad(coopGuestOwnSquad())
@@ -1420,6 +1462,13 @@ export class TownScene {
         },
       })
     this.commandSelectionMarker = new ArmyCommandSelectionMarker(this.scene, this.personalCommands)
+    try {
+      if (sessionStorage.getItem(WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY) === '1') {
+        sessionStorage.removeItem(WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY)
+        sound?.playCommanderCommand(this.profile.faction, 'charge')
+        this.openPanel('最後的退休命令', '城鎮隊長：奉城鎮議會命令！\n退役指揮官私帶武裝離城，意圖叛亂！\n全軍進攻，不留活口！\n\n私人隊長：他們早就決定了。\n這不是退休。這是清算。')
+      }
+    } catch { /* ignore */ }
   }
 
   /**
@@ -1434,11 +1483,14 @@ export class TownScene {
         roster: () => this.commandHudRoster(), enabled: () => this.commandsEnabled(),
         targetLabel: target => this.personalCommandUI?.resolveSquadLabel(target),
         hud: () => this.fourGateHudSource(),
+        missionBanner: () => this.relayedMissionBanner(),
+        finaleHud: () => this.relayedFinaleHud(),
         startBattle: () => { if (this.defense instanceof CommanderFourGateDefenseController) this.defense.skipPreparation() },
         hasActiveMission: () => this.hasActiveCareerMission(),
         initialPlayerState: () => this.relayedInitialPlayerState(),
         settledResult: () => this.relayedMissionResult(),
         saveManual: player => this.saveRelayedMissionManually(player),
+        saveExitHome: player => this.saveRelayedExitHome(player),
         returnToTown: () => this.returnRelayedToTown(),
       }, link)
       // Enemies face the page player's own stand-in; this one only leads followers.
@@ -1459,8 +1511,10 @@ export class TownScene {
         onRestorePlayer: player => this.applyRelayedPlayerRestore(player),
         onPersistSave: (raw, returnToSergeant) => this.persistRelayedSave(raw, returnToSergeant),
         onManualSaveResult: ok => this.showRelayedManualSaveResult(ok),
+        onExitHomeResult: ok => this.showRelayedExitHomeResult(ok),
         onMissionResult: payload => this.openRelayedMissionResult(payload),
         onReturnedToTown: () => this.completeRelayedReturnToTown(),
+        onRetirementCompleted: () => this.completeRelayedReturnToTown(),
         onSaveRetryNeeded: (purpose, retry) => this.openRelayedSaveRetry(purpose, retry),
       })
     const formation = new RelayedFormationController(this.scene, this.camera, army.actors, this.world.terrainMesh,
@@ -1482,6 +1536,13 @@ export class TownScene {
         },
       }, () => army.roster)
     this.commandSelectionMarker = new ArmyCommandSelectionMarker(this.scene, this.personalCommands)
+    try {
+      if (sessionStorage.getItem(WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY) === '1') {
+        sessionStorage.removeItem(WORKER_RETIREMENT_BETRAYAL_NOTICE_KEY)
+        sound?.playCommanderCommand(this.profile.faction, 'charge')
+        this.openPanel('最後的退休命令', '城鎮隊長：奉城鎮議會命令！\n退役指揮官私帶武裝離城，意圖叛亂！\n全軍進攻，不留活口！\n\n私人隊長：他們早就決定了。\n這不是退休。這是清算。')
+      }
+    } catch { /* ignore */ }
   }
 
   /** Relay host: the single player's live stand-in body in this simulation. */
@@ -1522,13 +1583,48 @@ export class TownScene {
     }
   }
 
+  private relayedMissionBanner(): RelayMissionBanner | undefined {
+    const active = this.profile.activeMission
+    if (!active || active.result) return undefined
+    if (active.kind === 'commander-sky-raid') {
+      return {
+        title: `空襲敵城 · 擊倒守軍 ${active.deadTargetActorIds?.length ?? 0}/100`,
+        detail: `遊俠 ${this.defense.defenders.filter(npc => !npc.dead).length}/50 · 巨鷹 ${this.defense.enemyMounts.filter(mount => !mount.dead).length}/50`,
+      }
+    }
+    if (active.kind === 'commander-decapitation') {
+      return {
+        title: `斬首行動 · ${this.defense.remainingEnemies ? '找到敵方指揮官，擊倒他' : '敵方指揮官倒下了！'}`,
+        detail: `行動隊 ${this.defense.defenders.filter(npc => !npc.dead).length}/30 人`,
+      }
+    }
+    return undefined
+  }
+
+  private relayedFinaleHud(): RelayFinaleHud | undefined {
+    if (!this.retirementFinale?.active) return undefined
+    const seconds = Math.ceil(this.retirementFinale.remainingSeconds)
+    const stats = this.retirementFinale.stats
+    const clock = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
+    return {
+      clock,
+      playerKills: stats.player.kills,
+      squadKills: stats.personal.kills,
+      aliveSquad: this.personalSquad?.aliveCombatants ?? 0,
+      frozen: this.retirementFinale.frozen,
+      ...(this.retirementFinale.frozen && this.notice ? { notice: this.notice } : {}),
+    }
+  }
+
   private relayedInitialPlayerState(): RelayPlayerState | undefined {
     const active = this.profile.activeMission
-    if (!active) return undefined
-    const saved = active.fourGateDefense?.player
+    const finale = this.profile.careerRetirement?.phase === 'final-stand'
+    if (!active && !finale) return undefined
+    const saved = active?.fourGateDefense?.player
     if (saved) return { ...structuredClone(saved), ...(active.mountState ? { mountState: structuredClone(active.mountState) } : {}) }
     const pos = this.player.position
-    const mount = this.player.currentMount
+    const mount = this.player.currentMount ?? this.careerMounts.activeMount
+    const mountState = this.careerMounts.checkpoint() ?? active?.mountState ?? this.profile.retirementRuntime?.mountState
     return {
       hp: this.player.dead ? 0 : this.player.hp,
       stamina: this.player.staminaValue,
@@ -1538,8 +1634,8 @@ export class TownScene {
       shieldImpact: this.player.shield.shieldImpactRemaining,
       shieldDurability: { ...this.player.shield.captureDurability() },
       ...(this.player.isFalling ? { fall: this.player.fallSnapshot } : {}),
-      ...(active.mountState ? { mountState: structuredClone(active.mountState) } : {}),
-      ...(mount ? { mountHp: mount.dead ? 0 : mount.currentHp, mount: { armorImpactRemaining: mount.armorImpactRemaining, hp: mount.dead ? 0 : mount.currentHp, mounted: true,
+      ...(mountState ? { mountState: structuredClone(mountState) } : {}),
+      ...(mount && !mount.disposed ? { mountHp: mount.dead ? 0 : mount.currentHp, mount: { armorImpactRemaining: mount.armorImpactRemaining, hp: mount.dead ? 0 : mount.currentHp, mounted: this.player.currentMount === mount,
         position: { x: mount.group.position.x, y: mount.group.position.y, z: mount.group.position.z, yaw: mount.group.rotation.y },
         ...(mount.flight ? { flight: mount.flight.snapshot() } : {}) } } : {}),
     }
@@ -1573,6 +1669,47 @@ export class TownScene {
     if (saved.shieldDurability) this.player.shield.restoreDurability(saved.shieldDurability)
     else this.player.shield.shieldImpactRemaining = Math.min(this.player.shield.shieldImpactMax, saved.shieldImpact)
     if (saved.fall) this.player.restorePendingFall(saved.fall)
+    let mount = this.player.currentMount ?? this.careerMounts.activeMount
+    if (saved.mount) {
+      const mountId = saved.mountState?.activeMountId ?? this.careerMounts.activeMountId ?? this.profile.selectedMountId
+      if (mountId) mount = this.careerMounts.restoreRelayedMount(mountId, saved.mount, saved.mountState) ?? mount
+    }
+    if (mount && !mount.disposed && saved.mount) {
+      mount.restoreArmor(saved.mount.armorImpactRemaining)
+      const mp = saved.mount.position
+      if (saved.mount.hp <= 0) {
+        if (!mount.dead) mount.takeDamage(mount.maxHp + 1)
+        if (this.player.currentMount === mount) this.player.dismountFromMount()
+      } else {
+        if (saved.mount.mounted && !saved.dead && this.player.currentMount !== mount) {
+          if (mount.flight) mount.flight.restore({ phase: 'grounded', yaw: mp.yaw, pitch: 0, bank: 0, speed: 0, velocity: { x: 0, y: 0, z: 0 } })
+          this.player.mountVehicle(mount)
+        } else if (!saved.mount.mounted && this.player.currentMount === mount) {
+          this.player.dismountFromMount({ preserveWorldPosition: true })
+        }
+        mount.currentHp = Math.min(mount.maxHp, saved.mount.hp)
+        mount.group.position.set(mp.x, mp.y ?? getTerrainHeight(mp.x, mp.z), mp.z)
+        mount.group.rotation.y = mp.yaw
+        if (saved.mount.flight && mount.flight) {
+          mount.flight.restore(saved.mount.flight)
+          mount.group.rotation.set(-saved.mount.flight.pitch, saved.mount.flight.yaw, saved.mount.flight.bank, 'YXZ')
+        }
+      }
+    } else if (!saved.mount && this.player.currentMount) {
+      this.player.dismountFromMount({ preserveWorldPosition: true })
+    }
+  }
+
+  private saveRelayedExitHome(player: RelayPlayerState): { ok: boolean; raw?: string } {
+    if (this.disposed || this.retirementFinale?.frozen || this.result || this.missionResultOpen) return { ok: false }
+    this.applyRelayedPlayerSnapshot(player)
+    const failures = this.careerSaveFailures
+    const skillsSaved = this.careerSkillSave.flush()
+    this.persistPersonalSquad(0, true)
+    const saved = this.commit(this.profile)
+    const ok = skillsSaved && saved && this.careerSaveFailures === failures
+    const raw = ok ? gameStorage().getItem(CAREER_STORAGE_KEY) ?? undefined : undefined
+    return ok && raw ? { ok: true, raw } : { ok: false }
   }
 
   private saveRelayedMissionManually(player: RelayPlayerState): { ok: boolean; raw?: string } {
@@ -1645,10 +1782,9 @@ export class TownScene {
     if (saved.shieldDurability) this.player.shield.restoreDurability(saved.shieldDurability)
     else this.player.shield.shieldImpactRemaining = Math.min(this.player.shield.shieldImpactMax, saved.shieldImpact)
     let mount = this.player.currentMount ?? this.careerMounts.activeMount
-    if (!mount && saved.mount) {
-      const mountId = saved.mountState?.activeMountId ?? this.profile.selectedMountId
-      if (mountId) this.careerMounts.activate(mountId)
-      mount = this.player.currentMount ?? this.careerMounts.activeMount
+    if (saved.mount) {
+      const mountId = saved.mountState?.activeMountId ?? this.careerMounts.activeMountId ?? this.profile.selectedMountId
+      if (mountId) mount = this.careerMounts.restoreRelayedMount(mountId, saved.mount, saved.mountState) ?? mount
     }
     if (mount && saved.mount) {
       mount.restoreArmor(saved.mount.armorImpactRemaining)
@@ -1658,11 +1794,16 @@ export class TownScene {
         if (saved.mount.mounted && !saved.dead && this.player.currentMount !== mount) {
           if (mount.flight) mount.flight.restore({ phase: 'grounded', yaw: mp.yaw, pitch: 0, bank: 0, speed: 0, velocity: { x: 0, y: 0, z: 0 } })
           this.player.mountVehicle(mount)
+        } else if (!saved.mount.mounted && this.player.currentMount === mount) {
+          this.player.dismountFromMount({ preserveWorldPosition: true })
         }
         mount.currentHp = Math.min(mount.maxHp, saved.mount.hp)
         mount.group.position.set(mp.x, mp.y ?? getTerrainHeight(mp.x, mp.z), mp.z)
         mount.group.rotation.y = mp.yaw
-        if (saved.mount.flight && mount.flight) mount.flight.restore(saved.mount.flight)
+        if (saved.mount.flight && mount.flight) {
+          mount.flight.restore(saved.mount.flight)
+          mount.group.rotation.set(-saved.mount.flight.pitch, saved.mount.flight.yaw, saved.mount.flight.bank, 'YXZ')
+        }
       }
     } else if (!saved.mount && this.player.currentMount) {
       this.player.dismountFromMount({ preserveWorldPosition: true })
@@ -1695,12 +1836,25 @@ export class TownScene {
     this.openPauseMenu(ok ? '存好了。' : '存檔失敗。檢查一下瀏覽器空間，再按 S 試一次。')
   }
 
-  private openRelayedSaveRetry(purpose: 'settlement' | 'return', retry: () => void): void {
+  private showRelayedExitHomeResult(ok: boolean): void {
+    if (this.disposed || this.result || this.missionResultOpen) return
+    if (ok) {
+      this.dispose()
+      exitRelayedGuestToPage('home', TOWN_ENTRY_KEY)
+      return
+    }
+    this.panel?.remove(); this.panel = null; this.pauseMenuOpen = false
+    this.openPauseMenu('進度沒存好，還沒回主選單。檢查一下瀏覽器空間，再按「上一頁」試一次。')
+  }
+
+  private openRelayedSaveRetry(purpose: 'settlement' | 'return' | 'retirementComplete', retry: () => void): void {
     if (this.disposed) return
     this.missionResultOpen = true
     const panel = purpose === 'settlement'
       ? this.openPanel('戰果還沒存好', '戰果還沒存好，軍功也還沒發。成績都還在，再試一次就好。')
-      : this.openPanel('還沒存好', '守城戰果都還在。再試一次，軍功不會重複發。')
+      : purpose === 'retirementComplete'
+        ? this.openPanel('結局還沒存好', '最後一戰已經結束，結局存好後就會進入結算畫面。請再試一次。')
+        : this.openPanel('還沒存好', '戰果都還在。再試一次，軍功不會重複發。')
     this.button(panel, '再存一次', () => retry())
   }
 
@@ -1795,7 +1949,8 @@ export class TownScene {
     // Q / backquote: orders for this guest's own squad, once the host's Town mission brought it in.
     if (!this.panel && !this.equipment.visible && !this.player.dead && this.personalCommands?.update()) this.player.clearTownAction()
     if (!this.panel && !this.equipment.visible) {
-      this.orbit.update(this.input, dt, this.world.obstacles)
+      if (this.spectator) this.spectator.update(this.input, dt)
+      else this.orbit.update(this.input, dt, this.world.obstacles)
       if (!this.player.dead) this.player.update(dt, this.input, this.orbit.cameraYaw, this.orbit.getAimPoint(new THREE.Vector3()),
         this.player.currentMount?.isFlyingMount ? this.world.airspaceObstacles : this.world.obstacles, this.stamina,
         this.quiver, sound, this.inventory, this.skills.getRangedMultiplier(), true)
@@ -1856,7 +2011,8 @@ export class TownScene {
   /** Co-op host: menus never freeze the Town while the partner is in it; only this player's control pauses. */
   private get coopWorldKeepsRunning(): boolean {
     return Boolean(this.coopHost?.guestProxies.length && !this.result && !this.missionResultOpen
-      && !this.spawnErrorShown && !this.deploymentFailed && !this.profile.activeRace && !this.retirementFinale?.active)
+      && !this.spawnErrorShown && !this.deploymentFailed && !this.profile.activeRace
+      && (!this.retirementFinale?.active || Boolean(this.commandRelay)))
   }
 
   /** Host: a Town mission is running, so guests' own squads fight in it. */
@@ -1881,18 +2037,36 @@ export class TownScene {
    * the shared hostility exactly like the host's own hit.
    */
   private coopGuestHitsTown(target: NPC | Mount, amount: number, context: CombatDamageContext, partner: NPC): void {
-    if (this.duel?.active || this.retirementFinale?.active || this.profile.activeRace || this.result) return
+    if (this.duel?.active || this.profile.activeRace || this.result) return
     if (partner.dead || target.dead || amount <= 0) return
+    if (this.retirementFinale?.active) {
+      if (!this.commandRelay || this.retirementFinale.frozen) return
+      const finaleTarget = target instanceof NPC
+        ? this.retirementFinale.owns(target)
+        : this.residents.some(resident => resident.homeMount === target && this.retirementFinale!.owns(resident.npc))
+      if (!finaleTarget) return
+      const result = target instanceof NPC
+        ? damageNpc(target, amount, { ...context, hostileToTarget: true })
+        : damageMount(target, amount, { ...context, hostileToTarget: true })
+      if (context.method === 'mount-impact' && target instanceof NPC && result.hitSuccess && !result.isMountHit && partner.mount)
+        applyMountImpactKnockback(partner.mount, target, { obstacles: this.world.obstacles, worldBound: getScenePlayableWorldBound(this.scene) })
+      if (result.appliedDamage > 0) this.damageNumbers.spawn(result.appliedDamage, (target instanceof NPC ? target.combatPosition : target.group.position).clone())
+      return
+    }
     if (target instanceof NPC && this.isCoopGuestFieldTarget(target)) {
       this.hitFieldNpc(target, amount, context.method, partner, context.contact, context.source)
       // Like the host's own hit: the struck camp turns on the players.
       if (target.faction === Faction.BANDIT && !this.isRetirementEvacuating(target)) this.mission.provokeGroupFor(target)
       return
     }
+    const enemyTownOperation = this.defense?.active?.kind === 'commander-sky-raid'
+      || this.defense?.active?.kind === 'commander-decapitation'
     const townOwned = target instanceof NPC
       ? this.residents.some(resident => resident.npc === target)
       : target === this.cat || this.stableHorses.includes(target) || this.residents.some(resident => resident.homeMount === target)
-    if (!townOwned) {
+    const enemyTownMount = target instanceof Mount && enemyTownOperation
+      && this.residents.some(resident => resident.homeMount === target)
+    if (!townOwned || enemyTownMount) {
       if (target instanceof Mount) this.hitBattlefieldMount(target, amount, context.method, partner, context.contact, context.source)
       return
     }
@@ -1911,7 +2085,11 @@ export class TownScene {
    * refuses (four-gate defenders, protected residents, squads) are sent to the guest as spared.
    */
   private coopGuestMayHitRule(): (npc: NPC) => boolean {
-    if (this.duel?.active || this.retirementFinale?.active || this.profile.activeRace || this.result) return () => false
+    if (this.duel?.active || this.profile.activeRace || this.result) return () => false
+    if (this.retirementFinale?.active) {
+      if (!this.commandRelay || this.retirementFinale.frozen) return () => false
+      return npc => this.retirementFinale!.owns(npc)
+    }
     const residents = !this.defense?.active && canStartOrdinaryTownHostility(this.profile)
       ? new Set((this.residents ?? []).map(resident => resident.npc)) : null
     return npc => this.isCoopGuestFieldTarget(npc) || Boolean(residents?.has(npc) && !this.isProtectedTownAlly(npc))
@@ -2384,7 +2562,7 @@ export class TownScene {
     document.getElementById('controls-hint')!.textContent = '觀戰 · WASD 移動 · Space／Ctrl 升降 · Shift 加速'
   }
   private key(e: KeyboardEvent): void {
-    if (this.retirementFinale?.frozen) { e.preventDefault(); e.stopImmediatePropagation(); return }
+    if (this.retirementFinale?.frozen || this.relayedArmy?.finaleHud?.frozen) { e.preventDefault(); e.stopImmediatePropagation(); return }
     if (this.panel || this.equipment.visible) {
       // Let focused equipment controls receive arrows, Enter and Space.
       if (this.equipment.visible && (e.target as Element | null)?.closest?.('#character-modal')
@@ -2452,7 +2630,7 @@ export class TownScene {
   private openPauseMenu(message?: string): void {
     // A guest's way out is leaving the room: its "上一頁" would only tear down the host's Town mirror.
     if (this.coopGuest && !this.relayedArmy) { this.openCoopGuestMenu(); return }
-    if (this.disposed || this.retirementFinale?.frozen || this.panel || this.equipment.visible || this.result || this.missionResultOpen) return
+    if (this.disposed || this.retirementFinale?.frozen || this.relayedArmy?.finaleHud?.frozen || this.panel || this.equipment.visible || this.result || this.missionResultOpen) return
     const activeMission = this.relayedArmy ? this.relayedArmy.activeMission : this.hasActiveCareerMission() && !this.coopGuest
     const body = message ?? (activeMission
       ? '按 S 存檔。不存就離開，下次會從任務開頭重來。'
@@ -2499,7 +2677,11 @@ export class TownScene {
 
   private returnHome(): void {
     if (this.relayedArmy) {
-      if (this.disposed || this.result || this.missionResultOpen) return
+      if (this.disposed || this.result || this.missionResultOpen || this.relayedArmy.finaleHud?.frozen) return
+      if (this.relayedArmy.finaleHud) {
+        this.relayedArmy.requestExitHome(this.captureRelayedPlayerSnapshot())
+        return
+      }
       this.dispose()
       exitRelayedGuestToPage('home', TOWN_ENTRY_KEY)
       return
@@ -4402,7 +4584,7 @@ export class TownScene {
       if (this.disposed || !shouldSpawnTownCommander(this.profile)) return
       this.navigation.sync(this.world.obstacles)
       const spec = townCommanderSpec(resolveTownCommanderPosition(this.world.serviceStation('commander'), this.navigation, this.residents.map(resident => resident.spec)))
-      const entries = careerTownSceneRoster(this.profile, [spec])
+      const entries = careerTownSceneRoster(this.profile, [spec], this.sceneContext)
       await this.initializeResidents(entries, this.sceneContext, () => {}, true)
       this.residentRoster.push(...entries)
       this.townCommand?.grant()
@@ -5675,6 +5857,7 @@ export class TownScene {
     if (this.retirementFinale?.frozen) {
       this.retirementFinale.beforeCombat(dt, this.player.combatPosition, this.player.dead)
       this.personalCommandUI?.setEnabled(false)
+      this.commandRelay?.update(dt)
       return
     }
     if (this.panel || this.equipment.visible || this.result || this.spawnErrorShown || this.deploymentFailed) {
@@ -5997,18 +6180,50 @@ export class TownScene {
       // world without a save of the guest's own), and no command lines it cannot use.
       const own = this.coopOwnSave ? this.profile : this.coopPlayerSource?.read() ?? this.profile
       if (this.relayedArmy) {
-        this.careerHud.render({
-          mode: 'town',
-          hidden: compactDefense,
-          faction,
-          location: townName(faction),
-          rankLabel: CAREER_RANK_LABELS[own.rank],
-          availableMerit: own.availableMerit,
-          totalMerit: own.totalMerit,
-          banner: this.coopHostHostile
-            ? { tone: 'alert', title: '全鎮追擊中 · 服務暫停' }
-            : { tone: 'info', title: 'Q / 反引號 指揮部隊' },
-        })
+        const finaleHud = this.relayedArmy.finaleHud
+        if (finaleHud) {
+          this.careerHud.render({
+            mode: 'finale',
+            hidden: compactDefense,
+            faction,
+            location: '撐過最後一戰',
+            rankLabel: CAREER_RANK_LABELS[own.rank],
+            availableMerit: own.availableMerit,
+            totalMerit: own.totalMerit,
+            finale: {
+              clock: finaleHud.clock,
+              playerKills: finaleHud.playerKills,
+              squadKills: finaleHud.squadKills,
+              aliveSquad: finaleHud.aliveSquad,
+              spectator: Boolean(this.spectator),
+              notice: finaleHud.notice,
+            },
+            banner: this.spectator
+              ? { tone: 'alert', title: '你已戰死 · 戰鬥仍在繼續', detail: finaleHud.notice }
+              : finaleHud.notice
+                ? { tone: 'info', title: finaleHud.notice }
+                : { tone: 'info', title: 'Q / 反引號 指揮部隊' },
+          })
+        } else {
+          const missionBanner = this.relayedArmy.missionBanner
+          const banner: TownCareerHudBanner = this.spectator
+            ? { tone: 'alert', title: '你已戰死 · 戰鬥仍在繼續', detail: missionBanner ? [missionBanner.title, missionBanner.detail].filter(Boolean).join(' · ') : undefined }
+            : missionBanner
+              ? { tone: 'mission', title: missionBanner.title, detail: missionBanner.detail }
+              : this.coopHostHostile
+                ? { tone: 'alert', title: '全鎮追擊中 · 服務暫停' }
+                : { tone: 'info', title: 'Q / 反引號 指揮部隊' }
+          this.careerHud.render({
+            mode: 'town',
+            hidden: compactDefense,
+            faction,
+            location: townName(faction),
+            rankLabel: CAREER_RANK_LABELS[own.rank],
+            availableMerit: own.availableMerit,
+            totalMerit: own.totalMerit,
+            banner,
+          })
+        }
       } else {
         this.careerHud.render({
           mode: 'coop',

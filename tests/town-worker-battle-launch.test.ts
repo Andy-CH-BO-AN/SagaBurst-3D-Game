@@ -19,7 +19,7 @@ import {
 } from '../src/town/worker/WorkerBattleLaunch'
 
 describe('WorkerBattleLaunch routing and peace save copy', () => {
-  it('enables worker simulation only for single-player four-gate missions and strips activeMission from the mirror save', () => {
+  it('enables worker simulation only for qualifying large Town battles and strips active battle/retirement state from the mirror save', () => {
     const base = {
       profile: { activeMission: { kind: 'commander-four-gate-defense' } } as unknown as Parameters<typeof shouldLaunchWorkerBattle>[0]['profile'],
       townEntry: true,
@@ -31,6 +31,11 @@ describe('WorkerBattleLaunch routing and peace save copy', () => {
     }
 
     expect(shouldLaunchWorkerBattle(base)).toBe(true)
+    expect(shouldLaunchWorkerBattle({ ...base, profile: { activeMission: { kind: 'commander-sky-raid' } } as unknown as typeof base.profile })).toBe(true)
+    expect(shouldLaunchWorkerBattle({ ...base, profile: { activeMission: { kind: 'commander-decapitation' } } as unknown as typeof base.profile })).toBe(true)
+    expect(shouldLaunchWorkerBattle({ ...base, profile: { careerRetirement: { phase: 'final-stand' } } as unknown as typeof base.profile })).toBe(true)
+    expect(shouldLaunchWorkerBattle({ ...base, profile: { careerRetirement: { phase: 'mobilizing' } } as unknown as typeof base.profile })).toBe(false)
+    expect(shouldLaunchWorkerBattle({ ...base, profile: { careerRetirement: { phase: 'completed' } } as unknown as typeof base.profile })).toBe(false)
     expect(shouldLaunchWorkerBattle({ ...base, search: '?nolock' })).toBe(true)
     expect(shouldLaunchWorkerBattle({ ...base, search: '?noworkerbattle' })).toBe(false)
     expect(shouldLaunchWorkerBattle({ ...base, search: '?careerQa=commander-v' })).toBe(false)
@@ -43,12 +48,23 @@ describe('WorkerBattleLaunch routing and peace save copy', () => {
     expect(shouldLaunchWorkerBattle({ ...base, profile: { activeMission: { kind: 'bandit' } } as unknown as typeof base.profile })).toBe(false)
 
     const original = {
-      [CAREER_STORAGE_KEY]: JSON.stringify({ version: 2, profile: { faction: 'roman', totalMerit: 1000, activeMission: { id: 'm1', kind: 'commander-four-gate-defense' } } }),
+      [CAREER_STORAGE_KEY]: JSON.stringify({
+        version: 2,
+        profile: {
+          faction: 'roman',
+          totalMerit: 1000,
+          activeMission: { id: 'm1', kind: 'commander-four-gate-defense' },
+          careerRetirement: { phase: 'final-stand' },
+          retirementRuntime: { player: { hp: 100 } },
+          retirementTowerGuards: {},
+        },
+      }),
       other: 'keep',
     }
     const peace = buildWorkerBattlePeaceLocal(original)
     expect(JSON.parse(peace[CAREER_STORAGE_KEY])).toEqual({ version: 2, profile: { faction: 'roman', totalMerit: 1000 } })
     expect(JSON.parse(original[CAREER_STORAGE_KEY]).profile.activeMission).toBeDefined()
+    expect(JSON.parse(original[CAREER_STORAGE_KEY]).profile.careerRetirement).toBeDefined()
     expect(peace.other).toBe('keep')
 
     const corrupt = { [CAREER_STORAGE_KEY]: '{not-json' }

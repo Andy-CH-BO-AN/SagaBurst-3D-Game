@@ -1,11 +1,13 @@
 import { validateBattleConfig, type BattleConfig } from '../../battle/BattleConfig'
 import { isDefenseCampaignStageUnlocked } from '../../campaign/CampaignProgress'
 import { validateDefenseCampaignLaunchConfig, type DefenseCampaignLaunchConfig } from '../../campaign/DefenseCampaignLaunch'
+import { resolveCareerTownSceneContext } from '../../career/CareerFieldSceneContext'
 import type { CareerProfile } from '../../career/CareerProfile'
 import { CareerProfileStore } from '../../career/CareerProfileStore'
 import { shouldResumeCareerTown } from '../../career/CareerResumeRouting'
 import type { CoopMessage } from '../../coop/CoopLink'
 import { COOP_PROTOCOL_VERSION } from '../../coop/CoopProtocol'
+import type { CharacterFaction } from '../../world/CharacterVisuals'
 import {
   WORKER_BATTLE_LAUNCH_ID,
   WORKER_FALLBACK_ONCE_KEY,
@@ -13,6 +15,7 @@ import {
   careerCombatLaunchToGameArgs,
   getActiveWorkerSession,
   resolveStoredCareerGameLaunch,
+  resolveWorkerTownMissionKind,
   setActiveWorkerSession,
   shouldLaunchCareerGameWorkerBattle,
   shouldLaunchGameWorkerBattle,
@@ -20,6 +23,7 @@ import {
   terminateWorkerBattle,
   type ActiveGameWorkerLaunch,
   type ActiveWorkerSession,
+  type WorkerTownMissionKind,
 } from '../../worker/WorkerBattleState'
 
 export {
@@ -35,6 +39,7 @@ export {
   markWorkerBattleFallbackOnce,
   preloadWorkerBattleHeroAssets,
   resolveStoredCareerGameLaunch,
+  resolveWorkerTownMissionKind,
   setWorkerBattleProgressHandler,
   shouldLaunchCareerGameWorkerBattle,
   shouldLaunchGameWorkerBattle,
@@ -45,6 +50,7 @@ export {
   type CareerGameWorkerBattleGateInput,
   type GameWorkerBattleGateInput,
   type WorkerBattleGateInput,
+  type WorkerTownMissionKind,
 } from '../../worker/WorkerBattleState'
 
 const GUEST_LAUNCH_KEY = 'sagaburst_coop_guest_launch'
@@ -136,7 +142,12 @@ function readStoredGameWorkerLaunch(profile: CareerProfile | null, townEntryKey:
 async function mountWorkerSession(
   worker: Worker,
   startPayload: unknown,
-  options: { missionId: string | null; gameLaunch?: ActiveGameWorkerLaunch },
+  options: {
+    missionId: string | null
+    townMissionKind?: WorkerTownMissionKind
+    townWorldFaction?: CharacterFaction
+    gameLaunch?: ActiveGameWorkerLaunch
+  },
 ): Promise<void> {
   const heard = new Set<(frame: string | Uint8Array) => void>()
   const heardPosts = new Set<(message: CoopMessage, from: number) => void>()
@@ -150,6 +161,8 @@ async function mountWorkerSession(
   const state: ActiveWorkerSession = {
     worker,
     missionId: options.missionId,
+    townMissionKind: options.townMissionKind,
+    townWorldFaction: options.townWorldFaction,
     gameLaunch: options.gameLaunch,
     started,
   }
@@ -245,10 +258,12 @@ export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise
     hasWindowCoop,
     supportsWorker,
   })
-  if (townAllowed && profile?.activeMission) {
+  const townMissionKind = townAllowed && profile ? resolveWorkerTownMissionKind(profile) : null
+  if (townMissionKind && profile) {
     const local = snapshotStorage(localStorage)
     const session = snapshotStorage(sessionStorage)
     const peaceLocal = buildWorkerBattlePeaceLocal(local)
+    const townWorldFaction = resolveCareerTownSceneContext(profile).worldFaction
     sessionStorage.setItem(GUEST_LAUNCH_KEY, JSON.stringify({
       id: WORKER_BATTLE_LAUNCH_ID,
       version: COOP_PROTOCOL_VERSION,
@@ -257,7 +272,11 @@ export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise
       session,
     }))
     const worker = new Worker(new URL('./TownBattleWorker.ts', import.meta.url), { type: 'module' })
-    await mountWorkerSession(worker, { local, session }, { missionId: profile.activeMission.id })
+    await mountWorkerSession(worker, { local, session }, {
+      missionId: profile.activeMission?.id ?? null,
+      townMissionKind,
+      townWorldFaction,
+    })
     return true
   }
 

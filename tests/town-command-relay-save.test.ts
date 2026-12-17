@@ -181,4 +181,67 @@ describe('TownCommandRelay mission save and settlement', () => {
     guest.dispose()
     host.dispose()
   })
+
+  it('relays mission banner, retirement finale HUD, exitHome save, and retirementComplete retry transactions', () => {
+    const { host: hostLink, guest: guestLink } = createLinkedPair()
+    const exitRaw = commanderProfileRaw()
+    const completedRaw = commanderProfileRaw()
+    let allowExitSave = true
+
+    const host = new CommandRelayHost({
+      commands: () => undefined,
+      formation: () => undefined,
+      roster: () => ({ contextId: 'finale', members: [] }),
+      enabled: () => true,
+      targetLabel: () => undefined,
+      hud: () => undefined,
+      missionBanner: () => ({ title: '空襲敵城 · 擊倒守軍 12/100', detail: '遊俠 48/50 · 巨鷹 49/50' }),
+      finaleHud: () => ({ clock: '04:32', playerKills: 7, squadKills: 19, aliveSquad: 24, frozen: false }),
+      startBattle: () => {},
+      hasActiveMission: () => false,
+      saveExitHome: () => allowExitSave ? { ok: true, raw: exitRaw } : { ok: false },
+    }, hostLink)
+
+    let failCompleteOnce = true
+    const persisted: string[] = []
+    const exitResults: boolean[] = []
+    let retryComplete: (() => void) | null = null
+    let retirementCompleted = false
+
+    const guest = new CommandRelayGuest(guestLink, () => [], () => {}, () => {}, {
+      onPersistSave: raw => {
+        if (raw === completedRaw && failCompleteOnce) { failCompleteOnce = false; return false }
+        persisted.push(raw)
+        return true
+      },
+      onExitHomeResult: ok => exitResults.push(ok),
+      onRetirementCompleted: () => { retirementCompleted = true },
+      onSaveRetryNeeded: (purpose, retry) => { if (purpose === 'retirementComplete') retryComplete = retry },
+    })
+
+    host.update(0.25)
+    expect(guest.missionBanner).toEqual({ title: '空襲敵城 · 擊倒守軍 12/100', detail: '遊俠 48/50 · 巨鷹 49/50' })
+    expect(guest.finaleHud).toEqual({ clock: '04:32', playerKills: 7, squadKills: 19, aliveSquad: 24, frozen: false })
+
+    guest.requestExitHome(samplePlayer)
+    host.update(0.25)
+    expect(exitResults).toEqual([true])
+    expect(persisted).toEqual([exitRaw])
+
+    allowExitSave = false
+    guest.requestExitHome(samplePlayer)
+    host.update(0.25)
+    expect(exitResults).toEqual([true, false])
+
+    host.publishSave(completedRaw, 'retirementComplete')
+    expect(retirementCompleted).toBe(false)
+    expect(retryComplete).not.toBeNull()
+
+    retryComplete!()
+    expect(retirementCompleted).toBe(true)
+    expect(persisted).toEqual([exitRaw, completedRaw])
+
+    guest.dispose()
+    host.dispose()
+  })
 })

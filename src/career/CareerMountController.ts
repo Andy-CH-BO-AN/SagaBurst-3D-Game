@@ -360,6 +360,49 @@ export class CareerMountController implements EquipmentMountAdapter {
     return true
   }
 
+  /** Restore a relayed Worker mount directly at its saved pose without touching storage or requiring a ground pad. */
+  restoreRelayedMount(
+    rawId: CareerMountId,
+    saved: { position: { x: number; y?: number; z: number; yaw: number }; hp: number; armorImpactRemaining?: number },
+    mountState?: NonNullable<CareerProfile['activeMission']>['mountState'],
+  ): Mount | null {
+    const id = canonicalCareerMountId(rawId)
+    if (!MOUNTS[id] || (id === 'armored-horse' && !HorseAssetRegistry.armoredReady)) return null
+    if (mountState) {
+      this.hp.clear(); this.armorImpact.clear(); this.unavailable.clear()
+      for (const [key, value] of Object.entries(mountState.hp ?? {})) {
+        if (typeof value === 'number') this.hp.set(canonicalCareerMountId(key as CareerMountId), value)
+      }
+      for (const [key, value] of Object.entries(mountState.armorImpact ?? {})) {
+        if (typeof value === 'number') this.armorImpact.set(canonicalCareerMountId(key as CareerMountId), value)
+      }
+      for (const key of mountState.unavailable ?? []) this.unavailable.add(canonicalCareerMountId(key))
+    }
+    const p = saved.position
+    const y = p.y ?? getTerrainHeight(p.x, p.z)
+    if (this.active && this.active.id !== id) {
+      this.removeMountVisual(this.active)
+      this.active = null
+    }
+    if (!this.active || this.active.mount.disposed) {
+      const mount = new Mount(this.scene, careerMountType(id), p.x, p.z, y, careerMountAppearanceVariant(this.readProfile()))
+      this.installDeathPersistence(id, mount)
+      this.active = { id, mount }
+    }
+    const mount = this.active.mount
+    mount.restoreArmor(saved.armorImpactRemaining ?? this.armorImpact.get(id))
+    mount.group.position.set(p.x, y, p.z)
+    mount.group.rotation.y = p.yaw
+    this.hp.set(id, Math.max(0, Math.min(mount.maxHp, saved.hp)))
+    if (saved.hp <= 0) {
+      if (!mount.dead) mount.takeDamage(mount.maxHp * 100)
+      this.unavailable.add(id)
+    } else {
+      mount.currentHp = Math.min(mount.maxHp, saved.hp)
+    }
+    return mount
+  }
+
   restoreActiveMount(restoreAerial = true, rideOnRestore = true): boolean {
     if (this.active) return true
     const profile = this.readProfile()

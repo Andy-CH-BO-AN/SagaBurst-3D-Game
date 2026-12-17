@@ -299,7 +299,7 @@ export function enterCareerTown(container: HTMLElement, launchCampaign: (config:
       try { container.requestPointerLock?.()?.catch(() => {}) } catch { /* Canvas click retries pointer lock after loading. */ }
     }
     form.remove()
-    const loading = document.createElement('div'); loading.id = 'career-town-loading'; loading.textContent = profile.activeMission?.kind === 'commander-four-gate-defense' ? '正在部署攻守部隊與城防…' : '正在回城…'; loading.style.cssText = 'position:fixed;inset:0;z-index:999;background:#191b1c;color:#eee;display:grid;place-items:center'; document.body.append(loading)
+    const loading = document.createElement('div'); loading.id = 'career-town-loading'; loading.textContent = profile.activeMission?.kind === 'commander-four-gate-defense' ? '正在部署攻守部隊與城防…' : profile.activeMission?.kind === 'commander-sky-raid' || profile.activeMission?.kind === 'commander-decapitation' ? '正在部署敵城戰場…' : profile.careerRetirement?.phase === 'final-stand' ? '正在部署最後一戰…' : '正在回城…'; loading.style.cssText = 'position:fixed;inset:0;z-index:999;background:#191b1c;color:#eee;display:grid;place-items:center'; document.body.append(loading)
     const transition = (value: CareerProfile, proceed: (next: CareerProfile) => void, deathReturn = false): void => {
       if (!current()) return
       const next = refitTownCommandForSceneChange(value)
