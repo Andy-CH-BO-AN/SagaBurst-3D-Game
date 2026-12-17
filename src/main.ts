@@ -39,6 +39,7 @@ import {
   markWorkerBattleFallbackOnce,
   prepareWorkerBattleIfNeeded,
   setWorkerBattleProgressHandler,
+  shouldLaunchCareerGameWorkerBattle,
   shouldLaunchGameWorkerBattle,
   terminateWorkerBattle,
   waitForWorkerBattleReady,
@@ -234,7 +235,22 @@ async function launchCareerTutorial(context: CareerTutorialLaunch): Promise<void
 }
 
 function launchCareerCombat(config: CareerCombatLaunch): Promise<void> {
-  if (!isCoopGuestLaunch()) announceCoopLaunch(config)
+  if (!isCoopGuestLaunch()) {
+    const profile = new CareerProfileStore().loadChecked().profile
+    if (shouldLaunchCareerGameWorkerBattle({
+      profile,
+      search: window.location.search,
+      hasCoopLink: sessionStorage.getItem('sagaburst_coop_link') !== null,
+      hasGuestLaunch: false,
+      hasWindowCoop: Boolean((window as unknown as { sagaburstCoop?: unknown }).sagaburstCoop),
+      supportsWorker: typeof Worker !== 'undefined',
+    })) {
+      sessionStorage.removeItem(TOWN_ENTRY_KEY)
+      window.location.reload()
+      return Promise.resolve()
+    }
+    announceCoopLaunch(config)
+  }
   if (config.type === 'career-bridge-battle') return launchGame(config.battle, undefined, false, config)
   return config.type === 'captain-eagle' || config.type === 'career-feline-battle' ? launchGame(config.battle) : launchGame(undefined, config)
 }
@@ -263,8 +279,10 @@ async function bootstrap(): Promise<void> {
   const coopLaunch = consumeCoopGuestLaunch(coop.isGuest)
   if (coopLaunch) {
     const workerGame = isWorkerBattleActive() ? getActiveGameWorkerLaunch() : null
-    if (coopLaunch.scene === 'game' && workerGame) await launchGame(workerGame.battleConfig, workerGame.campaignConfig)
-    else if (coopLaunch.scene === 'game' && coopLaunch.config) await launchCareerCombat(coopLaunch.config)
+    if (coopLaunch.scene === 'game' && workerGame) {
+      if (workerGame.careerLaunch) await launchCareerCombat(workerGame.careerLaunch)
+      else await launchGame(workerGame.battleConfig, workerGame.campaignConfig, false, workerGame.bridgeLaunch)
+    } else if (coopLaunch.scene === 'game' && coopLaunch.config) await launchCareerCombat(coopLaunch.config)
     else if (coopLaunch.scene === 'town') await (await import('./coop/CoopGuestScenes')).launchCoopGuestTown(container!)
     else if (coopLaunch.scene === 'trial') await (await import('./coop/CoopGuestScenes')).launchCoopGuestTrial(container!)
     else if (coopLaunch.scene === 'prison') await (await import('./coop/CoopGuestScenes')).launchCoopGuestPrison(container!)

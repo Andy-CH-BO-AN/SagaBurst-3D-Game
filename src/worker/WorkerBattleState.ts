@@ -1,9 +1,16 @@
 import { calculateArmyTotal, type BattleConfig } from '../battle/BattleConfig'
 import { getDefenseCampaignStage } from '../campaign/CampaignConfig'
 import { defenseCampaignCapabilities, type DefenseCampaignLaunchConfig } from '../campaign/DefenseCampaignLaunch'
+import { createCaptainEagleLaunch, createCaptainFrontlineLaunch, type CareerCombatLaunch } from '../career/CaptainBattleLaunch'
+import { CAPTAIN_EAGLE_BATTLE_ID, CAPTAIN_FRONTLINE_COMMAND_ID } from '../career/CaptainMissionCatalog'
+import { createCareerBridgeBattleLaunch, createCareerFelineBattleLaunch, isCareerBridgeBattle, isCareerFelineBattle, type CareerBridgeBattleLaunch } from '../career/CareerBridgeBattle'
+import { createCareerOutpostLaunch } from '../career/CareerOutpostLaunch'
 import type { CareerProfile } from '../career/CareerProfile'
 import { CAREER_STORAGE_KEY } from '../career/CareerProfileStore'
+import { careerVeteranOutpostResumeAction } from '../career/CareerResumeRouting'
+import { createCareerVeteranOutpostLaunch } from '../career/CareerVeteranOutpost'
 import { commanderFourGateHeroAssetIds } from '../career/CommanderFourGateDefenseRoster'
+import { createCareerCommanderOutpostLaunch, isCareerCommanderOutpostMission } from '../career/CommanderOutpost'
 import { HERO_ASSETS } from '../world/HeroAssetCatalog'
 import { HumanoidAssetRegistry } from '../world/HumanoidAssetRegistry'
 
@@ -33,9 +40,20 @@ export interface GameWorkerBattleGateInput {
   supportsWorker: boolean
 }
 
+export interface CareerGameWorkerBattleGateInput {
+  profile: CareerProfile | null | undefined
+  search: string
+  hasCoopLink: boolean
+  hasGuestLaunch: boolean
+  hasWindowCoop: boolean
+  supportsWorker: boolean
+}
+
 export interface ActiveGameWorkerLaunch {
   readonly battleConfig?: BattleConfig
   readonly campaignConfig?: DefenseCampaignLaunchConfig
+  readonly bridgeLaunch?: CareerBridgeBattleLaunch
+  readonly careerLaunch?: CareerCombatLaunch
 }
 
 export interface ActiveWorkerSession {
@@ -92,6 +110,89 @@ export function shouldLaunchGameWorkerBattle(input: GameWorkerBattleGateInput): 
     return countBattleConfigUnits(input.battleConfig) >= GAME_WORKER_MIN_TOTAL_UNITS
   }
   return false
+}
+
+/** Resolve the stored Career standalone Game battlefield launch that should actively open on startup (excluding already-claimed auto-return saves). */
+export function resolveStoredCareerGameLaunch(profile: CareerProfile | null | undefined): CareerCombatLaunch | null {
+  if (!profile || profile.careerRetirement?.phase === 'completed') return null
+  const active = profile.activeMission?.prisonBreak ? undefined : profile.activeMission
+  if (active) {
+    const captainStandalone = active.templateId === CAPTAIN_FRONTLINE_COMMAND_ID && active.kind === 'captain-outpost-defense'
+      || active.templateId === CAPTAIN_EAGLE_BATTLE_ID && active.kind === 'captain-eagle-battle'
+    if (captainStandalone) {
+      if (profile.claimedBattleIds.includes(active.id)) return null
+      return active.kind === 'captain-eagle-battle' ? createCaptainEagleLaunch(profile) : createCaptainFrontlineLaunch(profile)
+    }
+    const veteranAction = careerVeteranOutpostResumeAction(active, profile.claimedBattleIds)
+    if (veteranAction) {
+      return veteranAction === 'resume' ? createCareerVeteranOutpostLaunch(profile) : null
+    }
+    if (isCareerCommanderOutpostMission(active)) {
+      return profile.claimedBattleIds.includes(active.id) ? null : createCareerCommanderOutpostLaunch(profile)
+    }
+    if (isCareerFelineBattle(active)) {
+      return profile.claimedBattleIds.includes(active.id) ? null : createCareerFelineBattleLaunch(profile)
+    }
+    if (isCareerBridgeBattle(active)) {
+      return profile.claimedBattleIds.includes(active.id) ? null : createCareerBridgeBattleLaunch(profile)
+    }
+  }
+  const outpost = profile.activeOutpostMission
+  if (outpost && !profile.claimedBattleIds.includes(outpost.id)) {
+    return createCareerOutpostLaunch(profile)
+  }
+  return null
+}
+
+/** Total combatants scheduled for a Career standalone Game battlefield (friendly + enemy + reinforcements + personal squad + player). */
+export function countCareerGameBattleUnits(profile: CareerProfile | null | undefined): number {
+  if (!profile || profile.careerRetirement?.phase === 'completed') return 0
+  const active = profile.activeMission?.prisonBreak ? undefined : profile.activeMission
+  if (active) {
+    const isGameMission = active.kind === 'captain-outpost-defense'
+      || active.kind === 'captain-eagle-battle'
+      || active.kind === 'veteran-outpost-defense'
+      || active.kind === 'veteran-outpost-assault'
+      || isCareerCommanderOutpostMission(active)
+      || isCareerFelineBattle(active)
+      || isCareerBridgeBattle(active)
+    if (isGameMission) {
+      return active.friendlyActorIds.length
+        + active.targetActorIds.length
+        + (active.reinforcementActorIds?.length ?? 0)
+        + (active.personalSquad?.memberIds.length ?? 0)
+        + 1
+    }
+  }
+  const outpost = profile.activeOutpostMission
+  if (outpost) {
+    try {
+      return countDefenseCampaignUnits(createCareerOutpostLaunch(profile)) + (outpost.personalSquad?.memberIds.length ?? 0)
+    } catch {
+      return 0
+    }
+  }
+  return 0
+}
+
+/** Single-player Career standalone Game battlefields at or above 300 total combatants run in GameBattleWorker. */
+export function shouldLaunchCareerGameWorkerBattle(input: CareerGameWorkerBattleGateInput): boolean {
+  if (!input.supportsWorker || !input.profile) return false
+  if (input.hasCoopLink || input.hasGuestLaunch || input.hasWindowCoop) return false
+  const query = new URLSearchParams(input.search)
+  if (query.has('noworkerbattle') || query.has('careerQa')) return false
+  try {
+    if (!resolveStoredCareerGameLaunch(input.profile)) return false
+  } catch {
+    return false
+  }
+  return countCareerGameBattleUnits(input.profile) >= GAME_WORKER_MIN_TOTAL_UNITS
+}
+
+export function careerCombatLaunchToGameArgs(config: CareerCombatLaunch): ActiveGameWorkerLaunch {
+  if (config.type === 'career-bridge-battle') return { battleConfig: config.battle, bridgeLaunch: config, careerLaunch: config }
+  if (config.type === 'captain-eagle' || config.type === 'career-feline-battle') return { battleConfig: config.battle, careerLaunch: config }
+  return { campaignConfig: config, careerLaunch: config }
 }
 
 /** Strip `activeMission` from the Career save copy used to build the page's mirror Town scene. */

@@ -10,8 +10,11 @@ import {
   WORKER_BATTLE_LAUNCH_ID,
   WORKER_FALLBACK_ONCE_KEY,
   buildWorkerBattlePeaceLocal,
+  careerCombatLaunchToGameArgs,
   getActiveWorkerSession,
+  resolveStoredCareerGameLaunch,
   setActiveWorkerSession,
+  shouldLaunchCareerGameWorkerBattle,
   shouldLaunchGameWorkerBattle,
   shouldLaunchWorkerBattle,
   terminateWorkerBattle,
@@ -23,18 +26,23 @@ export {
   GAME_WORKER_MIN_TOTAL_UNITS,
   WORKER_BATTLE_LAUNCH_ID,
   buildWorkerBattlePeaceLocal,
+  careerCombatLaunchToGameArgs,
   countBattleConfigUnits,
+  countCareerGameBattleUnits,
   countDefenseCampaignUnits,
   getActiveGameWorkerLaunch,
   isWorkerBattleActive,
   markWorkerBattleFallbackOnce,
   preloadWorkerBattleHeroAssets,
+  resolveStoredCareerGameLaunch,
   setWorkerBattleProgressHandler,
+  shouldLaunchCareerGameWorkerBattle,
   shouldLaunchGameWorkerBattle,
   shouldLaunchWorkerBattle,
   terminateWorkerBattle,
   waitForWorkerBattleReady,
   type ActiveGameWorkerLaunch,
+  type CareerGameWorkerBattleGateInput,
   type GameWorkerBattleGateInput,
   type WorkerBattleGateInput,
 } from '../../worker/WorkerBattleState'
@@ -251,6 +259,45 @@ export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise
     const worker = new Worker(new URL('./TownBattleWorker.ts', import.meta.url), { type: 'module' })
     await mountWorkerSession(worker, { local, session }, { missionId: profile.activeMission.id })
     return true
+  }
+
+  const query = new URLSearchParams(window.location.search)
+  const careerGameAllowed = !isNonGameWorkerStartupQuery(query) && shouldLaunchCareerGameWorkerBattle({
+    profile,
+    search: window.location.search,
+    hasCoopLink,
+    hasGuestLaunch,
+    hasWindowCoop,
+    supportsWorker,
+  })
+  if (careerGameAllowed && profile) {
+    const careerLaunch = resolveStoredCareerGameLaunch(profile)
+    if (careerLaunch) {
+      const gameLaunch = careerCombatLaunchToGameArgs(careerLaunch)
+      const local = snapshotStorage(localStorage)
+      const session = snapshotStorage(sessionStorage)
+      sessionStorage.setItem(GUEST_LAUNCH_KEY, JSON.stringify({
+        id: WORKER_BATTLE_LAUNCH_ID,
+        version: COOP_PROTOCOL_VERSION,
+        scene: 'game',
+        config: careerLaunch,
+        local,
+        session,
+      }))
+      const worker = new Worker(new URL('../../battle/worker/GameBattleWorker.ts', import.meta.url), { type: 'module' })
+      await mountWorkerSession(
+        worker,
+        {
+          local,
+          session,
+          ...(gameLaunch.battleConfig ? { battleConfig: gameLaunch.battleConfig } : {}),
+          ...(gameLaunch.campaignConfig ? { campaignConfig: gameLaunch.campaignConfig } : {}),
+          ...(gameLaunch.bridgeLaunch ? { bridgeLaunch: gameLaunch.bridgeLaunch } : {}),
+        },
+        { missionId: null, gameLaunch },
+      )
+      return true
+    }
   }
 
   const gameLaunch = readStoredGameWorkerLaunch(profile, townEntryKey)

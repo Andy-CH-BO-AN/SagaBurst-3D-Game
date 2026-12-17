@@ -1,23 +1,30 @@
 import * as THREE from 'three'
 import type { ArmyCommandController, ArmyCommandTarget } from './ArmyCommandController'
+import type { ArmyHudCounts, ArmyHudMember, ArmyHudMemberState, ArmyHudRoster, ArmyHudUnitType } from './ArmyCommandHudRoster'
 import type { BattleResult } from './BattleController'
 import type { BattleFormationKind } from './BattleFormation'
 import type { BattleFormationMode } from './BattleFormationRuntime'
+import { matchesArmyCommandTarget, squadCommandTarget, type SquadIdentity } from './CommandTarget'
 import { FormationController, type FormationCommandResult, type FormationPlacementKind } from './FormationController'
 import type { TacticalOrder } from './TacticalOrder'
 import type { CampaignFaction } from '../campaign/CampaignConfig'
 import type { CampaignGateState } from '../campaign/CampaignGate'
 import type { DefenseCampaignRuntimeSnapshot } from '../campaign/DefenseCampaignRuntime'
+import type { CaptainEagleCheckpoint } from '../career/CaptainEagleCheckpoint'
+import type { BridgeBattleDeployment, CareerMissionOutcome } from '../career/CareerMissionState'
 import type { BattleStatsSnapshot } from '../combat/BattleStatsTracker'
 import type { CoopMessage, CoopSession } from '../coop/CoopLink'
-import type { DefenseCampaignResult } from '../ui/DefenseCampaignHUD'
+import type { SkillState } from '../rpg/SkillManager'
+import type { DefenseCampaignResult, DefenseCampaignSquadCount } from '../ui/DefenseCampaignHUD'
+import type { NPC } from '../world/NPC'
 
 /**
- * Worker <-> Page command, HUD, gate, and result relay for single-player `Game` battles
- * (Custom Battle and Defense Campaign >= 300 units).
+ * Worker <-> Page command, HUD, gate, save, settlement, and return relay for single-player
+ * `Game` battles (Custom Battle, Defense Campaign, and Career standalone battlefields >= 300 units).
  *
  * The simulation worker owns every gameplay rule (army commands, formations, siege gates,
- * victory/defeat evaluation); the page forwards player commands and renders the relayed HUD.
+ * bridgehead preparation, checkpoints, and victory/defeat settlement); the page forwards player
+ * commands, renders the relayed HUD, and is the sole writer to real browser localStorage.
  */
 
 const REPORT_SECONDS = 0.25
@@ -27,11 +34,30 @@ type RelayCameraPose = [px: number, py: number, pz: number, qx: number, qy: numb
 
 export type GameRelayOrder = Exclude<TacticalOrder, 'formation'> | 'dismiss' | 'dissolve'
 
+export type GameRelayCareerPlayerState = CaptainEagleCheckpoint['player'] & {
+  shieldDurability?: Readonly<Record<string, number>>
+  skills?: SkillState
+}
+
+export type GameRelaySavePurpose = 'manual' | 'settlement' | 'return'
+
+export interface GameRelaySaveMessage {
+  id: number
+  raw: string
+  purpose: GameRelaySavePurpose
+  returnToSergeant?: boolean
+  result?: GameRelayResult
+}
+
 export type GameRelayCommand =
   | { kind: 'order'; target: ArmyCommandTarget; order: GameRelayOrder }
   | { kind: 'place'; target: ArmyCommandTarget; placement: FormationPlacementKind; point: number[]; forward: number[] }
   | { kind: 'toggleGate' }
+  | { kind: 'skipPrep' }
   | { kind: 'sync' }
+  | { kind: 'syncSkills'; skills: SkillState }
+  | { kind: 'save'; requestId: number; player: GameRelayCareerPlayerState }
+  | { kind: 'returnToTown'; requestId: number; skills?: SkillState }
 
 export type GameRelayHud =
   | {
@@ -51,6 +77,22 @@ export type GameRelayHud =
       gateState: CampaignGateState
       gateUnlocked: boolean
       gateCanOperate: boolean
+      squadCounts?: readonly DefenseCampaignSquadCount[]
+      deploymentProgress?: { ready: number; total: number }
+    }
+  | {
+      kind: 'bridgehead'
+      enemyAlive: number
+      deployment: BridgeBattleDeployment
+    }
+  | {
+      kind: 'field'
+      ready: boolean
+      officialAlive: number
+      privateAlive: number
+      enemyAlive: number
+      pending: number
+      counts?: { official: ArmyHudCounts; personal: ArmyHudCounts }
     }
 
 export type GameRelayResult =
@@ -66,13 +108,28 @@ export type GameRelayResult =
       stats?: BattleStatsSnapshot
       showSquadStats: boolean
       campaignProgressRaw?: string
+      careerMeritAwarded?: number
     }
+  | {
+      kind: 'field'
+      outcome: CareerMissionOutcome
+      merit: number
+      stats: BattleStatsSnapshot
+      captureGuardCount?: number
+    }
+
+type WireMember = [id: string, squadId: SquadIdentity, state: ArmyHudMemberState, order: TacticalOrder | null, unitType: ArmyHudUnitType | null]
+type WireChange = [index: number, state: ArmyHudMemberState, order: TacticalOrder | null]
 
 export interface GameRelayReport {
   enabled: boolean
   canAttackCharge: boolean
   formations: Array<[target: ArmyCommandTarget, kind: BattleFormationKind, mode: BattleFormationMode]>
   hud?: GameRelayHud
+  rosterContext?: number
+  members?: WireMember[]
+  changes?: WireChange[]
+  labels?: Array<[target: ArmyCommandTarget, label: string]>
 }
 
 export interface GameRelayHostPort {
@@ -83,15 +140,27 @@ export interface GameRelayHostPort {
   canAttackCharge(): boolean
   hud(): GameRelayHud | undefined
   toggleGate(): void
+  skipPreparation?(): void
+  roster?(): ArmyHudRoster | undefined
+  targetLabel?(target: ArmyCommandTarget): string | undefined
+  initialPlayerState?(): GameRelayCareerPlayerState | undefined
+  settledResult?(): GameRelayResult | undefined
+  syncSkills?(skills: SkillState): void
+  saveManual?(player: GameRelayCareerPlayerState): { ok: boolean; raw?: string }
+  returnToTown?(): { ok: boolean; raw?: string; returnToSergeant?: boolean }
 }
 
-/** Worker side: executes page commands on the authoritative Game scene and reports HUD/formation state back. */
+/** Worker side: executes page commands on the authoritative Game scene and reports HUD/formation/save state back. */
 export class GameRelayHost {
   private readonly queue: GameRelayCommand[] = []
   private readonly unsubscribe: Array<() => void>
   private elapsed = Infinity
   private cameraPose: RelayCameraPose | null = null
   private lastResult: GameRelayResult | null = null
+  private contextId: string | null = null
+  private rosterContext = 0
+  private sentMembers: ArmyHudMember[] = []
+  private nextSaveId = 1
 
   constructor(private readonly port: GameRelayHostPort, private readonly link: CoopSession) {
     this.unsubscribe = [
@@ -131,6 +200,24 @@ export class GameRelayHost {
     this.elapsed = Infinity
   }
 
+  /** Push a durably staged CareerProfile JSON from the worker to the page for real localStorage persistence. */
+  publishSave(
+    raw: string,
+    purpose: GameRelaySavePurpose,
+    options?: { id?: number; returnToSergeant?: boolean; result?: GameRelayResult },
+  ): void {
+    if (options?.result) this.lastResult = options.result
+    const payload: GameRelaySaveMessage = {
+      id: options?.id ?? this.nextSaveId++,
+      raw,
+      purpose,
+      ...(options?.returnToSergeant ? { returnToSergeant: true } : {}),
+      ...(options?.result ? { result: options.result } : {}),
+    }
+    this.link.sendLarge({ t: 'gameRelaySave', s: payload })
+    this.elapsed = Infinity
+  }
+
   update(dt: number): void {
     const issued = this.queue.length > 0
     for (const command of this.queue.splice(0)) {
@@ -139,7 +226,7 @@ export class GameRelayHost {
     this.elapsed += dt
     if (!issued && this.elapsed < REPORT_SECONDS) return
     this.elapsed = 0
-    this.report()
+    this.report(issued)
   }
 
   dispose(): void {
@@ -148,11 +235,40 @@ export class GameRelayHost {
 
   private run(command: GameRelayCommand): boolean {
     if (command.kind === 'sync') {
-      if (this.lastResult) this.link.send({ t: 'gameResult', r: this.lastResult })
+      this.contextId = null
+      const initialPlayer = this.port.initialPlayerState?.()
+      if (initialPlayer) this.link.send({ t: 'gamePlayerRestore', p: initialPlayer })
+      const settled = this.lastResult ?? this.port.settledResult?.()
+      if (settled) this.link.send({ t: 'gameResult', r: settled })
       return true
     }
     if (command.kind === 'toggleGate') {
       this.port.toggleGate()
+      return true
+    }
+    if (command.kind === 'skipPrep') {
+      this.port.skipPreparation?.()
+      return true
+    }
+    if (command.kind === 'syncSkills') {
+      if (command.skills && typeof command.skills === 'object') this.port.syncSkills?.(command.skills)
+      return true
+    }
+    if (command.kind === 'save') {
+      if (command.player.skills) this.port.syncSkills?.(command.player.skills)
+      const saved = this.port.saveManual?.(command.player)
+      if (saved?.ok && saved.raw) this.publishSave(saved.raw, 'manual', { id: command.requestId })
+      else this.link.send({ t: 'gameSaveFailed', id: command.requestId, purpose: 'manual' })
+      return true
+    }
+    if (command.kind === 'returnToTown') {
+      if (command.skills) this.port.syncSkills?.(command.skills)
+      const returned = this.port.returnToTown?.()
+      if (returned?.ok && returned.raw) {
+        this.publishSave(returned.raw, 'return', { id: command.requestId, returnToSergeant: returned.returnToSergeant })
+      } else {
+        this.link.send({ t: 'gameSaveFailed', id: command.requestId, purpose: 'return' })
+      }
       return true
     }
     const commands = this.port.commands()
@@ -169,7 +285,7 @@ export class GameRelayHost {
     )
   }
 
-  private report(): void {
+  private report(all: boolean): void {
     const formation = this.port.formation()
     const formations: GameRelayReport['formations'] = []
     if (formation) {
@@ -184,24 +300,70 @@ export class GameRelayHost {
       formations,
       hud: this.port.hud(),
     }
+    const roster = this.port.roster?.()
+    if (roster) {
+      const changed = roster.contextId !== this.contextId || roster.members.length !== this.sentMembers.length
+      if (changed) {
+        this.contextId = roster.contextId
+        this.rosterContext++
+      }
+      const changes: WireChange[] = []
+      if (!changed) {
+        roster.members.forEach((member, index) => {
+          const before = this.sentMembers[index]
+          if (all || before.state !== member.state || before.order !== member.order) {
+            changes.push([index, member.state, member.order ?? null])
+          }
+        })
+      }
+      this.sentMembers = [...roster.members]
+      const squads = [...new Set(roster.members.map(member => member.squadId))]
+      const targets: ArmyCommandTarget[] = ['all', ...squads.map(squadCommandTarget)]
+      payload.rosterContext = this.rosterContext
+      if (changed) {
+        payload.members = roster.members.map((m): WireMember => [m.id, m.squadId, m.state, m.order ?? null, m.unitType ?? null])
+      }
+      payload.changes = changes
+      if (this.port.targetLabel) {
+        payload.labels = targets.flatMap(target => {
+          const label = this.port.targetLabel!(target)
+          return label ? [[target, label] as [ArmyCommandTarget, string]] : []
+        })
+      }
+    }
     this.link.send({ t: 'gameReport', g: payload })
   }
 }
 
 export interface GameRelayGuestHandlers {
+  mirrors?(): readonly NPC[]
   onHud?(hud: GameRelayHud): void
+  onReport?(): void
   onNotify?(text: string, durationMs: number): void
   onResult?(result: GameRelayResult): void
   onRefused?(kind: string): void
+  onRestorePlayer?(player: GameRelayCareerPlayerState): void
+  onPersistSave?(raw: string, returnToSergeant: boolean): boolean
+  onManualSaveResult?(ok: boolean): void
+  onReturnedToTown?(): void
+  onSaveRetryNeeded?(purpose: 'settlement' | 'return', retry: () => void): void
 }
 
-/** Page side: forwards player commands and gate actions to the worker and consumes relayed HUD/results. */
+/** Page side: forwards player commands, gate/prep keys, and save/return requests to the worker. */
 export class GameRelayGuest {
+  readonly actors: NPC[] = []
   enabled = true
   canAttackCharge = true
   private formations = new Map<ArmyCommandTarget, { kind: BattleFormationKind; mode: BattleFormationMode }>()
+  private readonly members = new Map<string, ArmyHudMember>()
+  private order: string[] = []
+  private rosterContext = -1
+  private labels = new Map<ArmyCommandTarget, string>()
+  private snapshot: ArmyHudRoster = { contextId: 'game-relay', members: [] }
   private readonly unsubscribe: Array<() => void>
   private cameraElapsed = Infinity
+  private nextRequestId = 1
+  private playerRestored = false
 
   constructor(private readonly link: CoopSession, private readonly handlers: GameRelayGuestHandlers) {
     this.unsubscribe = [
@@ -216,9 +378,28 @@ export class GameRelayGuest {
       link.on('gameResult', message => {
         if (message.r && typeof message.r === 'object') this.handlers.onResult?.(message.r as GameRelayResult)
       }),
+      link.on('gamePlayerRestore', message => {
+        if (this.playerRestored || !message.p || typeof message.p !== 'object') return
+        this.playerRestored = true
+        this.handlers.onRestorePlayer?.(message.p as GameRelayCareerPlayerState)
+      }),
+      link.on('gameRelaySave', message => {
+        const save = message.s as GameRelaySaveMessage | undefined
+        if (!save || typeof save.raw !== 'string') return
+        this.persistWorkerSave(save)
+      }),
+      link.on('gameSaveFailed', message => {
+        const purpose = message.purpose as GameRelaySavePurpose | undefined
+        if (purpose === 'manual') this.handlers.onManualSaveResult?.(false)
+        else if (purpose === 'return') this.handlers.onSaveRetryNeeded?.('return', () => this.requestReturnToTown())
+      }),
     ]
     this.send({ kind: 'sync' })
   }
+
+  get roster(): ArmyHudRoster { return this.snapshot }
+  readonly targetLabel = (target: ArmyCommandTarget): string | undefined => this.labels.get(target)
+  accepts(npc: NPC): boolean { return this.members.get(npc.combatantId)?.state === 'deployed' }
 
   formationOf(target: ArmyCommandTarget): { kind: BattleFormationKind; mode: BattleFormationMode } | null {
     return this.formations.get(target) ?? null
@@ -226,6 +407,10 @@ export class GameRelayGuest {
 
   issue(target: ArmyCommandTarget, order: GameRelayOrder): void {
     this.send({ kind: 'order', target, order })
+    if (order === 'dismiss' || order === 'dissolve' || this.formations.has(target)) return
+    for (const member of this.members.values()) {
+      if (member.state === 'deployed' && matchesArmyCommandTarget(member, target)) member.order = order
+    }
   }
 
   place(
@@ -240,6 +425,22 @@ export class GameRelayGuest {
 
   toggleGate(): void {
     this.send({ kind: 'toggleGate' })
+  }
+
+  skipPreparation(): void {
+    this.send({ kind: 'skipPrep' })
+  }
+
+  syncSkills(skills: SkillState): void {
+    this.send({ kind: 'syncSkills', skills })
+  }
+
+  requestSave(player: GameRelayCareerPlayerState): void {
+    this.send({ kind: 'save', requestId: this.nextRequestId++, player })
+  }
+
+  requestReturnToTown(skills?: SkillState): void {
+    this.send({ kind: 'returnToTown', requestId: this.nextRequestId++, ...(skills ? { skills } : {}) })
   }
 
   syncCamera(camera: THREE.Camera, dt: number): void {
@@ -259,13 +460,66 @@ export class GameRelayGuest {
     this.link.send({ t: 'gameCommand', c })
   }
 
+  private persistWorkerSave(save: GameRelaySaveMessage): void {
+    const ok = this.handlers.onPersistSave?.(save.raw, Boolean(save.returnToSergeant)) ?? false
+    this.link.send({ t: 'gameSaveAck', id: save.id, ok })
+    if (save.purpose === 'manual') {
+      this.handlers.onManualSaveResult?.(ok)
+      return
+    }
+    if (save.purpose === 'settlement') {
+      if (ok) {
+        if (save.result) this.handlers.onResult?.(save.result)
+      } else {
+        this.handlers.onSaveRetryNeeded?.('settlement', () => this.persistWorkerSave(save))
+      }
+      return
+    }
+    if (save.purpose === 'return') {
+      if (ok) this.handlers.onReturnedToTown?.()
+      else this.handlers.onSaveRetryNeeded?.('return', () => this.persistWorkerSave(save))
+    }
+  }
+
   private applyReport(message: CoopMessage): void {
     const report = message.g as GameRelayReport | undefined
     if (!report || typeof report !== 'object') return
     this.enabled = Boolean(report.enabled)
     this.canAttackCharge = Boolean(report.canAttackCharge)
     this.formations = new Map((report.formations ?? []).map(([target, kind, mode]) => [target, { kind, mode }]))
+    if (report.rosterContext !== undefined) {
+      let valid = true
+      if (report.members) {
+        this.rosterContext = report.rosterContext
+        this.members.clear()
+        this.order = report.members.map(([id, squadId, state, order, unitType]) => {
+          this.members.set(id, { id, squadId, state, order: order ?? undefined, unitType: unitType ?? undefined })
+          return id
+        })
+      } else if (report.rosterContext !== this.rosterContext) {
+        valid = false
+      }
+      if (valid) {
+        for (const [index, state, order] of report.changes ?? []) {
+          const member = this.members.get(this.order[index])
+          if (member) {
+            member.state = state
+            member.order = order ?? undefined
+          }
+        }
+        this.snapshot = { contextId: `game-relay:${this.rosterContext}`, members: [...this.members.values()] }
+        if (report.labels) this.labels = new Map(report.labels)
+        this.actors.length = 0
+        for (const npc of this.handlers.mirrors?.() ?? []) {
+          const member = this.members.get(npc.combatantId)
+          if (!member) continue
+          if (typeof member.squadId === 'number' || member.squadId === 'personal') npc.setCommandSquad(member.squadId)
+          this.actors.push(npc)
+        }
+      }
+    }
     if (report.hud) this.handlers.onHud?.(report.hud)
+    this.handlers.onReport?.()
   }
 }
 
