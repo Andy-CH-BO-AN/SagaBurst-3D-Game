@@ -27,7 +27,31 @@ function lintPrTitle(title, event) {
   }
 }
 
+/** Throws when the title rule or the failure message drifts. Not a logic-suite case. */
+function assertExamples() {
+  for (const type of ['FEATURE', 'FIX', 'REFACTOR', 'DOCS', 'TEST', 'STYLE', 'PERF', 'CHORE', 'CI']) {
+    if (!isConventionalPrTitle(`${type}: keep the gate`)) throw new Error(`expected ${type} to pass`)
+  }
+  if (!isConventionalPrTitle('  FIX: trim surrounding space  ')) throw new Error('expected surrounding space to be ignored')
+  for (const title of ['feat: add a gate', 'FEAT: add a gate', 'fix(worker): take the blow', 'FIX:', 'FIX: ', 'FEATURE:foo', '', 'Fix: mixed case']) {
+    if (isConventionalPrTitle(title)) throw new Error(`expected reject: ${JSON.stringify(title)}`)
+  }
+  const bad = lintPrTitle('fix(worker): take the blow', 'pull_request')
+  if (bad.ok || !bad.stderr.includes(SKILL) || !bad.stderr.includes('fix(worker): take the blow')) throw new Error('failure message must name the skill and the title')
+  const good = lintPrTitle('FIX: keep waiting path requests', 'pull_request')
+  if (!good.ok || !good.stdout.includes('matches git-change-conventions')) throw new Error('a matching title must pass')
+  const push = lintPrTitle('feat: not a pull request', 'push')
+  if (!push.ok || !push.stdout.includes('No pull request title')) throw new Error('push events have no pull request title')
+}
+
 function main() {
+  try {
+    assertExamples()
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error)
+    process.exitCode = 1
+    return
+  }
   const result = lintPrTitle(process.env.PR_TITLE, process.env.GITHUB_EVENT_NAME)
   if (result.stdout) console.log(result.stdout)
   if (result.stderr) console.error(result.stderr)
