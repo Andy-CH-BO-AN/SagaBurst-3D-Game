@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { Vector3, type Object3D } from 'three'
+import { Box3, Vector3, type Object3D } from 'three'
 import { connectedCoopSession } from '../helpers/coopBridgeDouble'
 import { CoopGuestMission, type CoopGamePort } from '../../src/coop/CoopMission'
 import { damageObstacle } from '../../src/combat/DamageRouter'
 import { Faction } from '../../src/combat/CombatFaction'
 import type { CombatActorRef } from '../../src/combat/CombatAttribution'
 import { DamageableObstacle, resolveStructureAttackerFaction } from '../../src/world/DamageableObstacle'
+import { resolveCoopGuestMeleeContact } from '../../src/coop/CoopGuestMeleeContact'
 
 const guestPlayer: CombatActorRef = { actorId: 'player', actorType: 'player', allegiance: Faction.PLAYER, characterFaction: 'viking' }
 const mirroredNpc: CombatActorRef = { actorId: 'npc:7', actorType: 'npc', allegiance: Faction.ENEMY, characterFaction: 'roman' }
@@ -48,5 +49,17 @@ describe('Co-op guest structure hits', () => {
     const enemyAttacker = resolveStructureAttackerFaction(Faction.ENEMY, 'roman')
     expect(romanGate.isDamageableBy(enemyAttacker)).toBe(true)
     expect(vikingSiegeRamp.isDamageableBy(enemyAttacker)).toBe(false)
+  })
+})
+
+describe('Co-op guest melee contact', () => {
+  const root = { visible: true, parent: null, removeFromParent() {} } as unknown as Object3D
+  const ramp = new DamageableObstacle({ kind: 'siege_ramp', maxHp: 3000, root, ownerFaction: 'viking' })
+  const structures = { obstacles: [{ box: new Box3(new Vector3(-1, 0, 2), new Vector3(1, 3, 4)), damageable: ramp }], hittable: new Set([ramp]), attackerFaction: 'roman' as const }
+
+  it('gives the blow to a siege vehicle the swing crossed since the last frame before the crewman also in reach', () => {
+    // The blade itself is clear of the vehicle on the hit frame; only its arc from the previous frame crosses it.
+    const swing = { grip: new Vector3(3, 1, 0), tip: new Vector3(3, 1, 3), previousTip: new Vector3(-3, 1, 3) }
+    expect(resolveCoopGuestMeleeContact(swing, structures, () => 'crewman')).toMatchObject({ kind: 'structure', target: ramp })
   })
 })
