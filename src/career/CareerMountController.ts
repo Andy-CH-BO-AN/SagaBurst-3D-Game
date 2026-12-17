@@ -4,6 +4,7 @@ import { mountStats } from '../combat/MountStats'
 import type { Player } from '../player/Player'
 import { PLAYER_FOOT_OFFSET } from '../player/PlayerFootBody'
 import { compareMounts,mountComparisonBasis,mountDetails,mountTraits,type MountComparisonBasis } from '../rpg/MountComparison'
+import type { RelayMountRequest,RelayMountState } from '../town/TownCommandRelay'
 import type { EquipmentMountAdapter,EquipmentMountItem } from '../ui/EquipmentUI'
 import { BlackCatVisual,type FelineMountVariant } from '../world/BlackCatVisual'
 import { findEagleLandingPosition,type EagleLandingPoint } from '../world/EagleLanding'
@@ -171,6 +172,12 @@ export function findSafeCareerMountPosition(
 }
 
 export class CareerMountController implements EquipmentMountAdapter {
+  /** Page of a Worker battle: the Worker's own controller keeps and rides the mounts, this one only asks and shows. */
+  private remote: ((request: RelayMountRequest) => void) | null = null
+  private remoteState: RelayMountState | null = null
+  /** Asked for and not answered yet. */
+  private askedId: string | null = null
+
   private active: { id: CareerMountId; mount: Mount } | null = null
   private readonly armorImpact = new Map<CareerMountId, number>()
   private readonly hp = new Map<CareerMountId, number>()
@@ -179,7 +186,7 @@ export class CareerMountController implements EquipmentMountAdapter {
   /** Called when an asynchronous result (mount asset loaded or failed) changes statusText, so an open UI can refresh. */
   onChange?: () => void
   /** The mount whose assets are loading; its activation will finish on its own. */
-  get loadingId(): string | null { return this.pending?.id ?? null }
+  get loadingId(): string | null { return this.remote ? this.askedId ?? this.remoteState?.loadingId ?? null : this.pending?.id ?? null }
   private requestSeq = 0
   private resourcesDirty = false
   private pending: { id: CareerMountId; token: number } | null = null
@@ -210,6 +217,54 @@ export class CareerMountController implements EquipmentMountAdapter {
     }
   }
 
+  followRemote(request: (request: RelayMountRequest) => void): void {
+    this.cancelPending()
+    if (this.active) this.removeMountVisual(this.active)
+    this.active = null
+    this.remote = request
+  }
+
+  applyRemote(state: RelayMountState): void {
+    const before = JSON.stringify(this.remoteState)
+    this.askedId = null
+    this.remoteState = state
+    if (JSON.stringify(state) === before) return
+    this.statusText = state.status
+    this.hp.clear(); this.armorImpact.clear(); this.unavailable.clear()
+    for (const [id, value] of Object.entries(state.outing.hp)) this.hp.set(id as CareerMountId, value!)
+    for (const [id, value] of Object.entries(state.outing.armorImpact ?? {})) this.armorImpact.set(id as CareerMountId, value!)
+    for (const id of state.outing.unavailable) this.unavailable.add(id)
+    const profile = this.readProfile()
+    if ((profile.selectedMountId ?? null) !== state.selectedId || profile.horseAppearanceVariant !== state.appearance) {
+      const next = cloneCareerProfile(profile)
+      if (state.selectedId) next.selectedMountId = state.selectedId as CareerMountId
+      else delete next.selectedMountId
+      next.horseAppearanceVariant = state.appearance
+      this.commit(next)
+    }
+    this.onChange?.()
+  }
+
+  /** What a page following this controller needs to show its mount menu. */
+  relayState(): RelayMountState {
+    const profile = this.readProfile()
+    return { activeId: this.active?.id ?? null, selectedId: profile.selectedMountId ?? null, loadingId: this.loadingId,
+      status: this.statusText, appearance: profile.horseAppearanceVariant, outing: this.checkpoint()! }
+  }
+
+  perform(request: RelayMountRequest): void {
+    if (request.do === 'activate') this.activate(request.id)
+    else if (request.do === 'release') this.release(request.id)
+    else if (request.do === 'dismiss') this.dismiss()
+    else this.setAppearanceVariant(request.variant)
+  }
+
+  private ask(request: RelayMountRequest, status: string): true {
+    this.statusText = status
+    this.remote!(request)
+    return true
+  }
+
   /** The mount to compare against: what the Player is riding (including a temporary mount), else the allocated private mount. */
   comparisonBasis(profile: CareerProfile = this.readProfile()): MountComparisonBasis | null {
     const current = this.player().currentMount
@@ -232,7 +287,8 @@ export class CareerMountController implements EquipmentMountAdapter {
       detail: mountDetails(careerMountType(id), rider).join(' ｜ '),
       comparison: compareMounts(canonicalCareerMountId(id), careerMountType(id), basis, rider),
       tier: careerMountTier(id, profile),
-      active: this.active?.id === id && this.player().currentMount === this.active.mount,
+      active: this.remote ? this.remoteState?.activeId === id && this.player().isMounted
+        : this.active?.id === id && this.player().currentMount === this.active.mount,
       available: canUseCareerMount(profile, id) && !this.unavailable.has(id),
       quantityText: `總持有 ${careerItemTotal(profile, id)} · 可用 ${availableCareerItem(profile, id)}${mountArmorImpactMax(careerMountType(id)) ? ` · 護甲 ${Math.ceil(this.active?.id === id ? this.active.mount.armorImpactRemaining : this.armorImpact.get(id) ?? mountArmorImpactMax(careerMountType(id)))}/${mountArmorImpactMax(careerMountType(id))}` : ''}`,
       ...(!isCareerShopItemUseUnlocked(profile, canonicalCareerMountId(id)) ? { unavailableReason: '隊長以上才能馴養巨鷹' } : {}),
@@ -242,6 +298,7 @@ export class CareerMountController implements EquipmentMountAdapter {
   }
 
   setAppearanceVariant(variant: HorseAppearanceVariant): boolean {
+    if (this.remote) return this.ask({ do: 'appearance', variant }, '正在更換毛色…')
     const profile = this.readProfile()
     if (profile.activeRace) return this.fail('比賽中不能換馬毛色。')
     if (![0, 1, 2].includes(variant) || !ownsCareerHorse(profile)) return this.fail('無法變更戰馬毛色。')
@@ -261,6 +318,11 @@ export class CareerMountController implements EquipmentMountAdapter {
   }
 
   activate(rawId: string): boolean {
+    if (this.remote) {
+      this.askedId = canonicalCareerMountId(rawId as CareerMountId)
+      this.ask({ do: 'activate', id: rawId }, '正在牽馬…')
+      return false
+    }
     if (this.readProfile().activeMission?.duelMode === 'unarmed') return this.fail('空手對決時不能叫馬。')
     if (this.readProfile().activeRace) return this.fail('比賽中不能換馬。')
     if (this.player().isFalling || this.player().currentMount?.isAirborne) return this.fail('請先安全降落，再召喚或切換坐騎。')
@@ -360,49 +422,6 @@ export class CareerMountController implements EquipmentMountAdapter {
     return true
   }
 
-  /** Restore a relayed Worker mount directly at its saved pose without touching storage or requiring a ground pad. */
-  restoreRelayedMount(
-    rawId: CareerMountId,
-    saved: { position: { x: number; y?: number; z: number; yaw: number }; hp: number; armorImpactRemaining?: number },
-    mountState?: NonNullable<CareerProfile['activeMission']>['mountState'],
-  ): Mount | null {
-    const id = canonicalCareerMountId(rawId)
-    if (!MOUNTS[id] || (id === 'armored-horse' && !HorseAssetRegistry.armoredReady)) return null
-    if (mountState) {
-      this.hp.clear(); this.armorImpact.clear(); this.unavailable.clear()
-      for (const [key, value] of Object.entries(mountState.hp ?? {})) {
-        if (typeof value === 'number') this.hp.set(canonicalCareerMountId(key as CareerMountId), value)
-      }
-      for (const [key, value] of Object.entries(mountState.armorImpact ?? {})) {
-        if (typeof value === 'number') this.armorImpact.set(canonicalCareerMountId(key as CareerMountId), value)
-      }
-      for (const key of mountState.unavailable ?? []) this.unavailable.add(canonicalCareerMountId(key))
-    }
-    const p = saved.position
-    const y = p.y ?? getTerrainHeight(p.x, p.z)
-    if (this.active && this.active.id !== id) {
-      this.removeMountVisual(this.active)
-      this.active = null
-    }
-    if (!this.active || this.active.mount.disposed) {
-      const mount = new Mount(this.scene, careerMountType(id), p.x, p.z, y, careerMountAppearanceVariant(this.readProfile()))
-      this.installDeathPersistence(id, mount)
-      this.active = { id, mount }
-    }
-    const mount = this.active.mount
-    mount.restoreArmor(saved.armorImpactRemaining ?? this.armorImpact.get(id))
-    mount.group.position.set(p.x, y, p.z)
-    mount.group.rotation.y = p.yaw
-    this.hp.set(id, Math.max(0, Math.min(mount.maxHp, saved.hp)))
-    if (saved.hp <= 0) {
-      if (!mount.dead) mount.takeDamage(mount.maxHp * 100)
-      this.unavailable.add(id)
-    } else {
-      mount.currentHp = Math.min(mount.maxHp, saved.hp)
-    }
-    return mount
-  }
-
   restoreActiveMount(restoreAerial = true, rideOnRestore = true): boolean {
     if (this.active) return true
     const profile = this.readProfile()
@@ -442,6 +461,7 @@ export class CareerMountController implements EquipmentMountAdapter {
   }
 
   dismiss(): boolean {
+    if (this.remote) return this.ask({ do: 'dismiss' }, '正在收起坐騎…')
     this.cancelPending()
     if (this.readProfile().activeRace) return this.fail('賽馬期間不能收起坐騎。')
     if (this.player().isFalling || this.active?.mount.isAirborne) return this.fail('請先安全降落，再收起坐騎。')
@@ -461,6 +481,7 @@ export class CareerMountController implements EquipmentMountAdapter {
   }
 
   release(rawId: string): boolean {
+    if (this.remote) return this.ask({ do: 'release', id: rawId }, '正在解除分配…')
     this.cancelPending()
     if (this.readProfile().activeRace) return this.fail('比賽中不能收回坐騎。')
     if (this.player().isFalling || this.active?.mount.isAirborne) return this.fail('請先安全降落，再解除坐騎分配。')

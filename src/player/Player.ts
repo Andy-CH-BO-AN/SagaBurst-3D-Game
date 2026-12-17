@@ -166,6 +166,32 @@ export class Player {
   setFlightRiderAim(yaw: number | null): void { this.flightRiderAimYaw = yaw }
   setDamageHud(hud: Pick<HpBar, 'setFill'>): void { this.damageHud = hud }
 
+  /** Another simulation owns this body: its HP, falls and death only change through `adopt…`. */
+  simulatedElsewhere = false
+  get flightAim(): { steering: Readonly<EagleAimHeading> | null; riderYaw: number | null } {
+    return { steering: this.flightSteering, riderYaw: this.flightRiderAimYaw }
+  }
+  get guardBrokenSeconds(): number { return this.guardBrokenTimer }
+  get parryStunSeconds(): number { return this.parryStunTimer }
+
+  /** The owning simulation's HP: a loss shows the ordinary recoil, zero plays the ordinary death. */
+  adoptHp(hp: number, maxHp: number, hpBar: Pick<HpBar, 'setFill'>): void {
+    if (this.isDead) return
+    this.maxHp = maxHp
+    if (hp < this.currentHp - .05 || hp <= 0) this.loseHp(this.currentHp - Math.max(0, hp), hpBar)
+    else this.currentHp = Math.min(maxHp, hp)
+    hpBar.setFill(this.hpRatio)
+  }
+
+  adoptFall(fall: FallingRiderSnapshot | null): void {
+    if (fall?.active) this.fallingRider.restore(fall)
+    else if (this.fallingRider.active) {
+      this.fallingRider.clear()
+      this.fallContext = undefined
+      this.velY = 0
+    }
+  }
+
   public maxHp: number = DEFAULT_PLAYER_MAX_HP
   private currentHp: number = DEFAULT_PLAYER_MAX_HP
   private stamina = MAX_STAMINA
@@ -739,7 +765,12 @@ export class Player {
   }
 
   private applyHpDamage(amount: number, hpBar: Pick<HpBar, 'setFill'>): boolean {
-    if (this.isDead || this.spectatorOnly) return false
+    if (this.isDead || this.spectatorOnly || this.simulatedElsewhere) return false
+    this.loseHp(amount, hpBar)
+    return true
+  }
+
+  private loseHp(amount: number, hpBar: Pick<HpBar, 'setFill'>): void {
     this.damageHud = hpBar
     this.currentHp = Math.max(0, this.currentHp - amount)
     hpBar.setFill(this.hpRatio)
@@ -757,7 +788,6 @@ export class Player {
       this.rig.animation?.play('death', { fadeSeconds: 0.12, loop: false })
       if (this.onPlayerDeath) this.onPlayerDeath()
     }
-    return true
   }
 
   isHitFrame(equippedMelee?: WeaponData): boolean {

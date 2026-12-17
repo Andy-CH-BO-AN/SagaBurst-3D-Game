@@ -33,7 +33,7 @@ import { countArmyHudRoster } from './battle/ArmyCommandHudRoster'
 import { ArmyCommandSelectionMarker } from './battle/ArmyCommandSelectionMarker'
 import { BattleConfig, normalizeArmyConfig, PRESET_DEVCOMBAT, PRESET_SCENARIO_A, PRESET_SCENARIO_B, PRESET_SCENARIO_C, PRESET_SCENARIO_D, PRESET_SCENARIO_E, PRESET_SCENARIO_F, PRESET_SCENARIO_G, PRESET_SCENARIO_H, PRESET_SCENARIO_I, PRESET_SCENARIO_J, PRESET_SCENARIO_K, PRESET_SCENARIO_L } from './battle/BattleConfig'
 import { BattleController } from './battle/BattleController'
-import { GameRelayedFormationController, GameRelayGuest, GameRelayHost, type GameRelayCareerPlayerState, type GameRelayHud, type GameRelayResult } from './battle/GameCommandRelay'
+import { GameRelayedFormationController, GameRelayGuest, GameRelayHost, type GameRelayHud, type GameRelayResult } from './battle/GameCommandRelay'
 import { runBattlefieldMountFrame } from './battle/BattlefieldMountFrame'
 import { BattleSpawner, BattleSpawnPlan, NpcSpawnSpec, ROMAN_PLAYER_SPAWN, VIKING_PLAYER_SPAWN } from './battle/BattleSpawner'
 import { matchesArmyCommandTarget, squadCommandTarget } from './battle/CommandTarget'
@@ -123,7 +123,7 @@ import { PlayerInput } from './player/PlayerInput'
 import { BATTLE_SCENE_MAX_PIXEL_RATIO, bindWindowResize, createSceneRenderer } from './rendering/SceneRenderer'
 import { resolveActivePlayerSkillProgressionAward, resolveCombatSkill, resolveSkillAdjustedMaxHp, skillStatesEqual } from './rpg/CombatSkillProgression'
 import { InventoryManager } from './rpg/InventoryManager'
-import { SkillManager, syncPlayerSkillCombatLevels, type SkillState } from './rpg/SkillManager'
+import { SkillManager, syncPlayerSkillCombatLevels } from './rpg/SkillManager'
 import { T4_RANGER_BOW_RANGED_ID, WEAPONS } from './rpg/WeaponDatabase'
 import { gameStorage } from './save/GameStorage'
 import { restoreSavedPlayerHp, SaveManager, type PlayerSaveData } from './save/SaveManager'
@@ -187,7 +187,8 @@ import type { PlayerFooting } from './combat/CombatFeedbackDirector'
 import { PLAYER_FOOT_OFFSET } from './player/PlayerFootBody'
 import { SIEGE_RAMP } from './campaign/MobileSiegeRampPolicy'
 import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from './coop/CoopMission'
-import { announceCoopTownReturn, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, mergeSkillProgress, showCoopGuestEnd, type CoopPlayerSource } from './coop/CoopLaunch'
+import { PlayerFeedbackRelay, showPlayerFeedback, SimulatedPlayerHost, SimulatedPlayerView } from './coop/SimulatedPlayer'
+import { announceCoopTownReturn, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from './coop/CoopLaunch'
 import { setCoopBadgeHidden } from './coop/CoopLobbyUI'
 import { isWorkerBattleActive, terminateWorkerBattle } from './worker/WorkerBattleState'
 import { showsEntryLockOverlay } from './worker/WorkerBattleEntry'
@@ -387,6 +388,7 @@ export class Game {
       combatEmit: event => this.combatEvents.emit(event),
       get ownMount() { return game.startingHorse && !game.startingHorse.disposed ? game.startingHorse : null },
       get hostBodyHidden() { return Boolean(game.gameRelayHost) || HumanoidAssetRegistry.undrawn },
+      playerSimulatedByHost: !host && isWorkerBattleActive(),
       get guestSquad() { return !game.gameRelayHost && !HumanoidAssetRegistry.undrawn },
       bodyInView: (position, radius) => game._isBodyInView(position, radius),
       equippedWeapons: () => ({
@@ -426,7 +428,8 @@ export class Game {
     this.personalSquad?.cancelPendingSpawns()
     for (const npc of this.npcs) { this._aimTargetRegistry.unregisterNpc(npc); npc.dispose() }
     this.npcs.length = 0
-    const own = this.player.currentMount ?? this.startingHorse
+    const own = workerBattle ? null : this.player.currentMount ?? this.startingHorse
+    if (workerBattle) { this.player.dismountFromMount({ preserveWorldPosition: true }); this.startingHorse = null }
     for (const mount of [...this.mounts]) {
       if (mount === own) continue
       this._aimTargetRegistry.unregisterMount(mount)
@@ -487,15 +490,12 @@ export class Game {
           targetLabel: target => this.armyCommandUI?.resolveSquadLabel(target),
         } : {}),
         ...(this.careerProfile ? {
-          initialPlayerState: () => this._relayedInitialCareerPlayerState(),
           settledResult: () => this._relayedSettledCareerResult(),
-          syncSkills: skills => this._syncRelayedCareerSkills(skills),
-          saveManual: player => this._saveRelayedCareerMissionManually(player),
+          saveManual: () => this._saveRelayedCareerMissionManually(),
           returnToTown: () => this._returnRelayedCareerToTown(),
         } : {}),
       }, link)
-      // Enemies target the page player's live proxy; the host's own Player mirrors it for Follow and rules.
-      this.player.spectatorOnly = true
+      if (!this.player.spectatorOnly) this._simulatePagePlayer(this.coopHost, link)
       if (this.battleController) {
         this.battleController.onBattleEnded = (result, stats) => {
           this.gameRelayHost?.publishResult({ kind: 'custom', result, stats })
@@ -506,7 +506,58 @@ export class Game {
     if (this.coopGuest) {
       this.coopGuest.join()
       this._bindRelayedGameCommands(link)
+      if (!this.player.spectatorOnly) this._followSimulatedPlayer(this.coopGuest, link)
     }
+  }
+
+  /** Worker: this scene's own Player is the page's, moved by the page's keys. */
+  private _simulatePagePlayer(host: CoopHostMission, link: CoopSession): void {
+    this.simulatedPlayer = new SimulatedPlayerHost({
+      player: () => this.player, inventory: () => this.inventoryManager,
+      mountId: mount => host.mountIdFor(mount),
+      setView: (yaw, pitch) => { this.thirdPersonCamera.setYaw(yaw); this.thirdPersonCamera.setPitch(pitch) },
+      interact: what => {
+        if (!what || this._isCareerCommandFinished()) return
+        if ('pickUp' in what) this._pickUpForPage(what)
+        else if (what.ride === null) this.player.dismountFromMount()
+        else {
+          const mount = this.mounts.find(candidate => host.mountIdFor(candidate) === what.ride)
+          if (mount?.availableForPlayer) this._mountPlayer(mount)
+        }
+      },
+    }, link)
+    const feedback = this.playerFeedback = new PlayerFeedbackRelay(link)
+    feedback.capture(this.soundManager, this.damageNumbers)
+    this.combatEvents.subscribe(event => feedback.event(event))
+  }
+
+  private _pickUpForPage(what: { pickUp: string; x: number; z: number }): void {
+    const index = this.pickups.findIndex(pickup => pickup.isAlive && pickup.weaponId === what.pickUp
+      && Math.hypot(pickup.position.x - what.x, pickup.position.z - what.z) < .5)
+    if (index < 0) return
+    const [pickup] = this.pickups.splice(index, 1)
+    if (pickup.isArrowPack) this.player.setArrowCount(this.player.arrowCount + pickup.arrowQuantity)
+    // What the page equips from it arrives with its hands.
+    else this.inventoryManager.addWeapon(pickup.weaponId)
+    pickup.destroy()
+  }
+
+  /** Page: this player lives in the Worker with everyone else; here it is shown, and its menus are read. */
+  private _followSimulatedPlayer(guest: CoopGuestMission, link: CoopSession): void {
+    this.simulatedView = new SimulatedPlayerView({
+      player: () => this.player, inventory: () => this.inventoryManager,
+      mirrorMount: id => guest.mirrorMount(id),
+      update: (dt, step) => this.player.update(dt, step.input, step.yaw, step.aim, this.obstacles, this.staminaBar, this.quiverUI,
+        this.soundManager, this.inventoryManager, this.skillManager.getRangedMultiplier(), step.active),
+      hpBar: this.hpBar, staminaBar: this.staminaBar, onArrows: count => this.quiverUI.setArrowCount(count),
+      onMounted: mount => this._showMounted(mount),
+      onDismounted: mount => { if (!mount.dead && !mount.disposed) this._aimTargetRegistry.registerMount(mount) },
+    }, link)
+    showPlayerFeedback(link, this.soundManager, this.damageNumbers, () => this.player, {
+      event: event => { this.combatEvents.emit(event); playAppliedPunchHit(event, this.soundManager, 0, true) },
+      target: (name, ratio) => this._showEnemyHud(name, ratio),
+      shieldBash: (at, guardBroken) => playShieldBashFeedback(this.soundManager, this.damageNumbers, at, guardBroken ? 'guard-break' : 'shove'),
+    })
   }
 
   private _bindRelayedGameCommands(link: CoopSession): void {
@@ -532,7 +583,6 @@ export class Game {
       onNotify: (text, durationMs) => this._showNotify(text, durationMs),
       onResult: result => this._applyRelayedResult(result),
       onRefused: kind => this.armyCommandUI.showFeedback(kind === 'place' ? '無法在此處列陣' : '命令沒有送達部隊'),
-      onRestorePlayer: player => this._applyRelayedCareerPlayerRestore(player),
       onPersistSave: (raw, returnToSergeant) => this._persistRelayedCareerSave(raw, returnToSergeant),
       onManualSaveResult: ok => this._openCareerPauseMenu(ok ? '存好了。' : '存檔失敗。檢查一下瀏覽器空間，再按 S 試一次。'),
       onReturnedToTown: () => this._completeRelayedReturnToTown(),
@@ -585,41 +635,6 @@ export class Game {
       target => { relay.issue(target, 'follow') },
     )
     this.commandSelectionMarker = new ArmyCommandSelectionMarker(this.scene, this.armyCommandController)
-  }
-
-  private _relayedPlayerProxy(): NPC | null {
-    const seat = this.gameRelayHost ? coopSession().peers[0] : undefined
-    return seat === undefined ? null : this.coopHost?.proxyOf(seat) ?? null
-  }
-
-  private _killRelayedHostPlayer(): void {
-    if (this.player.dead) return
-    const wasSpectator = this.player.spectatorOnly
-    this.player.spectatorOnly = false
-    this.player.dismountFromMount()
-    this.player.takeDamage(this.player.maxHp * 100, this.hpBar)
-    this.player.spectatorOnly = wasSpectator
-  }
-
-  /** Relay host: keep this scene's own Player aligned with the page player's live stand-in proxy. */
-  private _leadFromRelayedPlayer(): void {
-    const body = this._relayedPlayerProxy()
-    if (!body) return
-    if (!this.relayedProxyInitialized) {
-      this.relayedProxyInitialized = true
-      if (this.player.dead || this.player.hp < this.player.maxHp) {
-        body.restoreCoopHealth(this.player.hp, this.player.maxHp, this.player.dead)
-      }
-    }
-    const yaw = body.group.rotation.y
-    this.player.group.position.copy(body.combatPosition)
-    this.player.group.position.y += PLAYER_FOOT_OFFSET
-    this.player.faceDirection(Math.sin(yaw), Math.cos(yaw))
-    if (body.dead && !this.player.dead) {
-      this._killRelayedHostPlayer()
-    } else if (!body.dead && !this.player.dead) {
-      this.player.setHp(Math.min(this.player.maxHp, Math.max(1, body.hp)))
-    }
   }
 
   private _relayedFormationTargets(): ArmyCommandTarget[] {
@@ -717,7 +732,7 @@ export class Game {
         result.outcome,
         result.merit,
         result.stats,
-        () => this.gameRelayGuest?.requestReturnToTown(this.skillManager.skillState),
+        () => this.gameRelayGuest?.requestReturnToTown(),
         result.captureGuardCount,
       )
       return
@@ -745,38 +760,12 @@ export class Game {
         this._cleanupWorkerBattleBeforeNavigate()
         window.location.reload()
       },
-      () => campaign?.careerMissionId ? this.gameRelayGuest?.requestReturnToTown(this.skillManager.skillState) : this._returnToHome(),
+      () => campaign?.careerMissionId ? this.gameRelayGuest?.requestReturnToTown() : this._returnToHome(),
       result.allowObserve,
       onNext,
       result.stats,
       result.showSquadStats,
     )
-  }
-
-  private _relayedInitialCareerPlayerState(): GameRelayCareerPlayerState | undefined {
-    if (!this.careerProfile) return undefined
-    const pos = this.player.position
-    const mount = this.player.currentMount ?? this.startingHorse
-    return {
-      hp: this.player.dead ? 0 : this.player.hp,
-      stamina: this.player.staminaValue,
-      dead: this.player.dead,
-      position: { x: pos.x, y: pos.y, z: pos.z, yaw: this.player.facingYaw },
-      ammo: this.player.arrowCount,
-      shieldImpact: this.player.shield.shieldImpactRemaining,
-      shieldDurability: { ...this.player.shield.captureDurability() },
-      ...(this.player.isFalling ? { fall: this.player.fallSnapshot } : {}),
-      ...(mount && !mount.disposed ? {
-        mountHp: mount.dead ? 0 : mount.currentHp,
-        mount: {
-          armorImpactRemaining: mount.armorImpactRemaining,
-          hp: mount.dead ? 0 : mount.currentHp,
-          mounted: this.player.currentMount === mount,
-          position: { x: mount.group.position.x, y: mount.group.position.y, z: mount.group.position.z, yaw: mount.group.rotation.y },
-          ...(mount.flight ? { flight: mount.flight.snapshot() } : {}),
-        },
-      } : {}),
-    }
   }
 
   private _relayedSettledCareerResult(): GameRelayResult | undefined {
@@ -808,52 +797,8 @@ export class Game {
     return undefined
   }
 
-  private _syncRelayedCareerSkills(skills: SkillState): void {
-    if (!this.careerProfile) return
-    const merged = mergeSkillProgress(this.skillManager.skillState, skills)
-    this.skillManager.setSkillState(merged)
-    syncPlayerSkillCombatLevels(this.player, merged)
-    const next = cloneCareerProfile(this.careerProfile)
-    next.skills = merged
-    this.careerProfile = next
-    this.careerSkillSave.markDirty()
-  }
-
-  private _applyRelayedCareerPlayerSnapshotOnHost(saved: GameRelayCareerPlayerState): void {
-    const p = saved.position
-    this.player.group.position.set(p.x, p.y ?? getTerrainHeight(p.x, p.z) + 0.95, p.z)
-    this.player.faceDirection(Math.sin(p.yaw), Math.cos(p.yaw))
-    if (saved.dead) {
-      this._killRelayedHostPlayer()
-    } else if (!this.player.dead) {
-      this.player.setHp(saved.hp)
-    }
-    this.player.setStamina(saved.stamina)
-    this.player.setArrowCount(saved.ammo)
-    if (saved.shieldDurability) this.player.shield.restoreDurability(saved.shieldDurability)
-    else this.player.shield.shieldImpactRemaining = Math.min(this.player.shield.shieldImpactMax, saved.shieldImpact)
-    if (saved.fall) this.player.restorePendingFall(saved.fall)
-    const mount = this.startingHorse
-    if (mount && !mount.disposed && saved.mount) {
-      mount.restoreArmor(saved.mount.armorImpactRemaining)
-      if (saved.mount.hp <= 0) {
-        if (!mount.dead) mount.takeDamage(mount.maxHp + 1)
-        if (this.player.currentMount === mount) this.player.dismountFromMount()
-      } else {
-        mount.currentHp = Math.min(mount.maxHp, saved.mount.hp)
-        const mp = saved.mount.position
-        mount.group.position.set(mp.x, mp.y ?? getTerrainHeight(mp.x, mp.z), mp.z)
-        mount.group.rotation.y = mp.yaw
-        if (saved.mount.flight && mount.flight) mount.flight.restore(saved.mount.flight)
-        if (saved.mount.mounted && !saved.dead && this.player.currentMount !== mount) this.player.mountVehicle(mount, mp.yaw)
-        else if (!saved.mount.mounted && this.player.currentMount === mount) this.player.dismountFromMount({ preserveWorldPosition: true })
-      }
-    }
-  }
-
-  private _saveRelayedCareerMissionManually(player: GameRelayCareerPlayerState): { ok: boolean; raw?: string } {
+  private _saveRelayedCareerMissionManually(): { ok: boolean; raw?: string } {
     if (!this._hasActiveCareerMission() || this._isCareerCommandFinished()) return { ok: false }
-    this._applyRelayedCareerPlayerSnapshotOnHost(player)
     const skillsOk = this._flushCareerSkillProgression()
     let missionOk = true
     if (this.careerBattleCheckpoint) {
@@ -896,77 +841,6 @@ export class Game {
     if (completed) markCareerMissionReturnToSergeant()
     const raw = gameStorage().getItem(CAREER_STORAGE_KEY) ?? undefined
     return raw ? { ok: true, raw, returnToSergeant: peekCareerMissionReturnFlag() } : { ok: false }
-  }
-
-  private _captureRelayedCareerPlayerState(): GameRelayCareerPlayerState {
-    const pos = this.player.position
-    const mount = this.player.currentMount ?? this.startingHorse
-    return {
-      hp: this.player.dead ? 0 : this.player.hp,
-      stamina: this.player.staminaValue,
-      dead: this.player.dead,
-      position: { x: pos.x, y: pos.y, z: pos.z, yaw: this.player.facingYaw },
-      ammo: this.player.arrowCount,
-      shieldImpact: this.player.shield.shieldImpactRemaining,
-      shieldDurability: { ...this.player.shield.captureDurability() },
-      ...(this.player.isFalling ? { fall: this.player.fallSnapshot } : {}),
-      ...(mount && !mount.disposed ? {
-        mountHp: mount.dead ? 0 : mount.currentHp,
-        mount: {
-          armorImpactRemaining: mount.armorImpactRemaining,
-          hp: mount.dead ? 0 : mount.currentHp,
-          mounted: this.player.currentMount === mount,
-          position: { x: mount.group.position.x, y: mount.group.position.y, z: mount.group.position.z, yaw: mount.group.rotation.y },
-          ...(mount.flight ? { flight: mount.flight.snapshot() } : {}),
-        },
-      } : {}),
-      skills: this.skillManager.skillState,
-    }
-  }
-
-  private _applyRelayedCareerPlayerRestore(saved: GameRelayCareerPlayerState): void {
-    const mount = this.startingHorse
-    if (mount && !mount.disposed && saved.mount) {
-      mount.restoreArmor(saved.mount.armorImpactRemaining)
-      const mp = saved.mount.position
-      if (saved.mount.hp <= 0) {
-        if (!mount.dead) mount.takeDamage(mount.maxHp + 1)
-        this.player.dismountFromMount()
-      } else {
-        if (saved.mount.mounted && !saved.dead && this.player.currentMount !== mount) {
-          this._mountPlayer(mount, mp.yaw)
-        } else if (!saved.mount.mounted && this.player.currentMount === mount) {
-          this.player.dismountFromMount({ preserveWorldPosition: true })
-        }
-        mount.currentHp = Math.min(mount.maxHp, saved.mount.hp)
-        mount.group.position.set(mp.x, mp.y ?? getTerrainHeight(mp.x, mp.z), mp.z)
-        mount.group.rotation.y = mp.yaw
-        if (saved.mount.flight && mount.flight) {
-          mount.flight.restore(saved.mount.flight)
-          mount.group.rotation.set(-saved.mount.flight.pitch, saved.mount.flight.yaw, saved.mount.flight.bank, 'YXZ')
-        }
-      }
-    }
-    const p = saved.position
-    this.player.group.position.set(p.x, p.y ?? getTerrainHeight(p.x, p.z) + 0.95, p.z)
-    this.player.faceDirection(Math.sin(p.yaw), Math.cos(p.yaw))
-    this.player.setHp(saved.hp)
-    this.player.setStamina(saved.stamina)
-    this.player.setArrowCount(saved.ammo)
-    if (saved.shieldDurability) this.player.shield.restoreDurability(saved.shieldDurability)
-    else this.player.shield.shieldImpactRemaining = Math.min(this.player.shield.shieldImpactMax, saved.shieldImpact)
-    if (saved.fall) {
-      this.player.dismountFromMount()
-      this.player.restorePendingFall(saved.fall)
-    }
-    if (saved.dead && !this.player.dead) {
-      this.player.detachFromMountOnDeath()
-      this.player.takeDamage(this.player.maxHp * 100, this.hpBar)
-    }
-    if (this.player.currentMount) this.player.syncMountTransform()
-    this.hpBar.setFill(this.player.hpRatio)
-    this.staminaBar.setFill(this.player.staminaRatio)
-    this.quiverUI.setArrowCount(this.player.arrowCount)
   }
 
   private _persistRelayedCareerSave(raw: string, returnToSergeant: boolean): boolean {
@@ -1016,6 +890,8 @@ export class Game {
     setCoopBadgeHidden(false)
     this.gameRelayGuest?.dispose()
     this.gameRelayGuest = undefined
+    this.simulatedView?.dispose()
+    this.simulatedView = undefined
     this.coopGuest?.dispose()
     this.coopGuest = undefined
     terminateWorkerBattle()
@@ -1332,7 +1208,10 @@ export class Game {
   private coopGuest?: CoopGuestMission
   private gameRelayHost?: GameRelayHost
   private gameRelayGuest?: GameRelayGuest
-  private relayedProxyInitialized = false
+  /** The single player: simulated by the Worker's scene, shown by the page's. */
+  private simulatedPlayer?: SimulatedPlayerHost
+  private playerFeedback?: PlayerFeedbackRelay
+  private simulatedView?: SimulatedPlayerView
   private relayCareerResultShown = false
   private lastFieldHud?: GameRelayHud
   private readonly coopVisualArrows = new WeakSet<ArrowProjectile>()
@@ -1797,7 +1676,6 @@ export class Game {
             && (event.target.targetType === 'npc' ? event.target.targetId : event.target.ownerActorId)?.startsWith(`${outpostMission.id}:`) === true,
           () => !this.careerProfile?.claimedBattleIds.includes(outpostMission.id),
         ) : undefined,
-      actorId => Boolean(this.gameRelayHost && this._relayedPlayerProxy()?.combatantId === actorId),
     )
 
     // Presentation only: settled combat events add camera shake and brief hit-stop holds.
@@ -5567,7 +5445,10 @@ export class Game {
     }
     if (!this.isModelStudio && !this.player.dead && this.controlMode === 'player' && !careerEnded) {
       this.interactionInputCaptured = this.armyCommandController.update()
-      if (this.interactionInputCaptured) this.player.clearTownAction()
+      if (this.interactionInputCaptured) {
+        if (this.simulatedView) this.simulatedView.cancelAction()
+        else this.player.clearTownAction()
+      }
     }
   }
 
@@ -5630,7 +5511,7 @@ export class Game {
   private _saveCareerMissionManually(): void {
     if (!this.careerPausePanel || !this._hasActiveCareerMission() || this._isCareerCommandFinished()) return
     if (this.gameRelayGuest) {
-      this.gameRelayGuest.requestSave(this._captureRelayedCareerPlayerState())
+      this.gameRelayGuest.requestSave()
       return
     }
     if (this.coopGuest) return
@@ -5798,9 +5679,8 @@ export class Game {
       const next = cloneCareerProfile(this.careerProfile)
       next.skills = after
       this.careerProfile = next
-      if (this.gameRelayGuest) {
-        this.gameRelayGuest.syncSkills(after)
-      } else {
+      // The Worker's own player earned the same; its save is the one that counts.
+      if (!this.gameRelayGuest) {
         this.careerSkillSave.markDirty()
         if (!this._hasActiveCareerMission()) {
           if (levelsGained > 0) this._flushCareerSkillProgression()
@@ -5946,7 +5826,10 @@ export class Game {
 
   private _mountPlayer(mount: Mount, initialHeading?: number): void {
     this.player.mountVehicle(mount, initialHeading)
-    if (!this.player.isMounted || this.player.currentMount !== mount) return
+    if (this.player.isMounted && this.player.currentMount === mount) this._showMounted(mount)
+  }
+
+  private _showMounted(mount: Mount): void {
     if (this.isTrainingGround) mount.visualHold = false
     this._aimTargetRegistry.unregisterMount(mount)
     if (mount.isFlyingMount && this.controlsHint) this.controlsHint.textContent = '巨鷹 · W 起飛 · S 減速降落 · 滑鼠 轉向 · 左鍵 鷹擊 · 右鍵 瞄準 · E 下鷹'
@@ -6072,6 +5955,7 @@ export class Game {
   // ── Enemy HUD UI update ──
   private _showEnemyHud(name: string, ratio: number): void {
     if (this.player.dead || this.controlMode === 'spectator') return
+    this.playerFeedback?.target(name, ratio)
     this.enemyNameEl.textContent = name
     this.enemyHpFill.style.width = `${Math.max(0, ratio * 100)}%`
 
@@ -6237,7 +6121,7 @@ export class Game {
   private _checkPlayerMeleeHits(): void {
     // Drained every frame so a shove that lands while combat is held never replays later.
     const shieldBashLanded = this.player.consumeShieldBashImpact()
-    if (this._commanderOutpostCombatLocked()) return
+    if (this.simulatedView || this._commanderOutpostCombatLocked()) return
     if (this.fieldMissionId && this.careerProfile?.activeMission?.phase !== 'ENGAGING') return
     const eagle = this.player.currentMount
     if (eagle?.isFlyingMount && !this.player.dead) {
@@ -6338,7 +6222,8 @@ export class Game {
         source, method: 'melee', emit: this.combatEvents.emit, contact: { kind: 'body', time: 0, target: npc },
       }).hitSuccess,
       feedback: (npc, outcome) => {
-        playShieldBashFeedback(this.soundManager, this.damageNumbers, npc.combatPosition, outcome)
+        if (this.playerFeedback) this.playerFeedback.shieldBash(npc.combatPosition, outcome === 'guard-break')
+        else playShieldBashFeedback(this.soundManager, this.damageNumbers, npc.combatPosition, outcome)
         this._showEnemyHud(npcCombatDisplayName(npc), npc.hpRatio)
       },
     })
@@ -6393,6 +6278,13 @@ export class Game {
         this.mountVital.hide()
       },
       mountPlayer: mount => this._mountPlayer(mount),
+      remote: () => {
+        const view = this.simulatedView, guest = this.coopGuest
+        return view && guest ? {
+          ride: mount => view.interact({ ride: mount && (guest.mirrorMountId(mount) ?? null) }),
+          pickUp: pickup => view.interact({ pickUp: pickup.weaponId, x: pickup.position.x, z: pickup.position.z }),
+        } : undefined
+      },
     })
   }
 
@@ -6405,7 +6297,7 @@ export class Game {
     const bodies: (EntityCollisionBody & { mount?: Mount })[] = []
     const controlledMount = this.player.isMounted ? this.player.currentMount : null
 
-    if (this.player.spectatorOnly || this.player.isFalling || controlledMount?.isFlyingMount) {
+    if (this.simulatedView || this.player.spectatorOnly || this.player.isFalling || controlledMount?.isFlyingMount) {
       // Exclude non-participant spectator player from physical collision
     } else if (controlledMount) {
       bodies.push({
@@ -6478,6 +6370,7 @@ export class Game {
   }
 
   private _updateImpactDamage(now: number): void {
+    if (this.simulatedView) return
     resolveMountImpacts(
       this.mounts,
       this.player,
@@ -6555,6 +6448,8 @@ export class Game {
       this.input.clear()
       this._clearPickupFocus()
       this.player.clearTownAction()
+      // The battle goes on behind the menu: its player lets go of the keys.
+      this.simulatedView?.send(this.input, this.thirdPersonCamera, this._debugAimPoint, false)
       this.commandSelectionMarker?.hide()
       this._renderMainScene()
       return
@@ -6611,11 +6506,7 @@ export class Game {
 
     this.modelStudio?.updateAnimations(dt)
 
-    if (this.gameRelayHost) {
-      this._leadFromRelayedPlayer()
-      this.gameRelayHost.applyCamera(this.camera)
-      this.gameRelayHost.update(dt)
-    }
+    this.gameRelayHost?.update(dt)
 
     // UI owns complete gestures before camera/player consume this frame's input.
     this._updatePlayerInputOwnership()
@@ -6623,6 +6514,8 @@ export class Game {
     // Camera update based on controlMode / studio
     if (this.modelStudio?.updateControls()) {
       // Studio orbit controls own the camera.
+    } else if (this.gameRelayHost?.applyCamera(this.camera)) {
+      // The page's camera, so culling matches what its player sees.
     } else if (this.controlMode === 'spectator') {
       this.spectatorController.update(this.input, dt)
     } else {
@@ -6650,18 +6543,26 @@ export class Game {
     this.weaponWheelUI.update(this.inventoryManager, !this.isModelStudio && !this.player.dead && this.controlMode === 'player' && !this.equipmentUI.visible, this.armyCommandController.wheelMode)
 
     // Update Player logic (Player handles dead state internally without processing inputs)
-    if (!this.isModelStudio) this.player.update(
+    const mayFight = !this._commanderOutpostCombatLocked()
+    if (this.simulatedView) {
+      this.simulatedView.send(this.input, this.thirdPersonCamera, cameraAimPoint, this.controlMode === 'player' && !this.equipmentUI.visible)
+      this.simulatedView.update(dt)
+    }
+    const step = this.simulatedPlayer && !this.player.dead ? this.simulatedPlayer.begin(dt, mayFight)
+      : { input: this.input, yaw: currentYaw, aim: cameraAimPoint, active: mayFight }
+    // The page's player is played back above; only its collapse runs on the page's own clock.
+    if (!this.isModelStudio && (!this.simulatedView || this.player.dead)) this.player.update(
       dt,
-      this.input,
-      currentYaw,
-      cameraAimPoint,
+      step.input,
+      step.yaw,
+      step.aim,
       this.obstacles,
       this.staminaBar,
       this.quiverUI,
       this.soundManager,
       this.inventoryManager,
       this.skillManager.getRangedMultiplier(),
-      !this._commanderOutpostCombatLocked(),
+      step.active,
     )
 
     // The co-op guest shows the host's mission; only the host runs mission rules.
@@ -6884,6 +6785,7 @@ export class Game {
     if (this.trainingGround) for (const dummy of this.trainingGround.dummies) dummy.updateWobble(dt)
 
     this.coopHost?.update(dt)
+    this.simulatedPlayer?.end()
     this.combatTrajectoryDebugger?.update(this.player, this.npcs, this.arrows, this._debugAimPoint)
 
     // Seat the preview rider on this frame's animated saddle before drawing.
