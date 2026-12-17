@@ -4,6 +4,7 @@
  */
 import type { BattleConfig } from '../BattleConfig'
 import type { DefenseCampaignLaunchConfig } from '../../campaign/DefenseCampaignLaunch'
+import type { CareerBridgeBattleLaunch } from '../../career/CareerBridgeBattle'
 import { installWorkerDomShim } from '../../worker/WorkerDomShim'
 
 const shim = installWorkerDomShim()
@@ -13,6 +14,7 @@ export interface GameWorkerStartPayload {
   readonly session: Record<string, string>
   readonly battleConfig?: BattleConfig
   readonly campaignConfig?: DefenseCampaignLaunchConfig
+  readonly bridgeLaunch?: CareerBridgeBattleLaunch
 }
 
 async function bootWorkerGame(payload: GameWorkerStartPayload): Promise<void> {
@@ -31,6 +33,7 @@ async function bootWorkerGame(payload: GameWorkerStartPayload): Promise<void> {
     payload.campaignConfig,
     text => { self.postMessage({ progress: text }) },
     false,
+    payload.bridgeLaunch,
   )
   if (!(created instanceof Game)) throw new Error('GameBattleWorker expected a Game instance')
   if (import.meta.env.DEV) (self as unknown as { game?: unknown }).game = created

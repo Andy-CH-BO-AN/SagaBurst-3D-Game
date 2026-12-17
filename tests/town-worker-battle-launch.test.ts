@@ -1,14 +1,19 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createEmptyBattleConfig, type BattleConfig } from '../src/battle/BattleConfig'
 import { createDefaultDefensePlayerLoadout, type DefenseCampaignLaunchConfig } from '../src/campaign/DefenseCampaignLaunch'
+import { acceptCaptainEagle, acceptCaptainFrontline } from '../src/career/CaptainBattleLaunch'
+import { createCareerProfile } from '../src/career/CareerProfile'
 import { CAREER_STORAGE_KEY } from '../src/career/CareerProfileStore'
+import { acceptCommanderMission, COMMANDER_BRIDGEHEAD_ID, COMMANDER_FELINE_CAVALRY_ID, COMMANDER_LAST_STAND_ID } from '../src/career/CommanderMissionCatalog'
 import { MemoryStorage } from '../src/save/GameStorage'
 import {
   WORKER_BATTLE_LAUNCH_ID,
   buildWorkerBattlePeaceLocal,
   countBattleConfigUnits,
+  countCareerGameBattleUnits,
   countDefenseCampaignUnits,
   prepareWorkerBattleIfNeeded,
+  shouldLaunchCareerGameWorkerBattle,
   shouldLaunchGameWorkerBattle,
   shouldLaunchWorkerBattle,
 } from '../src/town/worker/WorkerBattleLaunch'
@@ -117,5 +122,70 @@ describe('WorkerBattleLaunch routing and peace save copy', () => {
       ...base,
       campaignConfig: { ...campaignConfig(9, 90), careerMissionId: 'm-outpost' },
     })).toBe(false)
+  })
+
+  it('routes single-player Career standalone battlefields >= 300 units to GameBattleWorker while excluding claimed or small missions', () => {
+    const base = {
+      search: '',
+      hasCoopLink: false,
+      hasGuestLaunch: false,
+      hasWindowCoop: false,
+      supportsWorker: true,
+    }
+    const baseProfile = createCareerProfile('roman')
+    const commander = {
+      ...baseProfile,
+      rank: 'commander' as const,
+      ownedMounts: ['horse' as const, 'xongkoro' as const],
+      selectedMountId: 'horse' as const,
+      inventory: { version: 1 as const, quantities: { ...baseProfile.inventory?.quantities, xongkoro: 1 } },
+    }
+
+    const bridge = acceptCommanderMission(commander, COMMANDER_BRIDGEHEAD_ID, 'm-bridge')!
+    expect(countCareerGameBattleUnits(bridge)).toBe(501)
+    expect(shouldLaunchCareerGameWorkerBattle({ ...base, profile: bridge })).toBe(true)
+    expect(shouldLaunchCareerGameWorkerBattle({ ...base, search: '?noworkerbattle', profile: bridge })).toBe(false)
+    expect(shouldLaunchCareerGameWorkerBattle({ ...base, hasCoopLink: true, profile: bridge })).toBe(false)
+    expect(shouldLaunchCareerGameWorkerBattle({
+      ...base,
+      profile: { ...bridge, claimedBattleIds: ['m-bridge'] },
+    })).toBe(false)
+    expect(shouldLaunchCareerGameWorkerBattle({
+      ...base,
+      profile: {
+        ...bridge,
+        activeMission: {
+          ...bridge.activeMission!,
+          prisonBreak: {
+            version: 2,
+            rosterVersion: 2,
+            missionId: 'm-bridge',
+            templateId: 'commander-iron-legion',
+            captor: 'viking',
+            stage: 'captured',
+            combat: { version: 1, rosterVersion: 2, tier: 4, arenaId: 'viking-valhalla', stage: 'deploying', combatElapsed: 0, actors: {} },
+            swords: {},
+            gateOpen: false,
+          },
+        },
+      },
+    })).toBe(false)
+
+    const feline = acceptCommanderMission(commander, COMMANDER_FELINE_CAVALRY_ID, 'm-feline')!
+    expect(countCareerGameBattleUnits(feline)).toBe(501)
+    expect(shouldLaunchCareerGameWorkerBattle({ ...base, profile: feline })).toBe(true)
+
+    const frontline = acceptCaptainFrontline(commander, 'm-frontline')!
+    expect(countCareerGameBattleUnits(frontline)).toBe(343)
+    expect(shouldLaunchCareerGameWorkerBattle({ ...base, profile: frontline })).toBe(true)
+
+    const lastStand = acceptCommanderMission(commander, COMMANDER_LAST_STAND_ID, 'm-last')!
+    expect(countCareerGameBattleUnits(lastStand)).toBe(221)
+    expect(shouldLaunchCareerGameWorkerBattle({ ...base, profile: lastStand })).toBe(true)
+    expect(shouldLaunchCareerGameWorkerBattle({ ...base, search: '?noworkerbattle', profile: lastStand })).toBe(false)
+
+    const eagle = acceptCaptainEagle(commander, 'm-eagle')!
+    expect(countCareerGameBattleUnits(eagle)).toBe(60)
+    expect(shouldLaunchCareerGameWorkerBattle({ ...base, profile: eagle })).toBe(false)
   })
 })
