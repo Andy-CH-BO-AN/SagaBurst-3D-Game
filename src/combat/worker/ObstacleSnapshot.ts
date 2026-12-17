@@ -453,7 +453,7 @@ export class WorkerObstacleIndex {
     return true
   }
 
-  private isSegmentClear(
+  isSegmentClear(
     sx: number, sy: number, sz: number,
     ex: number, ey: number, ez: number,
   ): boolean {

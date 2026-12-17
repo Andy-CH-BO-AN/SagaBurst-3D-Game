@@ -103,7 +103,9 @@ import { mountStats } from '../combat/MountStats'
 import { calculatePlayerMeleeDamage } from '../combat/PlayerMeleeDamage'
 import { ProjectileAdmission } from '../combat/ProjectileAdmission'
 import { playerEagleProjectileBudget, type ProjectileFlightBudget } from '../combat/ProjectileBallistics'
-import { ProjectileContactQuery, ProjectileTargetIndex } from '../combat/ProjectileContactQuery'
+import { ProjectileContactQuery, ProjectileTargetIndex, type ProjectileContact } from '../combat/ProjectileContactQuery'
+import { ShotScreenFlag, TargetMetaFlag } from '../combat/worker/ProjectileBroadPhaseKernel'
+import { isSyncProjectileWorkerEnabled, PROJECTILE_WORKER_MIN_SHOTS, ProjectileWorkerPool } from '../combat/worker/ProjectileWorkerPool'
 import { SHIELD_CONFIG, type CombatContact } from '../combat/ShieldBlocking'
 import { traceFistStrike, unarmedDamage } from '../combat/UnarmedCombat'
 import { XONGKORO } from '../movement/XongkoroConfig'
@@ -4830,6 +4832,54 @@ export class TownScene {
     addList(this.personalSquad?.actors)
     return actors
   }
+  private applyShotHit(
+    s: Shot,
+    hit: ProjectileContact<Player | NPC | Mount>,
+    runtimeActors: readonly NPC[] | null,
+    mutatedTargets?: (Player | NPC | Mount)[],
+  ): void {
+    if (hit.kind === 'obstacle') {
+      const buildingIndex = this.world.buildings.findIndex(building => building.obstacles.includes(hit.obstacle))
+      const structure = hit.obstacle.damageable
+      if (structure && this.profile.activeMission?.kind === 'commander-four-gate-defense')
+        this.damageSiegeStructure(structure, s.arrow.damage, hit.point, s.source, s.sourceRef, 'projectile')
+      else if (buildingIndex >= 0 && (s.player || s.source?.combatOwnership === 'player-personal' && this.defense?.assault))
+        this.damageBuilding(buildingIndex, s.arrow.damage, hit.point, s.source, s.sourceRef, 'projectile')
+    } else if (hit.kind === 'siege') {
+      this.damageSiegeStructure(hit.target, s.arrow.damage, hit.point, s.source, s.sourceRef, 'projectile')
+    } else if (hit.kind === 'actor') {
+      const { target, contact } = hit
+      this.combatFeedback?.embedProjectile(s.arrow, target, contact, hit.point)
+      // Damage can move or detach the target's mount/rider; remember them before it does.
+      const ridden = target instanceof NPC ? target.mount : target instanceof Mount ? target.riderNpc : null
+      const riddenByPlayer = target instanceof Mount ? target.riderPlayer : null
+      if (s.source && target instanceof NPC && this.isCoopPartner(target)) this.damageCoopPartner(s.source, s.arrow.damage, 'projectile', contact, target)
+      else if (contact.kind === 'mount' && contact.mount) this.hitBattlefieldMount(contact.mount, s.arrow.damage, 'projectile', s.source, contact, ...(s.sourceRef ? [s.sourceRef] as const : []))
+      else if (target instanceof Player && s.source) this.damagePlayerFromNpc(s.source, s.arrow.damage, 'projectile', contact, ...(s.sourceRef ? [s.sourceRef] as const : []))
+      else if (target instanceof NPC && (this.race?.actors.includes(target) || this.duel?.isMissionTarget(target) || target.faction === Faction.BANDIT || target.faction === Faction.ENEMY || Boolean(s.source && target.faction !== s.source.faction))) this.hitFieldNpc(target, s.arrow.damage, 'projectile', s.source, contact, ...(s.sourceRef ? [s.sourceRef] as const : []))
+      else if (target === this.cat && this.defense.active && s.source?.faction === Faction.ENEMY) {
+        damageMount(this.cat, s.arrow.damage, { source: s.sourceRef ?? createPlayerCombatActorRef(this.player), method: 'projectile', contact, weaponId: s.source?.rangedWeaponId ?? this.inventory.equippedRanged?.id })
+        if (this.cat.dead && this.ranger.mount === this.cat) this.ranger.dismountFromMount()
+      }
+      else if (target instanceof NPC || target instanceof Mount) this.hitResident(target, s.arrow.damage, 'projectile', contact)
+      if (runtimeActors) {
+        const index = this.shotTargetIndex
+        index.updateTarget(target)
+        if (ridden) index.updateTarget(ridden)
+        if (riddenByPlayer) index.updateTarget(riddenByPlayer)
+        if (target instanceof NPC && target.mount) index.updateTarget(target.mount)
+        if (target instanceof Mount && target.riderNpc) index.updateTarget(target.riderNpc)
+        if (mutatedTargets) {
+          const note = (t: Player | NPC | Mount | null | undefined): void => {
+            if (t && !t.dead && !mutatedTargets.includes(t)) mutatedTargets.push(t)
+          }
+          note(target); note(ridden); note(riddenByPlayer)
+          if (target instanceof NPC) note(target.mount)
+          if (target instanceof Mount) note(target.riderNpc)
+        }
+      }
+    }
+  }
   private updateShots(dt: number): void {
     if (!this.shots.length) return
     const devProf = import.meta.env.DEV && this.devProfiler?.isEnabled() ? this.devProfiler : null
@@ -4846,6 +4896,140 @@ export class TownScene {
     }
     this.shotRuntimeActorsFlag = Boolean(runtimeActors)
     this.shotExternalDefenders = externalDefenders
+
+    const useSyncWorker = Boolean(
+      runtimeActors
+      && this.profile.activeMission?.kind === 'commander-four-gate-defense'
+      && this.shots.length >= PROJECTILE_WORKER_MIN_SHOTS
+      && !this.projectileWorkerPoolFailed
+      && isSyncProjectileWorkerEnabled(),
+    )
+    if (useSyncWorker && !this.projectileWorkerPool) {
+      try {
+        this.projectileWorkerPool = new ProjectileWorkerPool<Player | NPC | Mount>()
+      } catch {
+        this.projectileWorkerPoolFailed = true
+      }
+    }
+    const pool = useSyncWorker ? this.projectileWorkerPool : null
+
+    if (pool) {
+      let write = 0
+      const activeShots = this.screenedShots
+      const activeSegs = this.screenedSegments
+      const activeMasks = this.screenedShotMasks
+      activeShots.length = 0
+      activeSegs.length = 0
+      activeMasks.length = 0
+      for (let i = 0; i < this.shots.length; i++) {
+        const s = this.shots[i]
+        if (!s.arrow.isAlive) continue
+        if (!s.training && this.fourGateCombatHeld) { s.arrow.destroy(); continue }
+        s.age += dt
+        if (!s.training && s.age > (s.maxLifetimeSeconds ?? 5)) { s.arrow.destroy(); continue }
+        const step = s.arrow.stepFlight(dt)
+        if (!step) {
+          if (s.arrow.isAlive) this.shots[write++] = s
+          continue
+        }
+        if (s.training) {
+          if (s.age > .3) s.arrow.destroy()
+          if (s.arrow.isAlive) this.shots[write++] = s
+          continue
+        }
+        activeShots.push(s)
+        activeSegs.push(step)
+        let mask: number = TargetMetaFlag.SIDE_ALL
+        if (!s.player && s.source) {
+          const sf = s.source.faction
+          // combat-faction: broad-phase side mask for worker screening; acceptsShotTarget decides hostility on the main thread.
+          if (sf === Faction.ENEMY) mask = TargetMetaFlag.SIDE_ALLY | TargetMetaFlag.SIDE_OTHER
+          // combat-faction: broad-phase side mask for worker screening; acceptsShotTarget decides hostility on the main thread.
+          else if (sf === Faction.TOWN || sf === Faction.PLAYER) mask = TargetMetaFlag.SIDE_ENEMY | TargetMetaFlag.SIDE_OTHER
+        }
+        activeMasks.push(mask)
+      }
+      const activeCount = activeShots.length
+      if (activeCount > 0 && pool.screenFrame(
+        activeSegs, activeMasks, activeCount, this.shotTargetGroups,
+        this.world.obstacles, this.siegeHitTargets, this.world.targets, HumanoidAssetRegistry.undrawn,
+      )) {
+        const mutated = this.shotMutatedTargets
+        mutated.length = 0
+        this.siegeMatricesFreshThisFrame = HumanoidAssetRegistry.undrawn
+        try {
+        for (let i = 0; i < activeCount; i++) {
+          const s = activeShots[i]
+          const { from, to } = activeSegs[i]
+          const flags = pool.getShotFlags(i)
+          const candCount = pool.getShotCandidateCount(i)
+          if (flags === 0 && candCount === 0 && !this.segmentNearAnyMutated(from, to, mutated)) {
+            this.shots[write++] = s
+            continue
+          }
+          this.activeShot = s
+          const hit = this.shotContacts.find(from, to, {
+            world: {
+              kind: 'town',
+              practiceTargets: (flags & ShotScreenFlag.PRACTICE) !== 0 ? this.world.targets : TownScene.EMPTY_PRACTICE_TARGETS,
+              traceSiege: (flags & ShotScreenFlag.SIEGE) !== 0
+                ? (start, end, maximum) => this.traceSiegeContact(start, end, maximum)
+                : TownScene.NOOP_TRACE_SIEGE,
+            },
+            obstacles: (flags & ShotScreenFlag.OBSTACLE) !== 0
+              ? this.projectileObstacles.query(from, to, this.world.obstacles)
+              : TownScene.EMPTY_SHOT_OBSTACLES,
+            targets: (flags & ShotScreenFlag.OVERFLOW) !== 0
+              ? this.shotTargetIndex
+              : pool.collectShotCandidates(i, mutated),
+            acceptsTarget: this.acceptsShotTarget,
+          })
+          if (hit) {
+            this.applyShotHit(s, hit, runtimeActors, mutated)
+            s.arrow.destroy()
+            continue
+          }
+          if ((s.age > (s.maxLifetimeSeconds ?? 5)) || ((flags & ShotScreenFlag.TERRAIN) !== 0 && to.y < getTerrainHeight(to.x, to.z))) {
+            s.arrow.destroy()
+            continue
+          }
+          this.shots[write++] = s
+        }
+        } finally {
+          this.siegeMatricesFreshThisFrame = false
+        }
+        this.activeShot = null
+        this.shots.length = write
+        if (devProf) devProf.add('shotsMs', performance.now() - tShots)
+        return
+      }
+      // Unlikely fallback if screenFrame returned false (pool disposed mid-frame): run standard path on remaining activeShots.
+      for (let i = 0; i < activeCount; i++) {
+        const s = activeShots[i]
+        const { from, to } = activeSegs[i]
+        this.activeShot = s
+        const hit = this.shotContacts.find(from, to, {
+          world: { kind: 'town', practiceTargets: this.world.targets,
+            traceSiege: (start, end, maximum) => this.traceSiegeContact(start, end, maximum) },
+          obstacles: this.projectileObstacles.query(from, to, this.world.obstacles),
+          targets: this.shotTargetIndex,
+          acceptsTarget: this.acceptsShotTarget,
+        })
+        if (hit) {
+          this.applyShotHit(s, hit, runtimeActors)
+          s.arrow.destroy(); continue
+        }
+        if ((s.age > (s.maxLifetimeSeconds ?? 5)) || to.y < getTerrainHeight(to.x, to.z)) {
+          s.arrow.destroy(); continue
+        }
+        this.shots[write++] = s
+      }
+      this.activeShot = null
+      this.shots.length = write
+      if (devProf) devProf.add('shotsMs', performance.now() - tShots)
+      return
+    }
+
     let write = 0
     for (let i = 0; i < this.shots.length; i++) {
       const s = this.shots[i]
@@ -4873,39 +5057,7 @@ export class TownScene {
         acceptsTarget: this.acceptsShotTarget,
       })
       if (hit) {
-        if (hit.kind === 'obstacle') {
-          const buildingIndex = this.world.buildings.findIndex(building => building.obstacles.includes(hit.obstacle))
-          const structure = hit.obstacle.damageable
-          if (structure && this.profile.activeMission?.kind === 'commander-four-gate-defense')
-            this.damageSiegeStructure(structure, s.arrow.damage, hit.point, s.source, s.sourceRef, 'projectile')
-          else if (buildingIndex >= 0 && (s.player || s.source?.combatOwnership === 'player-personal' && this.defense?.assault))
-            this.damageBuilding(buildingIndex, s.arrow.damage, hit.point, s.source, s.sourceRef, 'projectile')
-        } else if (hit.kind === 'siege') {
-          this.damageSiegeStructure(hit.target, s.arrow.damage, hit.point, s.source, s.sourceRef, 'projectile')
-        } else if (hit.kind === 'actor') {
-          const { target, contact } = hit
-          this.combatFeedback?.embedProjectile(s.arrow, target, contact, hit.point)
-          // Damage can move or detach the target's mount/rider; remember them before it does.
-          const ridden = target instanceof NPC ? target.mount : target instanceof Mount ? target.riderNpc : null
-          const riddenByPlayer = target instanceof Mount ? target.riderPlayer : null
-          if (s.source && target instanceof NPC && this.isCoopPartner(target)) this.damageCoopPartner(s.source, s.arrow.damage, 'projectile', contact, target)
-          else if (contact.kind === 'mount' && contact.mount) this.hitBattlefieldMount(contact.mount, s.arrow.damage, 'projectile', s.source, contact, ...(s.sourceRef ? [s.sourceRef] as const : []))
-          else if (target instanceof Player && s.source) this.damagePlayerFromNpc(s.source, s.arrow.damage, 'projectile', contact, ...(s.sourceRef ? [s.sourceRef] as const : []))
-          else if (target instanceof NPC && (this.race?.actors.includes(target) || this.duel?.isMissionTarget(target) || target.faction === Faction.BANDIT || target.faction === Faction.ENEMY || Boolean(s.source && target.faction !== s.source.faction))) this.hitFieldNpc(target, s.arrow.damage, 'projectile', s.source, contact, ...(s.sourceRef ? [s.sourceRef] as const : []))
-          else if (target === this.cat && this.defense.active && s.source?.faction === Faction.ENEMY) {
-            damageMount(this.cat, s.arrow.damage, { source: s.sourceRef ?? createPlayerCombatActorRef(this.player), method: 'projectile', contact, weaponId: s.source?.rangedWeaponId ?? this.inventory.equippedRanged?.id })
-            if (this.cat.dead && this.ranger.mount === this.cat) this.ranger.dismountFromMount()
-          }
-          else if (target instanceof NPC || target instanceof Mount) this.hitResident(target, s.arrow.damage, 'projectile', contact)
-          if (runtimeActors) {
-            const index = this.shotTargetIndex
-            index.updateTarget(target)
-            if (ridden) index.updateTarget(ridden)
-            if (riddenByPlayer) index.updateTarget(riddenByPlayer)
-            if (target instanceof NPC && target.mount) index.updateTarget(target.mount)
-            if (target instanceof Mount && target.riderNpc) index.updateTarget(target.riderNpc)
-          }
-        }
+        this.applyShotHit(s, hit, runtimeActors)
         s.arrow.destroy(); continue
       }
       if ((s.age > (s.maxLifetimeSeconds ?? 5)) || to.y < getTerrainHeight(to.x, to.z)) {
@@ -4917,6 +5069,34 @@ export class TownScene {
     this.shots.length = write
     if (devProf) devProf.add('shotsMs', performance.now() - tShots)
   }
+  private segmentNearAnyMutated(from: THREE.Vector3, to: THREE.Vector3, mutated: readonly (Player | NPC | Mount)[]): boolean {
+    if (mutated.length === 0) return false
+    const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z
+    const lenSq = dx * dx + dy * dy + dz * dz
+    for (let i = 0; i < mutated.length; i++) {
+      const target = mutated[i]
+      if (target.dead) continue
+      const p = target.group.position
+      const ox = p.x - from.x, oy = p.y - from.y, oz = p.z - from.z
+      let t = lenSq > 0 ? (ox * dx + oy * dy + oz * dz) / lenSq : 0
+      if (t < 0) t = 0
+      else if (t > 1) t = 1
+      const ex = ox - dx * t, ey = oy - dy * t, ez = oz - dz * t
+      const reach = 4 + ('mountCollider' in target && target.mountCollider ? (target.combatRadius ?? 0) : 0)
+      if (ex * ex + ey * ey + ez * ez <= reach * reach) return true
+    }
+    return false
+  }
+  private static readonly EMPTY_SHOT_OBSTACLES: readonly ObstacleData[] = []
+  private static readonly EMPTY_PRACTICE_TARGETS: readonly THREE.Vector3[] = []
+  private static readonly NOOP_TRACE_SIEGE = (): null => null
+  private projectileWorkerPool: ProjectileWorkerPool<Player | NPC | Mount> | null = null
+  private projectileWorkerPoolFailed = false
+  private siegeMatricesFreshThisFrame = false
+  private readonly screenedShots: Shot[] = []
+  private readonly screenedSegments: { readonly from: THREE.Vector3; readonly to: THREE.Vector3 }[] = []
+  private readonly screenedShotMasks: number[] = []
+  private readonly shotMutatedTargets: (Player | NPC | Mount)[] = []
   private readonly shotPlayerTarget: (Player | NPC)[] = []
   private readonly shotTargetGroups: (readonly (Player | NPC | Mount)[])[] = [this.shotPlayerTarget, [], []]
   private readonly shotTargetIndex = new ProjectileTargetIndex<Player | NPC | Mount>()
@@ -4962,6 +5142,7 @@ export class TownScene {
       const radius = this.siegeHitRadius.get(target) ?? 0
       if (target.root.position.distanceToSquared(from) > (maximum + radius) ** 2
         || this.siegeRaycaster.ray.distanceSqToPoint(target.root.position) > radius * radius) continue
+      if (HumanoidAssetRegistry.undrawn && !this.siegeMatricesFreshThisFrame) target.root.updateMatrixWorld(true)
       this.siegeRayHits.length = 0
       for (const mesh of target.hitMeshes) this.siegeRaycaster.intersectObject(mesh, false, this.siegeRayHits)
       this.siegeRayHits.sort((a, b) => a.distance - b.distance)
@@ -5899,6 +6080,19 @@ export class TownScene {
     this.updateFourGateHud(dt, compactDefense)
     if (devProf) devProf.add('hudMs', performance.now() - tHud)
     const frameTotalMs = devProf ? performance.now() - devFrameStart : 0
+    if (HumanoidAssetRegistry.undrawn) {
+      if (devProf) {
+        const afterStart = performance.now()
+        this.scheduleSiegeOpening()
+        this.raf = requestAnimationFrame(t => this.frame(t))
+        devProf.add('afterRenderMs', performance.now() - afterStart)
+        devProf.endFrame(frameTotalMs)
+      } else {
+        this.scheduleSiegeOpening()
+        this.raf = requestAnimationFrame(t => this.frame(t))
+      }
+      return
+    }
     if (devProf) {
       const gatherStart = performance.now()
       const actors = this.collectLiveSceneNpcs()
@@ -5937,6 +6131,7 @@ export class TownScene {
     }
     this.promotionPreviewCleanup?.(); this.promotionPreviewCleanup = undefined
     this.projectileObstacles.clear()
+    this.projectileWorkerPool?.dispose(); this.projectileWorkerPool = null
     this.promotionAttempt = null
     this.cancelPendingSpawns()
     this.careerSkillSave.flush()
