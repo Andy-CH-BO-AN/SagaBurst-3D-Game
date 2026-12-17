@@ -70,6 +70,8 @@ const PRESENTATION_ONLY_MODULES = [
   '/src/world/HeldItemDrop',
   '/src/combat/BodyReactions',
   '/src/audio/UiSounds',
+  '/src/combat/CombatFeedback',
+  '/src/career/FourGateDefenseHudModel',
 ]
 // A save-format conversion case: the current schema never reads, converts or rewrites history.
 const HISTORICAL_MIGRATION_TITLE = /\bmigrat(?:es?|ion|ing)\b|遷移|\b(?:adapts?|converts?|upgrades?)\b[^,.;]{0,40}\b(?:legacy|old|historical)\b/i
