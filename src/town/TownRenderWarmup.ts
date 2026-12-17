@@ -6,6 +6,8 @@ export async function warmTownRenderResources(
   scene: THREE.Scene,
   camera: THREE.Camera,
   yieldFrame: () => Promise<void>,
+  /** After each forced LOD level is selected and matrices updated, before that pass compiles and draws. */
+  beforePass?: (level: number, passes: number) => void,
 ): Promise<void> {
   const objects: Array<{ object: THREE.Object3D; visible: boolean; frustumCulled: boolean }> = []
   const lods: Array<{ lod: THREE.LOD; autoUpdate: boolean; level: number }> = []
@@ -45,6 +47,10 @@ export async function warmTownRenderResources(
     for (let level = 0; level < passes; level++) {
       for (const { lod } of lods) selectLevel(lod, level)
       scene.updateMatrixWorld(true)
+      if (beforePass) {
+        beforePass(level, passes)
+        scene.updateMatrixWorld(true)
+      }
       const drawables: Array<THREE.Mesh | THREE.Line | THREE.Points> = []
       scene.traverseVisible(object => {
         if (object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Points) drawables.push(object)

@@ -317,6 +317,61 @@ export class Lod2EquipmentBatcher {
     }
   }
 
+  /**
+   * Loading screen only, once per forced LOD pass of the render warmup. An InstancedMesh compiles its
+   * own shader program (and shadow-depth variant) even with the source material, and these pools are
+   * otherwise only built in the first gameplay frames, each compile stalling a frame. This builds the
+   * LOD1/LOD2 pools every listed actor can use and shows one instance in each, so the warmup render
+   * compiles and uploads them. `farthest` marks the pass that shows far soldiers' far bodies, for the
+   * far-crowd pools. Unlike syncActors it reads no camera and leaves each soldier's own LOD state alone.
+   * endRenderWarmup() hides everything again.
+   */
+  warmRenderPass(actors: readonly Lod2EquipmentBatchActor[], farthest: boolean): void {
+    for (const actor of actors) {
+      const controller = actor.equipmentVisualLOD
+      // Gameplay frames move these proxies the same way before drawing or recording a crowd pose.
+      controller.enableBatchLayer()
+      const entries = controller.lod2BatchEntries
+      for (let e = 0; e < entries.length; e++) {
+        const proxies = entries[e].batchedMeshes
+        for (let j = 0; j < proxies.length; j++) {
+          const pool = this.getOrCreatePool(proxies[j])
+          if (pool.count === 0) this.pushLod2(proxies[j], proxies[j].matrixWorld)
+        }
+      }
+      if (!this.lod1Enabled) continue
+      const meshes = controller.lod1BatchMeshes
+      for (let index = 0; index < meshes.length; index++) {
+        const source = meshes[index]
+        const pool = this.getOrCreateLod1Pool(source)
+        if (pool.count > 0) continue
+        const mesh = this.ensureLod1Capacity(pool, 1)
+        source.matrixWorld.toArray(mesh.instanceMatrix.array, 0)
+        pool.count = 1
+      }
+    }
+    if (farthest) this.crowd.warmPools(actors)
+    for (const pool of this.pools.values()) this.showWarm(pool.mesh, pool.count)
+    for (const pool of this.lod1Pools.values()) if (pool.mesh) this.showWarm(pool.mesh, pool.count)
+  }
+
+  private showWarm(mesh: THREE.InstancedMesh, count: number): void {
+    mesh.count = count
+    mesh.visible = count > 0
+    if (count > 0) mesh.instanceMatrix.needsUpdate = true
+  }
+
+  /** Hides what warmRenderPass showed; the next syncActors fills the pools for real. */
+  endRenderWarmup(): void {
+    for (const pool of this.pools.values()) { pool.count = 0; this.showWarm(pool.mesh, 0) }
+    for (const pool of this.lod1Pools.values()) {
+      pool.count = 0
+      pool.pending = 0
+      if (pool.mesh) this.showWarm(pool.mesh, 0)
+    }
+    this.crowd.endWarm()
+  }
+
   renderScene(
     renderer: THREE.WebGLRenderer,
     camera: THREE.Camera,

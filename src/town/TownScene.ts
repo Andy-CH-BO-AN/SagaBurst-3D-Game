@@ -997,8 +997,12 @@ export class TownScene {
     const projectiles = createProjectileWarmupGroup()
     this.scene.add(projectiles)
     try {
-      await warmTownRenderResources(renderer, this.scene, this.camera, yieldFrame)
+      // The batched far-view pools draw with their own shader programs: build and compile them here too.
+      const batchActors = this.collectLiveSceneNpcs()
+      await warmTownRenderResources(renderer, this.scene, this.camera, yieldFrame,
+        (level, passes) => this.lod2EquipmentBatcher.warmRenderPass(batchActors, level === passes - 1))
     } finally {
+      this.lod2EquipmentBatcher.endRenderWarmup()
       // Projectile resources are shared with training and combat; do not dispose them.
       projectiles.removeFromParent()
     }
@@ -2091,8 +2095,20 @@ export class TownScene {
   }
 
   private siegeOpeningPending = false
+  /** DEV only: shader programs still compiled during the first seconds after the loading overlay closes. */
+  private logEntryShaderCompiles(): void {
+    const programs = () => this.renderer.info.programs?.length ?? 0
+    const atEntry = programs()
+    console.info(`[TownEntryShaders] at entry: ${atEntry} programs`)
+    window.setTimeout(() => {
+      if (this.disposed) return
+      const later = programs()
+      console.info(`[TownEntryShaders] first 10s compiled ${later - atEntry} more programs (${atEntry} -> ${later})`)
+    }, 10_000)
+  }
   /** Called after the entry removes its loading overlay. */
   start(): void {
+    if (import.meta.env.DEV) this.logEntryShaderCompiles()
     if (!this.coopGuest && coopSession().isHost) this.attachCoopHost()
     this.last = performance.now()
     this.raf = requestAnimationFrame(t => {

@@ -248,41 +248,65 @@ export class FarCrowd {
   }
 
   private capture(visual: THREE.Object3D): FarCrowdPose | null {
-    const skinned: THREE.SkinnedMesh[] = [], proxies: THREE.Mesh[] = []
-    const collect = (object: THREE.Object3D): boolean => object.children.every(child => {
-      if (!child.visible) return true
-      const mesh = child as THREE.SkinnedMesh
-      if (mesh.isMesh) {
-        if (Array.isArray(mesh.material)) return false
-        if (mesh.isSkinnedMesh) {
-          if (mesh.bindMode !== THREE.DetachedBindMode) return false
-          skinned.push(mesh)
-        } else if (mesh.layers.mask === BATCHED_LAYER_MASK) proxies.push(mesh)
-        else return false
-      } else if ((child as THREE.Sprite).isSprite || (child as THREE.Line).isLine || (child as THREE.Points).isPoints) return false
-      return collect(child)
-    })
-    if (!collect(visual) || skinned.length === 0) return null
+    const drawn = collectShareable(visual)
+    if (!drawn) return null
+    const { skinned, proxies } = drawn
     inverseVisual.copy(visual.matrixWorld).invert()
     const rows = new Map<THREE.Skeleton, number>()
     const bodies: BodyPart[] = []
     for (const mesh of skinned) {
-      const { skeleton } = mesh, bones = skeleton.bones.length
-      let palette = this.palettes.get(bones)
-      if (!palette) this.palettes.set(bones, palette = new PosePalette(bones))
+      const { skeleton } = mesh
+      const palette = this.palette(skeleton.bones.length)
       let row = rows.get(skeleton)
       if (row === undefined) {
         if (palette.full) return null
         skeleton.update()
         rows.set(skeleton, row = palette.add(skeleton.boneMatrices))
       }
-      const poolKey = `${mesh.geometry.uuid}:${(mesh.material as THREE.Material).uuid}:${mesh.morphTargetInfluences?.join() ?? ''}`
-      let pool = this.pools.get(poolKey)
-      if (!pool) this.pools.set(poolKey, pool = new BodyPool(this.root, mesh, palette))
+      const pool = this.bodyPool(mesh, palette)
       bodies.push({ pool, row, placed: new THREE.Matrix4().multiplyMatrices(inverseVisual, mesh.matrixWorld) })
     }
     const gear = proxies.map(proxy => ({ proxy, placed: new THREE.Matrix4().multiplyMatrices(inverseVisual, proxy.matrixWorld) }))
     return { owner: this, bodies, gear }
+  }
+
+  private palette(bones: number): PosePalette {
+    let palette = this.palettes.get(bones)
+    if (!palette) this.palettes.set(bones, palette = new PosePalette(bones))
+    return palette
+  }
+
+  private bodyPool(mesh: THREE.SkinnedMesh, palette: PosePalette): BodyPool {
+    const poolKey = `${mesh.geometry.uuid}:${(mesh.material as THREE.Material).uuid}:${mesh.morphTargetInfluences?.join() ?? ''}`
+    let pool = this.pools.get(poolKey)
+    if (!pool) this.pools.set(poolKey, pool = new BodyPool(this.root, mesh, palette))
+    return pool
+  }
+
+  /**
+   * Loading screen only, with far soldiers showing their far level: builds the body pools their shared
+   * poses would draw into and shows each with one instance, so the renderer compiles and uploads them
+   * now instead of on the first gameplay frames. The next select() clears them.
+   */
+  warmPools(actors: readonly FarCrowdActor[]): void {
+    if (!this.enabled) return
+    for (const actor of actors) {
+      if (!actor.farCrowdAnimation || !actor.farCrowdVisual) continue
+      const drawn = collectShareable(actor.farCrowdVisual)
+      if (!drawn) continue
+      for (const mesh of drawn.skinned) {
+        const pool = this.bodyPool(mesh, this.palette(mesh.skeleton.bones.length))
+        // Row 0 of a fresh palette is all zeros: the warm instance collapses to nothing on screen.
+        if (pool.count === 0) pool.push(mesh.matrixWorld, 0)
+      }
+    }
+    this.flush()
+  }
+
+  /** Hides what warmPools showed. */
+  endWarm(): void {
+    for (const pool of this.pools.values()) pool.count = 0
+    this.flush()
   }
 
   flush(): void { for (const pool of this.pools.values()) pool.flush() }
@@ -294,6 +318,25 @@ export class FarCrowd {
     this.pools.clear(); this.palettes.clear(); this.poses.clear()
     this.root.removeFromParent()
   }
+}
+
+/** What a soldier draws, if all of it can be drawn from a shared pose: skinned bodies and batched gear. */
+function collectShareable(visual: THREE.Object3D): { skinned: THREE.SkinnedMesh[]; proxies: THREE.Mesh[] } | null {
+  const skinned: THREE.SkinnedMesh[] = [], proxies: THREE.Mesh[] = []
+  const collect = (object: THREE.Object3D): boolean => object.children.every(child => {
+    if (!child.visible) return true
+    const mesh = child as THREE.SkinnedMesh
+    if (mesh.isMesh) {
+      if (Array.isArray(mesh.material)) return false
+      if (mesh.isSkinnedMesh) {
+        if (mesh.bindMode !== THREE.DetachedBindMode) return false
+        skinned.push(mesh)
+      } else if (mesh.layers.mask === BATCHED_LAYER_MASK) proxies.push(mesh)
+      else return false
+    } else if ((child as THREE.Sprite).isSprite || (child as THREE.Line).isLine || (child as THREE.Points).isPoints) return false
+    return collect(child)
+  })
+  return collect(visual) && skinned.length > 0 ? { skinned, proxies } : null
 }
 
 const bodyLooks = new WeakMap<THREE.Object3D, string>()
