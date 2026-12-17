@@ -2003,7 +2003,11 @@ export class TownScene {
     const mounts = this.coopGuestMounts.filter(mount => !mount.dead && mount.group.visible && mount !== player.currentMount && !sparedMounts.has(mount))
     for (let i = this.coopGuestArrows.length - 1; i >= 0; i--) {
       const arrow = this.coopGuestArrows[i]
-      arrow.update(dt, player, targets, this.world.obstacles, () => {}, () => damagePlayer(player, 0, this.hp, null), undefined, false, mounts, [], undefined, undefined, this.world.faction)
+      // A siege vehicle or gate the arrow struck is a request the host judges; show the blow as melee does.
+      arrow.update(dt, player, targets, this.world.obstacles, () => {}, () => damagePlayer(player, 0, this.hp, null), (damage, at, structure, hpRatio) => {
+        this.damageNumbers.spawn(damage, at)
+        this.showCombatTarget(structure.displayName, hpRatio)
+      }, false, mounts, [], undefined, undefined, this.world.faction)
       if (!arrow.isAlive) this.coopGuestArrows.splice(i, 1)
     }
     const shieldBashLanded = player.consumeShieldBashImpact()
