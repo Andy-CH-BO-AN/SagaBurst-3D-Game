@@ -1,0 +1,59 @@
+name: Deploy Pages preview (manual)
+# Manual one-click GitHub Pages deployment for testing feature branches
+# (e.g. feat/online-coop-cloudflare-pages) immediately in a browser, without
+# waiting for a merge to main. Uses the same Vite web build as production.
+on:
+  workflow_dispatch:
+    inputs:
+      relay_url:
+        description: Optional Cloudflare Workers relay URL (overrides repo variable VITE_COOP_RELAY_URL)
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    concurrency:
+      group: pages-preview-build-${{ github.ref_name }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pages: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build web bundle
+        env:
+          VITE_COOP_RELAY_URL: ${{ inputs.relay_url || vars.VITE_COOP_RELAY_URL }}
+        run: npm run build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    concurrency:
+      group: production-pages
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

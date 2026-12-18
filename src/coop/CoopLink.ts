@@ -1,10 +1,14 @@
 /**
- * LAN co-op link. Electron keeps the socket in the main process (it survives the
- * Town <-> mission page reloads); a plain browser connects directly to a hub
- * started with `npm run coop:hub` and reconnects after reloads from sessionStorage.
+ * Co-op link supporting both LAN WebSocket hubs (`ws://IP:port`) and online
+ * Cloudflare Workers / Durable Objects relays (`wss://.../ws?room=CODE`).
+ *
+ * Electron keeps LAN sockets in the main process (surviving Town <-> mission
+ * reloads); plain browsers — and online rooms on both Web and Electron — use
+ * BrowserCoopBridge and reconnect seamlessly after reloads from sessionStorage.
  */
 export type CoopRole = 'host' | 'guest'
 export type CoopLinkStatus = 'idle' | 'connecting' | 'connected' | 'closed'
+export type CoopMode = 'lan' | 'online'
 export const DEFAULT_COOP_PORT = 47820
 
 export interface CoopLinkState {
@@ -14,15 +18,20 @@ export interface CoopLinkState {
   port: number
   error: string | null
   addresses?: string[]
+  mode?: CoopMode
+  roomCode?: string | null
+  relayUrl?: string | null
 }
 
 export type CoopFrame = string | Uint8Array
 
-/** Shape of `window.sagaburstCoop` exposed by electron/preload.cjs. */
+/** Shape of `window.sagaburstCoop` exposed by electron/preload.cjs (plus optional online relay methods). */
 export interface CoopBridge {
   status(): Promise<CoopLinkState>
   host(port?: number): Promise<CoopLinkState>
   join(address: string, port?: number): Promise<CoopLinkState>
+  hostOnline?(relayUrl: string, roomCode?: string): Promise<CoopLinkState>
+  joinOnline?(relayUrl: string, roomCode: string): Promise<CoopLinkState>
   leave(): Promise<void>
   send(data: CoopFrame): void
   onMessage(listener: (data: CoopFrame) => void): () => void
@@ -30,36 +39,205 @@ export interface CoopBridge {
 }
 
 const BROWSER_LINK_KEY = 'sagaburst_coop_link'
+const HEARTBEAT_MS = 20_000
+const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
-/** Browser fallback: same contract as the Electron bridge, direct WebSocket. */
-class BrowserCoopBridge implements CoopBridge {
+/**
+ * Normalizes a Cloudflare Workers / online relay URL into a base `wss://` (or local `ws://`)
+ * origin+path without trailing slash or `/ws` suffix. Returns null when invalid.
+ */
+export function normalizeRelayUrl(input: string): string | null {
+  const raw = input.trim()
+  if (!raw) return null
+  let withScheme = raw
+  if (!/^[a-z]+:\/\//i.test(withScheme)) {
+    const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i.test(withScheme)
+    withScheme = `${isLocal ? 'ws' : 'wss'}://${withScheme}`
+  }
+  let url: URL
+  try { url = new URL(withScheme) } catch { return null }
+  if (url.protocol === 'https:') url.protocol = 'wss:'
+  else if (url.protocol === 'http:') url.protocol = 'ws:'
+  if (url.protocol !== 'wss:' && url.protocol !== 'ws:') return null
+  if (!url.hostname) return null
+  const path = url.pathname.replace(/\/+$/, '').replace(/\/ws$/i, '')
+  return `${url.protocol}//${url.host}${path}`
+}
+
+export const DEFAULT_ONLINE_RELAY_URL: string = normalizeRelayUrl(import.meta.env.VITE_COOP_RELAY_URL ?? '') ?? ''
+
+/**
+ * Accepts a bare room code (`AB12CD`, `ab-12cd`) or a full invite URL containing `?coopRoom=...`.
+ * Returns normalized 4–12 char uppercase alphanumeric code, or null.
+ */
+export function normalizeRoomCode(input: string): string | null {
+  let text = input.trim()
+  if (!text) return null
+  if (/[?&]coopRoom=/i.test(text) || /^https?:\/\//i.test(text)) {
+    try {
+      const fromUrl = new URL(text).searchParams.get('coopRoom')
+      if (fromUrl) text = fromUrl
+    } catch { /* fall through to plain code validation */ }
+  }
+  const code = text.toUpperCase().replace(/[\s-]+/g, '')
+  return /^[A-Z0-9]{4,12}$/.test(code) ? code : null
+}
+
+/** Generates a human-friendly room code (excludes ambiguous 0/O/1/I). */
+export function generateRoomCode(length = 6): string {
+  const bytes = new Uint8Array(length)
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < length; i++) bytes[i] = Math.floor(Math.random() * 256)
+  }
+  let code = ''
+  for (let i = 0; i < length; i++) code += ROOM_ALPHABET[bytes[i] % ROOM_ALPHABET.length]
+  return code
+}
+
+export type CoopWsTarget =
+  | { mode: 'lan'; role: CoopRole; address: string; port: number; clientId?: string }
+  | { mode: 'online'; role: CoopRole; relayUrl: string; roomCode: string; clientId?: string }
+
+export function buildCoopWebSocketUrl(target: CoopWsTarget): string {
+  const params = new URLSearchParams()
+  if (target.mode === 'online') params.set('room', target.roomCode)
+  params.set('role', target.role)
+  if (target.clientId) params.set('client', target.clientId)
+  if (target.mode === 'online') return `${target.relayUrl}/ws?${params.toString()}`
+  return `ws://${target.address}:${target.port}/?${params.toString()}`
+}
+
+export interface CoopInviteParams {
+  roomCode: string
+  relayUrl: string | null
+}
+
+/** Parses `?coopRoom=XXXXXX&coopRelay=...` from a page query string. */
+export function parseCoopInviteParams(search: string | URLSearchParams): CoopInviteParams | null {
+  const params = typeof search === 'string' ? new URLSearchParams(search) : search
+  const roomCode = normalizeRoomCode(params.get('coopRoom') ?? '')
+  if (!roomCode) return null
+  const relayUrl = normalizeRelayUrl(params.get('coopRelay') ?? '')
+  return { roomCode, relayUrl }
+}
+
+/** Builds a direct invite URL that opens the game right into the online room lobby. */
+export function buildCoopInviteUrl(pageHref: string, roomCode: string, relayUrl?: string | null): string {
+  const url = new URL(pageHref)
+  url.hash = ''
+  url.search = ''
+  url.searchParams.set('coopRoom', roomCode)
+  const normalizedRelay = relayUrl ? normalizeRelayUrl(relayUrl) : null
+  if (normalizedRelay && normalizedRelay !== DEFAULT_ONLINE_RELAY_URL) {
+    url.searchParams.set('coopRelay', normalizedRelay)
+  }
+  return url.toString()
+}
+
+interface SavedBrowserLink {
+  mode?: CoopMode
+  role?: CoopRole
+  address?: string
+  port?: number
+  relayUrl?: string
+  roomCode?: string
+  clientId?: string
+}
+
+/** Browser & online-relay bridge: direct WebSocket with sessionStorage reload survival and heartbeat. */
+export class BrowserCoopBridge implements CoopBridge {
   private socket: WebSocket | null = null
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null
   /** Settles the open() whose socket was replaced or left, so its caller never waits forever. */
   private settleOpen: (() => void) | null = null
-  private state: CoopLinkState = { role: null, status: 'idle', address: null, port: DEFAULT_COOP_PORT, error: null }
+  private state: CoopLinkState = {
+    role: null,
+    status: 'idle',
+    address: null,
+    port: DEFAULT_COOP_PORT,
+    error: null,
+    mode: 'lan',
+    roomCode: null,
+    relayUrl: null,
+  }
   private readonly messageListeners = new Set<(data: CoopFrame) => void>()
   private readonly stateListeners = new Set<(state: CoopLinkState) => void>()
+  private clientId: string
 
-  constructor(private readonly storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined) {}
+  constructor(private readonly storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined) {
+    this.clientId = `c${generateRoomCode(10)}`
+  }
 
   async status(): Promise<CoopLinkState> {
     if (this.state.role || !this.storage) return this.state
     try {
-      const saved = JSON.parse(this.storage.getItem(BROWSER_LINK_KEY) ?? 'null') as { role?: CoopRole; address?: string; port?: number } | null
-      if (saved && (saved.role === 'host' || saved.role === 'guest') && typeof saved.address === 'string') {
-        return this.open(saved.role, saved.address, saved.port ?? DEFAULT_COOP_PORT)
+      const saved = JSON.parse(this.storage.getItem(BROWSER_LINK_KEY) ?? 'null') as SavedBrowserLink | null
+      if (saved && (saved.role === 'host' || saved.role === 'guest')) {
+        if (typeof saved.clientId === 'string' && /^[A-Za-z0-9_-]{6,64}$/.test(saved.clientId)) {
+          this.clientId = saved.clientId
+        }
+        if (saved.mode === 'online' && typeof saved.relayUrl === 'string' && typeof saved.roomCode === 'string') {
+          const relay = normalizeRelayUrl(saved.relayUrl)
+          const room = normalizeRoomCode(saved.roomCode)
+          if (relay && room) return this.openOnline(saved.role, relay, room)
+        } else if (typeof saved.address === 'string') {
+          return this.openLan(saved.role, saved.address, saved.port ?? DEFAULT_COOP_PORT)
+        }
       }
     } catch { /* stale link data is ignored */ }
     return this.state
   }
 
-  host(port = DEFAULT_COOP_PORT): Promise<CoopLinkState> { return this.open('host', window.location.hostname || 'localhost', port) }
-  join(address: string, port = DEFAULT_COOP_PORT): Promise<CoopLinkState> { return this.open('guest', address.trim(), port) }
+  host(port = DEFAULT_COOP_PORT): Promise<CoopLinkState> {
+    const hostname = typeof window !== 'undefined' && window.location?.hostname ? window.location.hostname : 'localhost'
+    return this.openLan('host', hostname, port)
+  }
+
+  join(address: string, port = DEFAULT_COOP_PORT): Promise<CoopLinkState> {
+    return this.openLan('guest', address.trim(), port)
+  }
+
+  hostOnline(relayUrl: string, roomCode?: string): Promise<CoopLinkState> {
+    const relay = normalizeRelayUrl(relayUrl)
+    if (!relay) {
+      this.setState({ role: null, status: 'closed', mode: 'online', relayUrl: null, roomCode: null, error: '中繼伺服器網址格式不正確，請填入 Cloudflare Workers 的 https:// 或 wss:// 網址。' })
+      return Promise.resolve(this.state)
+    }
+    const room = roomCode ? normalizeRoomCode(roomCode) : generateRoomCode()
+    if (!room) {
+      this.setState({ role: null, status: 'closed', mode: 'online', relayUrl: relay, roomCode: null, error: '房間碼需為 4～12 碼英數字。' })
+      return Promise.resolve(this.state)
+    }
+    return this.openOnline('host', relay, room)
+  }
+
+  joinOnline(relayUrl: string, roomCode: string): Promise<CoopLinkState> {
+    const relay = normalizeRelayUrl(relayUrl)
+    if (!relay) {
+      this.setState({ role: null, status: 'closed', mode: 'online', relayUrl: null, roomCode: null, error: '中繼伺服器網址格式不正確，請填入 Cloudflare Workers 的 https:// 或 wss:// 網址。' })
+      return Promise.resolve(this.state)
+    }
+    const room = normalizeRoomCode(roomCode)
+    if (!room) {
+      this.setState({ role: null, status: 'closed', mode: 'online', relayUrl: relay, roomCode: null, error: '房間碼格式不正確，請輸入 4～12 碼英數字（或貼上邀請連結）。' })
+      return Promise.resolve(this.state)
+    }
+    return this.openOnline('guest', relay, room)
+  }
 
   async leave(): Promise<void> {
     this.storage?.removeItem(BROWSER_LINK_KEY)
     this.closeSocket()
-    this.setState({ role: null, status: 'idle', address: null, error: null })
+    this.setState({
+      role: null,
+      status: 'idle',
+      address: null,
+      roomCode: null,
+      relayUrl: null,
+      error: null,
+    })
     this.settlePendingOpen()
   }
 
@@ -88,37 +266,182 @@ class BrowserCoopBridge implements CoopBridge {
     settle?.()
   }
 
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer !== null) {
+      clearInterval(this.heartbeatTimer)
+      this.heartbeatTimer = null
+    }
+  }
+
+  private startHeartbeat(socket: WebSocket): void {
+    this.stopHeartbeat()
+    this.heartbeatTimer = setInterval(() => {
+      if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) {
+        this.stopHeartbeat()
+        return
+      }
+      try { socket.send('ping') } catch { /* ignore */ }
+    }, HEARTBEAT_MS)
+  }
+
   private closeSocket(): void {
+    this.stopHeartbeat()
     const old = this.socket
     this.socket = null
     if (old) { old.onopen = old.onclose = old.onerror = old.onmessage = null; old.close() }
   }
 
-  private open(role: CoopRole, address: string, port: number): Promise<CoopLinkState> {
+  private openLan(role: CoopRole, address: string, port: number): Promise<CoopLinkState> {
+    const wsUrl = buildCoopWebSocketUrl({ mode: 'lan', role, address, port, clientId: this.clientId })
+    return this.openSocket(
+      wsUrl,
+      { mode: 'lan', role, address, port },
+      { mode: 'lan', role, status: 'connecting', address, port, roomCode: null, relayUrl: null, error: null },
+      `無法連線到 ${address}:${port}（主機需先執行 npm run coop:hub）`,
+    )
+  }
+
+  private openOnline(role: CoopRole, relayUrl: string, roomCode: string): Promise<CoopLinkState> {
+    const wsUrl = buildCoopWebSocketUrl({ mode: 'online', role, relayUrl, roomCode, clientId: this.clientId })
+    return this.openSocket(
+      wsUrl,
+      { mode: 'online', role, relayUrl, roomCode },
+      { mode: 'online', role, status: 'connecting', address: roomCode, port: 443, roomCode, relayUrl, error: null },
+      `無法連上線上中繼伺服器 ${relayUrl}，請確認 Worker 已部署且網址正確。`,
+    )
+  }
+
+  private openSocket(
+    wsUrl: string,
+    saved: SavedBrowserLink,
+    initialState: Partial<CoopLinkState>,
+    connectErrorText: string,
+  ): Promise<CoopLinkState> {
     this.closeSocket()
-    this.storage?.setItem(BROWSER_LINK_KEY, JSON.stringify({ role, address, port }))
-    this.setState({ role, status: 'connecting', address, port, error: null })
+    this.storage?.setItem(BROWSER_LINK_KEY, JSON.stringify({ ...saved, clientId: this.clientId }))
+    this.setState(initialState)
     this.settlePendingOpen()
     return new Promise(resolve => {
-      this.settleOpen = () => resolve(this.state)
-      let socket: WebSocket
-      try { socket = new WebSocket(`ws://${address}:${port}/?role=${role}`) }
-      catch (error) { this.setState({ status: 'closed', error: String(error) }); resolve(this.state); return }
-      socket.binaryType = 'arraybuffer'
-      this.socket = socket
-      socket.onopen = () => { this.setState({ status: 'connected' }); resolve(this.state) }
-      socket.onerror = () => this.setState({ error: `無法連線到 ${address}:${port}（主機需先執行 npm run coop:hub）` })
-      socket.onclose = () => {
-        if (this.socket !== socket) return
-        this.socket = null
-        this.setState({ status: 'closed' })
+      let settled = false
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        if (this.settleOpen === finish) this.settleOpen = null
         resolve(this.state)
       }
+      this.settleOpen = finish
+      let socket: WebSocket
+      try { socket = new WebSocket(wsUrl) }
+      catch (error) {
+        this.setState({ status: 'closed', error: String(error) })
+        finish()
+        return
+      }
+      socket.binaryType = 'arraybuffer'
+      this.socket = socket
+      socket.onopen = () => {
+        if (this.socket !== socket) return
+        this.startHeartbeat(socket)
+        this.setState({ status: 'connected', error: null })
+        finish()
+      }
+      socket.onerror = () => {
+        if (this.socket !== socket) return
+        this.setState({ error: connectErrorText })
+      }
+      socket.onclose = event => {
+        if (this.socket !== socket) return
+        this.stopHeartbeat()
+        this.socket = null
+        const extraError = event.code === 4001
+          ? '此房間對應的角色已被佔用，請稍後重試或改開新房間。'
+          : this.state.error
+        this.setState({ status: 'closed', error: extraError })
+        finish()
+      }
       socket.onmessage = event => {
+        if (event.data === 'pong') return
         const data: CoopFrame = typeof event.data === 'string' ? event.data : new Uint8Array(event.data as ArrayBuffer)
         for (const listener of this.messageListeners) listener(data)
       }
     })
+  }
+}
+
+/**
+ * Combines Electron's main-process LAN IPC bridge with BrowserCoopBridge for
+ * online Cloudflare Workers rooms so desktop builds can use both seamlessly.
+ */
+class HybridCoopBridge implements CoopBridge {
+  private active: CoopMode = 'lan'
+  private readonly messageListeners = new Set<(data: CoopFrame) => void>()
+  private readonly stateListeners = new Set<(state: CoopLinkState) => void>()
+
+  constructor(
+    private readonly lan: CoopBridge,
+    private readonly online: BrowserCoopBridge,
+  ) {
+    lan.onMessage(data => { if (this.active === 'lan') for (const l of this.messageListeners) l(data) })
+    online.onMessage(data => { if (this.active === 'online') for (const l of this.messageListeners) l(data) })
+    lan.onState(state => { if (this.active === 'lan') for (const l of this.stateListeners) l({ mode: 'lan', ...state }) })
+    online.onState(state => { if (this.active === 'online') for (const l of this.stateListeners) l(state) })
+  }
+
+  async status(): Promise<CoopLinkState> {
+    const lanState = await this.lan.status()
+    if (lanState.role) {
+      this.active = 'lan'
+      return { mode: 'lan', ...lanState }
+    }
+    const onlineState = await this.online.status()
+    if (onlineState.role) {
+      this.active = 'online'
+      return onlineState
+    }
+    return { mode: 'lan', ...lanState }
+  }
+
+  async host(port?: number): Promise<CoopLinkState> {
+    if (this.active === 'online') await this.online.leave()
+    this.active = 'lan'
+    return { mode: 'lan', ...(await this.lan.host(port)) }
+  }
+
+  async join(address: string, port?: number): Promise<CoopLinkState> {
+    if (this.active === 'online') await this.online.leave()
+    this.active = 'lan'
+    return { mode: 'lan', ...(await this.lan.join(address, port)) }
+  }
+
+  async hostOnline(relayUrl: string, roomCode?: string): Promise<CoopLinkState> {
+    if (this.active === 'lan') await this.lan.leave()
+    this.active = 'online'
+    return this.online.hostOnline(relayUrl, roomCode)
+  }
+
+  async joinOnline(relayUrl: string, roomCode: string): Promise<CoopLinkState> {
+    if (this.active === 'lan') await this.lan.leave()
+    this.active = 'online'
+    return this.online.joinOnline(relayUrl, roomCode)
+  }
+
+  async leave(): Promise<void> {
+    await Promise.all([this.lan.leave(), this.online.leave()])
+  }
+
+  send(data: CoopFrame): void {
+    if (this.active === 'online') this.online.send(data)
+    else this.lan.send(data)
+  }
+
+  onMessage(listener: (data: CoopFrame) => void): () => void {
+    this.messageListeners.add(listener)
+    return () => this.messageListeners.delete(listener)
+  }
+
+  onState(listener: (state: CoopLinkState) => void): () => void {
+    this.stateListeners.add(listener)
+    return () => this.stateListeners.delete(listener)
   }
 }
 
@@ -187,6 +510,20 @@ export class CoopSession {
 
   async host(port?: number): Promise<CoopLinkState> { const n = ++this.attempt; return this.settle(n, await this.bridge.host(port)) }
   async join(address: string, port?: number): Promise<CoopLinkState> { const n = ++this.attempt; return this.settle(n, await this.bridge.join(address, port)) }
+  async hostOnline(relayUrl: string, roomCode?: string): Promise<CoopLinkState> {
+    const n = ++this.attempt
+    if (!this.bridge.hostOnline) {
+      return this.settle(n, { ...this.linkState, role: null, status: 'closed', mode: 'online', error: '目前環境不支援線上中繼房間。' })
+    }
+    return this.settle(n, await this.bridge.hostOnline(relayUrl, roomCode))
+  }
+  async joinOnline(relayUrl: string, roomCode: string): Promise<CoopLinkState> {
+    const n = ++this.attempt
+    if (!this.bridge.joinOnline) {
+      return this.settle(n, { ...this.linkState, role: null, status: 'closed', mode: 'online', error: '目前環境不支援線上中繼房間。' })
+    }
+    return this.settle(n, await this.bridge.joinOnline(relayUrl, roomCode))
+  }
   async leave(): Promise<void> { this.attempt++; await this.bridge.leave(); this.peer = false; this.changed() }
 
   private settle(attempt: number, state: CoopLinkState): CoopLinkState {
@@ -206,12 +543,12 @@ export class CoopSession {
 
   onBinary(listener: (data: Uint8Array) => void): () => void {
     this.binaryListeners.add(listener)
-    return () => { this.binaryListeners.delete(listener) }
+    return () => this.binaryListeners.delete(listener)
   }
 
   onChange(listener: () => void): () => void {
     this.changeListeners.add(listener)
-    return () => { this.changeListeners.delete(listener) }
+    return () => this.changeListeners.delete(listener)
   }
 
   private changed(): void { for (const listener of this.changeListeners) listener() }
@@ -241,8 +578,10 @@ export class CoopSession {
 }
 
 function createBridge(): CoopBridge {
+  const storage = typeof sessionStorage !== 'undefined' ? sessionStorage : undefined
+  const online = new BrowserCoopBridge(storage)
   const electron = typeof window !== 'undefined' ? (window as unknown as { sagaburstCoop?: CoopBridge }).sagaburstCoop : undefined
-  return electron ?? new BrowserCoopBridge(typeof sessionStorage !== 'undefined' ? sessionStorage : undefined)
+  return electron ? new HybridCoopBridge(electron, online) : online
 }
 
 let session: CoopSession | null = null

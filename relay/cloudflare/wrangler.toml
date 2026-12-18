@@ -1,0 +1,13 @@
+name = "sagaburst-coop-relay"
+main = "src/worker.ts"
+compatibility_date = "2025-05-01"
+
+[durable_objects]
+bindings = [
+  { name = "COOP_ROOMS", class_name = "CoopRoom" }
+]
+
+# Use new_sqlite_classes so Durable Objects work on Cloudflare Workers Free plan.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CoopRoom"]

@@ -87,9 +87,9 @@ const MENU_CARDS: readonly MainMenuCardSpec[] = [
     mode: 'coop',
     id: 'main-menu-coop',
     className: 'main-menu-card',
-    title: '區網合作',
-    subtitle: 'LAN CO-OP',
-    description: '兩台電腦連同一個 WiFi，一起出戰生涯任務',
+    title: '雙人合作',
+    subtitle: 'ONLINE / LAN CO-OP',
+    description: '線上房間碼跨網連線，或同 WiFi 區網直連，一起出戰生涯任務',
     onClick: actions => actions.onCoop?.(),
   },
 ]

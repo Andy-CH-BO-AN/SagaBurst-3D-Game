@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { CoopSession, DEFAULT_COOP_PORT, parseCoopAddress, type CoopBridge, type CoopLinkState } from '../../src/coop/CoopLink'
+import {
+  BrowserCoopBridge,
+  buildCoopInviteUrl,
+  buildCoopWebSocketUrl,
+  CoopSession,
+  DEFAULT_COOP_PORT,
+  normalizeRelayUrl,
+  normalizeRoomCode,
+  parseCoopAddress,
+  parseCoopInviteParams,
+  type CoopBridge,
+  type CoopLinkState,
+} from '../../src/coop/CoopLink'
+import { MemoryStorage } from '../helpers/memoryStorage'
 
 describe('Co-op host address input', () => {
   it('accepts a bare IP or a pasted hub/page address without doubling the port, and rejects junk', () => {
@@ -59,5 +72,88 @@ describe('Co-op session attempts', () => {
     await first
     expect(session.state.address).toBe('2.2.2.2')
     expect(session.connected).toBe(true)
+  })
+})
+
+describe('Online Cloudflare relay helpers', () => {
+  it('normalizes relay URLs, room codes, invite links, and WebSocket targets', () => {
+    expect(normalizeRelayUrl('https://sagaburst-coop-relay.demo.workers.dev/')).toBe('wss://sagaburst-coop-relay.demo.workers.dev')
+    expect(normalizeRelayUrl('sagaburst-coop-relay.demo.workers.dev/ws')).toBe('wss://sagaburst-coop-relay.demo.workers.dev')
+    expect(normalizeRelayUrl('localhost:8787')).toBe('ws://localhost:8787')
+    expect(normalizeRelayUrl('')).toBeNull()
+    expect(normalizeRelayUrl('ftp://example.com')).toBeNull()
+
+    expect(normalizeRoomCode(' ab-12cd ')).toBe('AB12CD')
+    expect(normalizeRoomCode('https://kenlele.github.io/SagaBurst-3D-Game/?coopRoom=k7m2qp')).toBe('K7M2QP')
+    expect(normalizeRoomCode('a')).toBeNull()
+
+    expect(buildCoopWebSocketUrl({
+      mode: 'online',
+      role: 'host',
+      relayUrl: 'wss://relay.example.workers.dev',
+      roomCode: 'K7M2QP',
+      clientId: 'c123456',
+    })).toBe('wss://relay.example.workers.dev/ws?room=K7M2QP&role=host&client=c123456')
+
+    const invite = buildCoopInviteUrl(
+      'https://kenlele.github.io/SagaBurst-3D-Game/?old=1#top',
+      'K7M2QP',
+      'https://relay.example.workers.dev',
+    )
+    expect(parseCoopInviteParams(new URL(invite).search)).toEqual({
+      roomCode: 'K7M2QP',
+      relayUrl: 'wss://relay.example.workers.dev',
+    })
+  })
+
+  it('restores an online room across page reload via sessionStorage and filters pong heartbeats', async () => {
+    const sockets: FakeSocket[] = []
+    class FakeSocket {
+      static readonly OPEN = 1
+      readonly OPEN = 1
+      readyState = 1
+      binaryType = 'blob'
+      onopen: (() => void) | null = null
+      onclose: ((event: { code: number }) => void) | null = null
+      onerror: (() => void) | null = null
+      onmessage: ((event: { data: unknown }) => void) | null = null
+      readonly sent: unknown[] = []
+      constructor(readonly url: string) {
+        sockets.push(this)
+        queueMicrotask(() => this.onopen?.())
+      }
+      send(data: unknown): void { this.sent.push(data) }
+      close(): void { this.readyState = 3 }
+    }
+
+    const originalWebSocket = globalThis.WebSocket
+    Object.defineProperty(globalThis, 'WebSocket', { value: FakeSocket, configurable: true, writable: true })
+    const storage = new MemoryStorage()
+    const first = new BrowserCoopBridge(storage)
+    const second = new BrowserCoopBridge(storage)
+    try {
+      const received: unknown[] = []
+      first.onMessage(data => received.push(data))
+      const hosted = await first.hostOnline('https://relay.example.workers.dev', 'k7m2qp')
+      expect(hosted.status).toBe('connected')
+      expect(hosted.mode).toBe('online')
+      expect(hosted.roomCode).toBe('K7M2QP')
+      expect(sockets[0]?.url).toContain('wss://relay.example.workers.dev/ws?room=K7M2QP&role=host&client=')
+
+      sockets[0]?.onmessage?.({ data: 'pong' })
+      sockets[0]?.onmessage?.({ data: '{"t":"hub","event":"welcome","peer":false}' })
+      expect(received).toEqual(['{"t":"hub","event":"welcome","peer":false}'])
+
+      // Simulates page reload (Town <-> Mission): second bridge restores the same room and clientId.
+      const restored = await second.status()
+      expect(restored.status).toBe('connected')
+      expect(restored.mode).toBe('online')
+      expect(restored.roomCode).toBe('K7M2QP')
+      expect(sockets[1]?.url).toBe(sockets[0]?.url)
+    } finally {
+      await first.leave()
+      await second.leave()
+      Object.defineProperty(globalThis, 'WebSocket', { value: originalWebSocket, configurable: true, writable: true })
+    }
   })
 })

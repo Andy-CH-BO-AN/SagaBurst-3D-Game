@@ -28,7 +28,7 @@ import { createCareerCaptainTutorialConfig,type CareerTutorialLaunch } from './c
 import { createCareerVeteranOutpostLaunch } from './career/CareerVeteranOutpost'
 import { createCareerCommanderOutpostLaunch,isCareerCommanderOutpostMission } from './career/CommanderOutpost'
 import { Game } from './Game'
-import { coopSession } from './coop/CoopLink'
+import { coopSession, parseCoopInviteParams, type CoopInviteParams } from './coop/CoopLink'
 import { announceCoopLaunch, consumeCoopGuestLaunch, isCoopGuestLaunch, listenForCoopLaunch, showCoopGuestEnd } from './coop/CoopLaunch'
 import { mountCoopBadge, showCoopGuestWaiting, showCoopLobby } from './coop/CoopLobbyUI'
 import { enterCareerTown,recoverSettledStartupMissionReturn,TOWN_ENTRY_KEY } from './town/CareerTownEntry'
@@ -586,6 +586,15 @@ async function bootstrap(): Promise<void> {
     )
   }
 
+  const openCoopLobby = (invite?: CoopInviteParams | null): void => {
+    showCoopLobby(
+      showHome,
+      () => enterCareerTown(container!, launchCareerCombat, showHome, handleCareerMissionError, launchCareerTutorial),
+      () => showCoopGuestWaiting(() => window.location.assign(window.location.pathname)),
+      invite,
+    )
+  }
+
   showHome = (): void => {
     sessionStorage.removeItem(TOWN_ENTRY_KEY)
     const menu = new MainMenuUI()
@@ -596,9 +605,7 @@ async function bootstrap(): Promise<void> {
       onCareer: () => { menu.destroy(); enterCareerTown(container!, launchCareerCombat, showHome, handleCareerMissionError, launchCareerTutorial) },
       onCoop: () => {
         menu.destroy()
-        showCoopLobby(showHome,
-          () => enterCareerTown(container!, launchCareerCombat, showHome, handleCareerMissionError, launchCareerTutorial),
-          () => showCoopGuestWaiting(() => window.location.assign(window.location.pathname)))
+        openCoopLobby()
       },
       onCustomBattle: () => {
         menu.destroy()
@@ -619,10 +626,17 @@ async function bootstrap(): Promise<void> {
     })
   }
 
+  const coopInvite = parseCoopInviteParams(query)
+  if (coopInvite) {
+    window.history.replaceState(null, '', window.location.pathname)
+  }
+
   if (careerResume) {
     enterCareerTown(container!, launchCareerCombat, showHome, handleCareerMissionError, launchCareerTutorial)
   } else if (requestedCampaignSetup) {
     showCampaignSetup(requestedCampaignSetup)
+  } else if (coopInvite) {
+    openCoopLobby(coopInvite)
   } else {
     showHome()
   }
