@@ -1735,6 +1735,9 @@ export class NPC {
     if (this.pendingFall.active) this.pendingFall.clear()
     if (frame.dead) {
       if (!this.dead) this._applyDamage(Infinity, true)
+      // The host's corpse still moves: it drops when a destroyed siege tower or walkway leaves it
+      // in the air (CorpseSupportWatch). Its dropped weapons lie under the same root and come along.
+      if (!this.isMounted) this.group.position.set(frame.x, frame.y, frame.z)
       this.heldDrop.update(dt)
       if (!this.deathFade.update(this.group, dt) || this.rig.animation?.isDeathSettled?.() === false) this.animator.update(dt, cameraDistance)
       this.coopLastAction = 'idle'

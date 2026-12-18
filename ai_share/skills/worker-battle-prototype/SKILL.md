@@ -41,6 +41,7 @@ description: 開發與驗證 SagaBurst「戰鬥在 Web Worker 模擬、頁面只
 
 - **晚接上的一端會漏掉只送一次的資料。** 平時只送差異時，接收端接上後要主動要一份完整資料。症狀：Worker 顯示已送出，頁面名單一直是空的。
 - **先顯示再等確認，一定要能被更正。** Worker 的狀態若沒有變，就不會產生差異，錯的畫面會一直留著。每次下令後重送完整狀態；已知不會改變的情況不要先猜。
+- **屍體也要照 Worker 的位置走。** 主機的屍體在攻城塔或走道被毀後會落地（`CorpseSupportWatch`），頁面鏡像若在死後就不再讀位置，屍體和掉落的武器會留在半空。
 - **鏡像士兵的資料可能是舊的。** 小隊編號等在建立後才改的欄位，要以 Worker 回報更新。
 - **死亡或開啟面板時仍要推進 `commandRelay.update()`。** `TownScene.updatePlayerCommands`（遇 `player.dead || spectator`）與 `updateGameplay`（遇 `panel`）會提早 return，若把 `commandRelay.update()` 放在其後，讀檔已結算或戰敗後的 `sync`／`save`／`returnToTown` 會卡死。
 
