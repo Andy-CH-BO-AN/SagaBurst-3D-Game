@@ -79,6 +79,8 @@ type RelayCommand =
   | { kind: 'order'; target: ArmyCommandTarget; order: RelayOrder }
   | { kind: 'place'; target: ArmyCommandTarget; placement: FormationPlacementKind; point: number[]; forward: number[] }
   | { kind: 'start' }
+  /** The page's player clicked in: the four-gate preparation countdown may start. */
+  | { kind: 'begin' }
   /** The page just started listening: it needs everyone, not changes. */
   | { kind: 'sync' }
   | { kind: 'save'; requestId: number }
@@ -115,6 +117,7 @@ export interface CommandRelayHostPort {
   missionBanner?(): RelayMissionBanner | undefined
   finaleHud?(): RelayFinaleHud | undefined
   startBattle(): void
+  playerEntered?(): void
   hasActiveMission?(): boolean
   settledResult?(): RelayMissionResult | undefined
   saveManual?(): { ok: boolean; raw?: string }
@@ -186,6 +189,7 @@ export class CommandRelayHost {
 
   private run(command: RelayCommand): boolean {
     if (command.kind === 'start') { this.port.startBattle(); return true }
+    if (command.kind === 'begin') { this.port.playerEntered?.(); return true }
     if (command.kind === 'sync') {
       this.contextId = null
       const settled = this.port.settledResult?.()
@@ -327,6 +331,8 @@ export class CommandRelayGuest {
   }
 
   startBattle(): void { this.send({ kind: 'start' }) }
+
+  playerEntered(): void { this.send({ kind: 'begin' }) }
 
   requestSave(): void {
     this.send({ kind: 'save', requestId: this.nextRequestId++ })
