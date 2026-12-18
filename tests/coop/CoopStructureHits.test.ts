@@ -35,6 +35,29 @@ describe('Co-op guest structure hits', () => {
     } finally { guest.dispose() }
   })
 
+  it("takes host-only scenery HP from the host and redraws it, without sending the guest's own hits on it", async () => {
+    const { session, sent, receive } = await connectedCoopSession('guest', [0])
+    const root = { visible: true, parent: null, removeFromParent() {} } as unknown as Object3D
+    const house = new DamageableObstacle({ kind: 'tent', maxHp: 400, root })
+    let redraws = 0
+    const port = {
+      player: { position: new Vector3() }, structures: () => new Map(),
+      syncedStructures: () => new Map([['building:home-1', house]]), onStructuresApplied: () => { redraws++ },
+    } as unknown as CoopGamePort
+    const guest = new CoopGuestMission(port, () => {}, session)
+    try {
+      sent.length = 0
+      expect(damageObstacle(house, 50, { source: guestPlayer, method: 'melee' }).appliedDamage).toBe(0)
+      expect([house.currentHp, sent]).toEqual([400, []])
+      receive(0, { t: 'structures', hp: [['building:home-1', 200]] })
+      expect([house.currentHp, redraws]).toEqual([200, 1])
+      // The same HP again changes nothing, so the scene is not redrawn twice.
+      receive(0, { t: 'structures', hp: [['building:home-1', 200]] })
+      receive(0, { t: 'structures', hp: [['building:home-1', 0]] })
+      expect([house.destroyed, redraws]).toEqual([true, 2])
+    } finally { guest.dispose() }
+  })
+
   it('evaluates structure damageability by combat allegiance against host culture rather than guest visual faction', () => {
     const root = { visible: true, parent: null, removeFromParent() {} } as unknown as Object3D
     const romanGate = new DamageableObstacle({ kind: 'gate', maxHp: 520, root, ownerFaction: 'roman' })

@@ -32,6 +32,7 @@
 
 - 場景以 `siegeRamps`／`siegeGates`／`siegeMirror`／`structures` 接入橋接。客機釋放自己的攻城部署（Town `releaseForCoopGuest`、Game `CampaignSiegeAssault.dispose`），由 `CoopSiegeMirror` 以 `MobileSiegeRamp.mirror` 建出顯示用車輛並外推；車輛碰撞、走道與對接通道照常加入客機 obstacles。
 - 兩頁使用一致的 key：`ramp:<id>`、`gate:<id>`、`obstacle:<index>`（依建置順序）、`barricade:<index>`（Town 四門拒馬，`TownWorld.gateBarricades` 的建置順序；Worker 的頁面存檔沒有任務，以 `siegeDocks` 照樣建出）。`damageObstacle` 的 interceptor 把客機命中轉給主機，主機依自己的規則套用（Town `damageSiegeStructure`、Game `isDamageableBy`），HP 變動以 `structures` 回傳。
+- 只歸主機規則管的場景物以 `syncedStructures` 接入：Town 建築與營帳 `building:<id>`（`TownWorld.buildings` 的 id）。HP 跟 `structures` 同一則訊息送出，客機套用後呼叫 `onStructuresApplied`（Town：`refreshDamage` 與導航同步），所以天襲、斬首等任務的破損與廢墟在客機和 Worker 戰鬥的畫面上照樣出現。客機打它們不會轉給主機。
 - Town 客機的近戰照主機 `TownScene.melee` 的順序判定（`resolveCoopGuestMeleeContact`）：刀身或上一幀到這一幀的揮刀軌跡碰到的攻城車／城門先吃這一擊，之後才找士兵；否則推車與護送的士兵會擋下所有砍向車的刀。
 
 ## 指揮權
