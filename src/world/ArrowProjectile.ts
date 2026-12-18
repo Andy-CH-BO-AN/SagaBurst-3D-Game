@@ -383,14 +383,7 @@ export class ArrowProjectile implements ProjectileInstanceSource {
 
     if (visualOnly) return
 
-    const query = this.battleQuery
-    this.battleWorld.travelledDistance = this.travelledDistance
-    query.obstacles = obstacles
-    query.targets = targetIndex ?? this.orderedTargets(player, npcs, mounts, receivers)
-    activeArrow = this; activePlayer = player
-    let hit: ReturnType<typeof sharedContacts.find<ProjectileTarget>>
-    try { hit = sharedContacts.find(this.previousPosition, this.mesh.position, query) }
-    finally { activeArrow = null; activePlayer = null; query.obstacles = NO_OBSTACLES }
+    const hit = this.findContact(player, obstacles, targetIndex ?? this.orderedTargets(player, npcs, mounts, receivers))
     if (hit) {
       this.mesh.position.copy(hit.point)
       if (hit.kind === 'actor') {
@@ -453,6 +446,43 @@ export class ArrowProjectile implements ProjectileInstanceSource {
       return
     }
 
+  }
+
+  /**
+   * Co-op shot drawn from a peer's fire event: its damage and hits belong to the peer, but it still stops
+   * where it meets a body, shield, mount or wall on this page, so it sticks there instead of flying through.
+   * `onActorContact` gets the contact for the stuck projectile; nothing is damaged and no event is sent.
+   */
+  updatePresentation(
+    dt: number,
+    player: Player,
+    /** This page's player, NPCs and mounts, in that order (an index for many bodies). */
+    targets: ProjectileTargetGroups<ProjectileTarget> | ProjectileTargetIndex<ProjectileTarget>,
+    obstacles: readonly ObstacleData[],
+    onActorContact: (arrow: ArrowProjectile, target: ProjectileTarget, contact: CombatContact, point: THREE.Vector3) => void,
+  ): void {
+    if (!this.advanceFlight(dt)) return
+    const hit = this.findContact(player, obstacles, targets)
+    if (!hit) return
+    this.mesh.position.copy(hit.point)
+    if (hit.kind === 'actor') {
+      onActorContact(this, hit.target, hit.contact, hit.point)
+      this.destroy()
+      return
+    }
+    this.stuck = true
+  }
+
+  /** This step's first contact with an accepted target or an obstacle. */
+  private findContact(player: Player, obstacles: readonly ObstacleData[],
+    targets: ProjectileTargetGroups<ProjectileTarget> | ProjectileTargetIndex<ProjectileTarget>): ReturnType<typeof sharedContacts.find<ProjectileTarget>> {
+    const query = this.battleQuery
+    this.battleWorld.travelledDistance = this.travelledDistance
+    query.obstacles = obstacles
+    query.targets = targets
+    activeArrow = this; activePlayer = player
+    try { return sharedContacts.find(this.previousPosition, this.mesh.position, query) }
+    finally { activeArrow = null; activePlayer = null; query.obstacles = NO_OBSTACLES }
   }
 
   /** Player, NPCs, mounts, then receivers: the order that breaks equal contacts. Reused per shot. */

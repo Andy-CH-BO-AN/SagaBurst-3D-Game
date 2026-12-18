@@ -58,7 +58,7 @@ import type { MobileSiegeRamp } from '../campaign/MobileSiegeRamp'
 import type { MobileSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import type { PrisonBattleId } from '../career/CareerPrisonBreak'
 import {
-  ACTOR_DEAD, ACTOR_HIDDEN, ACTOR_MELEE_STOWED, ACTOR_RANGED, ACTOR_SHIELD_STOWED, ACTOR_SHIELD, ACTOR_SPRINT, ACTOR_TOWN_ARMED, COOP_NO_ID, COOP_SNAPSHOT_HZ, CoopIdRegistry, MOUNT_AIRBORNE, MOUNT_DEAD, MOUNT_HIDDEN,
+  ACTOR_DEAD, ACTOR_HIDDEN, ACTOR_MELEE_STOWED, ACTOR_RANGED, ACTOR_SHIELD_STOWED, ACTOR_SHIELD, ACTOR_SHIELD_BROKEN, ACTOR_SPRINT, ACTOR_TOWN_ARMED, COOP_NO_ID, COOP_SNAPSHOT_HZ, CoopIdRegistry, MOUNT_AIRBORNE, MOUNT_DEAD, MOUNT_HIDDEN,
   angleDelta, decodeShieldPoseFlags, decodeSnapshot, encodeRimAttitude, encodeShieldPoseFlags, encodeSnapshot, parseCoopRimUpdates, parseCoopSpareUpdates, type CoopActorFrame, type CoopMountFrame, type CoopRimUpdate, type CoopSpareUpdate,
 } from './CoopProtocol'
 import { FrameTrack, SnapshotClock, blendActorFrame, blendMountFrame } from './SnapshotTimeline'
@@ -271,6 +271,7 @@ function playerActionFlags(port: CoopGamePort, action: CombatAction): number {
   if (player.dead) flags |= ACTOR_DEAD
   if (player.isAiming || RANGED_ACTIONS.has(action)) flags |= ACTOR_RANGED
   if (player.shield.shieldRaised) flags |= ACTOR_SHIELD
+  if (player.shield.shieldBroken) flags |= ACTOR_SHIELD_BROKEN
   return flags
 }
 
@@ -783,6 +784,7 @@ export class CoopHostMission {
       if (npc.sprinting) flags |= ACTOR_SPRINT
       if (!npc.group.visible) flags |= ACTOR_HIDDEN
       if (npc.townWeaponsDrawn) flags |= ACTOR_TOWN_ARMED
+      if (npc.shield.shieldBroken) flags |= ACTOR_SHIELD_BROKEN
       view.actorFrames.push({ id, x: p.x, y: p.y, z: p.z, yaw: npc.group.rotation.y, speed: npc.isMounted ? npc.mount!.movementSpeed : npc.networkMovementSpeed,
         action, flags, draw: action === 'bowAim' ? 1 : 0, hp: npc.hp, mountId: mountId(npc.mount) })
     }
@@ -1382,6 +1384,7 @@ export class CoopGuestMission {
         ...((frame.flags & (ACTOR_MELEE_STOWED | ACTOR_SHIELD_STOWED)) !== 0
           ? { meleeStowed: (frame.flags & ACTOR_MELEE_STOWED) !== 0, shieldStowed: (frame.flags & ACTOR_SHIELD_STOWED) !== 0 } : {}),
         townArmed: (frame.flags & ACTOR_TOWN_ARMED) !== 0,
+        shieldBroken: (frame.flags & ACTOR_SHIELD_BROKEN) !== 0,
       })
     }
     this.siege?.update(dt)

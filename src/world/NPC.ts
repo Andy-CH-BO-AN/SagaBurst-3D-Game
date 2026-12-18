@@ -367,6 +367,8 @@ export interface NpcPuppetFrame {
   shieldStowed?: boolean
   /** Town civilians only: the peer's copy has taken up its weapons; undefined keeps this mirror's own state. */
   townArmed?: boolean
+  /** The peer's held shield is broken; undefined keeps this mirror's own shield state. */
+  shieldBroken?: boolean
 }
 
 /** Bumped at every NPC simulation entry; scopes `blockerMemo` to one actor update. */
@@ -1756,6 +1758,7 @@ export class NPC {
     if (wantsRanged) this.arrows = Math.max(this.arrows, 1)
     this._adoptPeerTownArmed(frame.townArmed)
     this._adoptPeerWeaponMode(wantsRanged)
+    if (frame.shieldBroken !== undefined) this.shield.adoptPeerBroken(frame.shieldBroken)
     const shieldOn = this.shield.active && frame.shieldStowed !== true
     this.shield.shieldRaised = shieldOn && frame.shieldRaised
     this.shieldCollider.refreshVisibility()

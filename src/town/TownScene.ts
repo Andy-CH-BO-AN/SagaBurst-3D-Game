@@ -97,6 +97,7 @@ import { acceptVeteranMission, createVeteranRoster, getVeteranMissionAvailabilit
 import { createNpcCombatActorRef, createPlayerCombatActorRef, emitStructureDamage, type CombatActorRef, type CombatDamageMethod, type CombatEvent } from '../combat/CombatAttribution'
 import { getAntiCavalryMultiplier } from '../combat/CombatBalance'
 import { damageMount, damageNpc, damageObstacle, damagePlayer } from '../combat/DamageRouter'
+import type { DamageReceiver } from '../combat/DamageReceiver'
 import { resolveShieldBash, SHIELD_BASH_DAMAGE, type ShieldBashOutcome } from '../combat/ShieldBash'
 import { playShieldBashFeedback } from '../combat/ShieldBashFeedback'
 import { applyMountImpactDamage, applyMountImpactKnockback, checkMountImpact } from '../combat/MountImpact'
@@ -4843,10 +4844,19 @@ export class TownScene {
     return true
   }
 
+  /** The guest page's own player, mirrors and mirrored mounts, indexed once per frame for the host's shots. */
+  private readonly coopArrowTargets = new ProjectileTargetIndex<Player | NPC | Mount>()
+  private readonly embedCoopArrow = (arrow: ArrowProjectile, target: Player | NPC | Mount | DamageReceiver, contact: CombatContact, point: THREE.Vector3): void => {
+    this.combatFeedback?.embedProjectile(arrow, target, contact, point)
+  }
   private updateCoopVisualArrows(dt: number): void {
+    if (this.coopGuest && this.coopVisualArrows.length) this.coopArrowTargets.reset([[this.player], this.coopGuestNpcs, this.coopGuestMounts])
     for (let i = this.coopVisualArrows.length - 1; i >= 0; i--) {
       const arrow = this.coopVisualArrows[i]
-      arrow.update(dt, this.player, [], this.world.obstacles, () => {}, () => damagePlayer(this.player, 0, this.hp, null), undefined, true)
+      // On the guest's page (the Worker battle's screen too) the host's shots stick where they meet a
+      // mirrored body, shield, mount or wall; their damage still comes only from the host.
+      if (this.coopGuest) arrow.updatePresentation(dt, this.player, this.coopArrowTargets, this.world.obstacles, this.embedCoopArrow)
+      else arrow.update(dt, this.player, [], this.world.obstacles, () => {}, () => damagePlayer(this.player, 0, this.hp, null), undefined, true)
       if (!arrow.isAlive) this.coopVisualArrows.splice(i, 1)
     }
   }
