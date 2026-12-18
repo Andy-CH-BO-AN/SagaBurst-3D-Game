@@ -59,7 +59,7 @@ import type { MobileSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import type { PrisonBattleId } from '../career/CareerPrisonBreak'
 import {
   ACTOR_DEAD, ACTOR_HIDDEN, ACTOR_MELEE_STOWED, ACTOR_RANGED, ACTOR_SHIELD_STOWED, ACTOR_SHIELD, ACTOR_SPRINT, ACTOR_TOWN_ARMED, COOP_NO_ID, COOP_SNAPSHOT_HZ, CoopIdRegistry, MOUNT_AIRBORNE, MOUNT_DEAD, MOUNT_HIDDEN,
-  angleDelta, decodeSnapshot, encodeRimAttitude, encodeSnapshot, parseCoopRimUpdates, parseCoopSpareUpdates, type CoopActorFrame, type CoopMountFrame, type CoopRimUpdate, type CoopSpareUpdate,
+  angleDelta, decodeShieldPoseFlags, decodeSnapshot, encodeRimAttitude, encodeShieldPoseFlags, encodeSnapshot, parseCoopRimUpdates, parseCoopSpareUpdates, type CoopActorFrame, type CoopMountFrame, type CoopRimUpdate, type CoopSpareUpdate,
 } from './CoopProtocol'
 import { FrameTrack, SnapshotClock, blendActorFrame, blendMountFrame } from './SnapshotTimeline'
 import { allegianceRimAttitude, type AllegianceRimAttitude } from '../rendering/AllegianceRimLight'
@@ -771,7 +771,7 @@ export class CoopHostMission {
       let flags = 0
       if (npc.dead) flags |= ACTOR_DEAD
       if (npc.hasActiveRangedWeapon) flags |= ACTOR_RANGED
-      if (npc.shield.shieldRaised) flags |= ACTOR_SHIELD
+      if (npc.shield.shieldRaised) flags |= ACTOR_SHIELD | encodeShieldPoseFlags(npc.networkShieldPose)
       if (npc.sprinting) flags |= ACTOR_SPRINT
       if (!npc.group.visible) flags |= ACTOR_HIDDEN
       if (npc.townWeaponsDrawn) flags |= ACTOR_TOWN_ARMED
@@ -1363,6 +1363,7 @@ export class CoopGuestMission {
         x: frame.x, y: frame.y, z: frame.z, yaw: frame.yaw,
         speed: frame.speed, action: frame.action, ranged: (frame.flags & ACTOR_RANGED) !== 0, shieldRaised: (frame.flags & ACTOR_SHIELD) !== 0,
         sprinting: (frame.flags & ACTOR_SPRINT) !== 0, draw: frame.draw, hp: frame.hp, dead: (frame.flags & ACTOR_DEAD) !== 0,
+        shieldPose: decodeShieldPoseFlags(frame.flags),
         ...((frame.flags & (ACTOR_MELEE_STOWED | ACTOR_SHIELD_STOWED)) !== 0
           ? { meleeStowed: (frame.flags & ACTOR_MELEE_STOWED) !== 0, shieldStowed: (frame.flags & ACTOR_SHIELD_STOWED) !== 0 } : {}),
         townArmed: (frame.flags & ACTOR_TOWN_ARMED) !== 0,

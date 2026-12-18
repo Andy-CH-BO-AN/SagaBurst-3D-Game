@@ -360,6 +360,8 @@ export interface NpcPuppetFrame {
   draw: number
   hp: number
   dead: boolean
+  /** The peer's battle-formation shield pose (testudo roof, crouched front rank), held while the shield is raised. */
+  shieldPose?: BattleShieldPose | null
   /** Players only: weapon/shield put away; undefined keeps the NPC's own equipment visibility. */
   meleeStowed?: boolean
   shieldStowed?: boolean
@@ -1725,6 +1727,9 @@ export class NPC {
   /** Planar presentation speed this frame (feet), for co-op snapshots. */
   get networkMovementSpeed(): number { return this.visualMovementSpeed }
 
+  /** The battle-formation shield pose a peer must show while this shield is raised. */
+  get networkShieldPose(): BattleShieldPose | null { return this.shield.shieldRaised ? this._battleShieldPose() : null }
+
   /** Current weapons, for a peer that must show the same held equipment. */
   get networkEquipment(): { melee: string | null; ranged: string | null; shield: string | null } {
     return { melee: this.meleeWeaponId, ranged: this.rangedWeaponId ?? null, shield: this.selectedShieldId }
@@ -1752,7 +1757,7 @@ export class NPC {
     this.shield.shieldRaised = shieldOn && frame.shieldRaised
     this.shieldCollider.refreshVisibility()
     this.animator.setEquipment(this.isUsingLance && frame.meleeStowed !== true, shieldOn, this.mount?.type as MountedPoseKind | undefined, true)
-    this.animator.setShieldRaised(this.shield.shieldRaised)
+    this.animator.setShieldRaised(this.shield.shieldRaised, frame.shieldPose ?? null)
     this.rig.animation?.setEquipmentState?.({ mounted: this.isMounted })
     if (!this.isMounted) {
       this.group.position.set(frame.x, frame.y, frame.z)
