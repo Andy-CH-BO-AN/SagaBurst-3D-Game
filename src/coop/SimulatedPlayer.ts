@@ -206,6 +206,8 @@ export interface SimulatedPlayerViewPort {
   onArrows(count: number): void
   onMounted?(mount: Mount): void
   onDismounted?(mount: Mount): void
+  /** How far behind the Worker's present the soldiers on screen are, in Worker seconds: the player keeps pace with them. */
+  presentationLag?(): number | undefined
 }
 
 const TELEPORT_DISTANCE = 8
@@ -228,6 +230,9 @@ export class SimulatedPlayerView {
   private arrivalSeconds = .05
   private cancel = false
   private sentHands = ''
+  /** Drawn frames, and those with no step left to play (the body stood still): for tuning. */
+  private frames = 0
+  private starved = 0
   private readonly from = new THREE.Vector3()
   private readonly to = new THREE.Vector3()
   private readonly fromRotation = new THREE.Vector3()
@@ -235,6 +240,7 @@ export class SimulatedPlayerView {
   private readonly unsubscribe: Array<() => void>
 
   constructor(private readonly port: SimulatedPlayerViewPort, private readonly link: CoopSession) {
+    if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { simulatedPlayerView?: SimulatedPlayerView }).simulatedPlayerView = this
     const player = port.player()
     player.simulatedElsewhere = true
     // The Worker's own shot arrives like every other archer's.
@@ -250,6 +256,12 @@ export class SimulatedPlayerView {
       this.queue.push(step)
       if (this.queue.length > MAX_BACKLOG_STEPS) { this.queue.splice(0, this.queue.length - 2); this.remaining = null }
     })]
+  }
+
+  /** DEV console (`simulatedPlayerView.playbackStats()`): how the playback keeps up; `starvedShare` near 0 is smooth. */
+  playbackStats(): Record<string, number> {
+    return { pace: this.stepSeconds / this.arrivalSeconds, stepSeconds: this.stepSeconds, arrivalMs: this.arrivalSeconds * 1000,
+      queued: this.queue.length, frames: this.frames, starvedShare: this.frames ? this.starved / this.frames : 0 }
   }
 
   /** The page's menus took the mouse: the Worker drops the action under way too. */
@@ -281,8 +293,12 @@ export class SimulatedPlayerView {
     for (let i = this.remaining === null ? 0 : 1; i < this.queue.length; i++) pending += this.queue[i].dt
     const pace = this.stepSeconds / this.arrivalSeconds
     const backlog = pending + Math.min(this.arrivalSeconds, (performance.now() - this.lastArrival) / 1000) * pace
-    const lean = THREE.MathUtils.clamp(backlog / Math.max(1e-3, this.stepSeconds) - BUFFERED_STEPS, -.4, 3)
+    // Kept as far behind the Worker as the soldiers around it, so its blade meets them where they are drawn.
+    const target = Math.max(this.stepSeconds, this.port.presentationLag?.() ?? BUFFERED_STEPS * this.stepSeconds)
+    const lean = THREE.MathUtils.clamp((backlog - target) / Math.max(1e-3, this.stepSeconds), -.4, 3)
     let advance = Math.min(pending, dt * pace * (1 + lean * .4))
+    this.frames++
+    if (pending <= 1e-6) this.starved++
     while (this.queue.length && !player.dead) {
       const step = this.queue[0]
       if (this.remaining === null) { this.remaining = step.dt; this.prepare(step) }

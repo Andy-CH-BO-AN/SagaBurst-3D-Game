@@ -554,6 +554,7 @@ export class Game {
       hpBar: this.hpBar, staminaBar: this.staminaBar, onArrows: count => this.quiverUI.setArrowCount(count),
       onMounted: mount => this._showMounted(mount),
       onDismounted: mount => { if (!mount.dead && !mount.disposed) this._aimTargetRegistry.registerMount(mount) },
+      presentationLag: () => guest.presentationLag,
     }, link)
     showPlayerFeedback(link, this.soundManager, this.damageNumbers, () => this.player, {
       event: event => { this.combatEvents.emit(event); playAppliedPunchHit(event, this.soundManager, 0, true) },
@@ -6535,12 +6536,17 @@ export class Game {
     this._updatePlayerInputOwnership()
 
     // Camera update based on controlMode / studio
+    let followAfterPlayback = false
     if (this.modelStudio?.updateControls()) {
       // Studio orbit controls own the camera.
     } else if (this.gameRelayHost?.applyCamera(this.camera)) {
       // The page's camera, so culling matches what its player sees.
     } else if (this.controlMode === 'spectator') {
       this.spectatorController.update(this.input, dt)
+    } else if (this.simulatedView) {
+      // The played-back player moves below; the camera follows it there.
+      this.thirdPersonCamera.steer(this.input, dt)
+      followAfterPlayback = true
     } else {
       this.thirdPersonCamera.update(this.input, dt, this.obstacles)
     }
@@ -6570,6 +6576,7 @@ export class Game {
     if (this.simulatedView) {
       this.simulatedView.send(this.input, this.thirdPersonCamera, cameraAimPoint, this.controlMode === 'player' && !this.equipmentUI.visible)
       this.simulatedView.update(dt)
+      if (followAfterPlayback) this.thirdPersonCamera.follow(dt, this.obstacles)
     }
     const step = this.simulatedPlayer && !this.player.dead ? this.simulatedPlayer.begin(dt, mayFight)
       : { input: this.input, yaw: currentYaw, aim: cameraAimPoint, active: mayFight }
