@@ -36,8 +36,10 @@ interface PlayerControls {
   cancel?: boolean
   steering?: { yaw: number; pitch: number }
   riderYaw?: number
-  /** Only when it changed. */
+  /** Only when the page's player changed them, and never before the Worker's own arrived. */
   hands?: HandState
+  /** Once: the page now holds the Worker's hands. */
+  handsSynced?: true
 }
 
 /** Worker → page, every simulation step. */
@@ -65,6 +67,8 @@ interface PlayerStep {
   mount?: { id: number; position: Vec3; rotation: Vec3; hp: number; armor: number; flight?: EagleFlightSnapshot }
   /** What E would do now. */
   prompt?: string
+  /** The Worker's hands: on every step until the page has them, then when they change. */
+  hands?: HandState
 }
 
 /** What the page's player reached for; a scene whose E does one thing sends nothing more. */
@@ -132,6 +136,9 @@ export class SimulatedPlayerHost {
   private pressed: PlayerActions | null = null
   private cancel = false
   private readonly interactions: Array<PlayerInteraction | undefined> = []
+  /** The page entered with whatever its own copy held; the Worker's mission start is the truth until the page has it. */
+  private handsSynced = false
+  private handsKey = ''
   private step: Pick<PlayerStep, 'dt' | 'actions' | 'yaw' | 'ready' | 'cancel' | 'steering' | 'riderYaw'> & { aim: Vec3 } | null = null
   private readonly unsubscribe: Array<() => void>
 
@@ -141,7 +148,11 @@ export class SimulatedPlayerHost {
         const controls = message.c as PlayerControls
         this.pressed = mergeActions(this.pressed, controls.actions)
         this.cancel ||= controls.cancel === true
-        if (controls.hands) this.port.inventory().adoptHandState(controls.hands)
+        if (controls.handsSynced) this.handsSynced = true
+        if (controls.hands) {
+          this.port.inventory().adoptHandState(controls.hands)
+          this.handsKey = JSON.stringify(controls.hands)
+        }
         this.latest = controls
       }),
       link.on('playerInteract', message => { this.interactions.push(message.what as PlayerInteraction | undefined) }),
@@ -169,6 +180,9 @@ export class SimulatedPlayerHost {
   /** Call once the whole step is settled: hits, pushes and deaths included. */
   end(): void {
     const player = this.port.player(), mount = player.isMounted ? player.currentMount : null
+    const hands = this.port.inventory().handState, handsKey = JSON.stringify(hands)
+    const sendHands = !this.handsSynced || handsKey !== this.handsKey
+    this.handsKey = handsKey
     const step: PlayerStep = {
       ...(this.step ?? { dt: 0, actions: IDLE_ACTIONS as PlayerActions, yaw: this.latest?.yaw ?? 0, aim: vec(this.aim), ready: false }),
       position: vec(player.position), facing: player.facingYaw, action: player.combatAnimationAction,
@@ -179,6 +193,7 @@ export class SimulatedPlayerHost {
         rotation: [mount.group.rotation.x, mount.group.rotation.y, mount.group.rotation.z] as Vec3,
         hp: mount.currentHp, armor: mount.armorImpactRemaining, ...(mount.flight ? { flight: mount.flight.snapshot() } : {}) } } : {}),
       prompt: this.port.prompt?.(),
+      ...(sendHands ? { hands } : {}),
     }
     this.step = null
     this.link.send({ t: 'playerStep', s: step })
@@ -229,7 +244,9 @@ export class SimulatedPlayerView {
   private stepSeconds = .05
   private arrivalSeconds = .05
   private cancel = false
-  private sentHands = ''
+  /** Null until the Worker's hands arrive: until then the page's own copy says nothing about the mission's start. */
+  private sentHands: string | null = null
+  private handsSynced = false
   /** Drawn frames, and those with no step left to play (the body stood still): for tuning. */
   private frames = 0
   private starved = 0
@@ -253,6 +270,11 @@ export class SimulatedPlayerView {
         this.stepSeconds += (step.dt - this.stepSeconds) * .1
       }
       this.lastArrival = now
+      if (step.hands) {
+        const inventory = this.port.inventory()
+        inventory.adoptHandState(step.hands)
+        this.sentHands = JSON.stringify(inventory.handState)
+      }
       this.queue.push(step)
       if (this.queue.length > MAX_BACKLOG_STEPS) { this.queue.splice(0, this.queue.length - 2); this.remaining = null }
     })]
@@ -278,10 +300,11 @@ export class SimulatedPlayerView {
       ...(this.cancel ? { cancel: true } : {}),
       ...(steering ? { steering: { yaw: steering.yaw, pitch: steering.pitch } } : {}),
       ...(riderYaw !== null ? { riderYaw } : {}),
-      ...(key !== this.sentHands ? { hands } : {}),
+      ...(this.sentHands !== null && key !== this.sentHands ? { hands } : {}),
+      ...(this.sentHands !== null && !this.handsSynced ? { handsSynced: true as const } : {}),
     }
     this.cancel = false
-    this.sentHands = key
+    if (this.sentHands !== null) { this.sentHands = key; this.handsSynced = true }
     this.link.send({ t: 'playerControls', c: controls })
   }
 

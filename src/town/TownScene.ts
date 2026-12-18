@@ -446,6 +446,9 @@ export class TownScene {
   private commandRosterMissionId?: string
   private raceClockDt = 0
   private readonly preparationClock = new ActiveMissionClock()
+  /** The four-gate countdown waits for the player's first click into the game (the page's, in a Worker battle). */
+  private playerEntered = false
+  private playerEntrySent = false
   private readonly devSkipPreparation = import.meta.env.DEV && new URLSearchParams(location.search).has('skipprep')
   private captainPatrol?: CaptainPatrolCommandController
   private readonly commandActors: NPC[] = []
@@ -1483,6 +1486,7 @@ export class TownScene {
         missionBanner: () => this.relayedMissionBanner(),
         finaleHud: () => this.relayedFinaleHud(),
         startBattle: () => { if (this.defense instanceof CommanderFourGateDefenseController) this.defense.skipPreparation() },
+        playerEntered: () => { this.playerEntered = true },
         hasActiveMission: () => this.hasActiveCareerMission(),
         settledResult: () => this.relayedMissionResult(),
         saveManual: () => this.saveRelayedMissionManually(),
@@ -5946,7 +5950,7 @@ export class TownScene {
     if (this.player.dead) this.player.update(dt, this.input, this.orbit.cameraYaw, this.orbit.getAimPoint(new THREE.Vector3()), this.player.currentMount?.isFlyingMount ? this.world.airspaceObstacles : this.world.obstacles, this.stamina, this.quiver, sound, this.inventory, this.skills.getRangedMultiplier())
     const preparationElapsed = this.preparationClock.advance(time,
       !document.hidden && document.hasFocus() && !this.panel && !this.equipment.visible
-      && !this.result && !this.spawnErrorShown && !this.deploymentFailed && this.deploymentReady)
+      && !this.result && !this.spawnErrorShown && !this.deploymentFailed && this.deploymentReady && this.playerEntered)
     if (this.defense instanceof CommanderFourGateDefenseController) {
       // DEV `&skipprep`: the first counted frame consumes the countdown; afterwards remaining is 0,
       // so released combat still advances by the real frame time.
@@ -6266,6 +6270,9 @@ export class TownScene {
     // Browsers may consume Escape while releasing pointer lock, without a keydown.
     if (released) this.openPauseMenu()
     const unlocked = !locked && !location.search.includes('nolock')
+    // A Worker battle's simulation has no pointer of its own: its page says when the player came in.
+    if (!unlocked && !this.commandRelay) this.playerEntered = true
+    if (this.playerEntered && this.relayedArmy && !this.playerEntrySent) { this.playerEntrySent = true; this.relayedArmy.playerEntered() }
     this.pointerPrompt.style.display = unlocked && !this.panel && !this.equipment.visible ? '' : 'none'
   }
 }
