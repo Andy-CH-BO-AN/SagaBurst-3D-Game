@@ -17,6 +17,7 @@ import {
   CAPTAIN_FOUR_GATE_DEFENSE_ID,
   evaluateFourGateObjective,
   FOUR_GATE_HALL_SQUAD,
+  fourGateEntryMount,
   SOLDIER_FOUR_GATE_DEFENSE_ID,
   TIERED_FOUR_GATE_OBJECTIVES,
   VETERAN_FOUR_GATE_DEFENSE_ID,
@@ -28,6 +29,7 @@ import { CombatEventStream, type CombatActorRef, type CombatEvent } from '../../
 import { Faction } from '../../src/combat/CombatFaction'
 import { NavigationWorld } from '../../src/navigation/NavigationWorld'
 import { MemoryStorage } from '../helpers/memoryStorage'
+import { createFourGateDefenseProfile } from '../helpers/commanderFourGateDefenseFixture'
 
 function commander(faction: 'roman' | 'viking' = 'roman'): CareerProfile {
   const profile = createCareerProfile(faction)
@@ -381,6 +383,22 @@ describe('Commander VI Six Feline Cavalry', () => {
     expect(clearCareerMission(victory.profile, restored.id).activeMission).toBeUndefined()
     const failure = claimCareerMission(loaded, restored.id, 'failure', { ...zeroStats, survived: false })
     expect(failure.profile.activeMission?.result?.outcome).toBe('failure')
+  })
+
+  it('rides the Commander and the reserve cavalry into a fresh four-gate battle on their own mount, every other squad on foot', () => {
+    const ride = (profile: CareerProfile, squad?: number, saved = false) => {
+      const next = structuredClone(profile)
+      next.inventory!.quantities.horse = 1; next.ownedMounts = ['horse']; next.selectedMountId = 'horse'
+      const state = next.activeMission!.fourGateDefense!
+      if (squad === undefined) delete state.assignedSquadId; else state.assignedSquadId = squad
+      if (!saved) delete state.player
+      return fourGateEntryMount(next)
+    }
+    const commander = createFourGateDefenseProfile('PREPARING')
+    expect(ride(commander)).toBe('horse')
+    expect(ride(commander, FOUR_GATE_RESERVE_SQUAD)).toBe('horse')
+    expect(ride(commander, FOUR_GATE_HALL_SQUAD)).toBeUndefined()
+    expect(ride(commander, undefined, true)).toBeUndefined()
   })
 
   it('persists tiered four-gate assignments with rank-scoped squad rules, mount gating, fail-closed parsing, and separate tier victory tracking', () => {

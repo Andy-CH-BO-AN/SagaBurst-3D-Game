@@ -43,7 +43,7 @@ import { type CareerMissionOutcome, type CareerMissionResult } from '../career/C
 import { CAREER_MOUNT_INTERACTION_DISTANCE, CareerMountController, careerMountType } from '../career/CareerMountController'
 import { stageOfficialCommandOrder } from '../career/CareerOfficialCommandOrder'
 import { createCareerOutpostLaunch } from '../career/CareerOutpostLaunch'
-import { acceptCareerOutpost, acceptCareerOutpostRelief, resolveCareerReliefMount, type CareerOutpostStageId } from '../career/CareerOutpostMission'
+import { acceptCareerOutpost, acceptCareerOutpostRelief, type CareerOutpostStageId } from '../career/CareerOutpostMission'
 import { canRecruitPersonalSquad, PERSONAL_RECRUIT_DIALOGUE, personalMemberRefund, personalSquadGreeting, recruitPersonalSquadMembers, sellPersonalSquadMembers, upgradePersonalSquadSkills, type PersonalSkillUpgradeRequest } from '../career/CareerPersonalSquad'
 import { formatPersonalSkillXp, normalizePersonalSkills, upgradeablePersonalSkills } from '../career/PersonalSquadSkills'
 import { appendPersonalSkillRows, personalSkillUpgradeTotals } from './TownPersonalSkills'
@@ -77,7 +77,7 @@ import { canStartCareerTutorial } from '../career/CareerTutorial'
 import { createCareerVeteranOutpostLaunch } from '../career/CareerVeteranOutpost'
 import { acceptCaptainCavalryCommand, acceptCavalrySweep, CAVALRY_SWEEP_BANDITS, SWEEP_YAW, sweepPlayerSpawn } from '../career/CavalrySweep'
 import { commanderFourGateGroundResidents, commanderFourGateHeroAssetIds, commanderFourGateMissionSquads, fourGateFootLoadout, fourGateHallCivilianLoadout, fourGateReserveOfficerShield, fourGateReserveTrooperLoadout, FOUR_GATE_RESERVE_SQUAD } from '../career/CommanderFourGateDefenseRoster'
-import { acceptTieredFourGateDefenseMission, getFourGateSquadOptionAvailability, type FourGateDefenseSquadId, type TieredFourGateDefenseId } from '../career/FourGateSiegeAssignment'
+import { acceptTieredFourGateDefenseMission, fourGateEntryMount, getFourGateSquadOptionAvailability, type FourGateDefenseSquadId, type TieredFourGateDefenseId } from '../career/FourGateSiegeAssignment'
 import { fourGateScenePopulation } from './FourGateScenePopulation'
 import { CommanderFourGateDefenseController } from '../career/CommanderFourGateDefenseController'
 import { TOWN_PERSONAL_CRITICAL_MIN_SECONDS, townPersonalCheckpointDue } from './TownPersonalCheckpointCadence'
@@ -4073,11 +4073,8 @@ export class TownScene {
         || active.kind === 'commander-decapitation') {
         if (!active.result && !active.playerDead && !active.mountState && profile.selectedMountId) this.careerMounts.activate(profile.selectedMountId)
       }
-      if (active.kind === 'commander-four-gate-defense' && !active.result && !active.playerDead
-        && !active.fourGateDefense?.player && active.fourGateDefense?.assignedSquadId === FOUR_GATE_RESERVE_SQUAD && !this.player.currentMount) {
-        const reliefMount = resolveCareerReliefMount(profile)
-        if (reliefMount) this.careerMounts.activate(reliefMount)
-      }
+      const fourGateMount = this.player.currentMount ? undefined : fourGateEntryMount(profile)
+      if (fourGateMount) this.careerMounts.activate(fourGateMount)
       if (this.defense instanceof CommanderTownMissionController || this.defense instanceof CommanderFourGateDefenseController) this.defense.preparePlayerDeployment()
       if (siegeAnchor && this.player.currentMount && !this.player.currentMount.isFlyingMount) {
         const mount = this.player.currentMount
