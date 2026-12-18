@@ -9,8 +9,11 @@ import {
 import type * as THREE from 'three'
 import {
   getTerrainHeight,
+  getWalkRampHeight,
   PLAYABLE_WORLD_BOUND,
+  WALK_SURFACE_STEP_UP,
   type ObstacleData,
+  type WalkRampSurface,
 } from '../world/Terrain'
 import { OutpostLayeredNavigation } from './OutpostLayeredNavigation'
 import type { OutpostWalkwayLayout } from '../campaign/CampaignOutpostWalkways'
@@ -43,6 +46,8 @@ export const NAV_SHARED_PATH_CACHE_LIMIT = 2048
 export const NAV_ESCAPE_RADIUS_CELLS = 6
 /** Solids lower than this above the ground at the walker stand in its way. */
 const NAV_ESCAPE_BODY_HEIGHT = 1.8
+/** Spacing of the height samples a straight escape line takes across walk surfaces. */
+const NAV_ESCAPE_LEDGE_STEP = .25
 const SOLID_FOOTPRINT_CELL_SIZE = 8
 const SOLID_CELL_OFFSET = 0x2000000
 const SOLID_CELL_SPAN = 0x4000000
@@ -79,6 +84,11 @@ export class NavigationWorld {
   private solidFootprintSeen = new Uint32Array(0)
   private solidFootprintStamp = 0
   private readonly escapeCandidates: { x: number; z: number; distSq: number }[] = []
+  private walkLedges: readonly WalkRampSurface[] = []
+  private walkLedgeBoxes: readonly THREE.Box3[] = []
+  private readonly walkLedgeCells = new Map<number, number[]>()
+  private walkLedgeSeen = new Uint32Array(0)
+  private walkLedgeStamp = 0
   townNav: TownLayeredNavigation | null = null
   setTownRamparts(layout: TownRampartLayout): void { this.townNav = new TownLayeredNavigation(layout, (a, b) => this.areConnected(a, b)) }
 
@@ -213,6 +223,7 @@ export class NavigationWorld {
         }
       }
     }
+    this.indexWalkLedges(obstacles)
     for (const obstacle of obstacles) {
       if (obstacle.navigationPassable) continue
       const box = obstacle.navigationBox ?? obstacle.box
@@ -251,7 +262,7 @@ export class NavigationWorld {
 
   private computePath(startPosition: { x: number; z: number }, goalPosition: { x: number; z: number }): NavigationPathQueryResult {
     const startCell = this.snapCell(startPosition, 2)
-    const goalCell = this.snapCell(goalPosition, 3)
+    const goalCell = this.snapCell(goalPosition, 3, true)
     if (!startCell || !goalCell) return { status: 'unreachable' }
 
     const startComponent = this._componentId(startCell)
@@ -301,7 +312,7 @@ export class NavigationWorld {
     goalPosition: { x: number; z: number },
   ): boolean {
     const startCell = this.snapCell(startPosition, 2)
-    const goalCell = this.snapCell(goalPosition, 3)
+    const goalCell = this.snapCell(goalPosition, 3, true)
     if (!startCell || !goalCell) return false
 
     const startComponent = this._componentId(startCell)
@@ -316,20 +327,34 @@ export class NavigationWorld {
   }
 
   /**
+   * True when a walker whose feet are at `from.y` cannot walk straight to `to` because a walk
+   * surface (ramp, floor slab, rampart deck) on the way stands higher than it can step up.
+   * Dropping off a surface is not blocked; climbing its raised side is.
+   */
+  ledgeBlocksStep(from: { x: number; y: number; z: number }, to: { x: number; z: number }): boolean {
+    return this.ledgeBetween(from.x, from.z, to.x, to.z, from.y)
+  }
+
+  /**
    * The cell a position routes from or to. A position on a sealed cell (a nav-only band, or a
    * coarse cell a wall overlaps) takes the nearest walkable cell it can reach in a straight line
    * without crossing a solid, so it neither freezes on open ground nor snaps through a wall.
    * Only when no such cell is near does it fall back to the plain nearest walkable cell.
    */
-  private snapCell(position: { x: number; z: number }, radiusCells: number): NavigationCell | null {
+  private snapCell(position: { x: number; z: number }, radiusCells: number, goal = false): NavigationCell | null {
     const grid = this.grid
     const origin = grid.worldToCell(position)
     if (!origin) return null
     if (!grid.isBlocked(origin)) return origin
-    return this.openGroundCell(position, origin) ?? grid.findNearestWalkableCell(position, radiusCells)
+    return this.openGroundCell(position, origin, goal) ?? grid.findNearestWalkableCell(position, radiusCells)
   }
 
-  private openGroundCell(position: { x: number; z: number }, origin: NavigationCell): NavigationCell | null {
+  /**
+   * A start walks from `position` to the chosen cell, a goal from the cell to `position`: either
+   * way the straight line must not climb a walk surface's raised side, or a walker beside a ramp
+   * routes onto the ramp (or toward a goal up on it) through that side and stays pressed against it.
+   */
+  private openGroundCell(position: { x: number; z: number }, origin: NavigationCell, goal = false): NavigationCell | null {
     const grid = this.grid, candidates = this.escapeCandidates, reach = NAV_ESCAPE_RADIUS_CELLS
     candidates.length = 0
     for (let z = Math.max(0, origin.z - reach); z <= Math.min(grid.height - 1, origin.z + reach); z++) {
@@ -342,11 +367,98 @@ export class NavigationWorld {
     if (!candidates.length) return null
     candidates.sort((a, b) => a.distSq - b.distSq || a.z - b.z || a.x - b.x)
     const ground = getTerrainHeight(position.x, position.z)
+    const stand = goal ? 0 : this.standHeight(position, ground)
     for (const candidate of candidates) {
       const toX = grid.minX + (candidate.x + .5) * grid.cellSize, toZ = grid.minZ + (candidate.z + .5) * grid.cellSize
-      if (!this.solidBetween(position.x, position.z, toX, toZ, ground)) return { x: candidate.x, z: candidate.z }
+      if (this.solidBetween(position.x, position.z, toX, toZ, ground)) continue
+      if (goal
+        ? this.ledgeBetween(toX, toZ, position.x, position.z, this.standHeight({ x: toX, z: toZ }, getTerrainHeight(toX, toZ)))
+        : this.ledgeBetween(position.x, position.z, toX, toZ, stand)) continue
+      return { x: candidate.x, z: candidate.z }
     }
     return null
+  }
+
+  private indexWalkLedges(obstacles: readonly ObstacleData[]): void {
+    const ledges: WalkRampSurface[] = [], boxes: THREE.Box3[] = []
+    this.walkLedgeCells.clear()
+    const inv = 1 / SOLID_FOOTPRINT_CELL_SIZE
+    for (const obstacle of obstacles) {
+      const surface = obstacle.walkSurface
+      if (!surface) continue
+      const index = ledges.push(surface) - 1
+      const box = obstacle.box
+      boxes.push(box)
+      for (let cx = Math.floor(box.min.x * inv); cx <= Math.floor(box.max.x * inv); cx++) {
+        for (let cz = Math.floor(box.min.z * inv); cz <= Math.floor(box.max.z * inv); cz++) {
+          const key = packSolidCellKey(cx, cz)
+          let cell = this.walkLedgeCells.get(key)
+          if (!cell) {
+            cell = []
+            this.walkLedgeCells.set(key, cell)
+          }
+          cell.push(index)
+        }
+      }
+    }
+    this.walkLedges = ledges
+    this.walkLedgeBoxes = boxes
+    if (this.walkLedgeSeen.length < ledges.length) this.walkLedgeSeen = new Uint32Array(Math.max(ledges.length, 64))
+    this.walkLedgeStamp = 0
+  }
+
+  /** Feet height of a walker: its own y when given, else the highest walk surface or ground under it. */
+  private standHeight(position: { x: number; z: number; y?: number }, ground: number): number {
+    if (typeof position.y === 'number' && Number.isFinite(position.y)) return position.y
+    const cell = this.walkLedgeCells.get(packSolidCellKey(
+      Math.floor(position.x / SOLID_FOOTPRINT_CELL_SIZE), Math.floor(position.z / SOLID_FOOTPRINT_CELL_SIZE)))
+    let stand = ground
+    if (cell) for (const index of cell) {
+      const height = getWalkRampHeight(this.walkLedges[index], position.x, position.z)
+      if (height !== null && height > stand) stand = height
+    }
+    return stand
+  }
+
+  /**
+   * True when a straight line from a walker standing at `stand` meets a walk surface (ramp,
+   * floor slab, rampart deck) too high to step onto: the raised side of a ramp is a ledge, not
+   * open ground, even though the surface itself is walkable from its low end.
+   */
+  private ledgeBetween(ax: number, az: number, bx: number, bz: number, stand: number): boolean {
+    if (this.walkLedges.length === 0) return false
+    const length = Math.hypot(bx - ax, bz - az)
+    if (length === 0) return false
+    const limit = stand + WALK_SURFACE_STEP_UP
+    const steps = Math.max(1, Math.ceil(length / NAV_ESCAPE_LEDGE_STEP))
+    const minX = Math.min(ax, bx), maxX = Math.max(ax, bx), minZ = Math.min(az, bz), maxZ = Math.max(az, bz)
+    const inv = 1 / SOLID_FOOTPRINT_CELL_SIZE
+    this.walkLedgeStamp++
+    if (this.walkLedgeStamp === 0) {
+      this.walkLedgeSeen.fill(0)
+      this.walkLedgeStamp = 1
+    }
+    const stamp = this.walkLedgeStamp, seen = this.walkLedgeSeen
+    for (let cx = Math.floor(minX * inv); cx <= Math.floor(maxX * inv); cx++) {
+      for (let cz = Math.floor(minZ * inv); cz <= Math.floor(maxZ * inv); cz++) {
+        const cell = this.walkLedgeCells.get(packSolidCellKey(cx, cz))
+        if (!cell) continue
+        for (let k = 0; k < cell.length; k++) {
+          const index = cell[k]
+          if (seen[index] === stamp) continue
+          seen[index] = stamp
+          const box = this.walkLedgeBoxes[index]
+          if (box.max.y <= limit || box.max.x < minX || box.min.x > maxX || box.max.z < minZ || box.min.z > maxZ) continue
+          const surface = this.walkLedges[index]
+          for (let i = 1; i <= steps; i++) {
+            const t = i / steps
+            const height = getWalkRampHeight(surface, ax + (bx - ax) * t, az + (bz - az) * t)
+            if (height !== null && height > limit) return true
+          }
+        }
+      }
+    }
+    return false
   }
 
   private solidBetween(ax: number, az: number, bx: number, bz: number, ground: number): boolean {

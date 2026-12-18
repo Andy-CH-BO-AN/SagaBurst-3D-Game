@@ -6,8 +6,12 @@ import {
   NavigationWorld,
 } from '../../src/navigation/NavigationWorld'
 import {
-  type ObstacleData
+  getTerrainHeight,
+  getWalkRampHeight,
+  type ObstacleData,
+  type WalkRampSurface,
 } from '../../src/world/Terrain'
+import { rampNavigationSides } from '../../src/town/TownRamparts'
 import { markObstacleTopologyChanged } from '../../src/world/ObstacleTopology'
 
 function obstacle(
@@ -23,6 +27,19 @@ function obstacle(
     ),
     isBarricade: true,
   }
+}
+
+/** A raised entrance as Town builds one: a ramp up to a landing against a wall, its sides sealed for navigation only. */
+function raisedEntrance(): { obstacles: ObstacleData[]; surface: WalkRampSurface; ground: number } {
+  const ground = getTerrainHeight(0, 5)
+  const surface: WalkRampSurface = { startX: 0, startZ: 12, dirX: 0, dirZ: -1, halfWidth: 4.2, length: 8, landing: 6, startY: ground, topY: ground + 3 }
+  const box = new THREE.Box3(new THREE.Vector3(-4.2, ground - 1, -2), new THREE.Vector3(4.2, ground + 3, 12))
+  const wall = new THREE.Box3(new THREE.Vector3(-8, ground - 1, -4), new THREE.Vector3(8, ground + 5, -2))
+  return { surface, ground, obstacles: [
+    { box, walkSurface: surface, solidBelow: box.min.y, isBarricade: false, navigationPassable: true },
+    ...rampNavigationSides(surface),
+    { box: wall, isBarricade: false },
+  ] }
 }
 
 describe('NavigationWorld', () => {
@@ -138,6 +155,17 @@ describe('NavigationWorld', () => {
     expect(query(-8, waiting)).toBe('path')
   })
 
+  it('routes a goal standing in a ramp side seal to the ramp, not to the ground below its raised side', () => {
+    const { obstacles, surface } = raisedEntrance()
+    const world = new NavigationWorld({ minX: -30, maxX: 30, minZ: -30, maxZ: 40, cellSize: 2 })
+    world.rebuild(obstacles)
+    world.beginFrame()
+    const goal = new THREE.Vector3(4.1, getWalkRampHeight(surface, 4.1, 3)!, 3)
+    const result = world.queryPath(new THREE.Vector3(12, getTerrainHeight(12, 20), 20), goal)
+    expect(result.status).toBe('path')
+    const last = world.grid.cellToWorld(result.status === 'path' ? result.path.at(-1)! : { x: 0, z: 0 })
+    expect(getWalkRampHeight(surface, last.x, last.z)).not.toBeNull()
+  })
 })
 
 it('updates one deferred owner to its latest destination and searches it first on rebuilt topology', () => {

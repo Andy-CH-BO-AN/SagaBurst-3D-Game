@@ -3,7 +3,8 @@ import { searchesPerFrame } from '../helpers/navigationBudget'
 import { describe, expect, it } from 'vitest'
 import { NavigationPathFollower } from '../../src/navigation/NavigationPathFollower'
 import { NavigationWorld } from '../../src/navigation/NavigationWorld'
-import { type ObstacleData } from '../../src/world/Terrain'
+import { getTerrainHeight, getWalkRampHeight, type ObstacleData, type WalkRampSurface } from '../../src/world/Terrain'
+import { rampNavigationSides } from '../../src/town/TownRamparts'
 
 function obstacle(
   minX: number,
@@ -18,6 +19,19 @@ function obstacle(
     ),
     isBarricade: true,
   }
+}
+
+/** A raised entrance as Town builds one: a ramp up to a landing against a wall, its sides sealed for navigation only. */
+function raisedEntrance(): { obstacles: ObstacleData[]; surface: WalkRampSurface; ground: number } {
+  const ground = getTerrainHeight(0, 5)
+  const surface: WalkRampSurface = { startX: 0, startZ: 12, dirX: 0, dirZ: -1, halfWidth: 4.2, length: 8, landing: 6, startY: ground, topY: ground + 3 }
+  const box = new THREE.Box3(new THREE.Vector3(-4.2, ground - 1, -2), new THREE.Vector3(4.2, ground + 3, 12))
+  const wall = new THREE.Box3(new THREE.Vector3(-8, ground - 1, -4), new THREE.Vector3(8, ground + 5, -2))
+  return { surface, ground, obstacles: [
+    { box, walkSurface: surface, solidBelow: box.min.y, isBarricade: false, navigationPassable: true },
+    ...rampNavigationSides(surface),
+    { box: wall, isBarricade: false },
+  ] }
 }
 
 describe('NavigationPathFollower', () => {
@@ -86,5 +100,24 @@ describe('NavigationPathFollower', () => {
     world.beginFrame()
 
     expect(follower.resolveMoveTarget(start, goal, world, true, out)).toBe('pending')
+  })
+
+  it('plans again from the ground after a walker is pushed off a ramp side, instead of steering into the raised side', () => {
+    const { obstacles, surface, ground } = raisedEntrance()
+    const world = new NavigationWorld({ minX: -30, maxX: 30, minZ: -30, maxZ: 40, cellSize: 2 })
+    world.rebuild(obstacles)
+    world.beginFrame()
+    const follower = new NavigationPathFollower()
+    const out = new THREE.Vector3()
+    const goal = new THREE.Vector3(0, ground + 3, 0)
+    const walker = new THREE.Vector3(0, getWalkRampHeight(surface, 0, 9)!, 9)
+    expect(follower.resolveMoveTarget(walker, goal, world, true, out)).toBe('path')
+
+    // Crowding shoves it over the side near the high end; it lands on the ground beside the ramp.
+    walker.set(5, getTerrainHeight(5, 3), 3)
+    world.beginFrame()
+    expect(follower.resolveMoveTarget(walker, goal, world, true, out)).toBe('path')
+    const height = getWalkRampHeight(surface, out.x, out.z)
+    expect(height === null || height <= walker.y + .75).toBe(true)
   })
 })
