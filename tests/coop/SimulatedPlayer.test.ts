@@ -1,7 +1,11 @@
 import * as THREE from 'three'
 import { expect, it } from 'vitest'
 import type { CoopMessage, CoopSession } from '../../src/coop/CoopLink'
-import { SimulatedPlayerHost, SimulatedPlayerView } from '../../src/coop/SimulatedPlayer'
+import { PlayerFeedbackRelay, showPlayerFeedback, SimulatedPlayerHost, SimulatedPlayerView } from '../../src/coop/SimulatedPlayer'
+import type { SoundManager } from '../../src/audio/SoundManager'
+import type { CombatEvent } from '../../src/combat/CombatAttribution'
+import { Faction } from '../../src/combat/CombatFaction'
+import type { DamageNumbers } from '../../src/ui/DamageNumbers'
 import type { Player } from '../../src/player/Player'
 import type { PlayerInput } from '../../src/player/PlayerInput'
 import type { HandState, InventoryManager } from '../../src/rpg/InventoryManager'
@@ -60,4 +64,36 @@ it('the page enters with the hands the Worker drew for the mission, not its own 
   host.begin(.05, true); host.end()
   expect([worker.handState, page.handState]).toEqual([hands(true), hands(true)])
   expect((sent.at(-1) as unknown as { s: { hands?: HandState } }).s.hands).toBeUndefined()
+})
+
+it("soldiers' blows on each other reach the page once per Worker step, as presentation only", async () => {
+  const sent: CoopMessage[] = []
+  const worker = { send: (message: CoopMessage) => sent.push(message) } as unknown as CoopSession
+  const sounds: unknown[] = []
+  const playSwordHit = (lod?: number, priority?: boolean, at?: { x: number; z: number }) => { sounds.push([lod, priority, at]) }
+  const workerSound = { playSwordHit, playProjectileImpact() {}, playLanceImpact() {}, playHorseImpact() {} } as unknown as SoundManager
+  const relay = new PlayerFeedbackRelay(worker)
+  relay.capture(workerSound, {} as DamageNumbers)
+  const soldier = (id: string) => ({ actorId: id, actorType: 'npc' as const, allegiance: Faction.ENEMY, characterFaction: 'viking' as const })
+  const blow = (source: CombatEvent['source'], targetId: string, targetType: 'npc' | 'player'): CombatEvent => ({
+    type: 'damage_applied', source, target: { targetId, targetType, name: targetId }, method: 'melee', requestedDamage: 20, appliedDamage: 20,
+  })
+  relay.event(blow(soldier('npc-1'), 'npc-2', 'npc'))
+  relay.event(blow(soldier('npc-3'), 'player', 'player'))
+  workerSound.playSwordHit(1, false, { x: 4, z: 5 })
+  workerSound.playSwordHit(2, false, { x: 90, z: 90 })
+  // The player's own wound leaves at once; the rest wait for the step to end, then leave together.
+  expect(sent.map(message => (message.f as { kind: string }).kind)).toEqual(['event'])
+  await Promise.resolve()
+  expect(sent.map(message => (message.f as { kind: string }).kind)).toEqual(['event', 'world'])
+
+  let deliver: (message: CoopMessage) => void = () => {}
+  const page = { on: (_type: string, fn: (message: CoopMessage) => void) => { deliver = fn; return () => {} } } as unknown as CoopSession
+  const counted: CombatEvent[] = [], shown: CombatEvent[] = []
+  sounds.length = 0
+  showPlayerFeedback(page, { playSwordHit } as unknown as SoundManager, {} as DamageNumbers, () => ({}) as Player,
+    { event: event => counted.push(event), world: event => shown.push(event), target() {}, shieldBash() {} })
+  deliver(sent[1])
+  // Never on the page's stats stream; heard where it landed at the Worker's LOD, the LOD 2 one dropped.
+  expect([counted, shown.map(event => event.source.actorId), sounds]).toEqual([[], ['npc-1'], [[1, false, { x: 4, z: 5 }]]])
 })

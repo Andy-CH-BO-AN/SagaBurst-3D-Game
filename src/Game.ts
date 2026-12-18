@@ -560,6 +560,8 @@ export class Game {
       event: event => { this.combatEvents.emit(event); playAppliedPunchHit(event, this.soundManager, 0, true) },
       target: (name, ratio) => this._showEnemyHud(name, ratio),
       shieldBash: (at, guardBroken) => playShieldBashFeedback(this.soundManager, this.damageNumbers, at, guardBroken ? 'guard-break' : 'shove'),
+      // Soldiers' blows on each other: drawn and heard here, but kept off this page's stats stream.
+      world: event => this.combatFeedback?.handle(event),
     })
   }
 
