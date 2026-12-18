@@ -1286,6 +1286,10 @@ export class TownScene {
       siegeGates: () => this.world.gates,
       // Four-gate barricades: both pages build them in the same order, so the host's breaks reach the guest by index.
       structures: () => new Map(this.world.gateBarricades.map((barricade, index) => [`barricade:${index}`, barricade])),
+      // Buildings and camp tents: only the host's raid and siege rules break them, so the guest's page
+      // (the Worker battle's screen too) takes their HP and redraws the damage and ruins the host shows.
+      syncedStructures: () => new Map(this.world.buildings.map(building => [`building:${building.id}`, building.hp])),
+      onStructuresApplied: () => { this.world.refreshDamage(); this.navigation.sync(this.world.obstacles) },
       // Only for the Worker's own page: a real guest would receive the whole army's description twice.
       reserves: () => this.commandRelay && this.defense instanceof CommanderFourGateDefenseController ? this.defense.reserveAttackers : undefined,
       applyGuestStructureHit: (target, damage, context, attacker) => {

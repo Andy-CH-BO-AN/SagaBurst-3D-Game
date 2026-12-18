@@ -127,6 +127,14 @@ export interface CoopGamePort {
    * on. With the siege vehicles and gates, the guest's hits on them go to the host and HP comes back.
    */
   readonly structures?: () => ReadonlyMap<string, DamageableObstacle>
+  /**
+   * Breakable scenery that only the host's own rules damage (Town buildings, camp tents), by a key
+   * both pages agree on. The guest takes their HP from the host with the structures above, but never
+   * sends a hit at them: its blows on them stay the no-op they were.
+   */
+  readonly syncedStructures?: () => ReadonlyMap<string, DamageableObstacle>
+  /** Guest: the host's structure HP was just applied, so the scene can redraw damage and refresh its navigation. */
+  readonly onStructuresApplied?: () => void
   /** Host: the live mobile siege vehicles (Town four-gate, Outpost assault). */
   readonly siegeRamps?: () => Iterable<MobileSiegeRamp<MobileSiegeRampId>>
   /** Both: the scene's gates by an id both pages share. */
@@ -630,7 +638,7 @@ export class CoopHostMission {
     if (this.snapshotTimer < SNAPSHOT_INTERVAL) return
     this.snapshotTimer %= SNAPSHOT_INTERVAL
     const world = this.worldView()
-    const structures = this.structures()
+    const structures = this.sentStructures()
     const siege = this.siegeWire(SNAPSHOT_INTERVAL)
     const fire = this.fire
     this.fire = []
@@ -922,6 +930,13 @@ export class CoopHostMission {
   /** Every structure a guest may hit, by key: scene structures, siege vehicles and gates. */
   structures(): Map<string, DamageableObstacle> {
     return coopSiegeStructures(this.port.siegeRamps?.() ?? [], this.port.siegeGates?.() ?? new Map(), new Map(this.port.structures?.() ?? []))
+  }
+
+  /** Every structure whose HP reaches the guest: the ones it may hit, then the host-only scenery. */
+  private sentStructures(): Map<string, DamageableObstacle> {
+    const structures = this.structures()
+    for (const [key, structure] of this.port.syncedStructures?.() ?? []) structures.set(key, structure)
+    return structures
   }
 
   /** Push the latest siege ramp & gate wire state to every ready guest immediately (e.g. after KeyG gate toggle). */
@@ -1652,13 +1667,16 @@ export class CoopGuestMission {
   private applyStructures(value: unknown): void {
     if (!Array.isArray(value)) return
     const structures = this.structures()
+    const synced = this.port.syncedStructures?.()
+    let changed = false
     for (const entry of value) {
       if (!Array.isArray(entry) || typeof entry[0] !== 'string' || !Number.isFinite(entry[1])) continue
-      const structure = structures.get(entry[0]), hp = Number(entry[1])
+      const structure = structures.get(entry[0]) ?? synced?.get(entry[0]), hp = Number(entry[1])
       if (!structure || structure.destroyed) continue
-      if (hp <= 0) structure.destroy()
-      else if (hp < structure.currentHp) structure.takeDamage(structure.currentHp - hp)
+      if (hp <= 0) changed = structure.destroy() || changed
+      else if (hp < structure.currentHp) changed = structure.takeDamage(structure.currentHp - hp).appliedDamage > 0 || changed
     }
+    if (changed) this.port.onStructuresApplied?.()
   }
 
   private ignored(targetId: string, targetName: string, hpRatio: number, isMountHit: boolean, damage: number): DamageResult {
