@@ -1305,8 +1305,10 @@ export class Game {
   private previewCampaignGate: CampaignGateController | null = null
   /** Breakable scene structures in build order; co-op host and guest key them by index. */
   private coopStructureObstacles: readonly DamageableObstacle[] = []
-  /** Falling rain on a rainy field battle; the page reload on leaving the battle frees it. */
+  /** Falling rain on a rainy field or town-map battle; the page reload on leaving the battle frees it. */
   private rain: RainEffect | null = null
+  /** Town maps hide the rain while the camera is inside a walled building. */
+  private rainShelter: ((point: THREE.Vector3) => boolean) | null = null
   /** Photo mode freezes the battle and flies the free camera with every HUD layer hidden. */
   private photoMode = false
   private photoModeFromSpectator = false
@@ -1787,7 +1789,15 @@ export class Game {
       setActiveWeather(null)
       const townFaction = isRomanTownBattle ? 'roman' : 'viking'
       await preloadArchitectureStatues()
-      const townWorld = new TownWorld(townFaction, this.scene, Faction.TOWN)
+      // A town map shows the battle's weather as a look only, like the Career Town (`TownSky`).
+      const skyQuery = import.meta.env.DEV ? startupQuery.get('sky') : null
+      const townSky: SkyPreset = SKY_PRESETS.includes(skyQuery as SkyPreset) ? skyQuery as SkyPreset
+        : SKY_PRESETS[Math.floor(Math.random() * SKY_PRESETS.length)]
+      const townWorld = new TownWorld(townFaction, this.scene, Faction.TOWN, { sky: townSky })
+      if (townSky === 'rain') {
+        this.rain = new RainEffect(this.scene)
+        this.rainShelter = point => townWorld.isSheltered(point)
+      }
       // Same layered wall navigation as the Career Town: inner ramps, rampart walk,
       // gatehouse decks and the command watchtower, so troops can fight on the walls.
       this.navigationWorld.setTownRamparts(townWorld.fortifications.rampartLayout)
@@ -6552,7 +6562,10 @@ export class Game {
     }
     this.gameRelayGuest?.syncCamera(this.camera, dt)
     this.compass?.update(this.camera)
-    this.rain?.update(dt, this.camera.position)
+    if (this.rain) {
+      if (this.rainShelter) this.rain.visible = !this.rainShelter(this.camera.position)
+      this.rain.update(dt, this.camera.position)
+    }
 
     this.aerialView.update(this.camera, this.scene, usesAerialView(
       Boolean(this.player.isMounted && this.player.currentMount?.isFlyingMount),

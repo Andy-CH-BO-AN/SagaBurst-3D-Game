@@ -161,6 +161,7 @@ import { HERO_ASSETS, type HeroAssetId } from '../world/HeroAssetCatalog'
 import { preloadHighTierEquipment, prepareByzantineEquipment } from '../world/HighTierEquipment'
 import { HorseAssetRegistry, horseVariantForStableKey } from '../world/HorseAssetRegistry'
 import { CIVILIAN_HUMANOID_ASSETS, HumanoidAssetRegistry } from '../world/HumanoidAssetRegistry'
+import { RainEffect } from '../world/RainEffect'
 import { preloadMakiRangerBow } from '../world/MakiRangerEquipment'
 import { felineVariantFromMountId, Mount, MountType } from '../world/Mount'
 import { LiveActorIndex } from '../world/LiveActorRegistry'
@@ -214,6 +215,7 @@ import { TownRetirementMobilizationController } from './TownRetirementMobilizati
 import { appendCommanderRetirementOption } from './TownRetirementUI'
 import { deferTownResult, isCivilian, isTownProductOwned, productStatus, purchaseTownEquipment, purchaseTownMount, sellTownProduct, sellTownProducts, stableHorsePositions, TOWN_RESALE_PERCENT, TOWN_RULES, townActorHeroProfile, townCaptainProfile, TownEvent, townHoldingText, townMilitaryEquipment, townName, townOfficerPreload, townPlayerEntryPoint, townProductUnit, townResalePrice, townRoster, townSaleStatus, townShopProducts, townSitePoint, updateRangerMount, withTownCommandSquadRoster, type TownActorSpec, type TownResult } from './TownRules'
 import { appendTownSaleDropdown } from './TownSaleUI'
+import { townSkyPreset } from './TownSky'
 import { updateTownEquipmentVisibleStatus } from './TownSquadEquipmentUI'
 import { TownStoryController } from './TownStoryController'
 import { TownCareerHUD, renderTownHint, type TownCareerHudBanner, type TownCareerHudSquad } from './TownCareerHUD'
@@ -381,6 +383,8 @@ export class TownScene {
   private last = performance.now()
   private elapsed = 0
   private disposed = false
+  /** Falling rain on a rainy Town day or Town mission; hidden while the camera is indoors. */
+  private rain: RainEffect | null = null
   private readonly devProfiler = import.meta.env.DEV ? new TownDevProfiler() : null
   private readonly renderProbe = import.meta.env.DEV ? new RenderSubmitProbe() : null
   private promotionAttempt: object | null = null
@@ -588,12 +592,22 @@ export class TownScene {
       for (const mount of this.coopGuestMounts) visit(mount.group, mount.currentLod)
     })
     const context = this.sceneContext
+    // Weather is the look only; Town rules stay clear (`Weather.ts`), so the Worker and this page never disagree on speed or range.
+    const sky = townSkyPreset({
+      worldFaction: context.worldFaction,
+      missionId: profile.activeMission?.id ?? (isWorkerBattleActive() ? getActiveWorkerSession()?.missionId : null),
+      missionCompletions: profile.careerMissionCompletions,
+      query: import.meta.env.DEV ? new URLSearchParams(location.search).get('sky') : null,
+    })
     this.world = new TownWorld(context.worldFaction, this.scene, context.worldOwnerAllegiance, {
       fourGateSiege: profile.activeMission?.kind === 'commander-four-gate-defense',
       // The Worker's page builds from a save without the mission; its mirrored bridges still open the crenels
       // and its gate barricades break when the Worker reports them broken.
       siegeDocks: isWorkerBattleActive() && getActiveWorkerSession()?.townMissionKind === 'commander-four-gate-defense',
+      sky,
     })
+    // The Worker never draws, so only a drawing page pays for the streaks.
+    if (sky === 'rain' && !HumanoidAssetRegistry.undrawn) this.rain = new RainEffect(this.scene)
     this.navigation.setTownRamparts(this.world.fortifications.rampartLayout)
     this.navigation.townNav!.setSiegeGates(this.world.gates)
     this.navigation.townNav!.setWatchtower(this.world.commandWatchtower)
@@ -6163,6 +6177,10 @@ export class TownScene {
       && !this.spawnErrorShown && !this.deploymentFailed && !this.retirementFinale?.frozen
       && !this.player.dead && !this.spectator, this.camera, dt)
     this.updateFourGateHud(dt, compactDefense)
+    if (this.rain) {
+      this.rain.visible = !this.world.isSheltered(this.camera.position)
+      this.rain.update(realDt, this.camera.position)
+    }
     if (devProf) devProf.add('hudMs', performance.now() - tHud)
     const frameTotalMs = devProf ? performance.now() - devFrameStart : 0
     if (HumanoidAssetRegistry.undrawn) {
@@ -6217,6 +6235,7 @@ export class TownScene {
     this.promotionPreviewCleanup?.(); this.promotionPreviewCleanup = undefined
     this.projectileObstacles.clear()
     this.projectileWorkerPool?.dispose(); this.projectileWorkerPool = null
+    this.rain?.dispose(); this.rain = null
     this.promotionAttempt = null
     this.cancelPendingSpawns()
     this.careerSkillSave.flush()
