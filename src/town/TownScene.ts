@@ -590,7 +590,8 @@ export class TownScene {
     const context = this.sceneContext
     this.world = new TownWorld(context.worldFaction, this.scene, context.worldOwnerAllegiance, {
       fourGateSiege: profile.activeMission?.kind === 'commander-four-gate-defense',
-      // The Worker's page builds from a save without the mission; its mirrored bridges still open the crenels.
+      // The Worker's page builds from a save without the mission; its mirrored bridges still open the crenels
+      // and its gate barricades break when the Worker reports them broken.
       siegeDocks: isWorkerBattleActive() && getActiveWorkerSession()?.townMissionKind === 'commander-four-gate-defense',
     })
     this.navigation.setTownRamparts(this.world.fortifications.rampartLayout)
@@ -1283,6 +1284,8 @@ export class TownScene {
       // Four-gate vehicles and the Town gates: the host applies the guest's hit by its own siege rules.
       siegeRamps: () => this.defense instanceof CommanderFourGateDefenseController ? this.defense.fourGateSiege?.ramps.values() ?? [] : [],
       siegeGates: () => this.world.gates,
+      // Four-gate barricades: both pages build them in the same order, so the host's breaks reach the guest by index.
+      structures: () => new Map(this.world.gateBarricades.map((barricade, index) => [`barricade:${index}`, barricade])),
       // Only for the Worker's own page: a real guest would receive the whole army's description twice.
       reserves: () => this.commandRelay && this.defense instanceof CommanderFourGateDefenseController ? this.defense.reserveAttackers : undefined,
       applyGuestStructureHit: (target, damage, context, attacker) => {

@@ -55,6 +55,8 @@ export class TownWorld {
   readonly targets: THREE.Vector3[] = []
   readonly siegeDockPassages?: TownDockPassages
   readonly siegeAirspace?: TownSiegeAirspace
+  /** Four-gate barricade pieces in build order; both co-op pages key them by index. */
+  readonly gateBarricades: readonly DamageableObstacle[] = []
   private readonly gateTowerBases: THREE.Box3[] = []
   readonly fortifications: ReturnType<typeof createTownFortifications>
   get gates() { return this.fortifications.gates }
@@ -76,7 +78,8 @@ export class TownWorld {
   constructor(readonly faction: CharacterFaction, scene: THREE.Scene, private readonly ownerAllegiance: Faction = Faction.TOWN, options: {
     fourGateSiege?: boolean
     /** The Worker's page shows a four-gate siege simulated elsewhere: it needs the dock passages that
-     * docked bridges open (crenels and rail cut away), but not the siege's breakable barricades. */
+     * docked bridges open (crenels and rail cut away) and the gate barricades, whose breaks follow the
+     * simulation through the co-op structure keys (`gateBarricades`). */
     siegeDocks?: boolean
   } = {}) {
     this.commandWatchtower = initializeTownWorldTerrain(scene)
@@ -141,7 +144,9 @@ export class TownWorld {
     for (const child of this.fortifications.wallRoot.children) if (child instanceof THREE.Group) this.batch(child)
     this.dressFortifications()
     // Gate barricades belong to the defending town; one piece per short segment, broken only by attackers.
-    if (options.fourGateSiege) createCaltropBarrier(this.root, townFourGateBarricadeRects(), this.obstacles, { ownerFaction: faction, pieces: 1 })
+    if (options.fourGateSiege || options.siegeDocks) {
+      this.gateBarricades = createCaltropBarrier(this.root, townFourGateBarricadeRects(), this.obstacles, { ownerFaction: faction, pieces: 1 }).damageables
+    }
     const rockGeo = this.geo(new THREE.IcosahedronGeometry(1, 0))
     for (let i = 0; i < 36; i++) {
       const { x, z } = townSceneryPoint(i, 110, 7), y = getTerrainHeight(x, z)
