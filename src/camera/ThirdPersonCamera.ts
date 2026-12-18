@@ -212,6 +212,15 @@ export class ThirdPersonCamera {
   }
 
   update(input: Pick<PlayerInput, 'keys' | 'isRightMouseDown' | 'consumeMouseDelta'>, dt = 0.016, obstacles: readonly ObstacleData[] = []): void {
+    this.steer(input, dt)
+    this.follow(dt, obstacles)
+  }
+
+  /**
+   * Mouse look, aim view and field of view only. A scene whose player is moved later in the frame (played
+   * back from a Worker) calls this first and `follow` once the body has moved, so the view never trails it.
+   */
+  steer(input: Pick<PlayerInput, 'keys' | 'isRightMouseDown' | 'consumeMouseDelta'>, dt = 0.016): void {
     // Consume mouse delta
     const { dx, dy } = input.consumeMouseDelta()
     const flight = this.player.currentMount?.flight
@@ -246,6 +255,13 @@ export class ThirdPersonCamera {
     // player would make the screen-centre reticle point into the ground while
     // arrows used a separate direction.
     this._updateAimDirection()
+  }
+
+  /** Places the camera behind the player where it stands now. */
+  follow(dt = 0.016, obstacles: readonly ObstacleData[] = []): void {
+    const flight = this.player.currentMount?.flight
+    const commanderEagle = Boolean(flight && (this.player.heroAssetId === 'roman-hero-t5'
+      || this.player.heroAssetId === 'viking-hero-t5'))
     this.cameraTarget.copy(this.player.position)
     this.cameraTarget.y += flight
       ? THREE.MathUtils.lerp(EAGLE_AIM.followHeight, EAGLE_AIM.aimHeight, this.aimViewBlend)
