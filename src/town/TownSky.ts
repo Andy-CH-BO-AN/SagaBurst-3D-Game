@@ -5,7 +5,7 @@ import { skyLook, skyPresetForKey, SKY_PRESETS, type SkyPreset } from '../world/
 /**
  * Town weather. Town keeps its own lighting (brighter sun, porch fill, a wider shadow camera and
  * far fog for its walls), so each non-clear preset scales that rig by the field preset's change
- * from a clear day. Weather here only changes the look: Town rules stay clear (`Weather.ts`).
+ * from a clear day. Peacetime Town only shows the weather; a Town mission also plays by it (`Weather.ts`).
  */
 export interface TownSkyInput {
   readonly worldFaction: CharacterFaction

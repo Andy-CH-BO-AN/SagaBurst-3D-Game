@@ -48,11 +48,12 @@ function commanderProfileRaw(): string {
 }
 
 describe('TownCommandRelay mission save and settlement', () => {
-  it('saves manual mission progress to page storage and reports a refused save', () => {
+  it('takes the page sky for the mission, saves manual mission progress to page storage and reports a refused save', () => {
     const { host: hostLink, guest: guestLink } = createLinkedPair()
     const workerStorage = new MemoryStorage({ [CAREER_STORAGE_KEY]: commanderProfileRaw() })
     const pageStorage = new MemoryStorage()
     let allowSave = true
+    const skies: string[] = []
 
     const host = new CommandRelayHost({
       commands: () => undefined,
@@ -63,6 +64,7 @@ describe('TownCommandRelay mission save and settlement', () => {
       hud: () => undefined,
       startBattle: () => {},
       hasActiveMission: () => true,
+      weather: sky => skies.push(sky),
       saveManual: () => allowSave ? { ok: true, raw: workerStorage.getItem(CAREER_STORAGE_KEY)! } : { ok: false },
     }, hostLink)
 
@@ -72,8 +74,9 @@ describe('TownCommandRelay mission save and settlement', () => {
       onManualSaveResult: ok => manualResults.push(ok),
     })
 
+    guest.shareWeather('mist')
     host.update(0.25)
-    expect(guest.activeMission).toBe(true)
+    expect([guest.activeMission, skies]).toEqual([true, ['mist']])
 
     guest.requestSave()
     host.update(0.25)

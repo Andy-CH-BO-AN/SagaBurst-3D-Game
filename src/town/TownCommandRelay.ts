@@ -13,6 +13,8 @@ import type { PersonalSquadSkillXp } from '../career/PersonalSquadSkills'
 import type { CoopMessage, CoopSession } from '../coop/CoopLink'
 import type { HorseAppearanceVariant } from '../world/HorseAssetRegistry'
 import type { NPC } from '../world/NPC'
+import type { SkyPreset } from '../world/Sky'
+import { sharedSkyPreset } from '../world/Weather'
 
 /**
  * The player's command menu runs in the page that draws the battle; the battle itself runs in a worker.
@@ -81,6 +83,8 @@ type RelayCommand =
   | { kind: 'start' }
   /** The page's player clicked in: the four-gate preparation countdown may start. */
   | { kind: 'begin' }
+  /** The page's sky; the worker plays a Town mission by its weather (`Weather.ts`). */
+  | { kind: 'weather'; sky: SkyPreset }
   /** The page just started listening: it needs everyone, not changes. */
   | { kind: 'sync' }
   | { kind: 'save'; requestId: number }
@@ -118,6 +122,8 @@ export interface CommandRelayHostPort {
   finaleHud?(): RelayFinaleHud | undefined
   startBattle(): void
   playerEntered?(): void
+  /** The page's sky. */
+  weather?(sky: SkyPreset): void
   hasActiveMission?(): boolean
   settledResult?(): RelayMissionResult | undefined
   saveManual?(): { ok: boolean; raw?: string }
@@ -190,6 +196,12 @@ export class CommandRelayHost {
   private run(command: RelayCommand): boolean {
     if (command.kind === 'start') { this.port.startBattle(); return true }
     if (command.kind === 'begin') { this.port.playerEntered?.(); return true }
+    if (command.kind === 'weather') {
+      const sky = sharedSkyPreset(command.sky)
+      if (!sky) return false
+      this.port.weather?.(sky)
+      return true
+    }
     if (command.kind === 'sync') {
       this.contextId = null
       const settled = this.port.settledResult?.()
@@ -333,6 +345,8 @@ export class CommandRelayGuest {
   startBattle(): void { this.send({ kind: 'start' }) }
 
   playerEntered(): void { this.send({ kind: 'begin' }) }
+
+  shareWeather(sky: SkyPreset): void { this.send({ kind: 'weather', sky }) }
 
   requestSave(): void {
     this.send({ kind: 'save', requestId: this.nextRequestId++ })
