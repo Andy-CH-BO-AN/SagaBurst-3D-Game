@@ -40,11 +40,11 @@ export function setDirectionalShadowMapSize(scene: THREE.Scene, shadowMapSize: n
   return shadowMapSize
 }
 
-/** Look of a battle's sky. Shadows and sun direction are identical across presets; rain adds one streak draw (`RainEffect`). */
+/** Look of a battle's or Town's sky. Shadows and sun direction are identical across presets; rain adds one streak draw (`RainEffect`). */
 export type SkyPreset = 'day' | 'dusk' | 'overcast' | 'mist' | 'rain'
 export const SKY_PRESETS: readonly SkyPreset[] = ['day', 'dusk', 'overcast', 'mist', 'rain']
 
-interface SkyLook {
+export interface SkyLook {
   background: number; fog: number; fogNear: number; fogFar: number
   ambient: number; ambientIntensity: number; sun: number; sunIntensity: number
   hemiSky: number; hemiGround: number; hemiIntensity: number
@@ -67,6 +67,11 @@ const LOOKS: Record<'clear' | 'snow', Record<SkyPreset, SkyLook>> = {
   },
 }
 
+/** Field-battle light and fog values of a preset; Town derives its own weather from them (`TownSky`). */
+export function skyLook(preset: SkyPreset, snowy = false): SkyLook {
+  return LOOKS[snowy ? 'snow' : 'clear'][preset]
+}
+
 /** Weighted pick from a stable key, so a resumed mission keeps its sky; clear day stays most common, rain 10%. */
 export function skyPresetForKey(key: string): SkyPreset {
   let hash = 2166136261
@@ -76,7 +81,7 @@ export function skyPresetForKey(key: string): SkyPreset {
 }
 
 export function createSky(scene: THREE.Scene, shadowMapSize = PRODUCTION_SHADOW_MAP_SIZE, snowy = false, preset: SkyPreset = 'day'): void {
-  const look = LOOKS[snowy ? 'snow' : 'clear'][preset]
+  const look = skyLook(preset, snowy)
   scene.background = new THREE.Color(look.background)
 
   // Atmospheric fog

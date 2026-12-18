@@ -17,6 +17,8 @@ import { townCivicClearance, type CivicClearanceShape, TOWN_CENTER, TOWN_WELL, T
 import { ArchitectureKit, architectureStatues, buildEaglePadMarkings, buildEagleStation, buildTownPlaza, dressCommandWatchtower, dressTownGate, dressTownGateLeaves, dressTownWalls,
   placeArchitecture, townHomeVariant, type CivicBuildingKind, type TownCenterServiceRole } from './architecture/TownArchitecture'
 import type { TownServiceStation } from './TownCommanderIdentity'
+import { addTownSky, townSkyLook } from './TownSky'
+import type { SkyPreset } from '../world/Sky'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { createCampfireVisual, createPineVisual } from '../world/EnvironmentVisuals'
@@ -62,6 +64,8 @@ export class TownWorld {
   get gates() { return this.fortifications.gates }
   /** Damageable structures. `obstacles` is the hit/collision volume; `supports` (floors, steps) leave and return with it but are never hit. */
   readonly buildings: { id: string; ownerFaction: Faction; campId?: number; obstacles: ObstacleData[]; supports: ObstacleData[]; /** Opaque up to the roof; unset for the shop and stable, whose walls are not. */ walls?: readonly THREE.Box3[]; hp: DamageableObstacle; roof: THREE.Group; ruin: THREE.Group; damaged: boolean; restorePhysics?(): void; setDamaged(damaged: boolean): void }[] = []
+  /** Walled civic interiors (wall footprint up to the wall tops) that keep the rain out while standing. */
+  private readonly shelters: { box: THREE.Box3; hp: DamageableObstacle }[] = []
   /** Faction architecture resources shared by every civic building, the plaza and their dressing. */
   private readonly architecture: ArchitectureKit
   private readonly geometries = new Set<THREE.BufferGeometry>()
@@ -81,6 +85,8 @@ export class TownWorld {
      * docked bridges open (crenels and rail cut away) and the gate barricades, whose breaks follow the
      * simulation through the co-op structure keys (`gateBarricades`). */
     siegeDocks?: boolean
+    /** Weather look (`TownSky`); unset is the clear day. */
+    sky?: SkyPreset
   } = {}) {
     this.commandWatchtower = initializeTownWorldTerrain(scene)
     // Created here: class fields initialize before the `faction` parameter property is assigned.
@@ -89,12 +95,7 @@ export class TownWorld {
     this.roofMat.color.setHex(0xffffff); this.roofMat.map = this.surfaceTexture(faction === 'roman' ? 'tile' : 'thatch'); this.roofMat.bumpMap = this.roofMat.map; this.roofMat.bumpScale = .07
     this.stone.map = this.surfaceTexture('stone'); this.stone.color.setHex(0xffffff)
     this.plaster.map = this.surfaceTexture('plaster'); this.plaster.color.setHex(0xffffff)
-    scene.background = new THREE.Color(faction === 'roman' ? 0xb8ccd1 : 0x8d9ea9)
-    scene.fog = new THREE.Fog(scene.background, 120, 350)
-    scene.add(new THREE.AmbientLight(faction === 'roman' ? 0xffedcf : 0xe0e9f2, .35))
-    const porchFill = new THREE.DirectionalLight(0xdde7ec, .7); porchFill.position.set(0, 12, 70); scene.add(porchFill)
-    scene.add(new THREE.HemisphereLight(faction === 'roman' ? 0xfff1d8 : 0xc5d6ef, 0x66614d, 1.5))
-    const sun = new THREE.DirectionalLight(0xffecd0, 2.4); sun.position.set(-40, 75, 30); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); Object.assign(sun.shadow.camera, { left: -95, right: 95, top: 90, bottom: -90, far: 180 }); sun.shadow.bias = -.002; scene.add(sun)
+    addTownSky(scene, townSkyLook(faction, options.sky ?? 'day'))
     const g = this.geo(new THREE.PlaneGeometry(TOWN_GROUND_SIZE, TOWN_GROUND_SIZE, 400, 400)); g.rotateX(-Math.PI / 2)
     const p = g.attributes.position, colors = []
     for (let i = 0; i < p.count; i++) {
@@ -363,6 +364,14 @@ export class TownWorld {
   }
   private geo<T extends THREE.BufferGeometry>(g: T): T { this.geometries.add(g); return g }
   private mat(color: number): THREE.MeshStandardMaterial { const m = new THREE.MeshStandardMaterial({ color, roughness: .88 }); this.materials.add(m); return m }
+  /** Inside a standing walled building, below its wall tops: falling rain is hidden there. Civic sites face along an axis, so the boxes are the footprints. */
+  isSheltered(point: THREE.Vector3): boolean {
+    for (const { box, hp } of this.shelters) {
+      if (!hp.destroyed && point.x > box.min.x && point.x < box.max.x && point.z > box.min.z && point.z < box.max.z
+        && point.y > box.min.y && point.y < box.max.y + 1) return true
+    }
+    return false
+  }
   /** Indoor post of a Town Center service resident, from the faction's own hall plan. */
   serviceStation(role: TownCenterServiceRole): TownServiceStation {
     const station = this.serviceStations.get(role)
@@ -426,7 +435,9 @@ export class TownWorld {
       for (const part of [...airspace, ...obstacles, ...supports]) if (!part.physicalPassable && !this.airspaceObstacles.includes(part)) this.airspaceObstacles.push(part)
       invalidate()
     }
-    this.buildings.push({ id, ownerFaction: this.ownerAllegiance, obstacles, supports, walls: kind === 'weapons' || kind === 'stable' ? undefined : placed.walls, hp, roof: placed.roof, ruin: placed.ruin, damaged: false, setDamaged, restorePhysics })
+    const walls = kind === 'weapons' || kind === 'stable' ? undefined : placed.walls
+    if (walls?.length) this.shelters.push({ box: walls.reduce((box, wall) => box.union(wall), new THREE.Box3()), hp })
+    this.buildings.push({ id, ownerFaction: this.ownerAllegiance, obstacles, supports, walls, hp, roof: placed.roof, ruin: placed.ruin, damaged: false, setDamaged, restorePhysics })
     this.obstacles.push(...obstacles, ...supports)
     this.airspaceObstacles.push(...airspace)
     hp.onDestroyed(() => {

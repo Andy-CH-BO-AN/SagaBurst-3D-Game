@@ -26,7 +26,8 @@ let active: WeatherEffects = CLEAR
 
 /**
  * The field battle's weather. Each battle page sets it once when its sky is built; Town,
- * arenas and co-op leave it clear. A scene change reloads the page, so it never leaks.
+ * arenas and co-op leave it clear (Town shows weather as a look only, `TownSky`). A scene
+ * change reloads the page, so it never leaks.
  */
 export function setActiveWeather(preset: SkyPreset | null): void {
   active = weatherEffectsFor(preset)
