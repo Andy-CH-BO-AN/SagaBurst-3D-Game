@@ -585,8 +585,11 @@ export class TownScene {
       for (const mount of this.coopGuestMounts) visit(mount.group, mount.currentLod)
     })
     const context = this.sceneContext
-    this.world = new TownWorld(context.worldFaction, this.scene, context.worldOwnerAllegiance,
-      { fourGateSiege: profile.activeMission?.kind === 'commander-four-gate-defense' })
+    this.world = new TownWorld(context.worldFaction, this.scene, context.worldOwnerAllegiance, {
+      fourGateSiege: profile.activeMission?.kind === 'commander-four-gate-defense',
+      // The Worker's page builds from a save without the mission; its mirrored bridges still open the crenels.
+      siegeDocks: isWorkerBattleActive() && getActiveWorkerSession()?.townMissionKind === 'commander-four-gate-defense',
+    })
     this.navigation.setTownRamparts(this.world.fortifications.rampartLayout)
     this.navigation.townNav!.setSiegeGates(this.world.gates)
     this.navigation.townNav!.setWatchtower(this.world.commandWatchtower)

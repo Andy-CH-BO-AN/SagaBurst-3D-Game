@@ -73,7 +73,12 @@ export class TownWorld {
   private readonly roofMat = this.mat(this.faction === 'roman' ? 0x9f4f35 : 0x55574a)
   private readonly snow = this.mat(0xd8e3ea)
   private readonly canvas = this.mat(0xa89471)
-  constructor(readonly faction: CharacterFaction, scene: THREE.Scene, private readonly ownerAllegiance: Faction = Faction.TOWN, options: { fourGateSiege?: boolean } = {}) {
+  constructor(readonly faction: CharacterFaction, scene: THREE.Scene, private readonly ownerAllegiance: Faction = Faction.TOWN, options: {
+    fourGateSiege?: boolean
+    /** The Worker's page shows a four-gate siege simulated elsewhere: it needs the dock passages that
+     * docked bridges open (crenels and rail cut away), but not the siege's breakable barricades. */
+    siegeDocks?: boolean
+  } = {}) {
     this.commandWatchtower = initializeTownWorldTerrain(scene)
     // Created here: class fields initialize before the `faction` parameter property is assigned.
     this.architecture = new ArchitectureKit(faction)
@@ -125,7 +130,7 @@ export class TownWorld {
       this.cube(this.root, wellX + side * 1.2, wellY + .5, wellZ, .3, 1, 2.7, this.stone)
       this.cube(this.root, wellX, wellY + .5, wellZ + side * 1.2, 2.7, 1, .3, this.stone)
     }
-    if (options.fourGateSiege) {
+    if (options.fourGateSiege || options.siegeDocks) {
       this.siegeAirspace = new TownSiegeAirspace(this.airspaceObstacles)
       this.siegeDockPassages = new TownDockPassages(this.obstacles, this.siegeAirspace)
     }
