@@ -1,4 +1,4 @@
-import type { SkyPreset } from './Sky'
+import { SKY_PRESETS, type SkyPreset } from './Sky'
 
 /** How a battle's weather changes play. Clear skies change nothing. */
 export interface WeatherEffects {
@@ -25,9 +25,10 @@ export function weatherEffectsFor(preset: SkyPreset | null): WeatherEffects {
 let active: WeatherEffects = CLEAR
 
 /**
- * The field battle's weather. Each battle page sets it once when its sky is built; Town,
- * arenas and co-op leave it clear (Town shows weather as a look only, `TownSky`). A scene
- * change reloads the page, so it never leaks.
+ * The battle's weather. A field battle sets it once when its sky is built; a Town mission keeps
+ * it on while the mission is in play (`TownScene`), and peacetime Town and arenas stay clear.
+ * LAN co-op leaves it clear because each side picks its own sky. A Worker battle has one player,
+ * so the page shares its sky and the Worker plays by it. A scene change reloads the page, so it never leaks.
  */
 export function setActiveWeather(preset: SkyPreset | null): void {
   active = weatherEffectsFor(preset)
@@ -35,4 +36,9 @@ export function setActiveWeather(preset: SkyPreset | null): void {
 
 export function activeWeather(): WeatherEffects {
   return active
+}
+
+/** A sky named by another page, kept only when it is one of ours, so a stray value never changes the rules. */
+export function sharedSkyPreset(value: unknown): SkyPreset | null {
+  return SKY_PRESETS.includes(value as SkyPreset) ? value as SkyPreset : null
 }

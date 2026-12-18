@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { GameRelayGuest, GameRelayHost, type GameRelayHud, type GameRelayResult } from '../src/battle/GameCommandRelay'
 import type { CoopMessage, CoopSession } from '../src/coop/CoopLink'
+import { activeWeather, setActiveWeather } from '../src/world/Weather'
 
 function createLinkedSessions(): { host: CoopSession; guest: CoopSession } {
   const hostListeners = new Map<string, Set<(msg: CoopMessage, from: number) => void>>()
@@ -132,10 +133,11 @@ describe('GameCommandRelay', () => {
     relayHost.dispose()
   })
 
-  it('relays the first-click battle start, KeyH skipPrep, manual save, settlement retry without double claim, and return-to-town', () => {
+  it('relays the page weather before the first-click battle start, KeyH skipPrep, manual save, settlement retry without double claim, and return-to-town', () => {
     const { host: hostLink, guest: guestLink } = createLinkedSessions()
     const skipPreparation = vi.fn()
-    const beginBattle = vi.fn()
+    // The page's sky reaches the worker first, so its first step already plays in the rain.
+    const beginBattle = vi.fn(() => { expect(activeWeather().moveSpeedMultiplier).toBe(0.8) })
     const manualResults: boolean[] = []
     const results: GameRelayResult[] = []
     const retries: Array<{ purpose: 'settlement' | 'return'; retry: () => void }> = []
@@ -165,6 +167,7 @@ describe('GameCommandRelay', () => {
       toggleGate: () => {},
       skipPreparation,
       beginBattle,
+      weather: sky => setActiveWeather(sky),
       saveManual,
       returnToTown,
     }, hostLink)
@@ -183,9 +186,11 @@ describe('GameCommandRelay', () => {
     })
 
     // The worker battle holds still until the page player's first click.
+    relayGuest.shareWeather('rain')
     relayGuest.beginBattle()
     relayHost.update(0.016)
     expect(beginBattle).toHaveBeenCalledTimes(1)
+    setActiveWeather(null)
 
     // KeyH skipPreparation and manual save flow.
     relayGuest.skipPreparation()

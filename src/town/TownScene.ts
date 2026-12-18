@@ -171,9 +171,11 @@ import { gameplayNpcSpawns, trackNpcSpawn, type NpcSpawnBatch } from '../world/N
 import { obstacleTopologyRevision } from '../world/ObstacleTopology'
 import { OcclusionHorizon } from '../world/OcclusionHorizon'
 import { preloadPaladinEquipment } from '../world/PaladinEquipment'
+import type { SkyPreset } from '../world/Sky'
 import { SnowLeopardVisual } from '../world/SnowLeopardVisual'
 import { SpatialGrid } from '../world/SpatialGrid'
 import { getScenePlayableWorldBound, getTerrainHeight, resolveEntityCollision, setScenePlayableWorldBound, type ObstacleData } from '../world/Terrain'
+import { setActiveWeather } from '../world/Weather'
 import { XongkoroVisual } from '../world/XongkoroVisual'
 import { preloadArchitectureStatues } from './architecture/TownArchitecture'
 import { CivilianCommandSquadController } from './CivilianCommandSquadController'
@@ -379,6 +381,8 @@ export class TownScene {
   private disposed = false
   /** Falling rain on a rainy Town day or Town mission; hidden while the camera is indoors. */
   private rain: RainEffect | null = null
+  /** The sky a Town mission plays by; a Worker battle takes its page's (`startCommandRelay`). */
+  private townSky: SkyPreset = 'day'
   private readonly devProfiler = import.meta.env.DEV ? new TownDevProfiler() : null
   private readonly renderProbe = import.meta.env.DEV ? new RenderSubmitProbe() : null
   private promotionAttempt: object | null = null
@@ -595,6 +599,8 @@ export class TownScene {
     })
     // The Worker never draws, so only a drawing page pays for the streaks.
     if (sky === 'rain' && !HumanoidAssetRegistry.undrawn) this.rain = new RainEffect(this.scene)
+    // A Town mission also plays by this sky; peacetime Town only shows it (`weatherRulesOn`).
+    this.townSky = sky
     this.navigation.setTownRamparts(this.world.fortifications.rampartLayout)
     this.navigation.townNav!.setSiegeGates(this.world.gates)
     this.navigation.townNav!.setWatchtower(this.world.commandWatchtower)
@@ -1495,6 +1501,7 @@ export class TownScene {
         finaleHud: () => this.relayedFinaleHud(),
         startBattle: () => { if (this.defense instanceof CommanderFourGateDefenseController) this.defense.skipPreparation() },
         playerEntered: () => { this.playerEntered = true },
+        weather: sky => { this.townSky = sky },
         hasActiveMission: () => this.hasActiveCareerMission(),
         settledResult: () => this.relayedMissionResult(),
         saveManual: () => this.saveRelayedMissionManually(),
@@ -1514,7 +1521,12 @@ export class TownScene {
       }, link)
       this.playerFeedback = new PlayerFeedbackRelay(link)
       this.playerFeedback.capture(sound, this.damageNumbers)
-    } else if (this.coopGuest) { this.bindRelayedCommands(link); this.followSimulatedPlayer(this.coopGuest, link) }
+    } else if (this.coopGuest) {
+      this.bindRelayedCommands(link)
+      // The Worker has no DEV `?sky=` of its own, so it plays by the sky this page shows.
+      this.relayedArmy?.shareWeather(this.townSky)
+      this.followSimulatedPlayer(this.coopGuest, link)
+    }
   }
 
   /** Page: this player lives in the Worker with everyone else; here it is shown, and its menus are read. */
@@ -2387,6 +2399,16 @@ export class TownScene {
       dead: this.player.dead, spectatorOnly: this.player.spectatorOnly, observer: Boolean(this.spectator),
     }, weapon, this.player.hasShield)
     if (award) this.awardCareerSkillXp(award)
+  }
+
+  /**
+   * Rain and mist change play only while a Town mission runs, as on a battlefield. LAN co-op stays
+   * clear because each side picks its own sky; the Worker's page goes by the mission the Worker reports.
+   */
+  private weatherRulesOn(): boolean {
+    if (this.relayedArmy) return this.relayedArmy.activeMission
+    if (this.coopGuest || (this.coopHost && !this.commandRelay)) return false
+    return this.hasActiveCareerMission()
   }
 
   private hasActiveCareerMission(): boolean {
@@ -5931,6 +5953,7 @@ export class TownScene {
     const active = this.profile.activeMission
     // In the four-gate siege the Town's armed residents are the Player's allies; show them blue.
     setAllegianceRimTownAllied(active?.kind === 'commander-four-gate-defense' && !active.result)
+    setActiveWeather(this.weatherRulesOn() ? this.townSky : null)
     if (this.player.dead && active?.result && active.phase === 'RETURNING' && !this.event.hostile && !this.panel) {
       this.cancelPendingSpawns()
       this.returnToTown('direct')

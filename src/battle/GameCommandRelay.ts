@@ -15,6 +15,8 @@ import type { BattleStatsSnapshot } from '../combat/BattleStatsTracker'
 import type { CoopMessage, CoopSession } from '../coop/CoopLink'
 import type { DefenseCampaignResult, DefenseCampaignSquadCount } from '../ui/DefenseCampaignHUD'
 import type { NPC } from '../world/NPC'
+import type { SkyPreset } from '../world/Sky'
+import { sharedSkyPreset } from '../world/Weather'
 
 /**
  * Worker <-> Page command, HUD, gate, save, settlement, and return relay for single-player
@@ -48,6 +50,8 @@ export type GameRelayCommand =
   | { kind: 'toggleGate' }
   | { kind: 'skipPrep' }
   | { kind: 'begin' }
+  /** The page's sky; the worker plays by its weather (`Weather.ts`). */
+  | { kind: 'weather'; sky: SkyPreset | null }
   | { kind: 'sync' }
   | { kind: 'save'; requestId: number }
   | { kind: 'returnToTown'; requestId: number }
@@ -136,6 +140,8 @@ export interface GameRelayHostPort {
   skipPreparation?(): void
   /** The page player took control (first click on the field): the battle may start moving. */
   beginBattle?(): void
+  /** The page's weather, before the battle moves. */
+  weather?(sky: SkyPreset | null): void
   roster?(): ArmyHudRoster | undefined
   targetLabel?(target: ArmyCommandTarget): string | undefined
   settledResult?(): GameRelayResult | undefined
@@ -243,6 +249,12 @@ export class GameRelayHost {
     }
     if (command.kind === 'begin') {
       this.port.beginBattle?.()
+      return true
+    }
+    if (command.kind === 'weather') {
+      const sky = sharedSkyPreset(command.sky)
+      if (command.sky !== null && !sky) return false
+      this.port.weather?.(sky)
       return true
     }
     if (command.kind === 'save') {
@@ -411,6 +423,11 @@ export class GameRelayGuest {
 
   skipPreparation(): void {
     this.send({ kind: 'skipPrep' })
+  }
+
+  /** Send before `beginBattle`, so the battle moves under the sky the page shows. */
+  shareWeather(sky: SkyPreset | null): void {
+    this.send({ kind: 'weather', sky })
   }
 
   /** The page player took control; the worker holds the battle still until then. */

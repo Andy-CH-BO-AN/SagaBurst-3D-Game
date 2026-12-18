@@ -64,7 +64,7 @@ To learn the controls first, try **Training Ground**. To set up your own armies,
 - **Shields:** only attacks that physically hit the shield are blocked. Side and rear attacks can still hit your body, and shields have limited battle durability. Press **`V`** on foot to **shield bash** and break an enemy's raised guard. Raising your shield just before a melee strike lands triggers a **perfect parry**, staggering on-foot attackers (mounted and eagle attacks cannot be parried).
 - Ranged weapons and shields cannot be equipped together; switching with the wheel stows the conflicting item. **Headshots** deal bonus damage, and firing from elevated ground extends bow reach.
 - **Cavalry charges:** mounted melee keeps moving through the enemy line, striking with the weapon and the mount's impact. Armored Horses and Armored Snow Leopards carry their own armor that absorbs hits until it wears down.
-- **Weather and terrain:** steep slopes affect ground movement speed. In field battles, mist reduces ranged reach and rain reduces both ranged reach and ground movement speed (town, arenas, and co-op stay clear).
+- **Weather and terrain:** steep slopes affect ground movement speed. In field battles and town missions, mist reduces ranged reach and rain reduces both ranged reach and ground movement speed (peacetime town, arenas, and LAN co-op stay clear).
 - **Presentation toggles:** the main menu and pause menus let you toggle **Hit Feel**, **Blood Mist**, **Dynamic Music**, and **Friend-or-Foe Rim Light** (blue for allies, orange for enemies; disable for hardcore play).
 - Battlefield camps provide equipment, ammunition, and spare horses.
 

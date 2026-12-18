@@ -363,7 +363,8 @@ export class Game {
       && Boolean(this.careerProfile || this.defenseCampaignConfig?.careerMissionId || this.fieldMissionId
         || (HumanoidAssetRegistry.undrawn && (this.battleController || this.defenseCampaignConfig)))
     if (!guest && !host) return
-    // Each side picks its own sky; weather must not make one side's soldiers slower than the other's.
+    // LAN co-op: each side picks its own sky; weather must not make one side's soldiers slower than the other's.
+    // A Worker battle has one player: `startCommandRelay` puts the page's weather back on both sides.
     setActiveWeather(null)
     const game = this
     // Host: the guest earns its own merit for this mission once the host's own claim is saved.
@@ -480,6 +481,8 @@ export class Game {
         hud: () => this._relayedHud(),
         toggleGate: () => this._toggleCampaignGate(),
         beginBattle: () => { this.relayAwaitingPlayer = false },
+        // The page's sky can differ from this one (a random Custom Battle sky, DEV `?sky=`), and it is the one the player sees.
+        weather: sky => setActiveWeather(sky),
         skipPreparation: () => {
           if (this.bridgeRuntime?.deployment.phase === 'preparing' && !this.fieldResultPending && this.bridgeRuntime.skipPreparation()) {
             this._showNotify('已跳過準備，南岸敵騎即將進場', 1500)
@@ -497,6 +500,8 @@ export class Game {
         } : {}),
       }, link)
       this.relayAwaitingPlayer = true
+      // Its own sky until the page's arrives, which is before the battle moves.
+      setActiveWeather(this.skyPreset)
       if (!this.player.spectatorOnly) this._simulatePagePlayer(this.coopHost, link)
       if (this.battleController) {
         this.battleController.onBattleEnded = (result, stats) => {
@@ -593,6 +598,9 @@ export class Game {
       onReturnedToTown: () => this._completeRelayedReturnToTown(),
       onSaveRetryNeeded: (purpose, retry) => this._showRelayedSaveRetry(purpose, retry),
     })
+    // Same rules as `?noworkerbattle`: this page's sky changes play, and the worker plays by it from its first step.
+    setActiveWeather(this.skyPreset)
+    relay.shareWeather(this.skyPreset)
     // The reloaded page cannot lock the mouse by itself, so the worker waits for the player's first click.
     if (window.location.search.includes('nolock')) relay.beginBattle()
     else this.relayStartPrompt = showWorkerBattleStartPrompt()
@@ -1220,6 +1228,8 @@ export class Game {
   private gameRelayGuest?: GameRelayGuest
   /** Worker: the battle holds still until the page player's first click on the field. */
   private relayAwaitingPlayer = false
+  /** The field battle's sky; null on a town map, whose weather is a look only. */
+  private skyPreset: SkyPreset | null = null
   /** Page: the prompt over the field until that first click. */
   private relayStartPrompt: { remove(): void } | null = null
   /** The single player: simulated by the Worker's scene, shown by the page's. */
@@ -1818,6 +1828,7 @@ export class Game {
       const snowy = previewOutpostFaction === 'viking' || isSnowBattle
       createSky(this.scene, resolveShadowMapSize(startupQuery), snowy, skyPreset)
       setActiveWeather(skyPreset)
+      this.skyPreset = skyPreset
       if (skyPreset === 'rain') this.rain = new RainEffect(this.scene)
       this._footstepGround = snowy ? 'snow' : 'grass'
       const terrain = createTerrain(this.scene, {
