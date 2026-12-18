@@ -21,6 +21,8 @@ export function decodeAction(value: number): CombatAction { return COOP_ACTIONS[
 export const ACTOR_DEAD = 1, ACTOR_RANGED = 2, ACTOR_SHIELD = 4, ACTOR_SPRINT = 8, ACTOR_HIDDEN = 16
 /** Players only: weapons put away (an NPC's own visibility rules apply otherwise). */
 export const ACTOR_MELEE_STOWED = 32, ACTOR_SHIELD_STOWED = 64
+/** Town civilians only: armed for battle (a civilian at peace carries no weapons). */
+export const ACTOR_TOWN_ARMED = 128
 export const MOUNT_DEAD = 1, MOUNT_AIRBORNE = 2, MOUNT_HIDDEN = 4
 
 export interface CoopActorFrame {

@@ -129,6 +129,8 @@ interface SelectionActor {
   rangedWeaponId: string
   meleeWeaponId: string | null
   meleeAttackRadius: number
+  townCategory?: 'civilian'
+  townArmed?: boolean
   shieldId: string | null
   readonly hasActiveShield: boolean
   readonly hasActiveRangedWeapon: boolean
@@ -173,6 +175,7 @@ interface SelectionMethods extends Pick<SelectionActor, '_cancelEquipmentCombatS
   _selectRangedMeleeMode(this: SelectionActor, target: SelectionTarget | null,
     player: Player, nearby: readonly NPC[], obstacles: ObstacleData[]): void
   _adoptPeerWeaponMode(this: SelectionActor, wantsRanged: boolean): void
+  _adoptPeerTownArmed(this: SelectionActor, armed: boolean | undefined): void
 }
 // The existing decision entry needs state and narrow animation/visibility boundaries only.
 // Its production cancellation and mode-switch methods run without constructing an actor.
@@ -279,6 +282,17 @@ describe('Reversible NPC weapon choice', () => {
     expect(animator.currentAction).toBe('idle')
     animator.setLocomotion(2)
     expect(animation.lastPlay?.clip).toBe('walk')
+  })
+
+  it('shows a mirrored Town civilian\'s bow once the peer has armed it, and puts it away again at peace', () => {
+    // Worker battles and co-op guests build every civilian unarmed; only the peer's mission arms it.
+    const h = selection({ townCategory: 'civilian', townArmed: false, meleeWeaponId: null, rangedActive: false, bowPivot: { visible: false } })
+    const pivots = () => [h.actor.swordPivot.visible, h.actor.bowPivot.visible, h.actor.shieldPivot.visible]
+    methods._adoptPeerTownArmed.call(h.actor, true)
+    methods._adoptPeerWeaponMode.call(h.actor, true)
+    expect(pivots()).toEqual([false, true, false])
+    methods._adoptPeerTownArmed.call(h.actor, false)
+    expect(pivots()).toEqual([false, false, false])
   })
 
   it('ignores peaceful, dead and below-rampart threats until a live hostile reaches the deck', () => {
