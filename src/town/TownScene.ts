@@ -170,9 +170,11 @@ import { gameplayNpcSpawns, trackNpcSpawn, type NpcSpawnBatch } from '../world/N
 import { obstacleTopologyRevision } from '../world/ObstacleTopology'
 import { OcclusionHorizon } from '../world/OcclusionHorizon'
 import { preloadPaladinEquipment } from '../world/PaladinEquipment'
+import type { SkyPreset } from '../world/Sky'
 import { SnowLeopardVisual } from '../world/SnowLeopardVisual'
 import { SpatialGrid } from '../world/SpatialGrid'
 import { getScenePlayableWorldBound, getTerrainHeight, resolveEntityCollision, setScenePlayableWorldBound, type ObstacleData } from '../world/Terrain'
+import { setActiveWeather } from '../world/Weather'
 import { XongkoroVisual } from '../world/XongkoroVisual'
 import { preloadArchitectureStatues } from './architecture/TownArchitecture'
 import { CivilianCommandSquadController } from './CivilianCommandSquadController'
@@ -216,8 +218,6 @@ import { appendCommanderRetirementOption } from './TownRetirementUI'
 import { deferTownResult, isCivilian, isTownProductOwned, productStatus, purchaseTownEquipment, purchaseTownMount, sellTownProduct, sellTownProducts, stableHorsePositions, TOWN_RESALE_PERCENT, TOWN_RULES, townActorHeroProfile, townCaptainProfile, TownEvent, townHoldingText, townMilitaryEquipment, townName, townOfficerPreload, townPlayerEntryPoint, townProductUnit, townResalePrice, townRoster, townSaleStatus, townShopProducts, townSitePoint, updateRangerMount, withTownCommandSquadRoster, type TownActorSpec, type TownResult } from './TownRules'
 import { appendTownSaleDropdown } from './TownSaleUI'
 import { townSkyPreset } from './TownSky'
-import type { SkyPreset } from '../world/Sky'
-import { setActiveWeather } from '../world/Weather'
 import { updateTownEquipmentVisibleStatus } from './TownSquadEquipmentUI'
 import { TownStoryController } from './TownStoryController'
 import { TownCareerHUD, renderTownHint, type TownCareerHudBanner, type TownCareerHudSquad } from './TownCareerHUD'
@@ -596,8 +596,8 @@ export class TownScene {
       for (const mount of this.coopGuestMounts) visit(mount.group, mount.currentLod)
     })
     const context = this.sceneContext
-    // A Town mission plays by this weather; peacetime Town only shows it (`weatherRulesOn`).
-    const sky = this.townSky = townSkyPreset({
+    // Weather is the look only; Town rules stay clear (`Weather.ts`), so the Worker and this page never disagree on speed or range.
+    const sky = townSkyPreset({
       worldFaction: context.worldFaction,
       missionId: profile.activeMission?.id ?? (isWorkerBattleActive() ? getActiveWorkerSession()?.missionId : null),
       missionCompletions: profile.careerMissionCompletions,
@@ -612,6 +612,8 @@ export class TownScene {
     })
     // The Worker never draws, so only a drawing page pays for the streaks.
     if (sky === 'rain' && !HumanoidAssetRegistry.undrawn) this.rain = new RainEffect(this.scene)
+    // A Town mission also plays by this sky; peacetime Town only shows it (`weatherRulesOn`).
+    this.townSky = sky
     this.navigation.setTownRamparts(this.world.fortifications.rampartLayout)
     this.navigation.townNav!.setSiegeGates(this.world.gates)
     this.navigation.townNav!.setWatchtower(this.world.commandWatchtower)
