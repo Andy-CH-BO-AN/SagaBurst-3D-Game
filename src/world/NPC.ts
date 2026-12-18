@@ -363,6 +363,8 @@ export interface NpcPuppetFrame {
   /** Players only: weapon/shield put away; undefined keeps the NPC's own equipment visibility. */
   meleeStowed?: boolean
   shieldStowed?: boolean
+  /** Town civilians only: the peer's copy has taken up its weapons; undefined keeps this mirror's own state. */
+  townArmed?: boolean
 }
 
 /** Bumped at every NPC simulation entry; scopes `blockerMemo` to one actor update. */
@@ -1479,6 +1481,8 @@ export class NPC {
     this._refreshActiveShield()
     this.shieldCollider.refreshVisibility()
   }
+  /** A Town civilian holds its weapons only once a battle or retaliation has armed it. */
+  get townWeaponsDrawn(): boolean { return this.townCategory === 'civilian' && this.townArmed }
   /** Peace sheathes equipment; only the saved canonical loadout owns civilian weapons. */
   disarmTownCivilian(): void {
     if (this.townCategory !== 'civilian' || this.dead) return
@@ -1742,6 +1746,7 @@ export class NPC {
     if (this.selectedMeleeWeaponId !== this.heldMeleeWeaponId || this.selectedShieldId !== this.heldShieldId) this._adoptLoadedEquipment()
     const wantsRanged = frame.ranged && Boolean(this.rangedWeaponId)
     if (wantsRanged) this.arrows = Math.max(this.arrows, 1)
+    this._adoptPeerTownArmed(frame.townArmed)
     this._adoptPeerWeaponMode(wantsRanged)
     const shieldOn = this.shield.active && frame.shieldStowed !== true
     this.shield.shieldRaised = shieldOn && frame.shieldRaised
@@ -1782,6 +1787,19 @@ export class NPC {
     if (wantsRanged === this.rangedActive || this.animator.busy) return
     if (wantsRanged) { this.rangedActive = true; this._restoreCombatReadyRangedVisual() }
     else this._switchToMelee()
+  }
+
+  /**
+   * Co-op mirror: a Town civilian is built unarmed, and only the peer's mission arms it. Without this
+   * the mirror keeps its weapons hidden and draws and swings with empty hands. Weapons stay as the peer sent them.
+   */
+  private _adoptPeerTownArmed(armed: boolean | undefined): void {
+    if (armed === undefined || this.townCategory !== 'civilian' || armed === this.townArmed) return
+    this.townArmed = armed
+    this.swordPivot.visible = armed && !this.hasActiveRangedWeapon && this.meleeWeaponId !== null
+    this.bowPivot.visible = armed && this.hasActiveRangedWeapon
+    this._refreshActiveShield()
+    if (!armed) this.shieldPivot.visible = false
   }
 
   /** A mirror never takes the peer's hits itself, so a drop in its HP is what makes it flinch. */

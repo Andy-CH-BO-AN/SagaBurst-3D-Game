@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three'
 import { CoopGuestMission, CoopHostMission, coopSkillXpFromEvent, type CoopGamePort } from '../../src/coop/CoopMission'
-import { decodeSnapshot, encodeSnapshot, parseCoopSpareUpdates } from '../../src/coop/CoopProtocol'
+import { ACTOR_TOWN_ARMED, decodeSnapshot, encodeSnapshot, parseCoopSpareUpdates } from '../../src/coop/CoopProtocol'
 import { Faction } from '../../src/combat/CombatFaction'
 import type { CombatEvent } from '../../src/combat/CombatAttribution'
 import { damageNpc, damagePlayer } from '../../src/combat/DamageRouter'
@@ -68,6 +68,29 @@ describe('Co-op host mission seats', () => {
       defending = false
       host.update(0.1)
       expect(spareSent()).toEqual([{ to: 1, a: [[id, 1]] }, { to: 1, a: [[id, 0]] }])
+    } finally { host.dispose(false) }
+  })
+
+  it('tells a guest which Town civilians are armed for battle, so its mirrors hold their weapons', async () => {
+    const { session, sent, receive } = await connectedCoopSession('host', [1])
+    const civilian = (x: number, armed: boolean) => ({
+      coopPuppet: false, dead: false, hp: 40, faction: Faction.TOWN, hostileToPlayer: false, townWeaponsDrawn: armed,
+      group: { position: new Vector3(x, 0, 3), rotation: { y: 0 }, visible: true },
+      networkEquipment: { melee: null, ranged: 'recurve_longbow', shield: null }, networkDescriptor: { loadout: {} },
+      combatAnimationAction: 'bowAim', hasActiveRangedWeapon: true, shield: { shieldRaised: false }, sprinting: false,
+      isMounted: false, mount: null, networkMovementSpeed: 0,
+    })
+    const port = battlefield()
+    port.npcs.push(civilian(1, true) as never, civilian(2, false) as never)
+    const host = new CoopHostMission(port, session)
+    try {
+      receive(1, { t: 'ready' })
+      host.update(1.1)
+      const spawned = sent.find(frame => frame.message?.t === 'spawn')!.message!.actors as Array<{ id: number; avatar?: boolean; d: { x: number } }>
+      const idAt = (x: number) => spawned.find(actor => !actor.avatar && actor.d.x === x)!.id
+      const frames = decodeSnapshot(sent.find(frame => frame.bytes)!.bytes!)!.actors
+      const armed = (id: number) => (frames.find(frame => frame.id === id)!.flags & ACTOR_TOWN_ARMED) !== 0
+      expect([armed(idAt(1)), armed(idAt(2))]).toEqual([true, false])
     } finally { host.dispose(false) }
   })
 
