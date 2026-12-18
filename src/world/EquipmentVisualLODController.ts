@@ -186,6 +186,10 @@ export class EquipmentVisualLODController {
         mesh.castShadow = this.level !== 2 && this.level <= lastShadowLOD && originalCastShadow
       }
     })
+    // One root holds one weapon. A sword/lance or bow/pilum swap re-registers the same pivot
+    // under the other kind; keeping the old entry would batch its detached meshes at their
+    // last world matrix, where the actor no longer is.
+    for (const [other, entry] of this.entries) if (other !== kind && entry.root === root) this.entries.delete(other)
     this.entries.set(kind, { root, details, lod2Only, batchedMeshes, lod1Meshes, shadows })
     this.rebuildBatchedFlat()
   }

@@ -238,7 +238,8 @@ export class Lod2EquipmentBatcher {
         const proxies = entry.batchedMeshes
         for (let j = 0; j < proxies.length; j++) {
           const proxy = proxies[j]
-          if (!proxy.visible || (proxy.parent !== null && !proxy.parent.visible)) continue
+          // A proxy taken off the actor keeps a stale world matrix; never draw it.
+          if (!proxy.visible || proxy.parent === null || !proxy.parent.visible) continue
           this.pushLod2(proxy, proxy.matrixWorld)
         }
       }
