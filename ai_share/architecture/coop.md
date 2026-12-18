@@ -42,11 +42,11 @@
   - 攻城軍進場前，主機用 `reserve`（只走 Worker 通道，每位客機一次）先送已預建但未進場士兵的描述；頁面以 `MirrorReserve` 分幀先建好，之後同 wire id 的 `spawn` 只需放置。放置與補建共用每幀預算，所以 `spawn` 之後鏡像可能晚幾幀才出現。
   - 頁面在 Worker 回報 `started` 後經 `enterMirroredWorkerBattle()`（`src/worker/WorkerBattleEntry.ts`，城鎮與 `Game` 戰場共用）先加入（`startCoopGuest()`／`startCommandRelay()`），載入畫面要等 `waitForCoopMirror()`（`CoopGuestMission.mirrored`）才移除：`ready` 之後的第二份快照代表主機第一輪送出的 `spawn`、攻城器械與建築都已到達並建好，玩家進場時友軍與敵軍已在畫面上；任務結束或斷線時也會放行。Worker 戰場由重新載入的頁面開啟，選任務那一下點擊鎖不住滑鼠，因此 `Game` 不顯示「點擊進入戰鬥」畫面，直接進戰場，玩家在戰場上第一次點擊時鎖定滑鼠（與城鎮相同）。在那一下點擊之前，`Game` 的 Worker 戰場停住不動（`GameRelayHost` 收到頁面的 `begin` 指令才開始模擬，期間仍送快照與 HUD），頁面在戰場上顯示「點擊畫面開始戰鬥」提示；`?nolock` 時頁面直接送出 `begin`。城鎮 Worker 不暫停模擬，但四門守城的準備倒數要等頁面第一次鎖定滑鼠（或 `?nolock`）送出 `TownCommandRelay` 的 `begin` 才開始；不經 Worker 時同樣等玩家第一次點擊進入遊戲。
   - 數 MB 的訊息（`relaySave`）用 `CoopSession.sendLarge`：Worker 通道直接交付物件，不再編成第二份 JSON；真正的連線仍走一般 `send`。
+  - Worker 戰場的打擊回饋：`PlayerFeedbackRelay` 立即送出與玩家有關的事件；其他 actor 之間的命中事件與帶位置的一般命中音效先排隊，每個 Worker 步進以一批 `world` 訊息送出（各有上限）。頁面以 `showPlayerFeedback` 的 `world` 交給 `CombatFeedbackDirector.handle` 只做呈現（火花、受擊、音效），不進 `combatEvents`，戰績與經驗不會重算。
 
 ## 城鎮
 
 - 主機的 `TownScene.start` 建立 `CoopHostMission` 並宣告 `town`；客機以 `startCoopGuest` 移出本機 actor、顯示主機鏡像。主機快照經 `NPC.live`／`Mount.live`（`LiveActorRegistry`，弱參照）收集所有 actor，不需各控制器回報；隱藏狀態以 `ACTOR_HIDDEN`／`MOUNT_HIDDEN` 同步。戰陣盾姿（龜甲陣頂蓋、前排蹲盾等）放在 actor flags 第 8–10 位元（`encodeShieldPoseFlags`／`decodeShieldPoseFlags`），鏡像以 `NpcPuppetFrame.shieldPose` 擺出同一盾姿；Worker 戰場的頁面也走這條。
-- Worker 戰場的打擊回饋：`PlayerFeedbackRelay` 立即送出與玩家有關的事件；其他 actor 之間的命中事件與帶位置的一般命中音效先排隊，每個 Worker 步進以一批 `world` 訊息送出（各有上限）。頁面以 `showPlayerFeedback` 的 `world` 交給 `CombatFeedbackDirector.handle` 只做呈現（火花、受擊、音效），不進 `combatEvents`，戰績與經驗不會重算。
 - 客機在城鎮不能接任務、使用 Tab／Q 或指揮。可騎自己或本頁的馬（`keepCoopBorrowedMount`）；借馬廄馬時以 `stable:<index>` 回報，主機 `syncCoopLentHorse` 把每位客機借走的馬移出場景，歸還後放回；`townState.lent` 告知各客機哪些馬已被其他隊友借走，那些馬不能再借（同一匹以低座位優先）。
 - 主機開選單時，隊友在線且無結果、賽馬或退休終局，`coopWorldKeepsRunning` 讓城鎮照常模擬、只暫停主機操作；結算與返城仍等選單關閉。
 - 城鎮敵對（同進退）：客機命中由 `coopGuestHitsTown` 依主機出手的同一分流處理——敵方 NPC／坐騎走 `hitFieldNpc`／`hitBattlefieldMount`，居民與城鎮動物走 `prepareDamage` → 傷害 → `activateHostility` → `persistCasualties`，所以任一方打居民都觸發全鎮追擊。`combatAllegiancesHostile` 把傀儡視為玩家方；`TownMissionCombat` 把所有活傀儡（`coopPartners`）加入名冊、grid 與敵方對手清單，命中經 `damageCoopPartner`（帶被打的傀儡）。`coopTeamDown`：所有玩家都倒下才 `player_defeated`。四門守城的省略計算（靜止跳幀、遠處外推）以主機鏡頭和每位活傀儡中較近者判斷，隊友 64 m 內的 actor 視為在畫面內，不會在客機眼前凍住或滑行；渲染 LOD 仍只看主機鏡頭。主機結算後送 `townResult`，客機僅以 `formatCoopTownResultNotice` 顯示結果通知，不寫入或強制叛變客機自己的單人存檔。
