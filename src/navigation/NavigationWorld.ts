@@ -85,6 +85,8 @@ export class NavigationWorld {
   private readonly solidFootprintCells = new Map<number, number[]>()
   private solidFootprintSeen = new Uint32Array(0)
   private solidFootprintStamp = 0
+  /** openGroundCell results since the last beginFrame, resumePathSearches, sync or rebuild. */
+  private readonly escapeMemo = new Map<string, NavigationCell | null>()
   /** openGroundCell scratch: candidate cells and their distance, reused across calls. */
   private readonly escapeX = new Int32Array((2 * NAV_ESCAPE_RADIUS_CELLS + 1) ** 2)
   private readonly escapeZ = new Int32Array((2 * NAV_ESCAPE_RADIUS_CELLS + 1) ** 2)
@@ -137,6 +139,7 @@ export class NavigationWorld {
   }
 
   beginFrame(deferSearches = false): void {
+    this.escapeMemo.clear()
     this.pathSearchesThisFrame = 0
     this.pathSearchMsThisFrame = 0
     this.pathSearchesDeferred = deferSearches
@@ -146,6 +149,8 @@ export class NavigationWorld {
   /** Moving Town carriers finish their topology update before spending this
    * frame's existing budget. Cached paths remain usable during early updates. */
   resumePathSearches(): void {
+    // Carriers have just moved: escape lookups read their live boxes and ramp surfaces.
+    this.escapeMemo.clear()
     if (!this.pathSearchesDeferred) return
     this.pathSearchesDeferred = false
     this.drainWaitingOwners()
@@ -175,6 +180,8 @@ export class NavigationWorld {
    * obstacle collection revision or length. Rebuild only when topology changes.
    */
   sync(obstacles: readonly ObstacleData[]): boolean {
+    // Box edits that keep topology (roof damage) still change escape lookups.
+    this.escapeMemo.clear()
     if (obstacles === this.obstacleSource && obstacles.length === this.obstacleCount
       && obstacleTopologyRevision(obstacles) === this.obstacleRevision) {
       // Only blocking dynamic bodies need observation. Sub-cell motion and
@@ -201,6 +208,7 @@ export class NavigationWorld {
   }
 
   rebuild(obstacles: readonly ObstacleData[]): void {
+    this.escapeMemo.clear()
     this.grid.clear()
     this.dynamicFootprints.clear()
     this.solidFootprints = obstacles.flatMap(obstacle =>
@@ -360,7 +368,21 @@ export class NavigationWorld {
    * way the straight line must not climb a walk surface's raised side, or a walker beside a ramp
    * routes onto the ramp (or toward a goal up on it) through that side and stays pressed against it.
    */
-  private openGroundCell(position: { x: number; z: number }, origin: NavigationCell, goal = false): NavigationCell | null {
+  private openGroundCell(position: { x: number; z: number; y?: number }, origin: NavigationCell, goal = false): NavigationCell | null {
+    // Many actors look up the same blocked position (often a shared target) in one update, and
+    // most of those lookups test every candidate and fail. Obstacles and ramps do not move between
+    // beginFrame/resumePathSearches/sync/rebuild, so the same input gives the same cell until then.
+    const y = goal || typeof position.y !== 'number' || !Number.isFinite(position.y) ? '' : position.y
+    const key = `${position.x},${position.z},${goal ? 1 : 0},${y}`
+    let cell = this.escapeMemo.get(key)
+    if (cell === undefined) {
+      cell = this.findOpenGroundCell(position, origin, goal)
+      this.escapeMemo.set(key, cell)
+    }
+    return cell && { x: cell.x, z: cell.z }
+  }
+
+  private findOpenGroundCell(position: { x: number; z: number }, origin: NavigationCell, goal: boolean): NavigationCell | null {
     const grid = this.grid, reach = NAV_ESCAPE_RADIUS_CELLS
     const xs = this.escapeX, zs = this.escapeZ, distSq = this.escapeDistSq
     let count = 0
