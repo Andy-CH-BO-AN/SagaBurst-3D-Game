@@ -15,6 +15,7 @@ description: 用固定瀏覽器、warm-up、取樣窗口與 JSON 輸出，量測
 - 指定 viewport 時 Playwright 的 `deviceScaleFactor` 預設是 1，所以 1280×720 的既有報表是 DPR 1，不是 Retina 的原生 2。`--device-scale-factor=N`（預設 1，允許到 4）覆寫 context。遊戲仍套用場景上限：戰場 `Math.min(devicePixelRatio, 2)`（`BATTLE_SCENE_MAX_PIXEL_RATIO`）；城鎮與四門 `Math.min(devicePixelRatio, 1.5)`（`GAMEPLAY_SCENE_MAX_PIXEL_RATIO`）。因此 `--device-scale-factor=2` 在 H/K/L/M 得到 renderer DPR 2，在四門得到 1.5。報表的 `deviceScaleFactor` 是要求值，`renderSurface.rendererPixelRatio` 與 drawing buffer 是 renderer 實際值。比較時此欄不同會失敗；舊報表缺欄位視為 1。Chrome 的 `--force-device-scale-factor` 不會蓋過 Playwright viewport 的預設 1。
 - 所有 runner（含 `tools/benchmark-hero.mjs`）都接受 `--background`：Chrome 照常有畫面並使用真實 display 與 GPU，但每次開視窗後把焦點還給原本在前面的 app（macOS；實作在 `scripts/background-focus.mjs`），量測期間使用者可以繼續用別的 app。依使用者決定，`--background` 的報表與前景跑法同樣算正式數據。四門與完整攻城每個 run 都會開新視窗，不加 `--background` 時每個 run 都會搶一次焦點。自寫 Playwright headed 腳本呼叫 `keepFocus` 時，必須把實際開啟視窗的 `context.newPage()` 也包起來（只包 `chromium.launch()` 會在 `newPage()` 跳窗時再度搶走焦點）。開 Vite dev server 一律不加 `--open false`（Vite CLI 會把 `false` 當成路徑 `/false` 在使用者 default 瀏覽器開分頁；`vite.config.ts` 預設已關閉自動開瀏覽器）。
 - 所有 runner 一律以 `--mute-audio` 啟動 Chrome；自寫的診斷腳本也要加，量測不得對使用者的電腦發出遊戲聲音。
+- 量測網址不帶 `?nolock`：nolock 讓 `PlayerInput` 在未鎖定時也接受滑鼠鍵盤，使用者滑過背景 Chrome 就會轉鏡頭、出手，污染量測。runner 在 context 建立後呼叫 `scripts/no-pointer-lock.mjs` 的 `installNoPointerLock(context)`（永不鎖住使用者滑鼠、隱藏 `#lock-overlay`、Worker 戰鬥提示一出現就開戰）；原本靠鎖定滑鼠的流程（Town 的 `playerEntered`、開戰）以 `page.evaluate` 在頁面設定，不按實體鍵或點畫布。
 - 每次執行一個 browser process／page，run 間重新導向；baseline/candidate 使用相同硬體、瀏覽器、場景、相機、畫面尺寸與取樣設定，記錄 commit 及插樁差異。配對量測依序跑，不同時跑 Blender bake、測試／build 或其他 browser QA。JSON、截圖與臨時 builds 放 ignored `output/`。
 - 多個 worktree server 共用 `node_modules` 時使用獨立 Vite `cacheDir` 與 port；確認 origin／source commit／資產一致，不能把原 checkout 的 public 目錄誤用成 candidate。
 
@@ -248,4 +249,4 @@ rtk proxy node ai_share/skills/sagaburst-performance-benchmark/scripts/frozen-lo
 - `?devcombat=a–k` 不再畫每名 NPC 的 `CombatTrajectoryDebugger` 線（只有 `devcombat=all` 會畫）；與更早版本的報表比較 Draw Calls／Renderer Submit 時，視為插樁差異。
 - `Renderer Submit` 是 `renderer.render()` 的 CPU 側耗時，可含 driver／GPU back-pressure，不是純 GPU 時間。預設 `renderer.info` 通常只含 main pass；mesh 數不等於 submissions。
 - 動態戰況若 Alive/Dead 或 LOD 分布不同，只能作 hotspot context，不能據此宣稱 FPS 因果收益。舊版缺 profiler／hook 時明確報告限制或 profiling-only checkpoint。
-- 修改 runner 後做 `node --check`、離線解析／比較案例及受影響的本機 browser smoke check；遊戲程式變更才依 AGENTS 跑相關測試與 build。純文件修正不啟動長時間 benchmark。
+- 修改 runner 後做 `node --check`、離線解析／比較案例及受影響的本機 browser smoke check（看到開戰並開始取樣就停掉，不等跑完出報告；選會接戰的場景，例如預設 `k`，`a` 遲遲不接戰）；遊戲程式變更才依 AGENTS 跑相關測試與 build。純文件修正不啟動長時間 benchmark。

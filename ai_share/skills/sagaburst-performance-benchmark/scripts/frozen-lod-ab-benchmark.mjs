@@ -4,6 +4,7 @@
 import fs from 'node:fs'
 import { chromium } from 'playwright'
 import { BACKGROUND_HELP, keepFocus } from './background-focus.mjs'
+import { installNoPointerLock } from './no-pointer-lock.mjs'
 if (process.argv.includes('--help')) {
   console.log(`SagaBurst 凍結場景 render A/B
 
@@ -26,6 +27,7 @@ const toggle = arg('toggle', '')
 const forceLod = arg('force-lod', '')
 const browser = await keepFocus(() => chromium.launch({ headless: false, args: ['--mute-audio'], executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }))
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+await installNoPointerLock(context)
 const page = await keepFocus(() => context.newPage())
 const errors = []
 page.on('pageerror', e => errors.push(e.message))
@@ -35,7 +37,7 @@ await page.addInitScript(() => {
     st.subscribe(e => { if (e.type === 'damage_applied' || e.type === 'hit_blocked' || e.type === 'actor_killed') window.__hits++ }) }
   sub()
 })
-await page.goto(`http://${host}/?devcombat=${scenario}&nolock&npcsubphase=1`, { waitUntil: 'load' })
+await page.goto(`http://${host}/?devcombat=${scenario}&npcsubphase=1`, { waitUntil: 'load' })
 await page.waitForFunction(() => {
   const hud = document.querySelector('#dev-combat-status')?.textContent ?? ''
   const n = k => Number(hud.match(new RegExp(`${k}:\\s+(\\d+)`))?.[1] ?? 0)

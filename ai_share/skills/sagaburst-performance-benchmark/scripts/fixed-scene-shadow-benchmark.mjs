@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { chromium } from 'playwright'
 import { BACKGROUND_HELP, keepFocus } from './background-focus.mjs'
+import { installNoPointerLock } from './no-pointer-lock.mjs'
 
 const args = new Set(process.argv.slice(2))
 const valueOf = (name, fallback) => {
@@ -74,11 +75,12 @@ function median(values) {
 console.log(`[Fixed-Scene Shadow Benchmark] 啟動 headed Chrome (${chromePath})...`)
 const browser = await keepFocus(() => chromium.launch({ headless: false, args: ['--mute-audio'], executablePath: chromePath }))
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+await installNoPointerLock(context)
 const page = await keepFocus(() => context.newPage())
 
 try {
   const shadowMapQuery = `&shadowMapSize=${encodeURIComponent(shadowMapSizes[0])}`
-  const targetUrl = `http://${host}/?devcombat=${scenario.toLowerCase()}&nolock${shadowMapQuery}`
+  const targetUrl = `http://${host}/?devcombat=${scenario.toLowerCase()}${shadowMapQuery}`
   console.log(`[Fixed-Scene Shadow Benchmark] 載入頁面: ${targetUrl}`)
   await page.goto(targetUrl)
 
