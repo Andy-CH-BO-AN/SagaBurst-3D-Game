@@ -7,12 +7,16 @@ export const backgroundRequested = process.argv.includes('--background')
 export const BACKGROUND_HELP = '--background             Chrome 照常有畫面，但每次開視窗後把焦點還給原本在前面的 app（macOS）'
 
 const run = (command, args) => execFileSync(command, args, { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
-const field = (asn, key) => /=\s*"?([^"\n]*)"?\s*$/.exec(run('lsappinfo', ['info', '-only', key, asn]))?.[1] || null
+// Newer macOS prints a multi-line record for `-only`, with `[ NULL ]` for the other fields, so match the key itself.
+const field = (asn, key, pattern) => pattern.exec(run('lsappinfo', ['info', '-only', key, asn]))?.[1] || null
 
 function frontApp() {
   try {
     const asn = run('lsappinfo', ['front'])
-    return asn ? { pid: Number(field(asn, 'pid')), bundleId: field(asn, 'bundleid') } : null
+    return asn ? {
+      pid: Number(field(asn, 'pid', /"?pid"?\s*=\s*(\d+)/i)),
+      bundleId: field(asn, 'bundleid', /bundle(?:ID|Identifier)"?\s*=\s*"([^"\n]+)"/i),
+    } : null
   } catch { return null }
 }
 
