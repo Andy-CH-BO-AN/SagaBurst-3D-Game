@@ -10,11 +10,14 @@ import { WEAPONS } from '../rpg/WeaponDatabase'
 import type { EquipmentSquadAdapter,EquipmentTownAdapter } from '../ui/EquipmentUI'
 import { personalUnitDisplayName } from '../ui/UnitDisplayName'
 import { getTownEquipmentRuntimeStatus } from './TownEquipmentRuntime'
+import { appendPersonalSkillOverview, personalSkillSummary } from './TownPersonalSkills'
 import type { PersonalSquadState } from './TownPersonalSquadController'
 
 export function squadEquipmentUI(read: () => CareerProfile, state: () => PersonalSquadState,
   change: (memberId: string, slot: PersonalEquipmentSlot, id: string | null) => string, bulk?: EquipmentBulkAdapter, management?: () => { allowed: boolean; reason: string }): EquipmentSquadAdapter {
   let message = ''
+  // Members whose skill levels are shown; kept across refreshes, and viewing is never locked.
+  const expanded = new Set<string>()
   return { render(container, refresh) {
     const profile = read(), currentState = state()
     if (!canRecruitPersonalSquad(profile)) {
@@ -43,9 +46,33 @@ export function squadEquipmentUI(read: () => CareerProfile, state: () => Persona
       empty.textContent = '你還沒有私兵。到人資中心招人後，就能在這裡替他們換裝。'
       container.append(empty)
     }
-    for (const [index, member] of (profile.personalSquad?.members ?? []).entries()) {
+    const members = profile.personalSquad?.members ?? []
+    for (const id of [...expanded]) if (!members.some(member => member.id === id)) expanded.delete(id)
+    if (members.length > 1) {
+      const allOpen = members.every(member => expanded.has(member.id))
+      const toggleAll = document.createElement('button'); toggleAll.type = 'button'; toggleAll.className = 'btn-equip squad-skill-all'
+      toggleAll.textContent = allOpen ? '收起全員技能等級' : '展開全員技能等級'; toggleAll.dataset.focusKey = 'personal-skills:all'
+      toggleAll.onclick = () => {
+        if (allOpen) expanded.clear(); else for (const member of members) expanded.add(member.id)
+        refresh()
+      }
+      container.append(toggleAll)
+    }
+    for (const [index, member] of members.entries()) {
       const card = document.createElement('article'); card.className = 'inventory-card squad-card'; card.dataset.memberId = member.id; card.dataset.tier = String(member.characterTier)
       const title = document.createElement('strong'); title.textContent = personalUnitDisplayName(member, profile.faction, index); card.append(title)
+      const open = expanded.has(member.id), regionId = `personal-skills-${member.id}`
+      const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'squad-skill-toggle'
+      toggle.textContent = `${open ? '▾' : '▸'} ${personalSkillSummary(member)}`
+      toggle.setAttribute('aria-expanded', String(open)); toggle.setAttribute('aria-controls', regionId)
+      toggle.dataset.focusKey = `personal-skills:${member.id}`
+      toggle.onclick = () => { if (expanded.has(member.id)) expanded.delete(member.id); else expanded.add(member.id); refresh() }
+      card.append(toggle)
+      if (open) {
+        const region = document.createElement('div'); region.className = 'squad-skill-list'; region.id = regionId
+        region.setAttribute('role', 'region'); region.setAttribute('aria-label', `${title.textContent} 技能等級`)
+        appendPersonalSkillOverview(region, member); card.append(region)
+      }
       const equipment = member.equipment!
       for (const slot of ['melee', 'ranged', 'shield', 'mount'] as PersonalEquipmentSlot[]) {
         const label = document.createElement('label'); label.className = 'inv-item-desc squad-equipment-slot'

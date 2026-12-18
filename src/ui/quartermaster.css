@@ -228,6 +228,25 @@
 #character-modal .squad-equipment-slot select:hover:not(:disabled) { border-color: var(--qm-brass-dim); }
 #character-modal .squad-equipment-slot select:disabled { opacity: 0.55; }
 #character-modal .squad-equipment-summary { color: var(--qm-ash); }
+/* A member's skill levels open in place under the name; cards no longer stretch to a neighbour's height. */
+#character-modal #squad-list { align-items: start; }
+#character-modal .squad-skill-all { grid-column: 1 / -1; justify-self: start; margin: 0 0 10px; }
+#character-modal .squad-skill-toggle {
+  width: 100%; margin: 0 0 6px; padding: 5px 8px; text-align: left; cursor: pointer;
+  font: 600 12px/1.4 var(--qm-font-ui); color: var(--qm-brass);
+  background: var(--qm-iron-deep); border: 1px solid var(--qm-hairline); border-radius: 3px;
+}
+#character-modal .squad-skill-toggle:hover { border-color: var(--qm-brass-dim); color: var(--qm-vellum); }
+#character-modal .squad-skill-toggle[aria-expanded="true"] { border-color: var(--qm-brass-dim); }
+#character-modal .squad-skill-list { margin: 0 0 8px; padding: 6px 8px; background: var(--qm-iron-deep); border: 1px solid var(--qm-hairline); border-radius: 3px; }
+#character-modal .squad-skill-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; padding: 4px 0; border-bottom: 1px solid var(--qm-hairline); }
+#character-modal .squad-skill-row:last-of-type { border-bottom: 0; }
+#character-modal .squad-skill-row .skill-xp-bar { grid-column: 1 / -1; width: 100%; height: 5px; }
+#character-modal .squad-skill-row .skill-detail { grid-column: 1 / -1; font-size: 11.5px; color: var(--qm-ash); }
+#character-modal .squad-skill-row[data-upgradeable] .skill-detail { color: var(--qm-patina); }
+#character-modal .squad-skill-name { font-size: 12.5px; color: var(--qm-vellum); }
+#character-modal .squad-skill-row .skill-level { font-size: 12.5px; }
+#character-modal .squad-skill-note { margin: 2px 0 4px; font-size: 11.5px; }
 #character-modal .squad-bulk-controls {
   align-items: center; gap: 6px; margin: 4px 0 12px; padding: 10px 12px;
   background: var(--qm-iron-deep); border: 1px solid var(--qm-hairline); border-left: 3px solid var(--qm-seal-hi); border-radius: 3px;

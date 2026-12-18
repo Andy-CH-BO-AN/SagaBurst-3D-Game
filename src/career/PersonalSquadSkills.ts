@@ -125,7 +125,7 @@ export function creditPersonalSquadSkillXp(members: CareerPersonalSquadMember[] 
   }
 }
 
-const SHORT_SKILL_LABELS: Record<SkillId, string> = {
+export const SHORT_SKILL_LABELS: Readonly<Record<SkillId, string>> = {
   unarmed: '徒手', oneHanded: '單手', twoHanded: '雙手', ranged: '遠程', mountedImpact: '騎馬衝撞', blocking: '格擋', armorBreak: '破甲',
 }
 
