@@ -1,11 +1,17 @@
 import { COMBAT_BALANCE } from '../combat/CombatBalance'
+import { UNARMED_ACTOR_CONTACT_DISTANCE } from '../combat/UnarmedCombat'
 import { EntityCollisionBroadPhase } from './EntityCollisionBroadPhase'
 import { AIState, type NPC } from './NPC'
 import { resolveObstacleCollision, type EntityCollisionBody, type ObstacleData } from './Terrain'
 
 /** What the body pass reads and moves on a combat actor. */
 export type CombatCollisionActor = Pick<NPC, 'dead' | 'isFalling' | 'isMounted' | 'mount' | 'combatPosition' | 'siegeTransport'
-  | 'battleFormation' | 'tacticalOrder' | 'currentState' | 'group'>
+  | 'battleFormation' | 'tacticalOrder' | 'currentState' | 'group' | 'battlefieldUnarmed' | 'duelUnarmed'>
+
+const FOOT_RADIUS = .5
+/** A fist fighter's body lets an armed foot body come to fist contact; a full .5 m body would hold
+ * the two 1 m apart, past the punch trigger, and the fighter would walk into its target forever. */
+const UNARMED_FOOT_RADIUS = UNARMED_ACTOR_CONTACT_DISTANCE - FOOT_RADIUS
 
 /**
  * Keeps living combat actors (on foot or mounted) from standing inside each other or in solid
@@ -50,7 +56,7 @@ export class CombatActorCollisionSolver {
         body.walkSurfaces = undefined
         body.pushWeight = (actor.mount!.movementSpeed ?? 0) > COMBAT_BALANCE.mountImpact.minSpeed ? 4.0 : 2.0
       } else {
-        body.radius = 0.5
+        body.radius = actor.battlefieldUnarmed || actor.duelUnarmed ? UNARMED_FOOT_RADIUS : FOOT_RADIUS
         body.height = 2.3
         body.bottomOffset = 0
         body.walkSurfaces = true
