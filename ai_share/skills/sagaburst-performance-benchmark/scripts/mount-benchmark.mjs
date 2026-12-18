@@ -3,6 +3,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { chromium } from 'playwright'
 import { BACKGROUND_HELP, keepFocus } from './background-focus.mjs'
+import { installNoPointerLock } from './no-pointer-lock.mjs'
 
 const args = new Set(process.argv.slice(2))
 const valueOf = (name, fallback) => {
@@ -349,6 +350,7 @@ function aggregate(samples) {
 
 const browser = await keepFocus(() => chromium.launch({ headless: false, args: ['--mute-audio'], executablePath: chromePath }))
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor })
+await installNoPointerLock(context)
 const page = await keepFocus(() => context.newPage())
 await page.addInitScript(({ combatTimeoutMs }) => {
   window.__sagaburstHudSamples = []
@@ -433,7 +435,7 @@ async function runOne(scenario, run) {
   page.on('console', onConsole)
   page.on('pageerror', onPageError)
   const probeQuery = probeQueries[renderProbe] || ''
-  const url = `http://${host}/?${scenario.query}&nolock&npcsubphase=1${probeQuery}`
+  const url = `http://${host}/?${scenario.query}&npcsubphase=1${probeQuery}`
   const startedAt = new Date().toISOString()
   try {
     await page.goto(url, { waitUntil: 'load', timeout: 60_000 })
