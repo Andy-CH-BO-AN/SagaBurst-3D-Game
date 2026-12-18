@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ACTOR_DEAD, ACTOR_RANGED, ACTOR_SHIELD, COOP_NO_ID, decodeShieldPoseFlags, decodeSnapshot, encodeShieldPoseFlags, encodeSnapshot, MOUNT_AIRBORNE, type CoopSnapshot } from '../../src/coop/CoopProtocol'
+import { ACTOR_DEAD, ACTOR_RANGED, ACTOR_SHIELD, ACTOR_TOWN_ARMED, COOP_NO_ID, decodeShieldPoseFlags, decodeSnapshot, encodeShieldPoseFlags, encodeSnapshot, MOUNT_AIRBORNE, type CoopSnapshot } from '../../src/coop/CoopProtocol'
 
 describe('Co-op snapshot wire format', () => {
   it('round-trips actors, shield poses and mounts within wire precision and rejects partial frames', () => {
@@ -7,14 +7,14 @@ describe('Co-op snapshot wire format', () => {
       time: 12.5, guestHp: 87.5, guestMaxHp: 120,
       actors: [
         { id: 7, x: -41.25, y: 3.5, z: 220.75, yaw: Math.PI * 1.5, speed: 6.37, action: 'swordSlash', flags: ACTOR_DEAD | ACTOR_RANGED, draw: 0.5, hp: 133.3, mountId: 2 },
-        { id: 65534, x: 0, y: 0, z: 0, yaw: 0, speed: 0, action: 'bowAim', flags: ACTOR_SHIELD | encodeShieldPoseFlags('overhead'), draw: 1, hp: 0, mountId: COOP_NO_ID },
+        { id: 65534, x: 0, y: 0, z: 0, yaw: 0, speed: 0, action: 'bowAim', flags: ACTOR_SHIELD | ACTOR_TOWN_ARMED | encodeShieldPoseFlags('overhead'), draw: 1, hp: 0, mountId: COOP_NO_ID },
       ],
       mounts: [{ id: 2, x: 10, y: 1, z: -5, yaw: -3, pitch: 0.25, speed: 14.2, flags: MOUNT_AIRBORNE, hp: 410 }],
     }
     const bytes = encodeSnapshot(snapshot)
     const decoded = decodeSnapshot(bytes)!
     expect(decoded.guestHp).toBe(87.5)
-    expect(decoded.actors.map(a => [a.id, a.action, a.flags, a.mountId])).toEqual([[7, 'swordSlash', ACTOR_DEAD | ACTOR_RANGED, 2], [65534, 'bowAim', ACTOR_SHIELD | encodeShieldPoseFlags('overhead'), COOP_NO_ID]])
+    expect(decoded.actors.map(a => [a.id, a.action, a.flags, a.mountId])).toEqual([[7, 'swordSlash', ACTOR_DEAD | ACTOR_RANGED, 2], [65534, 'bowAim', ACTOR_SHIELD | ACTOR_TOWN_ARMED | encodeShieldPoseFlags('overhead'), COOP_NO_ID]])
     // A testudo seat's shield pose rides in the actor flags, so a mirrored rear rank still holds the roof.
     expect(decoded.actors.map(a => decodeShieldPoseFlags(a.flags))).toEqual([null, 'overhead'])
     const actor = decoded.actors[0]

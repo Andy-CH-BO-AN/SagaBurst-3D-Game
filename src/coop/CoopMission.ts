@@ -58,9 +58,10 @@ import type { MobileSiegeRamp } from '../campaign/MobileSiegeRamp'
 import type { MobileSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 import type { PrisonBattleId } from '../career/CareerPrisonBreak'
 import {
-  ACTOR_DEAD, ACTOR_HIDDEN, ACTOR_MELEE_STOWED, ACTOR_RANGED, ACTOR_SHIELD_STOWED, ACTOR_SHIELD, ACTOR_SPRINT, COOP_NO_ID, COOP_SNAPSHOT_HZ, CoopIdRegistry, MOUNT_AIRBORNE, MOUNT_DEAD, MOUNT_HIDDEN,
+  ACTOR_DEAD, ACTOR_HIDDEN, ACTOR_MELEE_STOWED, ACTOR_RANGED, ACTOR_SHIELD_STOWED, ACTOR_SHIELD, ACTOR_SPRINT, ACTOR_TOWN_ARMED, COOP_NO_ID, COOP_SNAPSHOT_HZ, CoopIdRegistry, MOUNT_AIRBORNE, MOUNT_DEAD, MOUNT_HIDDEN,
   angleDelta, decodeShieldPoseFlags, decodeSnapshot, encodeRimAttitude, encodeShieldPoseFlags, encodeSnapshot, parseCoopRimUpdates, parseCoopSpareUpdates, type CoopActorFrame, type CoopMountFrame, type CoopRimUpdate, type CoopSpareUpdate,
 } from './CoopProtocol'
+import { FrameTrack, SnapshotClock, blendActorFrame, blendMountFrame } from './SnapshotTimeline'
 import { allegianceRimAttitude, type AllegianceRimAttitude } from '../rendering/AllegianceRimLight'
 import type { CombatAction } from '../world/CharacterCombatAnimator'
 
@@ -773,6 +774,7 @@ export class CoopHostMission {
       if (npc.shield.shieldRaised) flags |= ACTOR_SHIELD | encodeShieldPoseFlags(npc.networkShieldPose)
       if (npc.sprinting) flags |= ACTOR_SPRINT
       if (!npc.group.visible) flags |= ACTOR_HIDDEN
+      if (npc.townWeaponsDrawn) flags |= ACTOR_TOWN_ARMED
       view.actorFrames.push({ id, x: p.x, y: p.y, z: p.z, yaw: npc.group.rotation.y, speed: npc.isMounted ? npc.mount!.movementSpeed : npc.networkMovementSpeed,
         action, flags, draw: action === 'bowAim' ? 1 : 0, hp: npc.hp, mountId: mountId(npc.mount) })
     }
@@ -1097,12 +1099,12 @@ export class CoopHostMission {
 
 // ─────────────────────────────────────────── Guest ──────────────────────────
 
-/** `pending` is the time since this mirror was last posed. */
-interface MirrorActor { npc: NPC; frame: CoopActorFrame | null; pending: number }
+/** `pending` is the time since this mirror was last posed; `frame` is the newest snapshot of it. */
+interface MirrorActor { npc: NPC; frame: CoopActorFrame | null; track: FrameTrack<CoopActorFrame>; pending: number }
 /** Mirrors this close are always posed: the guest's own blade reads them, and they cast shadows into view. */
 const MIRROR_ALWAYS_POSED_DISTANCE = 12
 const MIRROR_MAX_POSE_STEP = .2
-interface MirrorMount { mount: Mount; frame: CoopMountFrame | null }
+interface MirrorMount { mount: Mount; frame: CoopMountFrame | null; track: FrameTrack<CoopMountFrame> }
 
 /** Guest-side mission bridge; owns every mirrored actor in the guest Game. */
 export class CoopGuestMission {
@@ -1155,6 +1157,10 @@ export class CoopGuestMission {
   /** The host's siege vehicles and gates on this screen, once the host sends them. */
   private siege: CoopSiegeMirror | null = null
   private snapshotsSinceJoin = 0
+  /** The host moment this page shows; every mirror is placed and animated on it. */
+  private readonly clock = new SnapshotClock()
+  private readonly shownActor: CoopActorFrame = { id: 0, x: 0, y: 0, z: 0, yaw: 0, speed: 0, action: 'idle', flags: 0, draw: 0, hp: 0, mountId: COOP_NO_ID }
+  private readonly shownMount: CoopMountFrame = { id: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, speed: 0, flags: 0, hp: 0 }
   private resolveMirrored!: () => void
   /**
    * Settles once the host's whole world as of this guest's join is on this screen (or the mission ended).
@@ -1277,6 +1283,16 @@ export class CoopGuestMission {
     this.siege.apply(wire)
   }
 
+  /** How far behind the host's present the mirrors are shown, in host seconds; a played-back player keeps the same distance. */
+  get presentationLag(): number | undefined { return this.clock.lag }
+
+  /** DEV console (`coopGuestMission.presentationStats()`): how the mirrors' clock keeps up; `starvedShare` near 0 is smooth. */
+  presentationStats(): Record<string, number | undefined> {
+    const { host, real, jitter } = this.clock.gaps, c = this.clock
+    return { pace: c.rate, delay: c.delay, lag: c.lag, behindNewest: c.latest - c.shown, hostGap: host, realGapMs: real * 1000,
+      jitterMs: jitter * 1000, frames: c.frames, starvedShare: c.frames ? c.starved / c.frames : 0 }
+  }
+
   isMirrorMount(mount: Mount): boolean { return this.mountIdOf.has(mount) }
   mirrorMountId(mount: Mount): number | undefined { return this.mountIdOf.get(mount) }
   mirrorMount(id: number): Mount | null {
@@ -1292,13 +1308,15 @@ export class CoopGuestMission {
     const deadline = performance.now() + NPC_SPAWN_FRAME_BUDGET_MS
     // Horses first: a rider whose horse is missing would be shown on foot.
     if (this.reserveMounts.build(deadline)) this.reserveActors.build(deadline)
-    const k = smoothing(dt)
+    // Mirrors move and animate on the host's clock, so in a slow Worker step their legs slow with their bodies.
+    const shown = this.clock.advance(dt, performance.now()), poseDt = dt * Math.min(1, this.clock.rate)
     const camera = this.port.camera.position, inView = this.port.bodyInView
     const tick = ++this.tick
-    for (const { mount, frame } of this.mountsById.values()) {
-      if (!frame) continue
+    for (const { mount, track } of this.mountsById.values()) {
+      const span = track.bracket(shown, TELEPORT_DISTANCE)
+      if (!span) continue
+      const frame = blendMountFrame(span.from, span.to, span.t, this.shownMount)
       const p = mount.group.position
-      const far = Math.abs(p.x - frame.x) + Math.abs(p.z - frame.z) > TELEPORT_DISTANCE
       mount.setCameraDistance(p.distanceTo(camera))
       if (mount.riderPlayer && (frame.flags & MOUNT_DEAD) === 0) {
         // Ridden by this page's player, which moves it.
@@ -1311,48 +1329,44 @@ export class CoopGuestMission {
         const seen = inView(p, 6)
         mount.setInFrustum(seen)
         if (!seen && !mount.dead && (frame.flags & MOUNT_DEAD) === 0) {
-          if (far) p.set(frame.x, frame.y, frame.z)
-          else p.set(p.x + (frame.x - p.x) * k, p.y + (frame.y - p.y) * k, p.z + (frame.z - p.z) * k)
-          mount.group.rotation.y += angleDelta(mount.group.rotation.y, frame.yaw) * k
+          p.set(frame.x, frame.y, frame.z)
+          mount.group.rotation.y = frame.yaw
           mount.movementSpeed = frame.speed
           continue
         }
       }
-      mount.updateCoopPuppet(dt,
-        far ? frame.x : p.x + (frame.x - p.x) * k, far ? frame.y : p.y + (frame.y - p.y) * k, far ? frame.z : p.z + (frame.z - p.z) * k,
-        mount.group.rotation.y + angleDelta(mount.group.rotation.y, frame.yaw) * k, frame.pitch, frame.speed,
+      mount.updateCoopPuppet(poseDt, frame.x, frame.y, frame.z, frame.yaw, frame.pitch, frame.speed,
         (frame.flags & MOUNT_DEAD) !== 0, (frame.flags & MOUNT_AIRBORNE) !== 0)
     }
     for (const [id, actor] of this.actors) {
-      const { npc, frame } = actor
+      const { npc } = actor
       const distance = npc.group.position.distanceTo(camera)
-      if (!frame) { npc.updateCoopPuppet(dt, distance, this.idle(npc)); continue }
+      const span = actor.track.bracket(shown, TELEPORT_DISTANCE)
+      if (!span) { npc.updateCoopPuppet(poseDt, distance, this.idle(npc)); continue }
+      const frame = blendActorFrame(span.from, span.to, span.t, this.shownActor)
       const mount = frame.mountId !== COOP_NO_ID ? this.mountsById.get(frame.mountId)?.mount ?? null : null
       syncMountRider(npc, mount)
-      const p = npc.group.position
-      const far = Math.abs(p.x - frame.x) + Math.abs(p.z - frame.z) > TELEPORT_DISTANCE
       if (!npc.dead) npc.group.visible = (frame.flags & ACTOR_HIDDEN) === 0
-      actor.pending = Math.min(MIRROR_MAX_POSE_STEP, actor.pending + dt)
+      actor.pending = Math.min(MIRROR_MAX_POSE_STEP, actor.pending + poseDt)
       if (inView) {
         const seen = distance < MIRROR_ALWAYS_POSED_DISTANCE || inView(npc.combatPosition, mount ? 6 : 2.5)
         npc.setCoopSeen(seen, distance)
         const skip = !seen || (distance > 40 ? (id + tick & 3) !== 0 : distance > 20 && (id + tick & 1) !== 0)
         if (skip && !npc.dead && (frame.flags & ACTOR_DEAD) === 0) {
-          npc.moveCoopPuppet(far ? frame.x : p.x + (frame.x - p.x) * k, far ? frame.y : p.y + (frame.y - p.y) * k, far ? frame.z : p.z + (frame.z - p.z) * k,
-            npc.group.rotation.y + angleDelta(npc.group.rotation.y, frame.yaw) * k, frame.hp, seen)
+          npc.moveCoopPuppet(frame.x, frame.y, frame.z, frame.yaw, frame.hp, seen)
           continue
         }
       }
       const step = actor.pending
       actor.pending = 0
       npc.updateCoopPuppet(step, distance, {
-        x: far ? frame.x : p.x + (frame.x - p.x) * k, y: far ? frame.y : p.y + (frame.y - p.y) * k, z: far ? frame.z : p.z + (frame.z - p.z) * k,
-        yaw: npc.group.rotation.y + angleDelta(npc.group.rotation.y, frame.yaw) * k,
+        x: frame.x, y: frame.y, z: frame.z, yaw: frame.yaw,
         speed: frame.speed, action: frame.action, ranged: (frame.flags & ACTOR_RANGED) !== 0, shieldRaised: (frame.flags & ACTOR_SHIELD) !== 0,
         sprinting: (frame.flags & ACTOR_SPRINT) !== 0, draw: frame.draw, hp: frame.hp, dead: (frame.flags & ACTOR_DEAD) !== 0,
         shieldPose: decodeShieldPoseFlags(frame.flags),
         ...((frame.flags & (ACTOR_MELEE_STOWED | ACTOR_SHIELD_STOWED)) !== 0
           ? { meleeStowed: (frame.flags & ACTOR_MELEE_STOWED) !== 0, shieldStowed: (frame.flags & ACTOR_SHIELD_STOWED) !== 0 } : {}),
+        townArmed: (frame.flags & ACTOR_TOWN_ARMED) !== 0,
       })
     }
     this.siege?.update(dt)
@@ -1401,7 +1415,7 @@ export class CoopGuestMission {
       this.removeActor(spawn.id)
       let npc: NPC
       try { npc = NPC.fromNetworkDescriptor(this.port.scene, spawn.d) } catch (error) { console.warn('[coop] could not mirror actor', error); continue }
-      this.admitActor(spawn, npc, previous?.frame)
+      this.admitActor(spawn, npc, previous?.track)
     }
   }
 
@@ -1412,19 +1426,20 @@ export class CoopGuestMission {
   private admitMount(spawn: SpawnMount, mount: Mount): void {
     mount.coopPuppet = true
     mount.group.rotation.y = spawn.yaw
-    this.mountsById.set(spawn.id, { mount, frame: null })
+    this.mountsById.set(spawn.id, { mount, frame: null, track: new FrameTrack<CoopMountFrame>() })
     this.mountIdOf.set(mount, spawn.id)
     this.port.mounts.push(mount)
     this.port.registerMount(mount)
   }
 
-  private admitActor(spawn: SpawnActor, npc: NPC, frame?: MirrorActor['frame']): void {
+  private admitActor(spawn: SpawnActor, npc: NPC, track = new FrameTrack<CoopActorFrame>()): void {
+    const frame = track.newest
     npc.coopPuppet = true
     // The host's body and the other guests keep the puppet rule (ally); world actors show the host's answer.
     if (!spawn.avatar && !spawn.partner) npc.coopRimAttitude = this.rimAttitudes.get(spawn.id) ?? 'neutral'
     if (spawn.hp < npc.maxHp) npc.takeFallDamage(Math.max(0, npc.maxHp - Math.max(1, spawn.hp)))
     if (frame) npc.group.position.set(frame.x, frame.y, frame.z)
-    this.actors.set(spawn.id, { npc, frame: frame ?? null, pending: 0 })
+    this.actors.set(spawn.id, { npc, frame, track, pending: 0 })
     this.actorIdOf.set(npc, spawn.id)
     if (spawn.target) this.targets.push(npc)
     if (spawn.avatar) this.hostAvatar = npc
@@ -1486,8 +1501,16 @@ export class CoopGuestMission {
   private applySnapshot(bytes: Uint8Array): void {
     const snapshot = decodeSnapshot(bytes)
     if (!snapshot) return
-    for (const frame of snapshot.actors) { const actor = this.actors.get(frame.id); if (actor) actor.frame = frame }
-    for (const frame of snapshot.mounts) { const entry = this.mountsById.get(frame.id); if (entry) entry.frame = frame }
+    if (this.clock.receive(snapshot.time, performance.now())) {
+      for (const frame of snapshot.actors) {
+        const actor = this.actors.get(frame.id)
+        if (actor) { actor.frame = frame; actor.track.push(frame, snapshot.time) }
+      }
+      for (const frame of snapshot.mounts) {
+        const entry = this.mountsById.get(frame.id)
+        if (entry) { entry.frame = frame; entry.track.push(frame, snapshot.time) }
+      }
+    }
     this.hostHp = snapshot.guestHp >= 0 ? snapshot.guestHp : null
     if (++this.snapshotsSinceJoin >= 2) this.resolveMirrored()
   }

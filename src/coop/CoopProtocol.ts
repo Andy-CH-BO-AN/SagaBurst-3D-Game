@@ -22,11 +22,13 @@ export function decodeAction(value: number): CombatAction { return COOP_ACTIONS[
 export const ACTOR_DEAD = 1, ACTOR_RANGED = 2, ACTOR_SHIELD = 4, ACTOR_SPRINT = 8, ACTOR_HIDDEN = 16
 /** Players only: weapons put away (an NPC's own visibility rules apply otherwise). */
 export const ACTOR_MELEE_STOWED = 32, ACTOR_SHIELD_STOWED = 64
+/** Town civilians only: armed for battle (a civilian at peace carries no weapons). */
+export const ACTOR_TOWN_ARMED = 128
 /**
- * Bits 7–9 of an actor's flags: the battle-formation shield pose (testudo roof, crouched front rank…).
+ * Bits 8–10 of an actor's flags: the battle-formation shield pose (testudo roof, crouched front rank…).
  * Without it a mirror only knows "shield raised" and a standing testudo shows plain guards.
  */
-const ACTOR_SHIELD_POSE_SHIFT = 7, ACTOR_SHIELD_POSE_MASK = 0b111 << ACTOR_SHIELD_POSE_SHIFT
+const ACTOR_SHIELD_POSE_SHIFT = 8, ACTOR_SHIELD_POSE_MASK = 0b111 << ACTOR_SHIELD_POSE_SHIFT
 const SHIELD_POSES: readonly BattleShieldPose[] = ['crouchFront', 'front', 'frontHigh', 'overhead']
 export function encodeShieldPoseFlags(pose: BattleShieldPose | null): number {
   const index = pose ? SHIELD_POSES.indexOf(pose) : -1

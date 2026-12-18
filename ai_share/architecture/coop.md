@@ -45,7 +45,7 @@
 
 ## 城鎮
 
-- 主機的 `TownScene.start` 建立 `CoopHostMission` 並宣告 `town`；客機以 `startCoopGuest` 移出本機 actor、顯示主機鏡像。主機快照經 `NPC.live`／`Mount.live`（`LiveActorRegistry`，弱參照）收集所有 actor，不需各控制器回報；隱藏狀態以 `ACTOR_HIDDEN`／`MOUNT_HIDDEN` 同步。戰陣盾姿（龜甲陣頂蓋、前排蹲盾等）放在 actor flags 第 7–9 位元（`encodeShieldPoseFlags`／`decodeShieldPoseFlags`），鏡像以 `NpcPuppetFrame.shieldPose` 擺出同一盾姿；Worker 戰場的頁面也走這條。
+- 主機的 `TownScene.start` 建立 `CoopHostMission` 並宣告 `town`；客機以 `startCoopGuest` 移出本機 actor、顯示主機鏡像。主機快照經 `NPC.live`／`Mount.live`（`LiveActorRegistry`，弱參照）收集所有 actor，不需各控制器回報；隱藏狀態以 `ACTOR_HIDDEN`／`MOUNT_HIDDEN` 同步。戰陣盾姿（龜甲陣頂蓋、前排蹲盾等）放在 actor flags 第 8–10 位元（`encodeShieldPoseFlags`／`decodeShieldPoseFlags`），鏡像以 `NpcPuppetFrame.shieldPose` 擺出同一盾姿；Worker 戰場的頁面也走這條。
 - 客機在城鎮不能接任務、使用 Tab／Q 或指揮。可騎自己或本頁的馬（`keepCoopBorrowedMount`）；借馬廄馬時以 `stable:<index>` 回報，主機 `syncCoopLentHorse` 把每位客機借走的馬移出場景，歸還後放回；`townState.lent` 告知各客機哪些馬已被其他隊友借走，那些馬不能再借（同一匹以低座位優先）。
 - 主機開選單時，隊友在線且無結果、賽馬或退休終局，`coopWorldKeepsRunning` 讓城鎮照常模擬、只暫停主機操作；結算與返城仍等選單關閉。
 - 城鎮敵對（同進退）：客機命中由 `coopGuestHitsTown` 依主機出手的同一分流處理——敵方 NPC／坐騎走 `hitFieldNpc`／`hitBattlefieldMount`，居民與城鎮動物走 `prepareDamage` → 傷害 → `activateHostility` → `persistCasualties`，所以任一方打居民都觸發全鎮追擊。`combatAllegiancesHostile` 把傀儡視為玩家方；`TownMissionCombat` 把所有活傀儡（`coopPartners`）加入名冊、grid 與敵方對手清單，命中經 `damageCoopPartner`（帶被打的傀儡）。`coopTeamDown`：所有玩家都倒下才 `player_defeated`。四門守城的省略計算（靜止跳幀、遠處外推）以主機鏡頭和每位活傀儡中較近者判斷，隊友 64 m 內的 actor 視為在畫面內，不會在客機眼前凍住或滑行；渲染 LOD 仍只看主機鏡頭。主機結算後送 `townResult`，客機僅以 `formatCoopTownResultNotice` 顯示結果通知，不寫入或強制叛變客機自己的單人存檔。

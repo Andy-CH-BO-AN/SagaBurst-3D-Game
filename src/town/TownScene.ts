@@ -585,8 +585,11 @@ export class TownScene {
       for (const mount of this.coopGuestMounts) visit(mount.group, mount.currentLod)
     })
     const context = this.sceneContext
-    this.world = new TownWorld(context.worldFaction, this.scene, context.worldOwnerAllegiance,
-      { fourGateSiege: profile.activeMission?.kind === 'commander-four-gate-defense' })
+    this.world = new TownWorld(context.worldFaction, this.scene, context.worldOwnerAllegiance, {
+      fourGateSiege: profile.activeMission?.kind === 'commander-four-gate-defense',
+      // The Worker's page builds from a save without the mission; its mirrored bridges still open the crenels.
+      siegeDocks: isWorkerBattleActive() && getActiveWorkerSession()?.townMissionKind === 'commander-four-gate-defense',
+    })
     this.navigation.setTownRamparts(this.world.fortifications.rampartLayout)
     this.navigation.townNav!.setSiegeGates(this.world.gates)
     this.navigation.townNav!.setWatchtower(this.world.commandWatchtower)
@@ -1512,6 +1515,7 @@ export class TownScene {
         this.player.currentMount?.isFlyingMount ? this.world.airspaceObstacles : this.world.obstacles, this.stamina,
         this.quiver, sound, this.inventory, this.skills.getRangedMultiplier(), step.active),
       hpBar: this.hp, staminaBar: this.stamina, onArrows: count => this.quiver.setArrowCount(count),
+      presentationLag: () => guest.presentationLag,
     }, link)
     this.coopUnsubscribe.push(showPlayerFeedback(link, sound, this.damageNumbers, () => this.player, {
       event: event => this.awardCareerDamageXp(event, 0, true),
@@ -1786,6 +1790,8 @@ export class TownScene {
     }
     if (!this.panel && !this.equipment.visible) {
       if (this.spectator) this.spectator.update(this.input, dt)
+      // A played-back player moves below: the camera follows it there, not where it stood last frame.
+      else if (this.simulatedView) this.orbit.steer(this.input, dt)
       else this.orbit.update(this.input, dt, this.world.obstacles)
       if (!this.simulatedView && !this.player.dead) this.player.update(dt, this.input, this.orbit.cameraYaw, this.orbit.getAimPoint(new THREE.Vector3()),
         this.player.currentMount?.isFlyingMount ? this.world.airspaceObstacles : this.world.obstacles, this.stamina,
@@ -1794,6 +1800,7 @@ export class TownScene {
     if (this.simulatedView) {
       this.simulatedView.send(this.input, this.orbit, this.orbit.getAimPoint(new THREE.Vector3()), !this.panel && !this.equipment.visible && !this.spectator)
       this.simulatedView.update(dt)
+      if (!this.panel && !this.equipment.visible && !this.spectator) this.orbit.follow(dt, this.world.obstacles)
     }
     if (!this.panel && !this.equipment.visible) {
       this.player.group.updateWorldMatrix(true, true)
