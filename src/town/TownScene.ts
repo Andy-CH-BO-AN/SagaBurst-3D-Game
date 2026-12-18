@@ -24,7 +24,7 @@ import { captureCareerAerialState, restoreCareerAerialState } from '../career/Ca
 import { acceptArenaStoryTrial, arenaTrialBlocker, createArenaTrialMission, type ArenaTrialTier } from '../career/CareerArenaTrials'
 import { createCareerBridgeBattleLaunch, createCareerFelineBattleLaunch } from '../career/CareerBridgeBattle'
 import { restoreCommandActor, snapshotCommandActor } from '../career/CareerCommandActorCheckpoint'
-import { officialCommandAcceptsActor, officialCommandIsPlayerControlled } from '../career/CareerCommandAuthority'
+import { officialCommandAcceptsActor, officialCommandControlsAnySquad, officialCommandIsPlayerControlled } from '../career/CareerCommandAuthority'
 import { careerCommandHudRoster } from '../career/CareerCommandHudRoster'
 import { CareerCommandHudTypes } from '../career/CareerCommandHudTypes'
 import { resolveCareerDuelClass } from '../career/CareerDuelClasses'
@@ -912,7 +912,8 @@ export class TownScene {
           if (this.townCommand?.combatActors) out.push(...this.townCommand.combatActors)
           if (this.civilianCommand?.combatActors) out.push(...this.civilianCommand.combatActors)
           const authority = this.profile.activeMission?.officialSquad
-          if (authority && !this.profile.activeMission?.result) {
+          // A commander who keeps every squad controls none of them: skip scanning the whole roster.
+          if (authority && !this.profile.activeMission?.result && officialCommandControlsAnySquad(authority)) {
             for (const npc of this.commandActors) {
               if (officialCommandIsPlayerControlled(authority, npc.combatantId) && this.isAuthorizedCommandActor(npc)) out.push(npc)
             }

@@ -237,6 +237,11 @@ export function officialActorSquadId(authority: OfficialCommandAuthority, actorI
   return officialSquadIndex(authority).squadOf.get(actorId)
 }
 
+/** False when officialCommandIsPlayerControlled is false for every actor: no squad is handed to the player. */
+export function officialCommandControlsAnySquad(authority: OfficialCommandAuthority): boolean {
+  return authority.commandedSquadIds ? authority.commandedSquadIds.length > 0 : authority.commandRank !== 'commander'
+}
+
 export function officialCommandIsPlayerControlled(authority: OfficialCommandAuthority, actorId: string): boolean {
   const squadId = officialActorSquadId(authority, actorId)
   if ((isAutonomousTownGuard(actorId) && !isCommanderFourGateHallTrooper(actorId)) || squadId === undefined) return false
