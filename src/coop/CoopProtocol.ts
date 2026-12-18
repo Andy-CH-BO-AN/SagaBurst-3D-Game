@@ -4,8 +4,9 @@
  */
 import type { CombatAction } from '../world/CharacterCombatAnimator'
 import type { AllegianceRimAttitude } from '../rendering/AllegianceRimLight'
+import type { BattleShieldPose } from '../battle/BattleFormation'
 
-export const COOP_PROTOCOL_VERSION = 2
+export const COOP_PROTOCOL_VERSION = 3
 export const COOP_SNAPSHOT_HZ = 20
 export const COOP_NO_ID = 0xffff
 
@@ -21,6 +22,19 @@ export function decodeAction(value: number): CombatAction { return COOP_ACTIONS[
 export const ACTOR_DEAD = 1, ACTOR_RANGED = 2, ACTOR_SHIELD = 4, ACTOR_SPRINT = 8, ACTOR_HIDDEN = 16
 /** Players only: weapons put away (an NPC's own visibility rules apply otherwise). */
 export const ACTOR_MELEE_STOWED = 32, ACTOR_SHIELD_STOWED = 64
+/**
+ * Bits 7–9 of an actor's flags: the battle-formation shield pose (testudo roof, crouched front rank…).
+ * Without it a mirror only knows "shield raised" and a standing testudo shows plain guards.
+ */
+const ACTOR_SHIELD_POSE_SHIFT = 7, ACTOR_SHIELD_POSE_MASK = 0b111 << ACTOR_SHIELD_POSE_SHIFT
+const SHIELD_POSES: readonly BattleShieldPose[] = ['crouchFront', 'front', 'frontHigh', 'overhead']
+export function encodeShieldPoseFlags(pose: BattleShieldPose | null): number {
+  const index = pose ? SHIELD_POSES.indexOf(pose) : -1
+  return index < 0 ? 0 : (index + 1) << ACTOR_SHIELD_POSE_SHIFT
+}
+export function decodeShieldPoseFlags(flags: number): BattleShieldPose | null {
+  return SHIELD_POSES[((flags & ACTOR_SHIELD_POSE_MASK) >> ACTOR_SHIELD_POSE_SHIFT) - 1] ?? null
+}
 export const MOUNT_DEAD = 1, MOUNT_AIRBORNE = 2, MOUNT_HIDDEN = 4
 
 export interface CoopActorFrame {
@@ -57,7 +71,7 @@ export interface CoopSnapshot {
 
 const SNAPSHOT_TAG = 1
 const HEADER_BYTES = 1 + 4 + 4 + 4 + 2 + 2
-const ACTOR_BYTES = 2 + 12 + 2 + 2 + 1 + 1 + 1 + 2 + 2
+const ACTOR_BYTES = 2 + 12 + 2 + 2 + 1 + 2 + 1 + 2 + 2
 const MOUNT_BYTES = 2 + 12 + 2 + 2 + 2 + 1 + 2
 const ANGLE_SCALE = 10000
 
@@ -83,7 +97,7 @@ export function encodeSnapshot(snapshot: CoopSnapshot): Uint8Array {
     view.setInt16(o, angleI16(a.yaw), true); o += 2
     view.setUint16(o, clampU16(a.speed * 100), true); o += 2
     view.setUint8(o, encodeAction(a.action)); o += 1
-    view.setUint8(o, a.flags & 0xff); o += 1
+    view.setUint16(o, a.flags & 0xffff, true); o += 2
     view.setUint8(o, Math.max(0, Math.min(255, Math.round(a.draw * 255)))); o += 1
     view.setUint16(o, clampU16(a.hp * 10), true); o += 2
     view.setUint16(o, a.mountId, true); o += 2
@@ -120,7 +134,7 @@ export function decodeSnapshot(bytes: Uint8Array): CoopSnapshot | null {
     const yaw = view.getInt16(o, true) / ANGLE_SCALE; o += 2
     const speed = view.getUint16(o, true) / 100; o += 2
     const action = decodeAction(view.getUint8(o)); o += 1
-    const flags = view.getUint8(o); o += 1
+    const flags = view.getUint16(o, true); o += 2
     const draw = view.getUint8(o) / 255; o += 1
     const hp = view.getUint16(o, true) / 10; o += 2
     const mountId = view.getUint16(o, true); o += 2
