@@ -6797,7 +6797,10 @@ export class Game {
     for (let i = this.arrows.length - 1; i >= 0; i--) {
       const arrow = this.arrows[i]
       this._activeLoopArrow = arrow
-      arrow.update(
+      // A host's shot on the guest's page (the Worker battle's screen too) sticks where it meets a
+      // mirrored body, shield, mount or wall; its damage still comes only from the host.
+      if (this.coopGuest && this.coopVisualArrows.has(arrow)) arrow.updatePresentation(dt, this.player, this.projectileTargets, this.obstacles, this._onLoopArrowActorContact)
+      else arrow.update(
         dt,
         this.player,
         this.npcs,

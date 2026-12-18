@@ -37,6 +37,8 @@ export function encodeShieldPoseFlags(pose: BattleShieldPose | null): number {
 export function decodeShieldPoseFlags(flags: number): BattleShieldPose | null {
   return SHIELD_POSES[((flags & ACTOR_SHIELD_POSE_MASK) >> ACTOR_SHIELD_POSE_SHIFT) - 1] ?? null
 }
+/** Bit 11: the actor's shield took its last impact and is gone; its mirror must drop it too. */
+export const ACTOR_SHIELD_BROKEN = 1 << 11
 export const MOUNT_DEAD = 1, MOUNT_AIRBORNE = 2, MOUNT_HIDDEN = 4
 
 export interface CoopActorFrame {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { ACTOR_DEAD, ACTOR_RANGED, ACTOR_SHIELD, ACTOR_TOWN_ARMED, COOP_NO_ID, decodeShieldPoseFlags, decodeSnapshot, encodeShieldPoseFlags, encodeSnapshot, MOUNT_AIRBORNE, type CoopSnapshot } from '../../src/coop/CoopProtocol'
+import { ShieldState } from '../../src/combat/ShieldBlocking'
+import { ACTOR_DEAD, ACTOR_RANGED, ACTOR_SHIELD, ACTOR_SHIELD_BROKEN, ACTOR_TOWN_ARMED, COOP_NO_ID, decodeShieldPoseFlags, decodeSnapshot, encodeShieldPoseFlags, encodeSnapshot, MOUNT_AIRBORNE, type CoopSnapshot } from '../../src/coop/CoopProtocol'
 
 describe('Co-op snapshot wire format', () => {
   it('round-trips actors, shield poses and mounts within wire precision and rejects partial frames', () => {
@@ -28,5 +29,20 @@ describe('Co-op snapshot wire format', () => {
     expect(decoded.mounts[0].pitch).toBeCloseTo(0.25, 3)
     expect(decodeSnapshot(bytes.subarray(0, bytes.length - 1))).toBeNull()
     expect(decodeSnapshot(new Uint8Array([9, ...bytes.subarray(1)]))).toBeNull()
+  })
+
+  it("carries a broken shield next to the shield pose, and the mirror's own shield drops with it", () => {
+    const flags = ACTOR_SHIELD_BROKEN | encodeShieldPoseFlags('overhead')
+    const actor = { id: 3, x: 0, y: 0, z: 0, yaw: 0, speed: 0, action: 'idle' as const, flags, draw: 0, hp: 50, mountId: COOP_NO_ID }
+    const [decoded] = decodeSnapshot(encodeSnapshot({ time: 0, guestHp: -1, guestMaxHp: 0, actors: [actor], mounts: [] }))!.actors
+    expect([decoded.flags & ACTOR_SHIELD_BROKEN, decodeShieldPoseFlags(decoded.flags)]).toEqual([ACTOR_SHIELD_BROKEN, 'overhead'])
+    // A mirror never takes the host's hits, so the host's flag is what empties its shield.
+    const shield = new ShieldState()
+    shield.equip('commander_shield_t5')
+    shield.shieldRaised = true
+    shield.adoptPeerBroken(true)
+    expect([shield.shieldBroken, shield.active, shield.shieldRaised]).toEqual([true, false, false])
+    shield.adoptPeerBroken(false)
+    expect(shield.active).toBe(true)
   })
 })

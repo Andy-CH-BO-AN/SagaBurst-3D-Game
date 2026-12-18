@@ -28,6 +28,12 @@ export class ShieldState {
     this.shieldImpactRemaining = id ? this.used.get(id) ?? this.shieldImpactMax : 0
     this.shieldRaised = false
   }
+  /** Co-op mirror: the peer's shield broke (or a new one is in hand). Only the shown state follows the peer. */
+  adoptPeerBroken(broken: boolean): void {
+    if (broken === this.shieldBroken || this.shieldImpactMax <= 0) return
+    this.shieldImpactRemaining = broken ? 0 : this.shieldImpactMax
+    if (broken) this.shieldRaised = false
+  }
   reset(): void { this.used.clear(); this.shieldImpactRemaining = this.shieldImpactMax; this.shieldRaised = false }
   /** Instance transfer preserves damage to both the held shield and previously equipped shields. */
   captureDurability(): Readonly<Record<string, number>> {
