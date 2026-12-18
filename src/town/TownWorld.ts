@@ -80,11 +80,12 @@ export class TownWorld {
   private readonly snow = this.mat(0xd8e3ea)
   private readonly canvas = this.mat(0xa89471)
   constructor(readonly faction: CharacterFaction, scene: THREE.Scene, private readonly ownerAllegiance: Faction = Faction.TOWN, options: {
-    fourGateSiege?: boolean
-    /** The Worker's page shows a four-gate siege simulated elsewhere: it needs the dock passages that
-     * docked bridges open (crenels and rail cut away) and the gate barricades, whose breaks follow the
-     * simulation through the co-op structure keys (`gateBarricades`). */
-    siegeDocks?: boolean
+    /** Simulation only: wider navigation footprints round the Viking hall's timber posts for mounted defenders. */
+    fourGateNavigation?: boolean
+    /** Four-gate dock passages, opened (crenels and rail cut away) by docked siege bridges. */
+    siegeDockPassages?: boolean
+    /** Four-gate gate barricades; a Worker's page breaks them by the co-op structure keys (`gateBarricades`). */
+    gateBarricades?: boolean
     /** Weather look (`TownSky`); unset is the clear day. */
     sky?: SkyPreset
   } = {}) {
@@ -110,7 +111,7 @@ export class TownWorld {
     townHousing(faction).forEach((home, index) => this.civic(home.id, townHomeVariant(index), home))
     this.civic('town-center', 'town-center', TOWN_CENTER)
     const townCenter = this.buildings.find(building => building.id === 'town-center')!
-    if (options.fourGateSiege && faction === 'viking') {
+    if (options.fourGateNavigation && faction === 'viking') {
       // At two-metre navigation resolution, a centreline beside a timber post
       // can be legal for infantry yet graze it with a mounted movement body.
       const floor = this.civicFloorY(townCenter.id)
@@ -134,7 +135,7 @@ export class TownWorld {
       this.cube(this.root, wellX + side * 1.2, wellY + .5, wellZ, .3, 1, 2.7, this.stone)
       this.cube(this.root, wellX, wellY + .5, wellZ + side * 1.2, 2.7, 1, .3, this.stone)
     }
-    if (options.fourGateSiege || options.siegeDocks) {
+    if (options.siegeDockPassages) {
       this.siegeAirspace = new TownSiegeAirspace(this.airspaceObstacles)
       this.siegeDockPassages = new TownDockPassages(this.obstacles, this.siegeAirspace)
     }
@@ -145,7 +146,7 @@ export class TownWorld {
     for (const child of this.fortifications.wallRoot.children) if (child instanceof THREE.Group) this.batch(child)
     this.dressFortifications()
     // Gate barricades belong to the defending town; one piece per short segment, broken only by attackers.
-    if (options.fourGateSiege || options.siegeDocks) {
+    if (options.gateBarricades) {
       this.gateBarricades = createCaltropBarrier(this.root, townFourGateBarricadeRects(), this.obstacles, { ownerFaction: faction, pieces: 1 }).damageables
     }
     const rockGeo = this.geo(new THREE.IcosahedronGeometry(1, 0))

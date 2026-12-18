@@ -215,7 +215,6 @@ import { TownRetirementMobilizationController } from './TownRetirementMobilizati
 import { appendCommanderRetirementOption } from './TownRetirementUI'
 import { deferTownResult, isCivilian, isTownProductOwned, productStatus, purchaseTownEquipment, purchaseTownMount, sellTownProduct, sellTownProducts, stableHorsePositions, TOWN_RESALE_PERCENT, TOWN_RULES, townActorHeroProfile, townCaptainProfile, TownEvent, townHoldingText, townMilitaryEquipment, townName, townOfficerPreload, townPlayerEntryPoint, townProductUnit, townResalePrice, townRoster, townSaleStatus, townShopProducts, townSitePoint, updateRangerMount, withTownCommandSquadRoster, type TownActorSpec, type TownResult } from './TownRules'
 import { appendTownSaleDropdown } from './TownSaleUI'
-import { townSkyPreset } from './TownSky'
 import { updateTownEquipmentVisibleStatus } from './TownSquadEquipmentUI'
 import { TownStoryController } from './TownStoryController'
 import { TownCareerHUD, renderTownHint, type TownCareerHudBanner, type TownCareerHudSquad } from './TownCareerHUD'
@@ -241,6 +240,7 @@ import { setDevCareerSaveTelemetrySink, TownDevProfiler } from '../debug/TownDev
 import { setAllegianceRimTownAllied } from '../rendering/AllegianceRimLight'
 import { appendCombatPresentationToggles } from '../ui/CombatPresentationToggles'
 import { retainCorpsesWhile } from '../world/DeathFade'
+import { resolveTownScenePlan } from './TownScenePlan'
 
 let sound: SoundManager
 /** Room around a body's position that must be covered before it counts as hidden: a mounted man with his weapon up. */
@@ -259,17 +259,10 @@ function stableIndex(key: string | null | undefined): number {
 /** Events already shown by hit feel and feedback; each emitted event is a fresh object owned by one scene. */
 const presentedCombatEvents = new WeakSet<CombatEvent>()
 
-/** Resolve Town scene context, preserving the opposing enemy town when building a Worker guest mirror from a stripped peace save. */
-function resolveWorkerAwareTownSceneContext(profile: Pick<CareerProfile, 'faction' | 'activeMission'>) {
-  const base = resolveCareerTownSceneContext(profile)
-  if (!isWorkerBattleActive()) return base
-  const worldFaction = getActiveWorkerSession()?.townWorldFaction
-  if (!worldFaction || worldFaction === base.worldFaction) return base
-  return {
-    ...base,
-    worldFaction,
-    residentFaction: worldFaction,
-  }
+/** The scene this page builds: from the save, and on the Worker's page from the battle the Worker runs. */
+function townScenePlan(profile: Pick<CareerProfile, 'faction' | 'activeMission' | 'careerMissionCompletions'>) {
+  const skyQuery = import.meta.env.DEV ? new URLSearchParams(location.search).get('sky') : null
+  return resolveTownScenePlan(profile, isWorkerBattleActive() ? getActiveWorkerSession() : null, skyQuery)
 }
 
 export class TownScene {
@@ -510,7 +503,7 @@ export class TownScene {
     return this.profile.activeMission?.kind === 'commander-four-gate-defense'
       && (!(this.defense instanceof CommanderFourGateDefenseController) || !this.defense.combatEnabled)
   }
-  private get sceneContext() { return resolveWorkerAwareTownSceneContext(this.profile) }
+  private get sceneContext() { return townScenePlan(this.profile).context }
   private pointerWasLocked = false
   private careerSaveFailures = 0
   private spawnErrorShown = false
@@ -540,18 +533,17 @@ export class TownScene {
         prepareByzantineEquipment(coopCharacter.equipmentIds),
         ...coopSquad.map(member => preloadPersonalSquadMember(member, member.characterFaction)),
         ...(coopSquad.some(member => member.equipment.mount === 'armored-horse') ? [HorseAssetRegistry.preloadArmored(renderer)] : [])] : []
-      const sceneContext = resolveWorkerAwareTownSceneContext(profile)
+      const plan = townScenePlan(profile)
+      const sceneContext = plan.context
       // Veteran VI includes the opposing native population and may borrow home
       // residents. Resolve their actual civilian styles before queued spawning.
       const civilianFactions = new Set(careerTownSceneRoster(profile, undefined, sceneContext).filter(entry => isCivilian(entry.spec.role)).map(entry =>
         sceneContext.missionOnlyResidents && !entry.borrowed ? sceneContext.worldFaction : sceneContext.residentFaction))
       const commanderHero = shouldSpawnTownCommander(profile) ? townCommanderHeroAsset(sceneContext.residentFaction) : null
-      const formerCommanderHero = profile.activeMission?.kind === 'commander-decapitation'
-        || (isWorkerBattleActive() && getActiveWorkerSession()?.townMissionKind === 'commander-decapitation')
-        ? townCommanderHeroAsset(profile.faction) : null
+      const formerCommanderHero = plan.formerCommanderHero ? townCommanderHeroAsset(profile.faction) : null
       // Every hero body the siege troops may wear (crews, heavy cavalry, garrison, hall) is resident before they queue.
-      const siegeHeroes = profile.activeMission?.kind === 'commander-four-gate-defense'
-        ? commanderFourGateHeroAssetIds(profile.activeMission.id).map(id => HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[id].descriptor)) : []
+      const siegeHeroes = plan.siegeHeroMissionId
+        ? commanderFourGateHeroAssetIds(plan.siegeHeroMissionId).map(id => HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[id].descriptor)) : []
       const personalHeroes = new Set((profile.personalSquad?.members ?? []).flatMap(member => {
         const hero = personalMemberLoadout(member, profile.faction).hero
         return hero ? [hero.visualAssetId] : []
@@ -591,19 +583,13 @@ export class TownScene {
       for (const mount of this.mounts) visit(mount.group, mount.currentLod)
       for (const mount of this.coopGuestMounts) visit(mount.group, mount.currentLod)
     })
-    const context = this.sceneContext
-    // Weather is the look only; Town rules stay clear (`Weather.ts`), so the Worker and this page never disagree on speed or range.
-    const sky = townSkyPreset({
-      worldFaction: context.worldFaction,
-      missionId: profile.activeMission?.id ?? (isWorkerBattleActive() ? getActiveWorkerSession()?.missionId : null),
-      missionCompletions: profile.careerMissionCompletions,
-      query: import.meta.env.DEV ? new URLSearchParams(location.search).get('sky') : null,
-    })
+    const plan = townScenePlan(profile), context = plan.context, sky = plan.sky
     this.world = new TownWorld(context.worldFaction, this.scene, context.worldOwnerAllegiance, {
-      fourGateSiege: profile.activeMission?.kind === 'commander-four-gate-defense',
+      fourGateNavigation: plan.fourGateNavigation,
       // The Worker's page builds from a save without the mission; its mirrored bridges still open the crenels
       // and its gate barricades break when the Worker reports them broken.
-      siegeDocks: isWorkerBattleActive() && getActiveWorkerSession()?.townMissionKind === 'commander-four-gate-defense',
+      siegeDockPassages: plan.siegeDockPassages,
+      gateBarricades: plan.gateBarricades,
       sky,
     })
     // The Worker never draws, so only a drawing page pays for the streaks.
