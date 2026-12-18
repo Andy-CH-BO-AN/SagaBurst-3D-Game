@@ -61,7 +61,7 @@ function surfaceBounds(s: { startX: number; startZ: number; dirX: number; dirZ: 
   const zs = [s.startZ + lz, s.startZ - lz, s.startZ + az + lz, s.startZ + az - lz]
   return { minX: Math.min(...xs) - 1e-6, maxX: Math.max(...xs) + 1e-6, minZ: Math.min(...zs) - 1e-6, maxZ: Math.max(...zs) + 1e-6 }
 }
-function buildSurfaceIndex(decks: TownRampartLayout['decks'], ramps: readonly TownRamp[], houses: readonly TownGatehouse[], counts: string) {
+function buildSurfaceIndex(decks: TownRampartLayout['decks'], ramps: readonly TownRamp[], houses: readonly TownGatehouse[]) {
   // gatehouseSection rejects beyond towerOuter + 5 on either axis before any surface test.
   const reach = TOWN_GATEHOUSE.towerOuter + 5
   const items: Array<{ kind: 'decks' | 'ramps' | 'houses'; index: number; bounds: SurfaceBounds }> = [
@@ -82,7 +82,21 @@ function buildSurfaceIndex(decks: TownRampartLayout['decks'], ramps: readonly To
       }
     }
   }
-  return { decks, ramps, houses, counts, minX, minZ, cols, rows, cells }
+  return { decks, ramps, houses, deckCount: decks.length, rampCount: ramps.length, houseCount: houses.length, minX, minZ, cols, rows, cells }
+}
+
+/** Two-point answer memo, tied to the surface index it was computed against. */
+interface SurfaceMemo<T> { index: unknown; next: 0 | 1; x0: number; y0: number; z0: number; v0: T; x1: number; y1: number; z1: number; v1: T }
+function createSurfaceMemo<T>(empty: T): SurfaceMemo<T> {
+  return { index: null, next: 0, x0: NaN, y0: NaN, z0: NaN, v0: empty, x1: NaN, y1: NaN, z1: NaN, v1: empty }
+}
+function forgetSurfaceMemo<T>(memo: SurfaceMemo<T>, index: unknown): void {
+  memo.index = index; memo.next = 0
+  memo.x0 = memo.y0 = memo.z0 = memo.x1 = memo.y1 = memo.z1 = NaN
+}
+function rememberSurfaceMemo<T>(memo: SurfaceMemo<T>, p: { x: number; y: number; z: number }, value: T): void {
+  if (memo.next === 0) { memo.x0 = p.x; memo.y0 = p.y; memo.z0 = p.z; memo.v0 = value; memo.next = 1 }
+  else { memo.x1 = p.x; memo.y1 = p.y; memo.z1 = p.z; memo.v1 = value; memo.next = 0 }
 }
 
 export interface TownNavigationStep {
@@ -166,6 +180,16 @@ export class TownLayeredNavigation {
   setWatchtower(layout: CommandWatchtowerLayout): void { this.watchtower = new TownWatchtowerNavigation(layout) }
   constructor(readonly layout: TownRampartLayout, private readonly connected: (a: THREE.Vector3, b: THREE.Vector3) => boolean = () => false) {}
   rampAt(p: THREE.Vector3): TownRamp | undefined {
+    const memo = this.rampMemo
+    if (memo.index === this.currentSurfaceIndex()) {
+      if (memo.x0 === p.x && memo.y0 === p.y && memo.z0 === p.z) return memo.v0
+      if (memo.x1 === p.x && memo.y1 === p.y && memo.z1 === p.z) return memo.v1
+    } else forgetSurfaceMemo(memo, this.currentSurfaceIndex())
+    const value = this.findRampAt(p)
+    rememberSurfaceMemo(memo, p, value)
+    return value
+  }
+  private findRampAt(p: THREE.Vector3): TownRamp | undefined {
     const ramps = this.layout.ramps
     for (const index of this.surfaceCandidates(p).ramps) {
       const y = getWalkRampHeight(ramps[index].surface, p.x, p.z)
@@ -174,6 +198,20 @@ export class TownLayeredNavigation {
     return undefined
   }
   isElevated(p: THREE.Vector3): boolean {
+    const memo = this.elevatedMemo
+    if (memo.index === this.currentSurfaceIndex()) {
+      if (memo.x0 === p.x && memo.y0 === p.y && memo.z0 === p.z) return memo.v0
+      if (memo.x1 === p.x && memo.y1 === p.y && memo.z1 === p.z) return memo.v1
+    } else forgetSurfaceMemo(memo, this.currentSurfaceIndex())
+    const value = this.findElevated(p)
+    rememberSurfaceMemo(memo, p, value)
+    return value
+  }
+  /** One chase step asks about the same actor and goal points several times; the layout
+   * surfaces are static, so the last two answers are reused until the surface index is rebuilt. */
+  private readonly elevatedMemo = createSurfaceMemo(false)
+  private readonly rampMemo = createSurfaceMemo<TownRamp | undefined>(undefined)
+  private findElevated(p: THREE.Vector3): boolean {
     if (this.gatehouseAt(p)) return true
     // townRampartHeight: the first deck (layout order) whose surface covers x/z.
     const decks = this.layout.decks
@@ -187,16 +225,17 @@ export class TownLayeredNavigation {
    * layout indices whose complete footprint may cover it, in layout order, so every
    * first-match query returns exactly what a full ordered scan returns. Rebuilt when a
    * layout array is replaced or resized (ramps are registered after construction). */
-  private surfaceIndex?: { decks: unknown; ramps: unknown; houses: unknown; counts: string; minX: number; minZ: number; cols: number; rows: number
-    cells: Array<{ decks: number[]; ramps: number[]; houses: number[] } | undefined> }
+  private surfaceIndex?: ReturnType<typeof buildSurfaceIndex>
+  private currentSurfaceIndex(): ReturnType<typeof buildSurfaceIndex> {
+    const { decks, ramps } = this.layout, houses = this.layout.gatehouses ?? NO_GATEHOUSES
+    const index = this.surfaceIndex
+    if (index && index.decks === decks && index.ramps === ramps && index.houses === houses
+      && index.deckCount === decks.length && index.rampCount === ramps.length && index.houseCount === houses.length) return index
+    return this.surfaceIndex = buildSurfaceIndex(decks, ramps, houses)
+  }
   private static readonly NO_SURFACES = { decks: [] as number[], ramps: [] as number[], houses: [] as number[] }
   private surfaceCandidates(p: { x: number; z: number }): { decks: readonly number[]; ramps: readonly number[]; houses: readonly number[] } {
-    const { decks, ramps } = this.layout, houses = this.layout.gatehouses ?? NO_GATEHOUSES
-    const counts = `${decks.length}:${ramps.length}:${houses.length}`
-    let index = this.surfaceIndex
-    if (!index || index.decks !== decks || index.ramps !== ramps || index.houses !== houses || index.counts !== counts) {
-      index = this.surfaceIndex = buildSurfaceIndex(decks, ramps, houses, counts)
-    }
+    const index = this.currentSurfaceIndex()
     const col = Math.floor((p.x - index.minX) / SURFACE_CELL), row = Math.floor((p.z - index.minZ) / SURFACE_CELL)
     if (!(col >= 0 && col < index.cols && row >= 0 && row < index.rows)) return TownLayeredNavigation.NO_SURFACES
     return index.cells[row * index.cols + col] ?? TownLayeredNavigation.NO_SURFACES
