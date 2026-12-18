@@ -4,6 +4,8 @@ import { changeTownEquipment } from '../../src/career/CareerTownEquipment'
 import { createCareerDuelMission } from '../../src/career/CareerDuelState'
 import { acceptCareerOutpost } from '../../src/career/CareerOutpostMission'
 import { recruitPersonalSquadMember } from '../../src/career/CareerPersonalSquad'
+import { normalizePersonalSkills, personalSkillXpNeeded } from '../../src/career/PersonalSquadSkills'
+import { SKILL_IDS } from '../../src/rpg/SkillManager'
 import { createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
 import { CareerProfileStore } from '../../src/career/CareerProfileStore'
 import type { PersonalSquadState } from '../../src/town/TownPersonalSquadController'
@@ -57,7 +59,8 @@ function harness(type: 'captain' | 'ranger' = 'captain') {
     root = new Element('div')
     // The renderer needs only append; this cast is confined to the DOM boundary.
     adapter.render(root as unknown as HTMLElement, render)
-    return { notice: root.children[1].textContent, selects: root.descendants().filter(node => node.tag === 'select') }
+    const nodes = root.descendants()
+    return { notice: root.children[1].textContent, selects: nodes.filter(node => node.tag === 'select'), nodes }
   }
   return { render, adapter, state, store, read: () => profile, set: (next: CareerProfile) => { profile = next } }
 }
@@ -120,6 +123,28 @@ describe('Town squad equipment availability and mission guidance', () => {
     expect(h.store.load()!.personalSquad!.members[0].equipment).toMatchObject({ melee: 'paladin_mace_t4', ranged: 'recurve_longbow', shield: null })
     h.set(acceptCareerOutpost(h.read(), 1, 'next-outpost')!)
     expect(h.render().notice).toContain('任務還沒結束')
+  })
+
+  it('opens a member skill levels from the Tab roster while refitting is locked and keeps it open across refreshes', () => {
+    const h = harness()
+    const member = h.read().personalSquad!.members[0]
+    // One full One-Handed bar waiting for HR; everything else untrained.
+    h.set({ ...h.read(), personalSquad: { ...h.read().personalSquad!, members: [{ ...member,
+      skills: { ...normalizePersonalSkills(), oneHanded: { level: 12, xp: personalSkillXpNeeded(12) } } }] } })
+    h.state.state = 'ACTIVE'
+    const toggle = (view: ReturnType<typeof h.render>) => view.nodes.find(node => node.dataset.focusKey === `personal-skills:${member.id}`)!
+    const collapsed = h.render()
+    expect(collapsed.selects.every(select => select.disabled)).toBe(true)
+    expect(toggle(collapsed).attributes['aria-expanded']).toBe('false')
+    expect(toggle(collapsed).textContent).toContain('單手 Lv.12 · 1 項可升級')
+    expect(collapsed.nodes.some(node => node.className === 'squad-skill-row')).toBe(false)
+
+    toggle(collapsed).onclick!()
+    const opened = h.render()
+    expect(toggle(opened).attributes['aria-expanded']).toBe('true')
+    const rows = opened.nodes.filter(node => node.className === 'squad-skill-row')
+    expect(rows.map(row => row.dataset.skill)).toEqual([...SKILL_IDS])
+    expect(rows.filter(row => row.dataset.upgradeable).map(row => row.dataset.skill)).toEqual(['oneHanded'])
   })
 })
 
