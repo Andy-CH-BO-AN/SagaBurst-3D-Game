@@ -365,9 +365,14 @@ export class TownOutskirtsWarfareController {
     this.pruneRetiredActors()
     this.pruneRetiredMounts()
     this.grid.clear()
-    for (const actor of participants) if (!actor.dead && !this.disposedActors.has(actor) && !this.owns(actor)) this.grid.insert(actor)
-    // Include newly reinforced members even if the caller built its participant list before this frame.
-    for (const actor of this.allActors) if (!actor.dead) this.grid.insert(actor)
+    // Every grid read starts from a living member or owned actor (sensing, engagement, travel).
+    // With none, as while a siege suspends every squad, nothing reads it before the next frame
+    // rebuilds it, so skip inserting the whole town.
+    if (this.hasLivingOwnedActor()) {
+      for (const actor of participants) if (!actor.dead && !this.disposedActors.has(actor) && !this.owns(actor)) this.grid.insert(actor)
+      // Include newly reinforced members even if the caller built its participant list before this frame.
+      for (const actor of this.allActors) if (!actor.dead) this.grid.insert(actor)
+    }
     for (const squad of this.squads) {
       if (this.readProfile().careerRetirement && this.externalSquad(squad)) continue
       if (squad.state === 'SPAWNING' || squad.state === 'SIEGE_OWNED' || squad.state === 'SUSPENDED' || squad.state === 'RESPAWN_COOLDOWN') continue
@@ -380,6 +385,13 @@ export class TownOutskirtsWarfareController {
         if (squad.leader && !this.combatEnabled(squad.leader)) this.updateTravelState(squad)
       }
     }
+  }
+
+  private hasLivingOwnedActor(): boolean {
+    for (const actor of this.allActors) if (!actor.dead) return true
+    for (const npc of this.squadForActor.keys()) if (!npc.dead) return true
+    for (const squad of this.squads) for (const member of squad.members) if (!member.dead) return true
+    return false
   }
 
   /** Effective hit callbacks wake the whole squad; allied cavalry keeps mission-friendly Player protection. */
