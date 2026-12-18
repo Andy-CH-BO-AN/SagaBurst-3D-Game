@@ -17,14 +17,18 @@ export const OBSTACLE_COLLISION_GRID_CELL_SIZE = 8
  */
 export class ObstacleCollisionSpatialIndex {
   /**
-   * `projectile` mode is a ballistic broad phase: records whose projectile test
-   * does not use `box` (explicit projectile bounds or local transforms) are never
-   * culled, so callers' exact predicate sees a superset in source order.
+   * `projectile` mode is a ballistic broad phase: static records use their
+   * projectile bounds (or box) in the grid, dynamic records are tested live
+   * against their projectile bounds (grouped parts through the owner envelope),
+   * and local-transform records without bounds are never culled, so callers'
+   * exact predicate sees a superset in source order.
    */
   constructor(private readonly mode: 'collision' | 'projectile' = 'collision') {}
 
   private readonly unculledIndices: number[] = []
   private readonly dynamicIndices: number[] = []
+  /** Projectile mode: dynamic records culled by their live projectileBounds. */
+  private readonly dynamicBoundedIndices: number[] = []
   private readonly dynamicGroups: (ObstacleCollisionGroup & { indices: number[] })[] = []
   private readonly cells = new Map<number, number[]>()
   private readonly queryBuffer: ObstacleData[] = []
@@ -46,6 +50,7 @@ export class ObstacleCollisionSpatialIndex {
     this.cells.clear()
     this.unculledIndices.length = 0
     this.dynamicIndices.length = 0
+    this.dynamicBoundedIndices.length = 0
     this.dynamicGroups.length = 0
     this.seenStamp = new Uint32Array(obstacles.length)
     const groups = new Map<ObstacleCollisionGroup, number[]>()
@@ -60,8 +65,12 @@ export class ObstacleCollisionSpatialIndex {
         continue
       }
       if (obstacle.dynamic) {
-        if (isProjectile && obstacle.projectileBounds) {
-          this.unculledIndices.push(index)
+        // A part whose projectile bound is its own live box shares its group's envelope
+        // contract (the owner's bounds enclose every part box), so it takes the group path
+        // below. Other dynamic projectile bounds are tested live per query.
+        if (isProjectile && obstacle.projectileBounds
+          && (obstacle.projectileBounds !== obstacle.box || !obstacle.collisionGroup)) {
+          this.dynamicBoundedIndices.push(index)
           continue
         }
         const group = obstacle.collisionGroup
@@ -194,6 +203,13 @@ export class ObstacleCollisionSpatialIndex {
     }
 
     for (const index of this.unculledIndices) this.queryIndices.push(index)
+
+    // Inclusive, like every projectile caller's own exclusion test on the same bounds.
+    for (const index of this.dynamicBoundedIndices) {
+      const box = this.obstacles[index].projectileBounds!
+      if (maxX >= box.min.x && minX <= box.max.x
+        && maxZ >= box.min.z && minZ <= box.max.z) this.queryIndices.push(index)
+    }
 
     // General dynamic records without a complete owner envelope keep the
     // existing direct-bounds fallback.
