@@ -3,7 +3,7 @@ import { createMissionCommandAuthority } from './CareerCommandAuthority'
 import { createCareerMissionId, type ActiveCareerMission } from './CareerMissionState'
 import { resolveCareerReliefMount } from './CareerOutpostMission'
 import { snapshotPersonalMission } from './CareerPersonalSquadMission'
-import { CAREER_RANKS, CAREER_RANK_LABELS, cloneCareerProfile, type CareerProfile, type CareerRank } from './CareerProfile'
+import { CAREER_RANKS, CAREER_RANK_LABELS, cloneCareerProfile, type CareerMountId, type CareerProfile, type CareerRank } from './CareerProfile'
 import {
   COMMANDER_FOUR_GATE_DEFENSE_ENEMIES,
   COMMANDER_FOUR_GATE_DEFENSE_ID,
@@ -253,4 +253,15 @@ export function acceptTieredFourGateDefenseMission(
   const next = cloneCareerProfile(profile)
   next.activeMission = mission
   return next
+}
+
+/**
+ * The mount the player rides into a fresh four-gate battle: the Commander (no assigned squad) and the [0]
+ * reserve cavalry ride their own; wall, gate and hall squads start on foot. A saved battle keeps its own.
+ */
+export function fourGateEntryMount(profile: CareerProfile): CareerMountId | undefined {
+  const active = profile.activeMission
+  if (active?.kind !== 'commander-four-gate-defense' || active.result || active.playerDead || active.fourGateDefense?.player) return undefined
+  const squad = active.fourGateDefense?.assignedSquadId
+  return squad === undefined || squad === FOUR_GATE_RESERVE_SQUAD ? resolveCareerReliefMount(profile) : undefined
 }
