@@ -44,6 +44,8 @@ export const NAV_SHARED_PATH_CACHE_LIMIT = 2048
  * straight line. Wide enough to leave any nav-only seal band; walls still bound the search.
  */
 export const NAV_ESCAPE_RADIUS_CELLS = 6
+/** openGroundCell tests this many nearest cells by selection before sorting the rest. */
+const NAV_ESCAPE_LAZY_PICKS = 8
 /** Solids lower than this above the ground at the walker stand in its way. */
 const NAV_ESCAPE_BODY_HEIGHT = 1.8
 /** Spacing of the height samples a straight escape line takes across walk surfaces. */
@@ -83,7 +85,11 @@ export class NavigationWorld {
   private readonly solidFootprintCells = new Map<number, number[]>()
   private solidFootprintSeen = new Uint32Array(0)
   private solidFootprintStamp = 0
-  private readonly escapeCandidates: { x: number; z: number; distSq: number }[] = []
+  /** openGroundCell scratch: candidate cells and their distance, reused across calls. */
+  private readonly escapeX = new Int32Array((2 * NAV_ESCAPE_RADIUS_CELLS + 1) ** 2)
+  private readonly escapeZ = new Int32Array((2 * NAV_ESCAPE_RADIUS_CELLS + 1) ** 2)
+  private readonly escapeDistSq = new Float64Array((2 * NAV_ESCAPE_RADIUS_CELLS + 1) ** 2)
+  private readonly escapeOrder: number[] = []
   private walkLedges: readonly WalkRampSurface[] = []
   private walkLedgeBoxes: readonly THREE.Box3[] = []
   private readonly walkLedgeCells = new Map<number, number[]>()
@@ -355,29 +361,47 @@ export class NavigationWorld {
    * routes onto the ramp (or toward a goal up on it) through that side and stays pressed against it.
    */
   private openGroundCell(position: { x: number; z: number }, origin: NavigationCell, goal = false): NavigationCell | null {
-    const grid = this.grid, candidates = this.escapeCandidates, reach = NAV_ESCAPE_RADIUS_CELLS
-    candidates.length = 0
+    const grid = this.grid, reach = NAV_ESCAPE_RADIUS_CELLS
+    const xs = this.escapeX, zs = this.escapeZ, distSq = this.escapeDistSq
+    let count = 0
     for (let z = Math.max(0, origin.z - reach); z <= Math.min(grid.height - 1, origin.z + reach); z++) {
       for (let x = Math.max(0, origin.x - reach); x <= Math.min(grid.width - 1, origin.x + reach); x++) {
         if (grid.isBlockedXZ(x, z)) continue
         const dx = grid.minX + (x + .5) * grid.cellSize - position.x, dz = grid.minZ + (z + .5) * grid.cellSize - position.z
-        candidates.push({ x, z, distSq: dx * dx + dz * dz })
+        xs[count] = x; zs[count] = z; distSq[count] = dx * dx + dz * dz
+        count++
       }
     }
-    if (!candidates.length) return null
-    candidates.sort((a, b) => a.distSq - b.distSq || a.z - b.z || a.x - b.x)
+    if (!count) return null
+    // Nearest first, ties by z then x: cells are unique, so this is a strict total order and
+    // testing in it matches a full sort. Most lookups pass on the first few picks, so pick the
+    // minimum lazily and sort what is left only when those fail.
+    const before = (a: number, b: number) => distSq[a] - distSq[b] || zs[a] - zs[b] || xs[a] - xs[b]
+    const order = this.escapeOrder
+    order.length = count
+    for (let i = 0; i < count; i++) order[i] = i
     const ground = getTerrainHeight(position.x, position.z)
     const stand = goal ? 0 : this.standHeight(position, ground)
-    for (const candidate of candidates) {
-      const toX = grid.minX + (candidate.x + .5) * grid.cellSize, toZ = grid.minZ + (candidate.z + .5) * grid.cellSize
-      if (this.solidBetween(position.x, position.z, toX, toZ, ground)) continue
-      if (goal
+    const passes = (candidate: number): boolean => {
+      const toX = grid.minX + (xs[candidate] + .5) * grid.cellSize, toZ = grid.minZ + (zs[candidate] + .5) * grid.cellSize
+      if (this.solidBetween(position.x, position.z, toX, toZ, ground)) return false
+      return !(goal
         ? this.ledgeBetween(toX, toZ, position.x, position.z, this.standHeight({ x: toX, z: toZ }, getTerrainHeight(toX, toZ)))
-        : this.ledgeBetween(position.x, position.z, toX, toZ, stand)) continue
-      return { x: candidate.x, z: candidate.z }
+        : this.ledgeBetween(position.x, position.z, toX, toZ, stand))
     }
+    const lazyPicks = Math.min(count, NAV_ESCAPE_LAZY_PICKS)
+    for (let i = 0; i < lazyPicks; i++) {
+      let best = i
+      for (let j = i + 1; j < count; j++) if (before(order[j], order[best]) < 0) best = j
+      const pick = order[best]; order[best] = order[i]; order[i] = pick
+      if (passes(pick)) return { x: xs[pick], z: zs[pick] }
+    }
+    if (lazyPicks === count) return null
+    const rest = order.slice(lazyPicks).sort(before)
+    for (const candidate of rest) if (passes(candidate)) return { x: xs[candidate], z: zs[candidate] }
     return null
   }
+
 
   private indexWalkLedges(obstacles: readonly ObstacleData[]): void {
     const ledges: WalkRampSurface[] = [], boxes: THREE.Box3[] = []
