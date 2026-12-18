@@ -1542,6 +1542,8 @@ export class TownScene {
       event: event => this.awardCareerDamageXp(event, 0, true),
       target: (name, ratio) => this.showCombatTarget(name, ratio),
       shieldBash: (at, guardBroken) => playShieldBashFeedback(sound, this.damageNumbers, at, guardBroken ? 'guard-break' : 'shove'),
+      // Soldiers' blows on each other: drawn and heard here, but never counted as this page's own XP or merit.
+      world: event => this.combatFeedback?.handle(event),
     }))
   }
 

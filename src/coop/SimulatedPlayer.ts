@@ -430,22 +430,38 @@ export class SimulatedPlayerView {
 
 const HIT_SOUNDS = ['playProjectileImpact', 'playSwordHit', 'playLanceImpact', 'playHorseImpact'] as const
 type HitSound = typeof HIT_SOUNDS[number]
+/** A blow between two soldiers, heard where it landed: the page plays it at the Worker's own LOD. */
+type WorldSound = [name: HitSound, lod: number, x: number, z: number]
 type Feedback =
   | { kind: 'sound'; name: HitSound; at?: Vec3 }
   | { kind: 'number'; amount: number; at: Vec3 }
   | { kind: 'shieldBash'; at: Vec3; guardBroken: boolean }
   | { kind: 'target'; name: string; hpRatio: number }
   | { kind: 'event'; event: CombatEvent }
+  | { kind: 'world'; events: CombatEvent[]; sounds: WorldSound[] }
 
-/** Worker side: the player's own hits and wounds go to the page that shows them. */
+/** One Worker step of fighting the player takes no part in; more than this is a melee too dense to tell apart. */
+const MAX_WORLD_EVENTS = 96, MAX_WORLD_SOUNDS = 24
+
+/**
+ * Worker side: the player's own hits and wounds go to the page that shows them. Everyone else's
+ * blows go too, batched once per Worker step, so the page draws their sparks, stagger and sound.
+ */
 export class PlayerFeedbackRelay {
+  private worldEvents: CombatEvent[] = []
+  private worldSounds: WorldSound[] = []
+  private flushQueued = false
   constructor(private readonly link: CoopSession) {}
 
   /** The Worker has no speakers or screen: the scene's ordinary calls leave as messages. */
   capture(sound: SoundManager | undefined, numbers: DamageNumbers): void {
     if (sound) for (const name of HIT_SOUNDS) {
-      sound[name] = (_lod, priority, at) => {
+      sound[name] = (lod, priority, at) => {
         if (priority) this.send({ kind: 'sound', name, ...(at ? { at: [at.x, 0, at.z] as Vec3 } : {}) })
+        // LOD 2 and farther are not heard (SoundManager.isAudibleAtLod), so they never leave the Worker.
+        else if (at && (lod ?? 0) < 2 && this.worldSounds.length < MAX_WORLD_SOUNDS) {
+          this.worldSounds.push([name, lod ?? 0, at.x, at.z]); this.queueFlush()
+        }
       }
     }
     numbers.spawn = (amount, at) => this.send({ kind: 'number', amount, at: vec(at) })
@@ -457,16 +473,39 @@ export class PlayerFeedbackRelay {
   target(name: string, hpRatio: number): void { this.send({ kind: 'target', name, hpRatio }) }
   event(event: CombatEvent): void {
     if (event.source.actorType === 'player' || 'target' in event && event.target.targetType === 'player') this.send({ kind: 'event', event })
+    else if (this.worldEvents.length < MAX_WORLD_EVENTS) { this.worldEvents.push(event); this.queueFlush() }
+  }
+
+  /** A Worker step runs synchronously, so its blows leave together once it ends. */
+  private queueFlush(): void {
+    if (this.flushQueued) return
+    this.flushQueued = true
+    queueMicrotask(() => {
+      this.flushQueued = false
+      const events = this.worldEvents, sounds = this.worldSounds
+      this.worldEvents = []; this.worldSounds = []
+      if (events.length || sounds.length) this.send({ kind: 'world', events, sounds })
+    })
   }
 
   private send(f: Feedback): void { this.link.send({ t: 'playerFeedback', f }) }
 }
 
 export function showPlayerFeedback(link: CoopSession, sound: SoundManager | undefined, numbers: DamageNumbers, player: () => Player,
-  scene: { event(event: CombatEvent): void; target(name: string, hpRatio: number): void; shieldBash(at: THREE.Vector3, guardBroken: boolean): void }): () => void {
+  scene: {
+    event(event: CombatEvent): void; target(name: string, hpRatio: number): void; shieldBash(at: THREE.Vector3, guardBroken: boolean): void
+    /** Presentation only (sparks, stagger, cries, ambience): never stats, merit or XP. */
+    world(event: CombatEvent): void
+  }): () => void {
   return link.on('playerFeedback', message => {
     const f = message.f as Feedback
-    if (f.kind === 'sound') sound?.[f.name](0, true, f.at && { x: f.at[0], z: f.at[2] })
+    if (f.kind === 'world') {
+      for (const event of Array.isArray(f.events) ? f.events : []) scene.world(event)
+      for (const entry of Array.isArray(f.sounds) ? f.sounds : []) {
+        const [name, lod, x, z] = entry
+        if (HIT_SOUNDS.includes(name) && Number.isFinite(lod) && Number.isFinite(x) && Number.isFinite(z)) sound?.[name](lod, false, { x, z })
+      }
+    } else if (f.kind === 'sound') sound?.[f.name](0, true, f.at && { x: f.at[0], z: f.at[2] })
     else if (f.kind === 'number') numbers.spawn(f.amount, new THREE.Vector3(...f.at))
     else if (f.kind === 'target') scene.target(f.name, f.hpRatio)
     else if (f.kind === 'shieldBash') scene.shieldBash(new THREE.Vector3(...f.at), f.guardBroken)
