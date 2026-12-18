@@ -1,7 +1,7 @@
 import { validateBattleConfig, type BattleConfig } from '../../battle/BattleConfig'
 import { isDefenseCampaignStageUnlocked } from '../../campaign/CampaignProgress'
 import { validateDefenseCampaignLaunchConfig, type DefenseCampaignLaunchConfig } from '../../campaign/DefenseCampaignLaunch'
-import { resolveCareerTownSceneContext } from '../../career/CareerFieldSceneContext'
+import { workerTownMirror } from '../TownScenePlan'
 import type { CareerProfile } from '../../career/CareerProfile'
 import { CareerProfileStore } from '../../career/CareerProfileStore'
 import { shouldResumeCareerTown } from '../../career/CareerResumeRouting'
@@ -263,7 +263,6 @@ export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise
     const local = snapshotStorage(localStorage)
     const session = snapshotStorage(sessionStorage)
     const peaceLocal = buildWorkerBattlePeaceLocal(local)
-    const townWorldFaction = resolveCareerTownSceneContext(profile).worldFaction
     sessionStorage.setItem(GUEST_LAUNCH_KEY, JSON.stringify({
       id: WORKER_BATTLE_LAUNCH_ID,
       version: COOP_PROTOCOL_VERSION,
@@ -272,11 +271,7 @@ export async function prepareWorkerBattleIfNeeded(townEntryKey: string): Promise
       session,
     }))
     const worker = new Worker(new URL('./TownBattleWorker.ts', import.meta.url), { type: 'module' })
-    await mountWorkerSession(worker, { local, session }, {
-      missionId: profile.activeMission?.id ?? null,
-      townMissionKind,
-      townWorldFaction,
-    })
+    await mountWorkerSession(worker, { local, session }, workerTownMirror(profile, townMissionKind))
     return true
   }
 

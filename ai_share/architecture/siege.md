@@ -14,7 +14,7 @@
 
 ## 四門攻城（Town）
 
-- `TownFourGateSiege` 是獨立 opt-in 的四門拓樸與編制 adapter；`TownWorld(..., { fourGateSiege: true })` 才建立可切片的 `TownDockPassages`。
+- `TownFourGateSiege` 是獨立 opt-in 的四門拓樸與編制 adapter；`TownWorld(..., { siegeDockPassages: true })` 才建立可切片的 `TownDockPassages`；Town 的開關由 `TownScenePlan` 決定。
 - 外護欄與垛口按材質合批：固定幾何一批，每個 Dock 各自一批，保留獨立碰撞切片。開閉只切換該 Dock 的共享 Mesh；Dispose 每份合併 geometry **只釋放一次**。
 - `TownFourGateSiegePolicy` 對實際 rampart surfaces 與障礙做全車合法配置，slot 分為 T4 與既有 T5 hero profiles，**不擴大 UnitTier**。
 - `lanes` 選項決定車道（預設四門各左右一台；Commander V 為南門左右各兩台，第二台 ID 加 `-outer`；Full Siege 四門各四台，見 career-missions.md），`TownDockPassages` 依實際車數切出護欄缺口。各車共用 `MobileSiegeRamp`、Controller、`MovingPlatformSupport`、`SweptBodyCollision` 與 `SiegeConvoy`；世界座標方向同時支援 X 與 Z。Outpost `siege-ramp-left/right` 與 Campaign checkpoint v1 的 parser **不變**。
