@@ -41,6 +41,7 @@ const runtimeFiles = publicFiles.filter(file => /\.(glb|gltf|ktx2|wasm|js)$/.tes
 const urls = [...runtimeFiles.map(file => base + path.relative('public', file).split(path.sep).join('/')),
   ...builtFiles.map(file => base + path.relative(outDir, file).split(path.sep).join('/'))]
 let server, browser, application
+const mainLog = []
 const userData = desktop ? await mkdtemp(path.join(os.tmpdir(), 'sagaburst-smoke-')) : undefined
 try {
   let page
@@ -50,6 +51,8 @@ try {
       ...(packaged ? { executablePath: path.resolve(packaged) } : {}),
       args: [...(packaged ? [] : ['.']), `--user-data-dir=${userData}`], env, timeout: 60000,
     })
+    application.process().stdout?.on('data', data => mainLog.push(String(data)))
+    application.process().stderr?.on('data', data => mainLog.push(String(data)))
     page = await application.firstWindow()
     const preferences = await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences())
     assert.equal(preferences.nodeIntegration, false)
@@ -69,17 +72,26 @@ try {
     page = await browser.newPage()
   }
   const errors = []
-  page.on('pageerror', error => errors.push(error.message))
+  // On a timeout, say what the page reported instead of only naming the missing element.
+  const waitForMainMenu = async () => {
+    try {
+      await page.locator('#main-menu-container').waitFor({ state: 'visible' })
+    } catch (error) {
+      const state = await page.evaluate(() => ({ url: location.href, isolated: globalThis.crossOriginIsolated, body: document.body?.innerText.slice(0, 300) })).catch(e => String(e))
+      throw new Error(`Main menu did not appear.\nPage: ${JSON.stringify(state)}\nErrors:\n${errors.join('\n') || '(none)'}\nMain process:\n${mainLog.join('').slice(-4000) || '(none)'}`, { cause: error })
+    }
+  }
+  page.on('pageerror', error => errors.push(error.stack || error.message))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
   page.on('requestfailed', request => errors.push(`${request.url()}: ${request.failure()?.errorText}`))
   page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`) })
   // Let the app's initial loadURL finish before testing a fresh navigation.
   if (desktop) {
-    await page.locator('#main-menu-container').waitFor({ state: 'visible' })
+    await waitForMainMenu()
     await page.waitForLoadState('load')
   }
   await page.goto(desktop ? 'sagaburst://game/' : `http://127.0.0.1:4178${base}`)
-  await page.locator('#main-menu-container').waitFor({ state: 'visible' })
+  await waitForMainMenu()
   await page.locator('#main-menu-custom').waitFor({ state: 'visible' })
   const failed = await page.evaluate(async urls => {
     const failed = []
@@ -99,7 +111,7 @@ try {
   assert.deepEqual(failed, [], 'Runtime assets must load from the production base')
   await page.evaluate(() => localStorage.setItem('sagaburst_release_smoke', 'saved'))
   await page.reload()
-  await page.locator('#main-menu-container').waitFor({ state: 'visible' })
+  await waitForMainMenu()
   assert.equal(await page.evaluate(() => localStorage.getItem('sagaburst_release_smoke')), 'saved')
   await page.evaluate(() => localStorage.removeItem('sagaburst_release_smoke'))
   assert.deepEqual(errors, [], 'No page errors, console errors or broken requests')
