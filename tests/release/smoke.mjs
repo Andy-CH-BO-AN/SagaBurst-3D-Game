@@ -77,8 +77,19 @@ try {
     try {
       await page.locator('#main-menu-container').waitFor({ state: 'visible' })
     } catch (error) {
-      const state = await page.evaluate(() => ({ url: location.href, isolated: globalThis.crossOriginIsolated, body: document.body?.innerText.slice(0, 300) })).catch(e => String(e))
-      throw new Error(`Main menu did not appear.\nPage: ${JSON.stringify(state)}\nErrors:\n${errors.join('\n') || '(none)'}\nMain process:\n${mainLog.join('').slice(-4000) || '(none)'}`, { cause: error })
+      const state = await page.evaluate(() => {
+        const menus = [...document.querySelectorAll('#main-menu-container')]
+        const menu = menus[0]
+        const style = menu && getComputedStyle(menu)
+        return {
+          url: location.href, isolated: globalThis.crossOriginIsolated, visibility: document.visibilityState,
+          viewport: [innerWidth, innerHeight], menus: menus.length,
+          menu: menu && { rect: menu.getBoundingClientRect().toJSON(), display: style.display, visibility: style.visibility, checkVisibility: menu.checkVisibility?.() },
+          body: document.body?.innerText.slice(0, 120),
+        }
+      }).catch(e => String(e))
+      const windowState = application ? await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(w => ({ bounds: w.getBounds(), content: w.getContentBounds(), visible: w.isVisible(), minimized: w.isMinimized(), url: w.webContents.getURL() }))).catch(e => String(e)) : null
+      throw new Error(`Main menu did not appear.\nPage: ${JSON.stringify(state)}\nWindows: ${JSON.stringify(windowState)}\nErrors:\n${errors.join('\n') || '(none)'}\nMain process:\n${mainLog.join('').slice(-4000) || '(none)'}`, { cause: error })
     }
   }
   page.on('pageerror', error => errors.push(error.stack || error.message))
