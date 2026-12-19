@@ -40,6 +40,7 @@ assert.equal(builtFiles.filter(file => file.endsWith('.wav')).length, audioCount
 const runtimeFiles = publicFiles.filter(file => /\.(glb|gltf|ktx2|wasm|js)$/.test(file) || /(?:manifest|attachment)\.json$/.test(file))
 const urls = [...runtimeFiles.map(file => base + path.relative('public', file).split(path.sep).join('/')),
   ...builtFiles.map(file => base + path.relative(outDir, file).split(path.sep).join('/'))]
+if (desktop && packaged && process.platform === 'darwin') await (await import('./diag-launch.mjs')).diagnoseLaunches(packaged)
 let server, browser, application
 const mainLog = []
 const userData = desktop ? await mkdtemp(path.join(os.tmpdir(), 'sagaburst-smoke-')) : undefined
