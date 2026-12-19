@@ -69,18 +69,38 @@ try {
     page = await browser.newPage()
   }
   const errors = []
+  // Wait in the page's own world. On macOS and Windows CI, locator waits sometimes timed out while
+  // the menu was fully laid out, checkVisibility() was true and the page had no errors; page.evaluate
+  // still worked. The suspected cause is the renderer swap that COOP/COEP isolation can trigger on
+  // the first load, which leaves the locator polling a stale context.
+  const waitForVisible = async selector => {
+    try {
+      await page.waitForFunction(selector => {
+        const element = document.querySelector(selector)
+        if (!element) return false
+        const rect = element.getBoundingClientRect()
+        return rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility !== 'hidden'
+      }, selector, { timeout: 30000 })
+    } catch (error) {
+      const state = await page.evaluate(selector => {
+        const element = document.querySelector(selector)
+        return { url: location.href, isolated: globalThis.crossOriginIsolated, found: Boolean(element), rect: element?.getBoundingClientRect().toJSON() }
+      }, selector).catch(e => String(e))
+      throw new Error(`${selector} did not become visible. Page: ${JSON.stringify(state)}\nErrors:\n${errors.join('\n') || '(none)'}`, { cause: error })
+    }
+  }
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
   page.on('requestfailed', request => errors.push(`${request.url()}: ${request.failure()?.errorText}`))
   page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`) })
   // Let the app's initial loadURL finish before testing a fresh navigation.
   if (desktop) {
-    await page.locator('#main-menu-container').waitFor({ state: 'visible' })
+    await waitForVisible('#main-menu-container')
     await page.waitForLoadState('load')
   }
   await page.goto(desktop ? 'sagaburst://game/' : `http://127.0.0.1:4178${base}`)
-  await page.locator('#main-menu-container').waitFor({ state: 'visible' })
-  await page.locator('#main-menu-custom').waitFor({ state: 'visible' })
+  await waitForVisible('#main-menu-container')
+  await waitForVisible('#main-menu-custom')
   const failed = await page.evaluate(async urls => {
     const failed = []
     // Sequential requests bound peak memory when fetching large GLBs.
@@ -99,7 +119,7 @@ try {
   assert.deepEqual(failed, [], 'Runtime assets must load from the production base')
   await page.evaluate(() => localStorage.setItem('sagaburst_release_smoke', 'saved'))
   await page.reload()
-  await page.locator('#main-menu-container').waitFor({ state: 'visible' })
+  await waitForVisible('#main-menu-container')
   assert.equal(await page.evaluate(() => localStorage.getItem('sagaburst_release_smoke')), 'saved')
   await page.evaluate(() => localStorage.removeItem('sagaburst_release_smoke'))
   assert.deepEqual(errors, [], 'No page errors, console errors or broken requests')

@@ -8,7 +8,7 @@ Fight alongside Viking and Roman armies, command troops, build a persistent mili
 
 [**Play in your browser**](https://andy-ch-bo-an.github.io/SagaBurst-3D-Game/) · [**Download the desktop game**](https://github.com/Andy-CH-BO-AN/SagaBurst-3D-Game/releases/latest)
 
-This guide describes [**SagaBurst v3.0.0**](./docs/releases/v3.0.0.md) (see the [v2.0.0 release notes](./docs/releases/v2.0.0.md) for the v1.x upgrade).
+This guide describes [**SagaBurst v3.0.1**](./docs/releases/v3.0.1.md) (see the [v2.0.0 release notes](./docs/releases/v2.0.0.md) for the v1.x upgrade).
 
 > **Upgrading from v1.x:** v2.0.0 uses a new Career save format. Career characters from v1.x are not loaded; start a new Career. Old data is left untouched on the device. Defense Campaign progress carries over.
 
