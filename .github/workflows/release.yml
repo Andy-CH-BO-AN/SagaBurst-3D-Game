@@ -104,14 +104,22 @@ jobs:
           fetch-depth: 0
       - run: git fetch origin refs/heads/main:refs/remotes/origin/main --tags --force
       - run: node .github/scripts/release/validate-tag.cjs
+      # When called from ci.yml on a main push, the required web job already built
+      # and smoke-tested this exact SHA in the same run (release needs web), so only
+      # a manually pushed tag repeats the Web build and smoke here.
       - uses: actions/setup-node@v4
+        if: inputs.logic-verified-sha == ''
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+        if: inputs.logic-verified-sha == ''
       - run: npm run build
+        if: inputs.logic-verified-sha == ''
       - run: npx playwright install --with-deps chromium
+        if: inputs.logic-verified-sha == ''
       - run: npm run smoke:web
+        if: inputs.logic-verified-sha == ''
   desktop:
     needs: validate
     if: ${{ !cancelled() && needs.validate.result == 'success' }}

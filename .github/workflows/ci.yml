@@ -65,15 +65,12 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: node .github/scripts/lint-pr-title.cjs
-  web:
-    needs: [logic, session-links, pr-title]
-    # Preserve the existing required check: failed logic, session-link lint, or PR title lint must fail web, not skip it.
-    if: always()
+  web-build:
+    # Builds and lints in parallel with logic: nothing here reads logic results.
+    # Runs regardless of the other jobs, so build diagnostics always arrive.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      # Always collect actionable Web build diagnostics, even if Related cannot
-      # restore its exact-base seed. The final logic check still fails closed.
       - uses: actions/checkout@v4
       - name: Lint AI doc links
         run: node .github/scripts/lint-doc-links.cjs
@@ -96,12 +93,20 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
       - run: npm run smoke:web
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-      - name: Require successful logic gate
-        if: always()
+  web:
+    # Required check on main. Kept as the single aggregate gate under the same name.
+    needs: [logic, session-links, pr-title, web-build]
+    # Preserve the existing required check: any failed dependency must fail web, not skip it.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require successful logic, lint and Web build jobs
         env:
           LOGIC_RESULT: ${{ needs.logic.result }}
           SESSION_LINKS_RESULT: ${{ needs.session-links.result }}
           PR_TITLE_RESULT: ${{ needs.pr-title.result }}
+          WEB_BUILD_RESULT: ${{ needs.web-build.result }}
           VALIDATION_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
@@ -110,6 +115,7 @@ jobs:
             echo "Logic result: $LOGIC_RESULT"
             echo "Session-link lint result: $SESSION_LINKS_RESULT"
             echo "PR title lint result: $PR_TITLE_RESULT"
+            echo "Web build result: $WEB_BUILD_RESULT"
             echo 'Web job: executed (its conclusion is reported by GitHub, not this step)'
             echo "PR/event head: $VALIDATION_HEAD"
             echo "Checkout ref SHA: $GITHUB_SHA"
@@ -119,6 +125,7 @@ jobs:
           test "$LOGIC_RESULT" = success
           test "$SESSION_LINKS_RESULT" = success
           test "$PR_TITLE_RESULT" = success
+          test "$WEB_BUILD_RESULT" = success
   desktop:
     needs: logic
     # Skip desktop packaging/smoke for PRs into dev and all pushes. PRs into main
