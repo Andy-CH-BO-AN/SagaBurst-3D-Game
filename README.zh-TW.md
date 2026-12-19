@@ -8,7 +8,7 @@
 
 [**直接在瀏覽器玩**](https://andy-ch-bo-an.github.io/SagaBurst-3D-Game/) · [**下載桌面版**](https://github.com/Andy-CH-BO-AN/SagaBurst-3D-Game/releases/latest)
 
-本說明對應 [**SagaBurst v3.0.0**](./docs/releases/v3.0.0.md)（從 v1.x 升級的差異請看 [v2.0.0 版本說明](./docs/releases/v2.0.0.md)）。
+本說明對應 [**SagaBurst v3.0.1**](./docs/releases/v3.0.1.md)（從 v1.x 升級的差異請看 [v2.0.0 版本說明](./docs/releases/v2.0.0.md)）。
 
 > **從 v1.x 升級：**v2.0.0 改用新的 Career 存檔格式，v1.x 的 Career 角色不會載入，請建立新角色；舊資料仍原封不動留在裝置上。防守戰役的關卡進度會保留。
 
