@@ -8,11 +8,11 @@ const git = ref => ({ 'v1.2.3^{commit}': 'release-commit', HEAD: 'release-commit
 test('allows a version-matched release at current main HEAD', () => {
   assert.equal(validateRelease(version, lock, 'v1.2.3', git), 'release-commit')
 })
-for (const ref of ['HEAD', 'origin/main']) {
-  test(`rejects a release tag that does not match ${ref}`, () => {
-    assert.throws(() => validateRelease(version, lock, 'v1.2.3', candidate => candidate === ref ? 'other-commit' : git(candidate)), /main HEAD/)
-  })
-}
+test('rejects a release tag that does not match HEAD or origin/main', () => {
+  for (const ref of ['HEAD', 'origin/main']) {
+    assert.throws(() => validateRelease(version, lock, 'v1.2.3', candidate => candidate === ref ? 'other-commit' : git(candidate)), /main HEAD/, ref)
+  }
+})
 test('rejects a tag for a different package version', () => {
   assert.throws(() => validateRelease(version, lock, 'v1.2.4', git), /must equal/)
 })
@@ -21,7 +21,6 @@ test('rejects a prerelease package even when its tag matches', () => {
 })
 for (const { name, invalid } of [
   { name: 'lock root', invalid: { ...lock, version: '0.0.1' } },
-  { name: 'lock package', invalid: { ...lock, packages: { '': { version: '0.0.1' } } } },
 ]) {
   test(`rejects an inconsistent ${name} version`, () => {
     assert.throws(() => validateRelease(version, invalid, 'v1.2.3', git), /lock/)

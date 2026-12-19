@@ -1,4 +1,6 @@
+import { arenaTrialVerdict } from '../career/ArenaTrialCopy'
 import { ArenaPanel, CareerArenaSession, type ArenaSettlement } from './CareerArenaSession'
+import { playStinger } from '../audio/UiSounds'
 import { bindWindowResize, createSceneRenderer, GAMEPLAY_SCENE_MAX_PIXEL_RATIO } from '../rendering/SceneRenderer'
 import { prisonFormation, prisonExitDestination, PRISON_NAV_CELL_SIZE } from './PrisonBreakLayout'
 import { townRoster } from '../town/TownRules'
@@ -6,9 +8,9 @@ import * as THREE from 'three'
 import { ArenaOpeningGate, type ArenaOpeningHost, type ArenaPhase } from './ArenaOpeningGate'
 import { arenaCombatCounts, checkpointArenaActors } from './ArenaCombatProgress'
 import { PrisonBreakProps } from './PrisonBreakProps'
-import { PrisonBreakEncounter, type PrisonBreakHost } from './PrisonBreakEncounter'
+import { PrisonBreakEncounter, type PrisonBreakHost, type PrisonPickupRequest } from './PrisonBreakEncounter'
 import { PickupPrompt } from '../ui/PickupPrompt'
-import { prisonGuardCount, prisonRoster, prisonUnitSpec, prisonResultDescription, PRISON_COOP_PARTNER, PRISON_SWORD_ID } from '../career/CareerPrisonBreak'
+import { prisonCoopPartnerId, prisonGuardCount, prisonRoster, prisonUnitSpec, prisonResultDescription, PRISON_SWORD_ID } from '../career/CareerPrisonBreak'
 import { InventoryManager } from '../rpg/InventoryManager'
 
 import { arenaCombatPreloadPlan, loadArenaCombatAssets } from './ArenaCombatPreloadPlan'
@@ -23,6 +25,7 @@ import {
 import { clearCareerMission, cloneCareerProfile, type CareerProfile } from '../career/CareerProfile'
 import { CareerProfileStore } from '../career/CareerProfileStore'
 import { resolveCareerHeroAsset, resolveCareerOrdinaryTier, resolveCareerPlayerMaxHp } from '../career/CareerPlayerProfile'
+import { TOWN_ENTRY_KEY } from '../town/CareerTownEntry'
 import { RECRUIT_MISSION_MERIT_RULES } from '../career/CareerMissionMeritPolicy'
 import { careerStorySettlement } from '../career/CareerStoryEvents'
 import type { ActiveCareerMission, CareerMissionOutcome } from '../career/CareerMissionState'
@@ -49,15 +52,19 @@ import { SkillManager, syncPlayerSkillCombatLevels } from '../rpg/SkillManager'
 import { WEAPONS } from '../rpg/WeaponDatabase'
 import { TownEquipment } from '../town/TownEquipment'
 import { ArenaEquipmentMenu } from './ArenaEquipmentMenu'
+import { ArenaCombatPresentation } from './ArenaCombatPresentation'
 import { ArenaTrialHUD } from '../ui/ArenaTrialHUD'
 import { ArenaOpeningHUD } from '../ui/ArenaOpeningHUD'
 import { CombatTargetHud } from '../ui/CombatTargetHud'
 import { DamageNumbers } from '../ui/DamageNumbers'
+import { resolveShieldBash, SHIELD_BASH_DAMAGE } from '../combat/ShieldBash'
+import { playShieldBashFeedback } from '../combat/ShieldBashFeedback'
 import { HpBar } from '../ui/HpBar'
 import { QuiverUI } from '../ui/QuiverUI'
 import { StaminaBar } from '../ui/StaminaBar'
 import { WeaponWheelUI } from '../ui/WeaponWheelUI'
 import { ArrowProjectile } from '../world/ArrowProjectile'
+import { ProjectileInstanceBatch } from '../world/ProjectileInstanceBatch'
 import { HERO_ASSETS } from '../world/HeroAssetCatalog'
 import { HorseAssetRegistry } from '../world/HorseAssetRegistry'
 import { HumanoidAssetRegistry } from '../world/HumanoidAssetRegistry'
@@ -65,17 +72,22 @@ import { prepareByzantineEquipment, preloadHighTierEquipment } from '../world/Hi
 import { preloadMakiRangerBow } from '../world/MakiRangerEquipment'
 import { Mount } from '../world/Mount'
 import { Faction, NPC } from '../world/NPC'
+import { factionAttitude } from '../combat/CombatFaction'
+import { OpeningBattleFormations } from '../battle/OpeningBattleFormation'
+import { battleFormationTraitsOf } from '../battle/FormationController'
 import { preloadPaladinEquipment } from '../world/PaladinEquipment'
+import { PLAYER_FOOT_OFFSET } from '../player/PlayerFootBody'
+import { MOUNT_BODY_HEIGHT, MOUNT_MOVEMENT_RADIUS } from '../world/MountGroundBody'
 import { resolveEntityCollision, type ObstacleData } from '../world/Terrain'
+import { CombatActorCollisionSolver } from '../world/CombatActorCollisions'
+import { retainCorpsesWhile } from '../world/DeathFade'
 import { coopSession, type CoopSession } from '../coop/CoopLink'
-import { announceCoopScene, coopGuestCharacterAssets, coopGuestPlayerSource, isCoopGuestLaunch, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
-import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeer, type CoopGamePort } from '../coop/CoopMission'
+import { announceCoopScene, coopGuestCharacterAssets, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
+import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from '../coop/CoopMission'
 
-const PLAYER_HALF_HEIGHT = 0.95
 const RESUME_GRACE_SECONDS = 3
-const CHECKPOINT_SECONDS = 2
-/** A fall changes quickly, so it is saved far more often than a quiet fight. */
-const AIRBORNE_CHECKPOINT_SECONDS = 0.25
+/** The friendly testudo's front rank stands this far behind the player at deployment (m). */
+const FRIENDLY_TESTUDO_AHEAD_OF_PLAYER = 2.4
 
 export interface CareerArenaTrialCallbacks {
   /** The trial is settled (or cancelled) and saved; Town may be rebuilt. */
@@ -137,6 +149,8 @@ export class CareerArenaCombatScene {
   private player!: Player
   private orbit!: ThirdPersonCamera
   private spectator?: SpectatorCameraController
+  /** Hit feel and feedback (particles, numbers, hit marker, sounds, music) fed from `events`. */
+  private presentation?: ArenaCombatPresentation
   private inventory!: InventoryManager
   private equipment?: ArenaEquipmentMenu
   /** The player's own ground mount; squad trials are mountable like the solo duel, while the prison break stays on foot. */
@@ -144,6 +158,12 @@ export class CareerArenaCombatScene {
   private tracker!: BattleStatsTracker
   private formation!: ArenaTrialFormation
   private bodies: Body[] = []
+  /** Living bodies push each other apart; without it allies stand inside one another. */
+  private readonly bodyCollisions = new CombatActorCollisionSolver()
+  /** A prison break keeps its dead, and the weapons they drop, on the floor until the scene ends. */
+  private releaseCorpseRetention?: () => void
+  /** The friendly NPCs' opening testudo (trial tiers that ask for one); never on a co-op guest's mirror. */
+  private trialFormations?: OpeningBattleFormations<NPC>
   /** Everyone out of the fight, including bodies knocked before a reload (those are never rebuilt). */
   private readonly knocked = new Set<string>()
   private shots: Shot[] = []
@@ -152,14 +172,14 @@ export class CareerArenaCombatScene {
   private set phase(next: ArenaPhase) { this.opening.phase = next }
   private resumeGrace = false
   private started = false
-  private lastPlayerSignature = ''
   private combatElapsed = 0
-  private checkpointClock = 0
   private elapsed = 0
   private raf = 0
   private last = 0
   private disposed = false
   private panel: HTMLElement | null = null
+  private pauseMenuOpen = false
+  private pointerWasLocked = false
   private settled = false
   private encounter?: PrisonBreakEncounter
   private skillsDirty = false
@@ -186,15 +206,15 @@ export class CareerArenaCombatScene {
   /** This page mirrors the host's encounter; known before the guest bridge exists. */
   private readonly coopGuestPage = isCoopGuestLaunch()
   private readonly coopUnsubscribe: Array<() => void> = []
-  /** Host: prison swords the guest asked for, claimed in the frame like the player's own. */
-  private readonly coopPickupRequests: number[] = []
+  /** Host: prison swords guests asked for (by seat), claimed in the frame like the player's own. */
+  private readonly coopPickupRequests: PrisonPickupRequest[] = []
   private coopPrisonKey = ''
   private coopPrisonClock = 0
-  /** Host: the guest proxy's position before this frame, for the exit crossing. */
-  private previousPartnerPosition: THREE.Vector3 | null = null
+  /** Host: each guest proxy's position before this frame, for the exit crossing. */
+  private readonly previousPartnerPositions = new Map<NPC, THREE.Vector3>()
   private get playerProfile(): CareerProfile { return this.coopPlayerSource?.read() ?? this.profile }
-  /** Whose prison sword this page's Player holds: the host's own, or the co-op partner's. */
-  private get prisonSwordOwner(): string { return this.coopGuestPage ? PRISON_COOP_PARTNER : 'player' }
+  /** Whose prison sword this page's Player holds: the host's own, or this guest seat's. */
+  private get prisonSwordOwner(): string { return this.coopGuestPage ? prisonCoopPartnerId(coopSession().seat ?? 1) : 'player' }
   private commitPlayerProfile(next: CareerProfile): boolean { return this.coopPlayerSource ? this.coopPlayerSource.commit(next) : this.commit(next) }
 
   /** Ordinary trials keep dev's shared save/session owner; prison has a different fixed-reward receipt. */
@@ -298,6 +318,7 @@ export class CareerArenaCombatScene {
       this.prisonHud.style.cssText = 'position:fixed;top:24px;left:50%;transform:translateX(-50%);color:#ffe1a0;font:700 23px/1.6 system-ui;text-align:center;white-space:pre-line;text-shadow:0 2px 5px #000;z-index:9991;pointer-events:none'
       document.body.append(this.prisonHud)
       this.encounter = new PrisonBreakEncounter(this.prisonHost(this.props, this.pickupHud, this.prisonHud))
+      this.releaseCorpseRetention = retainCorpsesWhile(() => !this.disposed)
     }
     this.player = new Player(this.scene, body.faction, resolveCareerHeroAsset(body), resolveCareerOrdinaryTier(body))
     const maxHp = resolveCareerPlayerMaxHp(body, DEFAULT_PLAYER_MAX_HP)
@@ -310,16 +331,25 @@ export class CareerArenaCombatScene {
     // The saved player state is the host's own; a co-op guest always starts fresh.
     const saved = engaged && !this.coopGuestPage ? trial.player : undefined
     const spawn = saved ?? { x: formation.player.x, z: formation.player.z, yaw: formation.player.yaw }
-    this.player.resetForScene(spawn.x, saved?.y ?? this.arena.spawns.player.y + PLAYER_HALF_HEIGHT, spawn.z)
+    this.player.resetForScene(spawn.x, saved?.y ?? this.arena.spawns.player.y + PLAYER_FOOT_OFFSET, spawn.z)
     this.player.faceDirection(Math.sin(spawn.yaw), Math.cos(spawn.yaw))
     if (saved) {
       this.player.setHp(Math.min(maxHp, saved.hp)); this.player.setStamina(saved.stamina)
       if (saved.knocked) this.player.takeDamage(this.player.maxHp * 100, this.hp)
+      else this.player.restoreFootFall(saved.fall ?? this.player.captureFootFall(), this.arena.obstacles)
     }
     this.orbit = new ThirdPersonCamera(this.camera, this.player)
     this.orbit.setYaw(spawn.yaw + Math.PI)
     if (this.prison && this.player.dead) this.orbit.update(this.input, 0, this.arena.obstacles)
     this.tracker = new BattleStatsTracker(this.events, false, undefined, mission.playerStats)
+    this.presentation = new ArenaCombatPresentation({
+      scene: this.scene, camera: this.camera, damageNumbers: this.damageNumbers, sound: this.sound,
+      player: () => this.player, cameraYaw: () => this.orbit.cameraYaw,
+      addTrauma: amount => { if (!this.spectator) this.orbit.addTrauma(amount) },
+      playing: () => this.started && !this.panelOpen && !this.pauseMenuOpen && !this.spectator,
+      footingGround: this.prison ? 'stone' : this.arenaId === 'roman-colosseum' ? 'sand' : 'wood',
+    })
+    this.events.subscribe(this.presentation.handle)
     if (this.inventory instanceof TownEquipment) this.inventory.prepareForCombat()
     if (!this.prison && !settled) {
       this.careerMounts = new CareerMountController(this.scene, () => this.player, () => this.playerProfile, next => this.commitPlayerProfile(next),
@@ -327,21 +357,20 @@ export class CareerArenaCombatScene {
         () => this.mountObstacles, () => this.bodies.map(body => body.npc.combatPosition), () => `arena-trial:${this.arenaId}`)
       // A ridden ground mount comes along to the trial; eagles never fly inside an arena.
       const mountId = mission.mountState?.activeMountId
-      if (mountId && mountId !== 'xongkoro' && !this.coopPlayerSource) this.careerMounts.restoreActiveMount(false)
+      if (mountId && mountId !== 'xongkoro' && !this.coopPlayerSource) this.careerMounts.restoreActiveMount(false, !saved?.fall)
     }
     // prepareForCombat tops up supplies; a saved fight restores what was really left (0 means spent or broken).
     if (saved) {
       if (saved.ammo !== undefined) this.player.setArrowCount(saved.ammo)
       if (saved.shieldDurability) this.player.shield.restoreDurability(saved.shieldDurability)
       if (saved.shieldImpact !== undefined) this.player.shield.shieldImpactRemaining = Math.min(this.player.shield.shieldImpactMax, saved.shieldImpact)
-      // A fall under way resumes with its own apex, so the grace period cannot erase it.
-      if (saved.fall && !saved.knocked) this.player.restoreFootFall(saved.fall)
     }
     if (!settled) await this.buildBodies(trial, progress)
+    if (!settled && !this.disposed) this.formFriendlyTestudo(trial)
     this.hp.setFill(this.player.hpRatio)
     this.quiver.setArrowCount(this.player.arrowCount)
     this.combatElapsed = trial.combatElapsed
-    // A reload never skips the grace: positions and counts are restored exactly, then the fight resumes.
+    // A reload never skips the grace: validated poses and saved counts are restored before the fight resumes.
     this.opening.reset(settled ? 'result' : 'waiting', engaged ? RESUME_GRACE_SECONDS : ARENA_TRIAL_COUNTDOWN_SECONDS)
     // Only a trial that was already fighting checkpoints during its resume grace; a first deployment countdown never turns `engaged`.
     this.resumeGrace = engaged && !settled
@@ -398,6 +427,23 @@ export class CareerArenaCombatScene {
     }
   }
 
+  /**
+   * A fresh deployment of a trial that asks for it stands its friendly NPCs in a testudo just ahead
+   * of the player, facing the enemy, so the player (and any co-op partner, who spawns beside him)
+   * takes the rear; it advances once the fight begins. A reload of a fight already
+   * engaged keeps everyone where they were saved.
+   */
+  private formFriendlyTestudo(trial: ArenaTrialState): void {
+    if (this.prison || this.coopGuestPage || trial.stage !== 'deploying' || !ARENA_TRIAL_DEFINITIONS[trial.tier].friendlyTestudo) return
+    const friendly = this.bodies.filter(body => body.team === 'friendly' && !body.npc.dead).map(body => body.npc)
+    const formations = new OpeningBattleFormations<NPC>(() => this.navigation, this.arena.obstacles, battleFormationTraitsOf)
+    const { player } = this.formation
+    const forward = { x: Math.sin(player.yaw), z: Math.cos(player.yaw) }
+    const kind = formations.open({ key: 'friendly', actors: friendly, mode: 'defend', snap: true, forward,
+      at: { rear: { x: player.x + forward.x * FRIENDLY_TESTUDO_AHEAD_OF_PLAYER, z: player.z + forward.z * FRIENDLY_TESTUDO_AHEAD_OF_PLAYER } } })
+    if (kind) this.trialFormations = formations
+  }
+
   private get mountObstacles(): ObstacleData[] {
     return this.arena.obstacles.filter(obstacle => !(obstacle.navigationPassable && !obstacle.walkSurface && obstacle.box.min.y > 4))
   }
@@ -408,9 +454,24 @@ export class CareerArenaCombatScene {
     if (!this.prison) this.equipment = new ArenaEquipmentMenu(this.input, this.skills, this.inventory, this.renderer.domElement,
       () => this.started && !this.disposed && !this.player.dead && !this.panelOpen && !this.settlementPending && this.phase !== 'result', this.careerMounts)
     this.renderer.domElement.addEventListener('click', () => this.opening.click(), { signal })
-    document.addEventListener('pointerlockchange', () => this.opening.lockChanged(), { signal })
+    document.addEventListener('pointerlockchange', () => {
+      const locked = document.pointerLockElement === this.renderer.domElement
+      const released = this.pointerWasLocked && !locked
+      this.pointerWasLocked = locked
+      this.opening.lockChanged()
+      if (released && !location.search.includes('nolock')) this.openPauseMenu()
+    }, { signal })
+    window.addEventListener('keydown', e => {
+      if (this.disposed || !this.started || !this.coopGuest && (this.settlementPending || this.phase === 'result' || this.pickupRetry)) return
+      if (this.pauseMenuOpen) {
+        if (!e.repeat && e.code === 'KeyS') { e.preventDefault(); this.saveMissionManually(); return }
+        if (!e.repeat && e.code === 'Escape') { e.preventDefault(); this.closePauseMenu(); return }
+      } else if (!e.repeat && e.code === 'Escape' && !this.equipment?.visible && !this.panelOpen) {
+        e.preventDefault()
+        this.openPauseMenu()
+      }
+    }, { signal })
     bindWindowResize(this.camera, this.renderer, signal)
-    window.addEventListener('pagehide', () => this.persistNow(), { signal })
   }
 
   private openingHost(): ArenaOpeningHost {
@@ -425,13 +486,12 @@ export class CareerArenaCombatScene {
       consumeLeftGesture: () => this.input.consumeLeftGesture(),
       resetClock: () => { this.last = performance.now() },
       render: (phase, remaining) => this.openingHud.update(phase, remaining),
-      // The resume grace of an already-fighting trial still keeps the saved fight current: a landing, a knock-out or
-      // a fall under way must survive a second reload. The first deployment countdown saves nothing.
-      holdOpening: dt => { if (this.resumeGrace) this.checkpointFight(dt); return Boolean(this.pickupRetry) },
+      holdOpening: () => Boolean(this.pickupRetry),
       fightStarted: () => {
         this.resumeGrace = false
-        for (const body of this.bodies) if (!body.npc.dead) body.npc.setTacticalOrder('attack')
-        if (this.prison) this.saveProgressWithRetry(); else this.persistProgress()
+        // Soldiers in the testudo advance with it; everyone else attacks on his own.
+        for (const body of this.bodies) if (!body.npc.dead && !body.npc.battleFormation) body.npc.setTacticalOrder('attack')
+        this.trialFormations?.command('friendly', 'attack')
       },
     }
   }
@@ -453,7 +513,8 @@ export class CareerArenaCombatScene {
       this.raf = requestAnimationFrame(frame)
       const dt = Math.min(0.05, Math.max(0, (time - this.last) / 1000))
       this.last = time
-      this.update(dt)
+      // Final-blow slow motion stays offline: co-op peers share real time.
+      this.update(this.coopHost || this.coopGuest ? dt : this.presentation?.feedback.simulationDt(dt) ?? dt)
       this.renderer.render(this.scene, this.camera)
     }
     this.raf = requestAnimationFrame(frame)
@@ -463,8 +524,8 @@ export class CareerArenaCombatScene {
   private listenPrisonCoop(session: CoopSession, role: 'host' | 'guest'): void {
     this.coopUnsubscribe.push(role === 'guest'
       ? session.on('prisonState', message => { if (!this.disposed) this.encounter?.applyCoopState(message) })
-      : session.on('prisonPickup', message => {
-        if (this.phase === 'fight' && Number.isInteger(message.index) && this.coopPickupRequests.length < 4) this.coopPickupRequests.push(message.index as number)
+      : session.on('prisonPickup', (message, from) => {
+        if (this.phase === 'fight' && Number.isInteger(message.index) && this.coopPickupRequests.length < 12) this.coopPickupRequests.push({ seat: from, index: message.index as number })
       }))
   }
 
@@ -472,10 +533,10 @@ export class CareerArenaCombatScene {
   update(dt: number): void {
     if (this.disposed) return
     if (this.coopGuest) { this.updateCoopGuest(dt); return }
-    if (this.equipment?.visible) { this.input.clear(); return }
+    if (this.equipment?.visible || this.pauseMenuOpen) { this.input.clear(); return }
     if (this.settlementPending || this.pickupRetry) {
       if (this.encounter) { this.encounter.clearPickupFocus(); this.input.consumeKeyE() }
-      this.arena.update(dt); this.damageNumbers.update(dt, this.camera); return
+      this.arena.update(dt); this.damageNumbers.update(dt, this.camera); this.presentation?.update(dt); return
     }
     this.opening.pauseIfUnlocked()
     // In ?nolock input is normally active even without pointer lock; the opening still owns it.
@@ -484,8 +545,13 @@ export class CareerArenaCombatScene {
     this.elapsed += dt
     // Co-op bridge: after the freezes above, so a paused trial never advances for the guest either.
     if (this.coopHost) {
-      const partner = this.coopPartner
-      this.previousPartnerPosition = partner ? (this.previousPartnerPosition ?? new THREE.Vector3()).copy(partner.combatPosition) : null
+      const partners = this.coopPartners
+      for (const npc of this.previousPartnerPositions.keys()) if (!partners.includes(npc)) this.previousPartnerPositions.delete(npc)
+      for (const npc of partners) {
+        const previous = this.previousPartnerPositions.get(npc)
+        if (previous) previous.copy(npc.combatPosition)
+        else this.previousPartnerPositions.set(npc, npc.combatPosition.clone())
+      }
       this.coopHost.update(dt); this.updateCoopArrows(dt); this.syncCoopPrison(dt)
     }
     const fighting = this.phase === 'fight'
@@ -499,12 +565,13 @@ export class CareerArenaCombatScene {
     // The ground boundary holds living, supported bodies only; falls always complete.
     if (!this.player.dead && this.player.isGrounded) {
       const mount = this.player.currentMount
-      if (mount) { if (this.arena.constrainGroundedBody(mount.group.position)) this.player.syncMountTransform() }
+      if (mount) { if (this.arena.constrainGroundedBody(mount.group.position, true)) this.player.syncMountTransform() }
       else this.arena.constrainGroundedBody(this.player.group.position)
     }
     this.updateBodies(dt)
-    if (fighting) { this.melee(); this.resolveBodies(); this.mountImpacts(); this.encounter?.pickupSwords(pickupPressed) }
-    separateLocalPlayerFromPeer(this.player, this.coopHost?.guestProxy, this.arena.obstacles)
+    if (fighting) this.trialFormations?.update(dt)
+    if (fighting) { this.bodyCollisions.resolve(this.bodies.map(body => body.npc), this.arena.obstacles); this.melee(); this.resolveBodies(); this.mountImpacts(); this.encounter?.pickupSwords(pickupPressed) }
+    separateLocalPlayerFromPeers(this.player, this.coopHost?.guestProxies ?? [], this.arena.obstacles)
     if (this.pickupRetry) return
     // A living teammate who has already crossed wins before any in-flight shot
     // can hit them later in this frame. A rejected receipt freezes this same crossing.
@@ -526,17 +593,16 @@ export class CareerArenaCombatScene {
     this.previousPlayerPosition.copy(this.player.position)
     this.updateMarkers()
     this.damageNumbers.update(dt, this.camera)
+    this.presentation?.update(dt)
     this.weaponWheelUI.update(this.inventory, !this.panelOpen && !this.player.dead)
     this.hp.setFill(this.player.hpRatio)
     this.encounter?.updateHud()
     this.openingHud.update(this.phase, this.opening.remaining)
     this.hud.update({
       phase: this.prison ? null : this.phase, label: ARENA_TRIAL_DEFINITIONS[this.trial.tier].label,
-      friendly: { active: this.counts().friendlyActive + (this.player.dead ? 0 : 1), total: this.mission.friendlyActorIds.length + 1 + (this.coopHost?.guestProxy ? 1 : 0) },
+      friendly: { active: this.counts().friendlyActive + (this.player.dead ? 0 : 1), total: this.mission.friendlyActorIds.length + 1 + (this.coopHost?.guestProxies.length ?? 0) },
       enemy: { active: this.counts().enemyActive, total: this.mission.targetActorIds.length },
       remainingSeconds: ARENA_TRIAL_TIME_LIMIT_SECONDS - this.combatElapsed, playerKnocked: this.player.dead })
-    if (this.session) this.session.tickSkillFlush(this.elapsed, dt)
-    else if (this.skillsDirty && this.elapsed % 5 < dt) this.flushSkills()
   }
 
   private updateCamera(dt: number): void {
@@ -551,13 +617,12 @@ export class CareerArenaCombatScene {
   }
 
   private counts() {
-    return arenaCombatCounts(this.mission, this.bodies, this.knocked, this.player.dead, Boolean(this.coopPartner))
+    return arenaCombatCounts(this.mission, this.bodies, this.knocked, this.player.dead, this.coopPartners.length)
   }
 
-  /** Host: the guest's living proxy fighting on the player's team. */
-  private get coopPartner(): NPC | null {
-    const proxy = this.coopHost?.guestProxy
-    return proxy && !proxy.dead ? proxy : null
+  /** Host: the guests' living proxies fighting on the player's team. */
+  private get coopPartners(): NPC[] {
+    return this.coopHost?.guestProxies.filter(proxy => !proxy.dead) ?? []
   }
 
   /** The bodies this player's own attacks may strike: enemy bodies, or on a co-op guest the host's marked targets. */
@@ -572,37 +637,26 @@ export class CareerArenaCombatScene {
     if (this.phase !== 'fight') return
     this.combatElapsed += dt
     if (this.prison) {
-      // Resolve a crossing before any periodic write: a failed result write must never save an
-      // already-outside player without the receipt. Final combat state and reward share one commit.
+      // Resolve a crossing before any periodic check: final combat state and reward share one commit on settlement.
       if (!this.encounter!.openGateIfCleared()) { this.pauseForPrisonSave(() => this.advancePhase(0)); return }
-      this.checkpointFight(dt)
+      this.syncKnockedActorsInMemory()
       return
     }
-    this.checkpointFight(dt)
+    this.syncKnockedActorsInMemory()
     const end = resolveArenaTrialEnd(this.counts(), this.combatElapsed)
     if (end && !this.settlementPending) this.finish(end.outcome, end.reason)
   }
 
-  /** Saves at once on any knock-out or change of the player's own state, and on a steady cadence (faster while falling). */
-  private checkpointFight(dt: number): void {
-    let changed = false
-    for (const body of this.bodies) if (body.npc.dead && !this.knocked.has(body.actorId)) { this.knocked.add(body.actorId); changed = true }
-    const signature = `${this.player.dead}|${Math.round(this.player.hp)}`
-    if (signature !== this.lastPlayerSignature) { this.lastPlayerSignature = signature; changed = true }
-    // A knock-out is saved at once so a reload can never stand the body back up.
-    this.checkpointClock += dt
-    const airborne = !this.player.dead && !this.player.isGrounded && !this.player.currentMount
-    if (changed || this.checkpointClock >= (airborne ? AIRBORNE_CHECKPOINT_SECONDS : CHECKPOINT_SECONDS)) {
-      if (this.prison) this.saveProgressWithRetry(); else this.persistProgress()
-    }
+  /** Tracks knocked-out actors in memory during active combat without writing checkpoints. */
+  private syncKnockedActorsInMemory(): void {
+    for (const body of this.bodies) if (body.npc.dead) this.knocked.add(body.actorId)
   }
 
   private updateBodies(dt: number): void {
     // Same per-frame topology sync and path-search budget reset as Town; without it the budget never refills.
     this.navigation.sync(this.arena.obstacles)
     this.navigation.beginFrame()
-    const partner = this.coopPartner
-    const live = [...this.bodies.filter(body => !body.npc.dead).map(body => body.npc), ...(partner ? [partner] : [])]
+    const live = [...this.bodies.filter(body => !body.npc.dead).map(body => body.npc), ...this.coopPartners]
     for (const body of this.bodies) {
       const { npc } = body
       body.previousPosition.copy(npc.combatPosition)
@@ -648,8 +702,7 @@ export class CareerArenaCombatScene {
       body.marker.visible = !body.npc.dead
       if (body.marker.visible) body.marker.position.set(body.npc.group.position.x, body.npc.group.position.y + 2.5, body.npc.group.position.z)
     }
-    const partner = this.coopHost?.guestProxy
-    this.syncCoopMarkers(partner ? [[partner, 'friendly']] : [])
+    this.syncCoopMarkers((this.coopHost?.guestProxies ?? []).map(partner => [partner, 'friendly'] as const))
   }
 
   /** Same diamond markers for co-op bodies: the partner on the host; the guest's mirrors by their marked side. */
@@ -674,6 +727,15 @@ export class CareerArenaCombatScene {
   private melee(): void {
     const enemies = this.enemyTargets()
     if (this.player.dead) { this.player.consumeFistStrikes(); return }
+    if (this.player.consumeShieldBashImpact()) resolveShieldBash(this.player.combatPosition, this.player.facingYaw, enemies, {
+      canBreakGuard: !this.coopGuest,
+      hit: target => {
+        const before = target.hp
+        this.hitEnemy(target, SHIELD_BASH_DAMAGE, 'melee', { kind: 'body', time: 0, target })
+        return target.hp < before
+      },
+      feedback: (target, outcome) => playShieldBashFeedback(this.sound, this.damageNumbers, target.combatPosition, outcome),
+    })
     const activeMelee = this.inventory.activeMelee
     if (!activeMelee) {
       for (const strike of this.player.consumeFistStrikes()) {
@@ -731,9 +793,9 @@ export class CareerArenaCombatScene {
     if (method === 'mount-impact' && this.player.currentMount && !result.isMountHit) {
       applyMountImpactKnockback(this.player.currentMount, target, { obstacles: this.arena.obstacles, worldBound: 108 })
     }
-    if (method === 'projectile') this.sound.playProjectileImpact(target.currentLod, true)
-    else if (method === 'mount-impact') this.sound.playHorseImpact(target.currentLod, true)
-    else if (contact?.attackSource !== 'unarmed') this.sound.playSwordHit(target.currentLod, true)
+    if (method === 'projectile') this.sound.playProjectileImpact(target.currentLod, true, target.combatPosition)
+    else if (method === 'mount-impact') this.sound.playHorseImpact(target.currentLod, true, target.combatPosition)
+    else if (contact?.attackSource !== 'unarmed') this.sound.playSwordHit(target.currentLod, true, target.combatPosition)
     this.targetHud.show(result.targetName, result.hpRatio)
   }
 
@@ -749,7 +811,7 @@ export class CareerArenaCombatScene {
 
   /** NPC → NPC: only across teams (allegiance), only in live combat. */
   private damageBodyFrom(source: NPC, target: NPC, amount: number, method: CombatDamageMethod, contact?: CombatContact): void {
-    if (this.phase !== 'fight' || source === target || source.faction === target.faction || target.dead || source.dead || amount <= 0) return
+    if (this.phase !== 'fight' || source === target || factionAttitude(source.faction, target.faction) !== 'hostile' || target.dead || source.dead || amount <= 0) return
     damageNpc(target, amount, {
       contact: contact ?? source.unarmedContact ?? (method === 'melee' ? source.weaponSweep?.contact : undefined),
       source: createNpcCombatActorRef(source), method,
@@ -777,7 +839,7 @@ export class CareerArenaCombatScene {
     visualKind?: 'arrow' | 'pilum'): boolean {
     if ((this.phase !== 'fight' && !this.coopGuest) || (!source && this.player.dead)) return this.projectileAdmission.reject()
     return this.projectileAdmission.launch(this.shots.length, 0, false, () => {
-      this.shots.push({ arrow: new ArrowProjectile(this.scene, origin, direction, speed, damage, source?.faction ?? Faction.PLAYER, !source, visualKind ?? kind), player: !source, source, age: 0 })
+      this.shots.push({ arrow: ArrowProjectile.acquire(this.scene, origin, direction, speed, damage, source?.faction ?? Faction.PLAYER, !source, visualKind ?? kind), player: !source, source, age: 0 })
       this.coopHost?.onProjectile(origin, direction, speed, visualKind ?? kind, source?.faction ?? Faction.PLAYER)
       if (!source) this.coopGuest?.onProjectile(origin, direction, speed, visualKind ?? kind)
       this.sound.playBowRelease(source ? source.currentLod : 0, !source, source ? origin.distanceTo(this.player.combatPosition) : 0)
@@ -794,11 +856,11 @@ export class CareerArenaCombatScene {
       const { from } = step
       const shooterTeam = shot.player ? 'friendly' : shot.source!.faction === Faction.ENEMY ? 'enemy' : 'friendly'
       const playerMount = this.player.currentMount
-      const partner = shooterTeam === 'enemy' ? this.coopPartner : null
+      const partners = shooterTeam === 'enemy' ? this.coopPartners : []
       const targets: (Player | NPC | Mount)[] = [
         ...this.bodies.filter(body => body.team !== shooterTeam && !body.npc.dead).map(body => body.npc),
         ...(shooterTeam === 'enemy' && !this.player.dead ? [this.player, ...(playerMount && !playerMount.dead ? [playerMount] : [])] : []),
-        ...(partner ? [partner] : []),
+        ...partners,
         ...(this.coopGuest && shot.player ? this.enemyTargets() : []),
       ]
       const hit = this.shotContacts.find(from, step.to, {
@@ -808,6 +870,7 @@ export class CareerArenaCombatScene {
       if (hit) {
         if (hit.kind === 'actor') {
           const { target, contact } = hit
+          this.presentation?.feedback.embedProjectile(shot.arrow, target, contact, hit.point)
           if (contact.kind === 'mount' && contact.mount && shot.source) this.hitMount(contact.mount, shot.arrow.damage, 'projectile', shot.source, contact)
           else if (target instanceof Player && shot.source) this.damagePlayerFrom(shot.source, shot.arrow.damage, 'projectile', contact)
           else if (target instanceof NPC && shot.player) this.hitEnemy(target, shot.arrow.damage, 'projectile', contact)
@@ -823,13 +886,23 @@ export class CareerArenaCombatScene {
 
   private resolveBodies(): void {
     if (this.player.dead || this.player.isFalling) return
-    const body = { position: this.player.group.position, radius: 0.42, height: 1.8, bottomOffset: 0.9, walkSurfaces: true }
+    const mount = this.player.currentMount
+    const body = mount
+      ? { position: mount.group.position, radius: MOUNT_MOVEMENT_RADIUS, height: MOUNT_BODY_HEIGHT, bottomOffset: 0, mountedSurfaces: true }
+      : { position: this.player.position, radius: .42, height: PLAYER_FOOT_OFFSET * 2,
+          bottomOffset: PLAYER_FOOT_OFFSET, walkSurfaces: true }
+    const beforeX = body.position.x, beforeZ = body.position.z
     // A guest's mirrors are placed by the host every frame: only the guest's own body moves.
+    const anchored = Boolean(this.coopGuest)
     const others = this.coopGuest ? this.coopGuestNpcs : this.bodies.map(entry => entry.npc)
     for (const npc of others) {
       if (npc.dead || !npc.group.parent || npc.combatPosition.distanceTo(this.player.combatPosition) > 3) continue
-      resolveEntityCollision(body, { position: npc.combatPosition, radius: 0.42, height: 1.8, bottomOffset: 0, walkSurfaces: true, ...(this.coopGuest ? { anchored: true } : {}) }, this.arena.obstacles)
+      const other = npc.isMounted
+        ? { position: npc.combatPosition, radius: MOUNT_MOVEMENT_RADIUS, height: MOUNT_BODY_HEIGHT, bottomOffset: 0, mountedSurfaces: true, anchored }
+        : { position: npc.combatPosition, radius: .5, height: 2.3, bottomOffset: 0, walkSurfaces: true, anchored }
+      resolveEntityCollision(body, other, this.arena.obstacles)
     }
+    if (mount && (body.position.x !== beforeX || body.position.z !== beforeZ)) this.player.syncMountTransform()
   }
 
   private awardSkillXp({ skill, xp }: SkillProgressionAward): void {
@@ -839,9 +912,8 @@ export class CareerArenaCombatScene {
     syncPlayerSkillCombatLevels(this.player, this.skills.skillState)
     this.skillsDirty = true
     if (levels > 0) {
-      this.flushSkills()
       const before = this.player.hp
-      const maxHp = resolveCareerPlayerMaxHp(this.playerProfile, DEFAULT_PLAYER_MAX_HP)
+      const maxHp = resolveCareerPlayerMaxHp({ ...this.playerProfile, skills: this.skills.skillState }, DEFAULT_PLAYER_MAX_HP)
       this.player.setMaxHp(maxHp, false)
       this.player.setHp(Math.min(maxHp, before + levels))
     }
@@ -877,17 +949,19 @@ export class CareerArenaCombatScene {
 
   private persistProgress(): boolean {
     const next = this.captureProgress()
-    const saved = Boolean(next && this.commit(next))
-    if (saved) this.checkpointClock = 0
-    return saved
+    return Boolean(next && this.commit(next))
   }
 
-  private persistNow(): void {
+  private persistNow(): boolean {
     // A co-op guest saves only its own skill progress (into its own save); the trial is the host's.
-    if (this.coopGuest) { if (!this.disposed) this.flushSkills(); return }
-    if (this.disposed || !this.tracker || !this.initializationComplete || this.settlementPending || this.pickupRetry) return
-    this.flushSkills()
-    if (this.phase === 'fight' || this.resumeGrace) this.persistProgress()
+    if (this.coopGuest) { if (!this.disposed) this.flushSkills(); return true }
+    if (this.disposed || !this.tracker || !this.initializationComplete || this.settlementPending || this.pickupRetry) return false
+    const skillsOk = !this.skillsDirty || (() => {
+      this.flushSkills()
+      return !this.skillsDirty
+    })()
+    if (this.prison || this.phase === 'fight' || this.resumeGrace) return this.persistProgress() && skillsOk
+    return skillsOk
   }
 
   private saveProgressWithRetry(): boolean {
@@ -914,7 +988,12 @@ export class CareerArenaCombatScene {
       profile: () => this.profile,
       adoptProfile: next => { this.profile = next },
       commit: next => this.commit(next),
-      save: next => this.store.save(next),
+      save: next => {
+        if (this.skillsDirty) next.skills = this.skills.skillState
+        const saved = this.store.save(next)
+        if (saved) this.skillsDirty = false
+        return saved
+      },
       captureProgress: () => this.captureProgress(),
       pauseForSave: retry => this.pauseForPrisonSave(retry),
       savePending: () => Boolean(this.pickupRetry),
@@ -922,7 +1001,10 @@ export class CareerArenaCombatScene {
       guards: () => { const counts = this.counts(); return { total: this.mission.targetActorIds.length, standing: counts.enemyActive, friendlyAlive: counts.friendlyActive } },
       bodies: () => this.bodies,
       player: () => ({ position: this.player.position, previousPosition: this.previousPlayerPosition, dead: this.player.dead }),
-      partner: () => { const npc = this.coopPartner; return npc ? { combatPosition: npc.combatPosition, previousPosition: this.previousPartnerPosition } : null },
+      partners: () => this.coopPartners.flatMap(npc => {
+        const seat = this.coopHost?.seatOf(npc)
+        return seat == null ? [] : [{ seat, combatPosition: npc.combatPosition, previousPosition: this.previousPartnerPositions.get(npc) ?? null }]
+      }),
       takePartnerRequests: () => this.coopHost ? this.coopPickupRequests.splice(0) : [],
       inputLocked: () => this.input.isLocked,
       cameraYaw: () => this.orbit.cameraYaw,
@@ -935,7 +1017,7 @@ export class CareerArenaCombatScene {
         this.subtitle.style.cssText = 'position:fixed;bottom:14%;left:50%;transform:translateX(-50%);color:#eee;background:#111b;padding:12px 22px;font:19px system-ui;z-index:10003;pointer-events:none'
         document.body.append(this.subtitle)
       },
-      showUnsaved: retry => { this.openPanel('逃脫結果尚未保存', '保存失敗；逃脫軍功尚未入帳。'); this.button('重試保存結算', retry) },
+      showUnsaved: retry => { this.openPanel('逃脫結果尚未保存', '還沒存好，逃脫軍功也還沒發。'); this.button('再存一次', retry) },
       settled: () => { this.settled = true; this.coopHost?.notifySettled(); this.openPrisonResult() },
       townReturn: () => townRoster().map(spec => ({ spec })),
     }
@@ -957,6 +1039,7 @@ export class CareerArenaCombatScene {
     const result = this.prison!.result!
     this.settled = true; this.phase = 'result'
     const victory = result.outcome === 'victory'
+    playStinger(victory ? 'victory' : 'defeat')
     this.openPanel(victory ? '逃出牢籠' : '逃脫失敗', prisonResultDescription(this.prison!))
     this.panel!.id = 'prison-break-panel'
     this.panel!.querySelector('h2')!.style.color = victory ? '#f6d27c' : '#f0b7a3'
@@ -985,14 +1068,16 @@ export class CareerArenaCombatScene {
     this.phase = 'result'
     const trial = this.trial, merit = result.merit
     const complete = result.outcome === 'victory'
+    playStinger(complete ? 'victory' : 'defeat')
     const saved = this.session!.profile
     const story = careerStorySettlement(saved, 'veteran-squad-spar', saved.activeMission?.id ?? '')
+    const verdict = arenaTrialVerdict(saved.faction, complete ? 'victory' : trial.endReason === 'timeout' ? 'timeout' : 'defeat')
     this.session!.panel.show(complete ? '試煉勝利' : '試煉失敗',
-      `${DUEL_ARENA_LABELS[this.arenaId]} · ${ARENA_TRIAL_DEFINITIONS[trial.tier].label}\n\n`
-      + `戰鬥表現（你）\n擊倒敵人：${result.stats.kills}\n造成傷害：${Math.round(result.stats.damageDealt)}\n結束時狀態：${result.stats.survived ? '仍站立' : '被擊倒'}\n\n`
-      + (story ? `軍功獎勵（老兵邀請的小隊切磋：首場固定獎勵，取代傷害與擊倒軍功）\n本次總軍功：${merit.total}`
-        : `軍功獎勵（每 ${RECRUIT_MISSION_MERIT_RULES.damagePerPoint} 點有效傷害 = 1 軍功）\n傷害軍功：${merit.damage}\n擊倒軍功：${merit.kills}\n任務貢獻：${merit.contribution}\n本次總軍功：${merit.total}`)
-      + `${complete ? '' : trial.endReason === 'timeout' ? '\n\n試煉逾時：時限內未分出勝負，本場計為失敗；不造成永久傷亡或裝備損失。' : '\n\n我方全員被擊倒；試煉不造成永久傷亡或裝備損失。'}`)
+      `${DUEL_ARENA_LABELS[this.arenaId]} · ${ARENA_TRIAL_DEFINITIONS[trial.tier].label}\n\n${verdict}\n\n`
+      + `你的表現\n擊倒 ${result.stats.kills} 人｜造成 ${Math.round(result.stats.damageDealt)} 傷害｜${result.stats.survived ? '撐到最後' : '中途倒下'}\n\n`
+      + (story ? `軍功 +${merit.total}（老兵邀請賽首場固定獎勵）`
+        : `軍功 +${merit.total}\n（傷害 ${merit.damage}・擊倒 ${merit.kills}・貢獻 ${merit.contribution}；每 ${RECRUIT_MISSION_MERIT_RULES.damagePerPoint} 點有效傷害計 1 軍功）`)
+      + `${complete ? '' : trial.endReason === 'timeout' ? '\n\n時限內未分出勝負，本場算輸。' : ''}\n\n競技場切磋沒有人真的傷亡，裝備也不會損失。`)
     this.session!.addReturnButton()
   }
 
@@ -1003,7 +1088,7 @@ export class CareerArenaCombatScene {
     if (!active) { this.leave(); return }
     const saved = this.encounter ? this.encounter.commitReturn() : this.commit(clearCareerMission(this.profile, active.id))
     if (!saved) {
-      this.openPanel('返回狀態尚未保存', '結算仍安全保留。請重試保存後返回小鎮。')
+      this.openPanel('還沒存好', '戰果都還在。再存一次，就能回城鎮。')
       this.button('重試返回小鎮', () => this.returnToTown())
       return
     }
@@ -1037,11 +1122,64 @@ export class CareerArenaCombatScene {
     this.panel.append(button)
   }
 
-  private closePanel(): void { this.session?.panel.close(); this.panel?.remove(); this.panel = null; this.dimmer?.remove(); this.dimmer = undefined }
+  private closePanel(): void {
+    this.pauseMenuOpen = false
+    this.session?.panel.close(); this.panel?.remove(); this.panel = null; this.dimmer?.remove(); this.dimmer = undefined
+  }
+
+  private openPauseMenu(message?: string): void {
+    if (this.disposed || !this.started || this.equipment?.visible) return
+    if (!this.coopGuest && (this.settlementPending || this.phase === 'result' || this.pickupRetry)) return
+    if (this.panelOpen && !this.pauseMenuOpen) return
+    if (this.coopGuest) {
+      // The trial / prison break is the host's: a guest neither saves nor reloads it, it leaves the room.
+      this.openPanel('合作模式 · 暫停', message ?? '你正在主機的競技場裡，勝負與存檔由主機處理。')
+      this.pauseMenuOpen = true
+      this.input.clear()
+      if (document.pointerLockElement) document.exitPointerLock?.()
+      this.button('繼續', () => this.closePauseMenu())
+      this.button('離開房間', () => { this.closePauseMenu(); void leaveCoopGuestRoom() })
+      return
+    }
+    const body = message ?? '按 S 存檔。不存就離開，下次會從任務開頭重來。'
+    this.openPanel('生涯模式 · 暫停', body)
+    this.pauseMenuOpen = true
+    if (this.phase === 'countdown') this.opening.pauseIfUnlocked()
+    this.input.clear()
+    if (document.pointerLockElement) document.exitPointerLock?.()
+    this.button('繼續遊戲', () => this.closePauseMenu())
+    this.button('存檔 (S)', () => this.saveMissionManually())
+    this.button('返回主選單（不存檔）', () => this.returnToMainMenuWithoutSave())
+  }
+
+  private closePauseMenu(): void {
+    if (!this.pauseMenuOpen) return
+    this.closePanel()
+    this.input.clear()
+    this.last = performance.now()
+    if (!location.search.includes('nolock') && !this.player.dead && !this.settlementPending && this.phase !== 'result') {
+      this.input.requestPointerLock(this.renderer.domElement)
+    }
+  }
+
+  private saveMissionManually(): void {
+    if (!this.pauseMenuOpen || this.coopGuest || this.settlementPending || this.phase === 'result') return
+    const saved = this.persistNow()
+    this.openPauseMenu(saved ? '存好了。' : '存檔失敗。檢查一下瀏覽器空間，再按 S 試一次。')
+  }
+
+  private returnToMainMenuWithoutSave(): void {
+    if (this.disposed) return
+    this.closePanel()
+    this.dispose()
+    sessionStorage.removeItem(TOWN_ENTRY_KEY)
+    window.location.href = window.location.pathname
+  }
 
   dispose(): void {
     if (this.disposed) return
-    this.persistNow()
+    this.trialFormations?.clear(); this.trialFormations = undefined
+    if (this.coopGuest) this.flushSkills()
     // A return to Town announces the Town; only the end of co-op itself sends 'end'.
     for (const off of this.coopUnsubscribe.splice(0)) off()
     this.coopHost?.dispose(false); this.coopHost = undefined
@@ -1050,6 +1188,7 @@ export class CareerArenaCombatScene {
     for (const marker of this.coopMarkers.values()) marker.removeFromParent()
     this.coopMarkers.clear()
     this.disposed = true
+    this.releaseCorpseRetention?.(); this.releaseCorpseRetention = undefined
     cancelAnimationFrame(this.raf)
     this.listeners.abort()
     this.equipment?.dispose()
@@ -1065,7 +1204,11 @@ export class CareerArenaCombatScene {
     this.bodies = []
     this.markerMaterials.friendly.dispose(); this.markerMaterials.enemy.dispose()
     this.tracker?.dispose()
+    this.presentation?.dispose(); this.presentation = undefined
     this.player?.dispose()
+    for (const shot of this.shots) shot.arrow.destroy()
+    this.shots.length = 0
+    ProjectileInstanceBatch.dispose(this.scene)
     this.arena?.dispose()
     this.renderer.dispose()
     this.renderer.domElement.remove()
@@ -1138,7 +1281,7 @@ export class CareerArenaCombatScene {
 
   /** Guest frame: own movement and attacks; the host owns the bodies, the timer and the result. */
   private updateCoopGuest(dt: number): void {
-    if (this.equipment?.visible) { this.input.clear(); return }
+    if (this.equipment?.visible || this.pauseMenuOpen) { this.input.clear(); return }
     this.elapsed += dt
     // Read before the Player's own update, as the host does, so E is the sword's.
     const pickupPressed = this.prison ? this.input.consumeKeyE() : false
@@ -1151,13 +1294,14 @@ export class CareerArenaCombatScene {
       this.stamina, this.quiver, this.sound, this.inventory, this.skills.getRangedMultiplier(), true)
     if (!this.player.dead && this.player.isGrounded) {
       const mount = this.player.currentMount
-      if (mount) { if (this.arena.constrainGroundedBody(mount.group.position)) this.player.syncMountTransform() }
+      if (mount) { if (this.arena.constrainGroundedBody(mount.group.position, true)) this.player.syncMountTransform() }
       else this.arena.constrainGroundedBody(this.player.group.position)
     }
     const guest = this.coopGuest!
     guest.updateWorld(dt)
     this.resolveBodies()
-    separateLocalPlayerFromPeer(this.player, guest.hostAvatar, this.arena.obstacles)
+    // The host's opponents are solid too: the guest only moves itself out of them.
+    separateLocalPlayerFromPeers(this.player, [...guest.peerBodies, ...guest.targets], this.arena.obstacles)
     this.melee()
     this.mountImpacts()
     // A sword pickup is a request; the host claims it and the next prison state arms this Player.
@@ -1175,10 +1319,9 @@ export class CareerArenaCombatScene {
     this.encounter?.updateHud()
     this.syncCoopMarkers(this.coopGuestNpcs.map(npc => [npc, guest.targets.includes(npc) ? 'enemy' : 'friendly'] as const))
     this.damageNumbers.update(dt, this.camera)
+    this.presentation?.update(dt)
     this.weaponWheelUI.update(this.inventory, !this.player.dead)
     this.hp.setFill(this.player.hpRatio)
-    if (this.session) this.session.tickSkillFlush(this.elapsed, dt)
-    else if (this.skillsDirty && this.elapsed % 5 < dt) this.flushSkills()
   }
 
   /** DEV QA: advance the real gameplay step at a fixed 60 Hz with held key codes. */

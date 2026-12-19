@@ -22,8 +22,10 @@ export interface CombatActorRef {
   ownership?: CombatOwnership
   /** Riding state when this source reference was captured, including melee hit time. */
   isMounted?: boolean
-  /** Player Armor Break level when this source reference was captured; NPCs never carry one. */
+  /** Armor Break level when this source reference was captured: the Player, a co-op proxy, or a private-squad member. */
   armorBreakLevel?: number
+  /** Private-squad member only: whether it held a shield, which decides one- or two-handed axe skill XP. */
+  hasShield?: boolean
 }
 
 export interface CombatTargetRef {
@@ -36,6 +38,8 @@ export interface CombatTargetRef {
   presetId?: UnitPresetId
   squadId?: SquadIdentity
   structureKind?: DamageableObstacleKind
+  /** Set on a horse mount target, which cries with recorded horse voices instead of the generic animal ones. */
+  mountKind?: 'horse'
 }
 
 export interface CombatDamageContext {
@@ -51,6 +55,10 @@ export interface CombatDamageContext {
 export interface DamageAppliedEvent {
   contactKind?: import('./ShieldBlocking').CombatContact['kind']
   attackSource?: CombatAttackSource
+  /** A projectile body hit in the head band; its damage already includes the multiplier. */
+  headshot?: true
+  /** This hit killed a mount target; mounts emit no actor_killed. */
+  mountKilled?: true
   type: 'damage_applied'
   source: CombatActorRef
   target: CombatTargetRef
@@ -68,6 +76,8 @@ export interface HitBlockedEvent {
   method: CombatDamageMethod
   weaponId?: string
   blockedImpact: number
+  /** The block was a perfect parry: the attacker's swing is broken. */
+  parried?: true
 }
 
 export interface ActorKilledEvent {
@@ -172,6 +182,7 @@ export function createNpcCombatActorRef(npc: NPC): CombatActorRef {
     squadId: npc.squadId,
     ...(npc.combatOwnership ? { ownership: npc.combatOwnership } : {}),
     isMounted: npc.isMounted,
+    ...(npc.personalSkills ? { armorBreakLevel: npc.personalSkills.armorBreak.level, hasShield: npc.hasActiveShield } : {}),
   }
 }
 
@@ -211,6 +222,7 @@ export function createMountCombatTargetRef(
     characterFaction: owner?.characterFaction,
     presetId: owner?.presetId,
     squadId: owner?.squadId,
+    ...(mount.isHorse ? { mountKind: 'horse' as const } : {}),
   }
 }
 
@@ -229,11 +241,14 @@ export function emitDamageApplied(
   target: CombatTargetRef,
   requestedDamage: number,
   appliedDamage: number,
+  mountKilled = false,
 ): void {
   if (!context?.emit || appliedDamage <= 0) return
   context.emit({
     type: 'damage_applied',
+    ...(mountKilled ? { mountKilled: true as const } : {}),
     ...(context.contact ? { contactKind: context.contact.kind } : {}),
+    ...(context.contact?.headshot && context.method === 'projectile' ? { headshot: true as const } : {}),
     ...((context.attackSource ?? context.contact?.attackSource) ? { attackSource: context.attackSource ?? context.contact?.attackSource } : {}),
     source: context.source,
     target,
@@ -244,10 +259,10 @@ export function emitDamageApplied(
   })
 }
 
-export function emitHitBlocked(context: CombatDamageContext | undefined, target: CombatTargetRef, blockedImpact: number): void {
+export function emitHitBlocked(context: CombatDamageContext | undefined, target: CombatTargetRef, blockedImpact: number, parried = false): void {
   if (!context?.emit || blockedImpact <= 0) return
   context.emit({ type: 'hit_blocked', source: context.source, target, method: context.method,
-    weaponId: context.weaponId, blockedImpact })
+    weaponId: context.weaponId, blockedImpact, ...(parried ? { parried: true as const } : {}) })
 }
 
 export function emitActorKilled(

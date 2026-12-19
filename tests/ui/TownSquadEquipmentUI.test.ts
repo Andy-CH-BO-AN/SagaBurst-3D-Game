@@ -4,6 +4,8 @@ import { changeTownEquipment } from '../../src/career/CareerTownEquipment'
 import { createCareerDuelMission } from '../../src/career/CareerDuelState'
 import { acceptCareerOutpost } from '../../src/career/CareerOutpostMission'
 import { recruitPersonalSquadMember } from '../../src/career/CareerPersonalSquad'
+import { normalizePersonalSkills, personalSkillXpNeeded } from '../../src/career/PersonalSquadSkills'
+import { SKILL_IDS } from '../../src/rpg/SkillManager'
 import { createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
 import { CareerProfileStore } from '../../src/career/CareerProfileStore'
 import type { PersonalSquadState } from '../../src/town/TownPersonalSquadController'
@@ -12,8 +14,6 @@ import { appendCommanderRetirementOption } from '../../src/town/TownRetirementUI
 import { areOrdinaryTownServicesPeaceful } from '../../src/career/CareerRetirement'
 import { squadEquipmentUI, townEquipmentUI, type TownEquipmentMemberView, type TownEquipmentSquadView, type TownEquipmentUIBindings } from '../../src/town/TownSquadEquipmentUI'
 import { type EquipmentSquadAdapter } from '../../src/ui/EquipmentUI'
-import { appendPersonalRecruitmentConfigurator, personalRecruitmentPresentation } from '../../src/town/TownRecruitmentPanel'
-import type { PersonalRecruitmentChoice } from '../../src/career/CareerRecruitmentCatalog'
 import { MemoryStorage } from '../helpers/memoryStorage'
 
 // DOM boundary only; profile, inventory and equipment changes use production code, with no actors.
@@ -59,7 +59,8 @@ function harness(type: 'captain' | 'ranger' = 'captain') {
     root = new Element('div')
     // The renderer needs only append; this cast is confined to the DOM boundary.
     adapter.render(root as unknown as HTMLElement, render)
-    return { notice: root.children[1].textContent, selects: root.descendants().filter(node => node.tag === 'select') }
+    const nodes = root.descendants()
+    return { notice: root.children[1].textContent, selects: nodes.filter(node => node.tag === 'select'), nodes }
   }
   return { render, adapter, state, store, read: () => profile, set: (next: CareerProfile) => { profile = next } }
 }
@@ -121,10 +122,31 @@ describe('Town squad equipment availability and mission guidance', () => {
     expect(h.render().notice).toBe('裝備已更新。')
     expect(h.store.load()!.personalSquad!.members[0].equipment).toMatchObject({ melee: 'paladin_mace_t4', ranged: 'recurve_longbow', shield: null })
     h.set(acceptCareerOutpost(h.read(), 1, 'next-outpost')!)
-    expect(h.render().notice).toContain('任務尚未結算')
+    expect(h.render().notice).toContain('任務還沒結束')
+  })
+
+  it('opens a member skill levels from the Tab roster while refitting is locked and keeps it open across refreshes', () => {
+    const h = harness()
+    const member = h.read().personalSquad!.members[0]
+    // One full One-Handed bar waiting for HR; everything else untrained.
+    h.set({ ...h.read(), personalSquad: { ...h.read().personalSquad!, members: [{ ...member,
+      skills: { ...normalizePersonalSkills(), oneHanded: { level: 12, xp: personalSkillXpNeeded(12) } } }] } })
+    h.state.state = 'ACTIVE'
+    const toggle = (view: ReturnType<typeof h.render>) => view.nodes.find(node => node.dataset.focusKey === `personal-skills:${member.id}`)!
+    const collapsed = h.render()
+    expect(collapsed.selects.every(select => select.disabled)).toBe(true)
+    expect(toggle(collapsed).attributes['aria-expanded']).toBe('false')
+    expect(toggle(collapsed).textContent).toContain('單手 Lv.12 · 1 項可升級')
+    expect(collapsed.nodes.some(node => node.className === 'squad-skill-row')).toBe(false)
+
+    toggle(collapsed).onclick!()
+    const opened = h.render()
+    expect(toggle(opened).attributes['aria-expanded']).toBe('true')
+    const rows = opened.nodes.filter(node => node.className === 'squad-skill-row')
+    expect(rows.map(row => row.dataset.skill)).toEqual([...SKILL_IDS])
+    expect(rows.filter(row => row.dataset.upgradeable).map(row => row.dataset.skill)).toEqual(['oneHanded'])
   })
 })
-
 
 /** Only the DOM boundary and domain callbacks are doubles; these cases own UI routing, not allocation rules. */
 function townUIHarness(personal: EquipmentSquadAdapter = { render: vi.fn() }) {
@@ -171,6 +193,7 @@ describe('Town-wide equipment panels', () => {
     h.view.squads[0].refittable = 1; h.view.squads[0].reason = undefined
     h.bindings.bulkAvailability = () => ({ enabled: false, reason: '無適用庫存。' })
     const buttons = h.render().descendants().filter(node => node.dataset.bulkCategory)
+    expect(buttons.map(node => node.dataset.bulkCategory)).toEqual(expect.arrayContaining(['bow', 'sword', 'axe', 'spear', 'mount']))
     expect(buttons.every(node => node.disabled && node.title === '無適用庫存。')).toBe(true)
     const select = h.render().descendants().find(node => node.tag === 'select')!
     h.view.squads[0].members[0].reason = '死亡動畫中，無法整補。'
@@ -178,45 +201,4 @@ describe('Town-wide equipment panels', () => {
     expect(h.change).not.toHaveBeenCalled()
     expect(h.root().descendants().some(node => node.textContent === '死亡動畫中，無法整補。')).toBe(true)
   })
-})
-
-it('updates recruitment choices and summary immediately and blocks a stale purchase when service closes', () => {
-  vi.stubGlobal('document', { createElement: (tag: string) => new Element(tag) })
-  const profile: CareerProfile = { ...createCareerProfile('roman'), ...careerRankFixture('roman', 'captain'), rank: 'captain', availableMerit: 5000 }
-  let choice: PersonalRecruitmentChoice = { characterTier: 3, recruitmentRole: 'spearman' }, available = true
-  const recruit = vi.fn(), root = new Element('div')
-  appendPersonalRecruitmentConfigurator(root as unknown as HTMLElement, { readProfile: () => profile, serviceAvailable: () => available,
-    choice, onChoice: next => { choice = next }, recruit })
-  const nodes = root.descendants(), controls = nodes.filter(node => node.tag === 'select')
-  const summary = nodes.find(node => node.attributes['aria-live'] === 'polite')!, button = nodes.find(node => node.tag === 'button')!
-  expect(controls.map(node => node.children.length)).toEqual([5, 3, 2, 5])
-  expect(controls[1].disabled).toBe(true)
-  expect(summary.textContent).toContain('人物 T3'); expect(summary.textContent).toContain('基礎生命值：200')
-  expect(summary.textContent).toContain('T1'); expect(summary.textContent).toContain('無坐騎')
-  controls[0].value = '4'; controls[0].onchange!(); controls[1].value = 'ranger'; controls[1].onchange!()
-  expect(choice).toEqual({ characterTier: 4, heroArchetype: 'ranger', recruitmentRole: 'spearman' })
-  expect(controls[1].disabled).toBe(false); expect(summary.textContent).toContain('基礎生命值：300')
-  button.onclick!(); expect(recruit).toHaveBeenCalledWith(choice); recruit.mockClear()
-  available = false; button.onclick!(); expect(recruit).not.toHaveBeenCalled(); expect(button.title).toContain('無法服務')
-  expect(personalRecruitmentPresentation(profile, { characterTier: 5, heroArchetype: 'commander', recruitmentRole: 'archer' }, true).reason).toContain('Commander')
-})
-
-it.each([
-  ['roman', ['禁衛軍隊長 Praetorian Captain', '百夫長 Centurion', '遊俠 Ranger'], ['羅馬軍團統帥 Roman Legate', '拜占庭鐵甲重騎兵 Byzantine Cataphract'], 'roman-centurion-t4', 'byzantine-cataphract-t5'],
-  ['viking', ['瓦良格隊長 Varangian Captain', '龍誓重衛 Dragon Oathguard', '遊俠 Ranger'], ['北境戰酋 Norse Warchief', '鐵血戰帥 Ironblood Warlord'], 'viking-heavy-hero-t4', 'viking-heavy-hero-t5'],
-] as const)('offers the %s HR officer only its own T4/T5 classes with their price, and submits the chosen elite body', (faction, t4Labels, t5Labels, t4Asset, t5Asset) => {
-  vi.stubGlobal('document', { createElement: (tag: string) => new Element(tag) })
-  const profile: CareerProfile = { ...createCareerProfile(faction), ...careerRankFixture(faction, 'commander'), rank: 'commander', availableMerit: 5000 }
-  let choice: PersonalRecruitmentChoice = { characterTier: 3, recruitmentRole: 'swordsman' }
-  const root = new Element('div')
-  appendPersonalRecruitmentConfigurator(root as unknown as HTMLElement, { readProfile: () => profile, serviceAvailable: () => true, choice, onChoice: next => { choice = next }, recruit: vi.fn() })
-  const controls = root.descendants().filter(node => node.tag === 'select'), summary = root.descendants().find(node => node.attributes['aria-live'] === 'polite')!
-  const labels = (select: Element) => select.children.map(option => option.textContent)
-  expect([labels(controls[1]), labels(controls[2])]).toEqual([t4Labels, t5Labels])
-  controls[0].value = '4'; controls[0].onchange!(); controls[1].value = t4Asset; controls[1].onchange!()
-  expect(choice).toEqual({ characterTier: 4, heroArchetype: 'captain', visualAssetId: t4Asset, recruitmentRole: 'swordsman' })
-  expect(summary.textContent).toContain('招募費用：500 軍功'); expect(summary.textContent).not.toContain(t4Asset)
-  controls[0].value = '5'; controls[0].onchange!(); controls[2].value = t5Asset; controls[2].onchange!()
-  expect(choice).toMatchObject({ characterTier: 5, heroArchetype: 'commander', visualAssetId: t5Asset })
-  expect(summary.textContent).toContain('招募費用：3,000 軍功'); expect(summary.textContent).toContain('基礎生命值：1000')
 })

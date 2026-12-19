@@ -1,5 +1,5 @@
 /** Pure maximum-weight assignment. Each physical candidate can have only one holder. */
-export type BulkEquipmentCategory = 'bow' | 'sword' | 'axe' | 'spear' | 'mount'
+export type BulkEquipmentCategory = 'bow' | 'sword' | 'axe' | 'spear' | 'shield' | 'mount'
 export const naturalActorCompare = (a: string, b: string): number =>
   a.localeCompare(b, 'en', { numeric: true }) || a.localeCompare(b, 'en')
 export interface BulkEquipmentCandidate { key: string; itemId: string | null; tier: number; holderId?: string; requested?: boolean }

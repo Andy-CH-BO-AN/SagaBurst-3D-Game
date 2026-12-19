@@ -1,4 +1,4 @@
-import { playAppliedPunchHit } from './audio/SoundManager'
+import { commanderCommandVoice, playAppliedPunchHit } from './audio/SoundManager'
 import { AerialViewPolicy, usesAerialView } from './camera/AerialViewPolicy'
 import { CampaignSiegeAssault } from './campaign/CampaignSiegeAssault'
 import { getSiegeApproachClearances, isMobileSiegeRampEnabled, isSiegeRampCrewCandidate } from './campaign/MobileSiegeRampPolicy'
@@ -12,9 +12,9 @@ import { stageMissionReturnRebuild } from './career/CareerMissionReturnRecovery'
 import { officialCommandHudLabel } from './career/CommanderTownSquadLabels'
 import { refitTownCommandForSceneChange } from './career/SquadRefit'
 import { getOrdinarySoldierHp, resolveOrdinaryPlayerBaseHp, resolveOrdinarySoldierTier } from './combat/OrdinarySoldierProfile'
-import { playerEagleProjectileBudget } from './combat/ProjectileBallistics'
+import { playerEagleProjectileBudget, type ProjectileFlightBudget } from './combat/ProjectileBallistics'
 import { traceFistStrike, unarmedDamage } from './combat/UnarmedCombat'
-import { markCareerMissionReturnToSergeant } from './town/SergeantReturn'
+import { markCareerMissionReturnToSergeant, peekCareerMissionReturnFlag } from './town/SergeantReturn'
 import { townRoster } from './town/TownRules'
 import { findEagleLandingPosition } from './world/EagleLanding'
 import { preloadHighTierEquipment, prepareByzantineEquipment } from './world/HighTierEquipment'
@@ -28,15 +28,19 @@ import { preloadPaladinEquipment } from './world/PaladinEquipment'
 import * as THREE from 'three'
 import { updateEagleWingbeatAudio } from './audio/EagleWingbeatAudio'
 import { SoundManager, type HorseGallopCandidate } from './audio/SoundManager'
-import { ArmyCommandController, type ArmyCommandAuthority } from './battle/ArmyCommandController'
+import { ArmyCommandController, type ArmyCommandAuthority, type ArmyCommandTarget } from './battle/ArmyCommandController'
 import { countArmyHudRoster } from './battle/ArmyCommandHudRoster'
 import { ArmyCommandSelectionMarker } from './battle/ArmyCommandSelectionMarker'
 import { BattleConfig, normalizeArmyConfig, PRESET_DEVCOMBAT, PRESET_SCENARIO_A, PRESET_SCENARIO_B, PRESET_SCENARIO_C, PRESET_SCENARIO_D, PRESET_SCENARIO_E, PRESET_SCENARIO_F, PRESET_SCENARIO_G, PRESET_SCENARIO_H, PRESET_SCENARIO_I, PRESET_SCENARIO_J, PRESET_SCENARIO_K, PRESET_SCENARIO_L } from './battle/BattleConfig'
 import { BattleController } from './battle/BattleController'
+import { GameRelayedFormationController, GameRelayGuest, GameRelayHost, type GameRelayHud, type GameRelayResult } from './battle/GameCommandRelay'
+import { runBattlefieldMountFrame } from './battle/BattlefieldMountFrame'
 import { BattleSpawner, BattleSpawnPlan, NpcSpawnSpec, ROMAN_PLAYER_SPAWN, VIKING_PLAYER_SPAWN } from './battle/BattleSpawner'
-import { matchesArmyCommandTarget } from './battle/CommandTarget'
+import { matchesArmyCommandTarget, squadCommandTarget } from './battle/CommandTarget'
 import { officialFollowLocalOffset } from './battle/FollowOrder'
-import { FormationController, type FormationCommandAssignment } from './battle/FormationController'
+import { FormationController, battleFormationTraitsOf, type FormationCommandAssignment } from './battle/FormationController'
+import { isWedgeRider, OpeningBattleFormations, openRiderWedges } from './battle/OpeningBattleFormation'
+import { planOutpostGateTestudo, type OutpostGateTestudoPlan } from './campaign/OutpostGateTestudo'
 import { getT4HeroCombatModifiers, HERO_COMBAT_PROFILE_BY_ASSET, T4_UNIT_PROFILES, t4EquipmentIdsForArmy } from './battle/T4HeroCatalog'
 import { getT5ProfileForPreset, t5EquipmentIdsForArmy } from './battle/T5HeroCatalog'
 import type { TacticalOrder } from './battle/TacticalOrder'
@@ -48,8 +52,8 @@ import { opposingCampaignFaction } from './campaign/CampaignConfig'
 import { campaignInitialOrder } from './campaign/CampaignInitialOrder'
 import { applyCampaignBreachOrders, isCampaignGateOccupied, reconcileCampaignGateSiege, restoreCampaignBreachCheckpoint, type CampaignBreachController, type CampaignGateController } from './campaign/CampaignGate'
 import { createCampaignOutpost, getCampaignDefenderFacingYaw, getCampaignOutpostPlacement } from './campaign/CampaignOutpost'
-import { getOutpostWalkwayLayout, isOutpostWalkwayEnabled } from './campaign/CampaignOutpostWalkways'
-import { completeDefenseCampaignStage, DEFENSE_CAMPAIGN_SETUP_TARGET_STORAGE_KEY } from './campaign/CampaignProgress'
+import { getOutpostWalkwayLayout, isOutpostWalkwayEnabled, type OutpostWalkways } from './campaign/CampaignOutpostWalkways'
+import { completeDefenseCampaignStage, DEFENSE_CAMPAIGN_PROGRESS_STORAGE_KEY, DEFENSE_CAMPAIGN_SETUP_TARGET_STORAGE_KEY } from './campaign/CampaignProgress'
 import { resolveDefenseCampaignAttackerDeployment } from './campaign/DefenseCampaignDeployment'
 import { createDefenseCampaignWaveConfig, defenseCampaignCapabilities, positionDefenseCampaignAttackers, positionDefenseCampaignDefenders, positionDefenseCampaignReinforcements, type DefenseCampaignLaunchConfig } from './campaign/DefenseCampaignLaunch'
 import { DefenseCampaignRuntime } from './campaign/DefenseCampaignRuntime'
@@ -73,12 +77,12 @@ import type { PersonalSquadMission } from './career/CareerPersonalSquadMission'
 import { resolveCareerHeroAsset, resolveCareerOrdinaryTier, resolveCareerPlayerMaxHp } from './career/CareerPlayerProfile'
 import { beginPrisonBreak, claimCareerFieldResult, prisonGuardCount } from './career/CareerPrisonBreak'
 import { claimCareerMission, clearCareerMission, cloneCareerProfile, type CareerMountId, type CareerProfile } from './career/CareerProfile'
-import { CareerProfileStore } from './career/CareerProfileStore'
+import { CAREER_STORAGE_KEY, CareerProfileStore } from './career/CareerProfileStore'
 import type { CareerTutorialLaunch } from './career/CareerTutorialLaunch'
 import { careerVeteranOutpostOwner, createCareerVeteranOutpostReinforcementPlan, createCareerVeteranOutpostSpawnPlan } from './career/CareerVeteranOutpost'
 import { createBridgeheadRoster } from './career/CommanderMissionCatalog'
 import { commanderOutpostCombatLocked, createCareerCommanderOutpostSpawnPlan, remainingCommanderAttackers } from './career/CommanderOutpost'
-import { COMMANDER_IRON_LEGION_ID, HEAVY_FIELD_SPECS, heavyCommandPlan, heavyFrontlineDistance, isHeavyFormationComplete, planVeteranCaltropDefense, shouldIssueHeavyFormation, shouldTriggerHeavyCounterCharge, shouldTriggerHeavyEnemyCharge, VETERAN_IRON_TIDE_ID, veteranCaltropWorldRects, type HeavyPoint } from './career/HeavyCavalryMissions'
+import { COMMANDER_IRON_LEGION_ID, HEAVY_FIELD_SPECS, heavyCommandPlan, heavyFrontlineDistance, isHeavyFormationComplete, planVeteranCaltropDefense, shouldIssueHeavyFormation, shouldTriggerHeavyCounterCharge, shouldTriggerHeavyEnemyCharge, SOLDIER_IRON_ENCOUNTER_ID, heavyTacticalOrder, VETERAN_IRON_TIDE_ID, veteranCaltropWorldRects, type HeavyPoint } from './career/HeavyCavalryMissions'
 import { careerHeavyPreloadPlan } from './career/HeavyCavalrySpawn'
 import { createHeavyFieldDeployment, getHeavyFieldMissionDefinition, isCareerHeavyFieldBattle, type HeavyFieldDeployment } from './career/HeavyFieldMission'
 import { MissionGuide } from './career/MissionGuide'
@@ -87,22 +91,28 @@ import { planPersonalOutpostGround } from './career/PersonalOutpostGroundPlan'
 import { personalOutpostDeployment, personalRearDeployment } from './career/PersonalSquadDeployment'
 import { personalMemberLoadout, PersonalSquadRuntime } from './career/PersonalSquadRuntime'
 import { BattleStatsTracker, type BattleStatsSnapshot } from './combat/BattleStatsTracker'
-import { CombatEventStream, createNpcCombatActorRef, createPlayerCombatActorRef, type CombatEvent } from './combat/CombatAttribution'
+import { CombatEventStream, createNpcCombatActorRef, createPlayerCombatActorRef, type CombatDamageContext, type CombatEvent } from './combat/CombatAttribution'
 import { COMBAT_BALANCE, getAntiCavalryMultiplier } from './combat/CombatBalance'
 import { isDamageReceiver, type DamageReceiver } from './combat/DamageReceiver'
 import { ProjectileTargetIndex } from './combat/ProjectileContactQuery'
-import { installShadowCasterCulling } from './rendering/ShadowCasterCulling'
+import { installShadowCasterCulling, setLod1ShadowProxyEnabled } from './rendering/ShadowCasterCulling'
 import { damageMount, damageNpc, damageObstacle, damagePlayer, damageReceiver } from './combat/DamageRouter'
+import { resolveShieldBash, SHIELD_BASH_DAMAGE, SHIELD_BASH_RANGE } from './combat/ShieldBash'
+import { playShieldBashFeedback } from './combat/ShieldBashFeedback'
+import { npcCombatDisplayName } from './ui/CombatTargetDisplayName'
 import { resolveMountImpacts } from './combat/MountImpact'
 import { calculatePlayerMeleeDamage } from './combat/PlayerMeleeDamage'
-import { SHIELD_CONFIG } from './combat/ShieldBlocking'
+import { SHIELD_CONFIG, type CombatContact } from './combat/ShieldBlocking'
 import { CombatTrajectoryDebugger } from './debug/CombatTrajectoryDebugger'
 import { commanderValidationHero } from './debug/CommanderValidation'
 import type { GameplayBowQAPanel } from './debug/GameplayBowQAPanel'
 import { configureHeroBenchmarkActors, createHeroBenchmarkScenario, parseHeroBenchmarkQuery } from './debug/HeroBenchmark'
 import { createHeroBenchmarkRecorder } from './debug/HeroBenchmarkRecorder'
+import { measureGpuRender } from './debug/HeroBenchmarkRenderMetrics'
 import { ModelStudio, resolveModelStudioMode, type ModelStudioMode } from './debug/ModelStudio'
 import { NpcSubphaseAggregator, NpcSubphaseCollector, SUBPHASE_COHORT } from './debug/NpcSubphaseProfiler'
+import { emptyPopulation, noteNpcPopulation, resetPopulation, type PopulationCounts } from './debug/profilerAccounting'
+import { countSkinnedMeshes, RenderSubmitProbe } from './debug/RenderSubmitProbe'
 import { applyDevSimpleMaterials, getActiveRenderProbe } from './debug/RendererCostIsolation'
 import { RuntimeProfiler } from './debug/RuntimeProfiler'
 import { XONGKORO } from './movement/XongkoroConfig'
@@ -115,6 +125,7 @@ import { resolveActivePlayerSkillProgressionAward, resolveCombatSkill, resolveSk
 import { InventoryManager } from './rpg/InventoryManager'
 import { SkillManager, syncPlayerSkillCombatLevels } from './rpg/SkillManager'
 import { T4_RANGER_BOW_RANGED_ID, WEAPONS } from './rpg/WeaponDatabase'
+import { gameStorage } from './save/GameStorage'
 import { restoreSavedPlayerHp, SaveManager, type PlayerSaveData } from './save/SaveManager'
 import { TOWN_ENTRY_KEY } from './town/CareerTownEntry'
 import { TownEquipment } from './town/TownEquipment'
@@ -134,15 +145,19 @@ import { HpBar } from './ui/HpBar'
 import { PickupPrompt } from './ui/PickupPrompt'
 import { QuiverUI } from './ui/QuiverUI'
 import { StaminaBar } from './ui/StaminaBar'
+import { MountVitalHud } from './ui/VitalHud'
 import { TrainingGroundUI } from './ui/TrainingGroundUI'
 import { WeaponWheelUI } from './ui/WeaponWheelUI'
 import { AIM_RAYCAST_LAYER, AimTargetRegistry } from './world/AimTargetRegistry'
 import { ArrowProjectile } from './world/ArrowProjectile'
+import { Lod2EquipmentBatcher } from './world/Lod2EquipmentBatcher'
+import { ProjectileInstanceBatch } from './world/ProjectileInstanceBatch'
 import { BlackCatVisual, FELINE_MOUNT_VARIANTS, type FelineMountVariant } from './world/BlackCatVisual'
 import { createCaltropBarrier } from './world/CaltropBarrier'
 import { CombatRenderWarmup } from './world/CombatRenderWarmup'
 import { CorgiVisual } from './world/CorgiVisual'
-import { DamageableObstacle } from './world/DamageableObstacle'
+import { DamageableObstacle, resolveStructureAttackerFaction } from './world/DamageableObstacle'
+import type { CharacterFaction } from './world/CharacterVisuals'
 import { MobileSiegeRamp } from './campaign/MobileSiegeRamp'
 import { EntityCollisionBroadPhase } from './world/EntityCollisionBroadPhase'
 import { createCampfireVisual } from './world/EnvironmentVisuals'
@@ -155,15 +170,30 @@ import { preloadMakiRangerBow } from './world/MakiRangerEquipment'
 import { DEFAULT_MOUNT_TYPE, felineVariantFromMountId, Mount, MountState, MountType, mountTypeFromId, mountTypeFromSave } from './world/Mount'
 import { AIState, AIType, Faction, NPC, NPC_NEIGHBOR_QUERY_RADIUS } from './world/NPC'
 import { createBridgePreviewSpawnPlan, createRiverCrossingBattlefield, getRiverCrossingTreeClearances, RIVER_CROSSING_LAYOUT, settleRiverCrossingDrowning } from './world/RiverCrossingBattlefield'
-import { createSky, getDirectionalShadowMapSize, resolveShadowMapSize, setDirectionalShadowMapSize } from './world/Sky'
+import { RainEffect } from './world/RainEffect'
+import { PhotoModeOverlay } from './ui/PhotoModeOverlay'
+import { setActiveWeather } from './world/Weather'
+import { createSky, getDirectionalShadowMapSize, resolveShadowMapSize, setDirectionalShadowMapSize, SKY_PRESETS, skyPresetForKey, type SkyPreset } from './world/Sky'
 import { SnowLeopardVisual } from './world/SnowLeopardVisual'
 import { SpatialGrid } from './world/SpatialGrid'
-import { createTerrain, EntityCollisionBody, getScenePlayableWorldBound, getTerrainHeight, ObstacleData, resetTerrainScenePolicy, resolveObstacleCollision, TERRAIN_TREE_POSITIONS } from './world/Terrain'
+import { createTerrain, EntityCollisionBody, getScenePlayableWorldBound, getTerrainHeight, ObstacleData, resetTerrainScenePolicy, resolveObstacleCollision, setObstaclePathQuerySource, TERRAIN_TREE_POSITIONS } from './world/Terrain'
 import { WeaponPickup } from './world/WeaponPickup'
 import { XongkoroVisual } from './world/XongkoroVisual'
-import { coopSession } from './coop/CoopLink'
-import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeer, type CoopGamePort } from './coop/CoopMission'
-import { announceCoopTownReturn, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, showCoopGuestEnd, type CoopPlayerSource } from './coop/CoopLaunch'
+import { coopSession, type CoopSession } from './coop/CoopLink'
+import { CombatFeelDirector, PLAYER_ACTOR_ID } from './camera/CombatFeel'
+import { CombatFeedbackDirector } from './combat/CombatFeedbackDirector'
+import { MUSIC_ENEMY_RADIUS, footingSurface, type FootstepSurface } from './combat/CombatFeedback'
+import type { PlayerFooting } from './combat/CombatFeedbackDirector'
+import { PLAYER_FOOT_OFFSET } from './player/PlayerFootBody'
+import { SIEGE_RAMP } from './campaign/MobileSiegeRampPolicy'
+import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from './coop/CoopMission'
+import { PlayerFeedbackRelay, showPlayerFeedback, SimulatedPlayerHost, SimulatedPlayerView } from './coop/SimulatedPlayer'
+import { announceCoopTownReturn, coopGuestCharacterAssets, coopGuestOwnSquad, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from './coop/CoopLaunch'
+import { setCoopBadgeHidden } from './coop/CoopLobbyUI'
+import { isWorkerBattleActive, terminateWorkerBattle } from './worker/WorkerBattleState'
+import { showsEntryLockOverlay, showWorkerBattleStartPrompt } from './worker/WorkerBattleEntry'
+import { appendCombatPresentationToggles } from './ui/CombatPresentationToggles'
+import { retainCorpsesWhile } from './world/DeathFade'
 
 const NO_PROJECTILE_RECEIVERS: readonly DamageReceiver[] = []
 
@@ -310,6 +340,8 @@ export class Game {
     this.commandSelectionMarker?.dispose()
     this.commandSelectionMarker = undefined
     this.spawningStopped = true
+    this._renderProbe?.detach()
+    this._renderProbe = null
     for (const batch of this.spawnBatches) batch.cancel()
     this.personalSquad?.cancelPendingSpawns()
     window.removeEventListener('pagehide', this.flushVeteranOutpostOnPageHide)
@@ -326,12 +358,19 @@ export class Game {
   private _attachCoopMission(): void {
     const link = coopSession()
     const guest = isCoopGuestLaunch() && link.isGuest
-    const host = !guest && link.isHost && Boolean(this.careerProfile || this.defenseCampaignConfig?.careerMissionId || this.fieldMissionId)
+    // The Career tutorial and training ground are single-player: the guests wait in the host's Town meanwhile.
+    const host = !guest && link.isHost && !this.tutorialLaunch && !this.isTrainingGround
+      && Boolean(this.careerProfile || this.defenseCampaignConfig?.careerMissionId || this.fieldMissionId
+        || (HumanoidAssetRegistry.undrawn && (this.battleController || this.defenseCampaignConfig)))
     if (!guest && !host) return
+    // LAN co-op: each side picks its own sky; weather must not make one side's soldiers slower than the other's.
+    // A Worker battle has one player: `startCommandRelay` puts the page's weather back on both sides.
+    setActiveWeather(null)
     const game = this
     // Host: the guest earns its own merit for this mission once the host's own claim is saved.
+    // Single-player Worker battles persist settlement via GameCommandRelay instead of LAN co-op missionMerit.
     const accepted = this.careerProfile?.activeMission ?? this.careerProfile?.activeOutpostMission
-    const settlement = host && accepted ? { missionId: accepted.id, kind: accepted.kind } : null
+    const settlement = host && !HumanoidAssetRegistry.undrawn && accepted ? { missionId: accepted.id, kind: accepted.kind } : null
     const port: CoopGamePort = {
       missionSettlement: () => {
         const saved = settlement && new CareerProfileStore().loadChecked().profile
@@ -349,6 +388,10 @@ export class Game {
       get hpBar() { return game.hpBar },
       combatEmit: event => this.combatEvents.emit(event),
       get ownMount() { return game.startingHorse && !game.startingHorse.disposed ? game.startingHorse : null },
+      get hostBodyHidden() { return Boolean(game.gameRelayHost) || HumanoidAssetRegistry.undrawn },
+      playerSimulatedByHost: !host && isWorkerBattleActive(),
+      get guestSquad() { return !game.gameRelayHost && !HumanoidAssetRegistry.undrawn },
+      bodyInView: (position, radius) => game._isBodyInView(position, radius),
       equippedWeapons: () => ({
         melee: this.inventoryManager.equippedMelee?.id ?? null,
         ranged: this.inventoryManager.selectedRanged?.id ?? null,
@@ -365,13 +408,13 @@ export class Game {
       siegeRamps: () => this.campaignSiegeAssault?.ramps ?? [],
       siegeGates: () => new Map(this.previewCampaignGate ? [['outpost', this.previewCampaignGate]] : []),
       applyGuestStructureHit: (target, damage, context) => {
-        if (this._commanderOutpostCombatLocked() || !target.isDamageableBy(context.source.characterFaction)) return
+        if (this._commanderOutpostCombatLocked() || !target.isDamageableBy(resolveStructureAttackerFaction(context.source.allegiance, this.playerSideStructureFaction))) return
         damageObstacle(target, damage, context)
       },
       siegeMirror: {
         obstacles: this.obstacles,
         createRamp: (assignment, placement, faction, shared) => new MobileSiegeRamp(this.scene, assignment, placement, faction, shared, () => {}),
-        setDockOpen: (ramp, open) => this.campaignSiegeAssault?.walkways.setDockPassage(ramp.assignment.side, open),
+        setDockOpen: (ramp, open) => (this.campaignSiegeAssault?.walkways ?? this.outpostWalkways)?.setDockPassage(ramp.assignment.side, open),
       },
     }
     if (host) {
@@ -380,12 +423,14 @@ export class Game {
       window.addEventListener('pagehide', () => this.coopHost?.dispose(), { signal: this.sceneListeners.signal })
       return
     }
+    const workerBattle = isWorkerBattleActive()
     // Guest: keep the scene, the Player and its own mount; the host's actors replace the rest.
     for (const batch of this.spawnBatches) batch.cancel()
     this.personalSquad?.cancelPendingSpawns()
     for (const npc of this.npcs) { this._aimTargetRegistry.unregisterNpc(npc); npc.dispose() }
     this.npcs.length = 0
-    const own = this.player.currentMount ?? this.startingHorse
+    const own = workerBattle ? null : this.player.currentMount ?? this.startingHorse
+    if (workerBattle) { this.player.dismountFromMount({ preserveWorldPosition: true }); this.startingHorse = null }
     for (const mount of [...this.mounts]) {
       if (mount === own) continue
       this._aimTargetRegistry.unregisterMount(mount)
@@ -394,14 +439,488 @@ export class Game {
     this.mounts.splice(0, this.mounts.length, ...(own ? [own] : []))
     const mission = this.careerProfile?.activeMission
     if (mission && !mission.result) mission.phase = 'ENGAGING'
-    // Stand beside the host instead of inside it.
-    const body = this.player.isMounted && this.player.currentMount ? this.player.currentMount.group.position : this.player.position
-    body.x += 3
-    // The host simulates the siege; this page's own vehicles give way to the host's mirror.
+    if (!workerBattle) {
+      // Stand beside the host instead of inside it.
+      const body = this.player.isMounted && this.player.currentMount ? this.player.currentMount.group.position : this.player.position
+      body.x += 3
+    }
+    // The host simulates the siege (and the AI's formations); this page's own give way to the host's mirror.
     this.campaignSiegeAssault?.dispose()
+    this.campaignSiegeAssault = null
+    this.openingFormations?.clear(); this.openingFormations = undefined; this.sweepWedgeKeys = []; this.heavyEnemyWedgeKeys = []; this.heavyEnemyWedgeOrder = null
     const mirror = this.coopGuest = new CoopGuestMission(port, reason => showCoopGuestEnd(reason))
-    this._bindCoopGuestCommands(mirror)
-    mirror.deploySquad(coopGuestOwnSquad())
+    if (!workerBattle) {
+      this._bindCoopGuestCommands(mirror)
+      mirror.deploySquad(coopGuestOwnSquad())
+    }
+  }
+
+  /**
+   * Single-player Worker battle: wire the authoritative worker (coopHost) and the rendering page (coopGuest)
+   * with full-army commands, formations, KeyG gate control, KeyH bridge prep skip, HUD, save, settlement, and return relay.
+   */
+  /** Worker battle page: settles once the worker's whole army as of joining is on this screen. */
+  waitForCoopMirror(): Promise<void> { return this.coopGuest?.mirrored ?? Promise.resolve() }
+
+  startCommandRelay(): void {
+    const link = coopSession()
+    if (this.coopHost) {
+      const capabilities = defenseCampaignCapabilities(this.defenseCampaignConfig ?? undefined)
+      const careerCommand = Boolean(this.careerProfile && (this.hasCareerOfficialCommand || this.personalSquad))
+      this.gameRelayHost = new GameRelayHost({
+        commands: () => this.armyCommandController,
+        formation: () => this.formationController,
+        formationTargets: () => this._relayedFormationTargets(),
+        enabled: () => !this.heavyNoCommand && !this.player.dead && this.controlMode === 'player'
+          && !this._isCareerCommandFinished()
+          && (careerCommand || capabilities.playerCommandsEnabled),
+        canAttackCharge: () => {
+          if (!this.defenseCampaignConfig || this.hasCareerOfficialCommand || this.personalSquad) return true
+          return this._campaignFactionAlive(opposingCampaignFaction(this.defenseCampaignConfig.defenderFaction)) > 0
+        },
+        hud: () => this._relayedHud(),
+        toggleGate: () => this._toggleCampaignGate(),
+        beginBattle: () => { this.relayAwaitingPlayer = false },
+        // The page's sky can differ from this one (a random Custom Battle sky, DEV `?sky=`), and it is the one the player sees.
+        weather: sky => setActiveWeather(sky),
+        skipPreparation: () => {
+          if (this.bridgeRuntime?.deployment.phase === 'preparing' && !this.fieldResultPending && this.bridgeRuntime.skipPreparation()) {
+            this._showNotify('已跳過準備，南岸敵騎即將進場', 1500)
+            this.gameRelayHost?.requestReportNow()
+          }
+        },
+        ...(careerCommand ? {
+          roster: () => this._careerCommandHudRoster(),
+          targetLabel: target => this.armyCommandUI?.resolveSquadLabel(target),
+        } : {}),
+        ...(this.careerProfile ? {
+          settledResult: () => this._relayedSettledCareerResult(),
+          saveManual: () => this._saveRelayedCareerMissionManually(),
+          returnToTown: () => this._returnRelayedCareerToTown(),
+        } : {}),
+      }, link)
+      this.relayAwaitingPlayer = true
+      // Its own sky until the page's arrives, which is before the battle moves.
+      setActiveWeather(this.skyPreset)
+      if (!this.player.spectatorOnly) this._simulatePagePlayer(this.coopHost, link)
+      if (this.battleController) {
+        this.battleController.onBattleEnded = (result, stats) => {
+          this.gameRelayHost?.publishResult({ kind: 'custom', result, stats })
+        }
+      }
+      return
+    }
+    if (this.coopGuest) {
+      this.coopGuest.join()
+      this._bindRelayedGameCommands(link)
+      if (!this.player.spectatorOnly) this._followSimulatedPlayer(this.coopGuest, link)
+    }
+  }
+
+  /** Worker: this scene's own Player is the page's, moved by the page's keys. */
+  private _simulatePagePlayer(host: CoopHostMission, link: CoopSession): void {
+    this.simulatedPlayer = new SimulatedPlayerHost({
+      player: () => this.player, inventory: () => this.inventoryManager,
+      mountId: mount => host.mountIdFor(mount),
+      setView: (yaw, pitch) => { this.thirdPersonCamera.setYaw(yaw); this.thirdPersonCamera.setPitch(pitch) },
+      interact: what => {
+        if (!what || this._isCareerCommandFinished()) return
+        if ('pickUp' in what) this._pickUpForPage(what)
+        else if (what.ride === null) this.player.dismountFromMount()
+        else {
+          const mount = this.mounts.find(candidate => host.mountIdFor(candidate) === what.ride)
+          if (mount?.availableForPlayer) this._mountPlayer(mount)
+        }
+      },
+    }, link)
+    const feedback = this.playerFeedback = new PlayerFeedbackRelay(link)
+    feedback.capture(this.soundManager, this.damageNumbers)
+    this.combatEvents.subscribe(event => feedback.event(event))
+  }
+
+  private _pickUpForPage(what: { pickUp: string; x: number; z: number }): void {
+    const index = this.pickups.findIndex(pickup => pickup.isAlive && pickup.weaponId === what.pickUp
+      && Math.hypot(pickup.position.x - what.x, pickup.position.z - what.z) < .5)
+    if (index < 0) return
+    const [pickup] = this.pickups.splice(index, 1)
+    if (pickup.isArrowPack) this.player.setArrowCount(this.player.arrowCount + pickup.arrowQuantity)
+    // What the page equips from it arrives with its hands.
+    else this.inventoryManager.addWeapon(pickup.weaponId)
+    pickup.destroy()
+  }
+
+  /** Page: this player lives in the Worker with everyone else; here it is shown, and its menus are read. */
+  private _followSimulatedPlayer(guest: CoopGuestMission, link: CoopSession): void {
+    this.simulatedView = new SimulatedPlayerView({
+      player: () => this.player, inventory: () => this.inventoryManager,
+      mirrorMount: id => guest.mirrorMount(id),
+      update: (dt, step) => this.player.update(dt, step.input, step.yaw, step.aim, this.obstacles, this.staminaBar, this.quiverUI,
+        this.soundManager, this.inventoryManager, this.skillManager.getRangedMultiplier(), step.active),
+      hpBar: this.hpBar, staminaBar: this.staminaBar, onArrows: count => this.quiverUI.setArrowCount(count),
+      onMounted: mount => this._showMounted(mount),
+      onDismounted: mount => { if (!mount.dead && !mount.disposed) this._aimTargetRegistry.registerMount(mount) },
+      presentationLag: () => guest.presentationLag,
+    }, link)
+    showPlayerFeedback(link, this.soundManager, this.damageNumbers, () => this.player, {
+      event: event => { this.combatEvents.emit(event); playAppliedPunchHit(event, this.soundManager, 0, true) },
+      target: (name, ratio) => this._showEnemyHud(name, ratio),
+      shieldBash: (at, guardBroken) => playShieldBashFeedback(this.soundManager, this.damageNumbers, at, guardBroken ? 'guard-break' : 'shove'),
+      // Soldiers' blows on each other: drawn and heard here, but kept off this page's stats stream.
+      world: event => this.combatFeedback?.handle(event),
+    })
+  }
+
+  private _bindRelayedGameCommands(link: CoopSession): void {
+    setCoopBadgeHidden(true)
+    const faction = this.player.characterFaction
+    const hasPersonalSquad = Boolean(
+      this.defenseCampaignConfig?.careerPersonalSquad
+      || this.careerProfile?.activeMission?.personalSquad
+      || this.careerProfile?.activeOutpostMission?.personalSquad,
+    )
+    const careerCommand = Boolean(this.careerProfile && (this.hasCareerOfficialCommand || hasPersonalSquad))
+    const groupingMode = careerCommand ? 'squad' : this.armyCommandController.grouping
+    const initialOrder = this.defenseCampaignConfig || this.bridgeLaunch || this.felineMissionId ? 'defend' : 'attack'
+    const capabilities = defenseCampaignCapabilities(this.defenseCampaignConfig ?? undefined)
+    this.armyCommandController.close()
+    this.commandSelectionMarker?.dispose()
+    const relay = this.gameRelayGuest = new GameRelayGuest(link, {
+      mirrors: () => this.npcs,
+      onHud: hud => this._applyRelayedHud(hud),
+      onReport: () => {
+        if (careerCommand) this.armyCommandUI.setOfficialSquadLabel(relay.targetLabel)
+      },
+      onNotify: (text, durationMs) => this._showNotify(text, durationMs),
+      onResult: result => this._applyRelayedResult(result),
+      onRefused: kind => this.armyCommandUI.showFeedback(kind === 'place' ? '無法在此處列陣' : '命令沒有送達部隊'),
+      onPersistSave: (raw, returnToSergeant) => this._persistRelayedCareerSave(raw, returnToSergeant),
+      onManualSaveResult: ok => this._openCareerPauseMenu(ok ? '存好了。' : '存檔失敗。檢查一下瀏覽器空間，再按 S 試一次。'),
+      onReturnedToTown: () => this._completeRelayedReturnToTown(),
+      onSaveRetryNeeded: (purpose, retry) => this._showRelayedSaveRetry(purpose, retry),
+    })
+    // Same rules as `?noworkerbattle`: this page's sky changes play, and the worker plays by it from its first step.
+    setActiveWeather(this.skyPreset)
+    relay.shareWeather(this.skyPreset)
+    // The reloaded page cannot lock the mouse by itself, so the worker waits for the player's first click.
+    if (window.location.search.includes('nolock')) relay.beginBattle()
+    else this.relayStartPrompt = showWorkerBattleStartPrompt()
+    const commandActors = careerCommand ? relay.actors : this.npcs
+    const formation = this.commandTerrainMesh
+      ? new GameRelayedFormationController(this.scene, this.camera, commandActors, this.commandTerrainMesh, this.obstacles, this.navigationWorld, careerCommand ? null : this.commandFormationRegion)
+      : null
+    if (formation) {
+      formation.relay = relay
+      formation.setBattleFormationLeader(() => this.player)
+    }
+    this.formationController = formation
+    this.armyCommandController = new ArmyCommandController(
+      commandActors,
+      faction,
+      this.input,
+      this.armyCommandUI,
+      formation,
+      (order, _target, formationKind) => {
+        const voice = commanderCommandVoice(order, formationKind)
+        if (voice) this.soundManager.playCommanderCommand(faction, voice)
+      },
+      initialOrder,
+      order => careerCommand || !this.defenseCampaignConfig || (order !== 'attack' && order !== 'charge') || relay.canAttackCharge,
+      this.inventoryManager,
+      groupingMode,
+      !this.isTrainingGround && !this.heavyNoCommand && (careerCommand || capabilities.playerCommandsEnabled),
+      undefined,
+      {
+        partyCommands: careerCommand,
+        enabled: () => relay.enabled && !this.player.dead && this.controlMode === 'player' && !this.equipmentUI.visible && !this.careerPausePanel && !this._isCareerCommandFinished(),
+        // combat-faction: command-group membership filter (relayed custom/campaign allies), not combat hostility.
+        accepts: npc => careerCommand ? relay.accepts(npc) : npc.faction === Faction.PLAYER && !npc.coopRemoteCommand,
+        beforeIssue: (order, target) => {
+          if (order !== 'formation') relay.issue(target, order)
+          return true
+        },
+        ...(careerCommand ? {
+          issue: (order: TacticalOrder | 'dismiss', target: ArmyCommandTarget) => {
+            if (order === 'follow' || order === 'dismiss') this.soundManager.playCareerMissionVoice(faction, order)
+            relay.issue(target, order as Exclude<typeof order, 'formation'>)
+            return true
+          },
+        } : {}),
+      },
+      careerCommand ? () => relay.roster : undefined,
+      Boolean(this.defenseCampaignConfig) && !careerCommand,
+      target => { relay.issue(target, 'follow') },
+    )
+    this.commandSelectionMarker = new ArmyCommandSelectionMarker(this.scene, this.armyCommandController)
+  }
+
+  private _relayedFormationTargets(): ArmyCommandTarget[] {
+    const targets = new Set<ArmyCommandTarget>(['all'])
+    for (const npc of this.npcs) {
+      // combat-faction: command-group target collection for formation sync, not combat hostility.
+      if (npc.faction !== Faction.PLAYER || npc.coopRemoteCommand) continue
+      if (npc.presetId) targets.add(npc.presetId)
+      if (npc.squadId !== undefined) targets.add(squadCommandTarget(npc.squadId))
+    }
+    return [...targets]
+  }
+
+  private _relayedHud(): GameRelayHud | undefined {
+    if (this.battleController) {
+      return { kind: 'custom', ...this.battleController.getCounts() }
+    }
+    if (this.fieldMissionId) return this.lastFieldHud
+    const campaign = this.defenseCampaignConfig
+    const runtime = this.defenseCampaignRuntime
+    if (campaign && runtime) {
+      const veteranOutpost = campaign.careerVeteranOutpost
+      const commanderOutpost = campaign.careerCommanderOutpost
+      const isVeteranAssault = veteranOutpost?.templateId === 'veteran-outpost-assault'
+      const playerSideFaction = isVeteranAssault ? veteranOutpost.playerFaction : campaign.defenderFaction
+      const enemySideFaction = isVeteranAssault ? veteranOutpost.outpostFaction : opposingCampaignFaction(campaign.defenderFaction)
+      const reinforcementSpawned = veteranOutpost?.templateId === 'veteran-dread-outpost'
+        ? this.campaignReinforcementArrived
+        : this.campaignReinforcementSpawned
+      const deploymentReady = !commanderOutpost || Boolean(this.commanderOutpostDeploymentBatch?.ready
+        && (!this.personalSquad || this.personalSquad.ready))
+      return {
+        kind: 'campaign',
+        snapshot: runtime.getSnapshot(),
+        defenderAlive: this._campaignFactionAlive(playerSideFaction),
+        attackerAlive: this._campaignFactionAlive(enemySideFaction),
+        defenderFaction: playerSideFaction,
+        reinforcementSpawned,
+        gateState: this.previewCampaignGate?.state ?? 'destroyed',
+        gateUnlocked: this.campaignAttackersStarted,
+        gateCanOperate: defenseCampaignCapabilities(campaign).gateControlEnabled && !this.player.dead && this.controlMode !== 'spectator',
+        ...(commanderOutpost ? { squadCounts: this._commanderOutpostSquadCounts() } : {}),
+        ...(commanderOutpost && (!deploymentReady || !this.commanderOutpostDeploymentCheckpointed) ? {
+          deploymentProgress: {
+            ready: this.commanderOutpostDeploymentTotal - (this.commanderOutpostDeploymentBatch?.pending ?? 0),
+            total: this.commanderOutpostDeploymentTotal,
+          },
+        } : {}),
+      }
+    }
+    return undefined
+  }
+
+  private _applyRelayedHud(hud: GameRelayHud): void {
+    if (hud.kind === 'custom') {
+      this.battleController?.applyRelayedHud(hud.vikingAlive, hud.vikingInitial, hud.romanAlive, hud.romanInitial)
+      return
+    }
+    if (hud.kind === 'bridgehead') {
+      this.fieldBattleHud?.updateBridgehead(hud.enemyAlive, hud.deployment)
+      return
+    }
+    if (hud.kind === 'field') {
+      this.fieldBattleHud?.update(hud.ready, hud.officialAlive, hud.privateAlive, hud.enemyAlive, hud.pending, hud.counts)
+      return
+    }
+    if (!this.defenseCampaignHud) return
+    this.defenseCampaignHud.updateGate(
+      hud.gateState,
+      hud.gateUnlocked,
+      hud.gateCanOperate && !this.player.dead && this.controlMode !== 'spectator',
+    )
+    this.defenseCampaignHud.update(
+      hud.snapshot,
+      hud.defenderAlive,
+      hud.attackerAlive,
+      hud.defenderFaction,
+      hud.reinforcementSpawned,
+      hud.squadCounts,
+    )
+    if (hud.deploymentProgress) {
+      this.defenseCampaignHud.updateDeploymentProgress(hud.deploymentProgress.ready, hud.deploymentProgress.total)
+    }
+  }
+
+  private _applyRelayedResult(result: GameRelayResult): void {
+    if (result.kind === 'custom') {
+      this.battleController?.showRelayedResult(result.result, result.stats)
+      return
+    }
+    if (result.kind === 'field') {
+      this.relayCareerResultShown = true
+      this.armyCommandUI?.setEnabled(false)
+      this.fieldBattleHud?.showResult(
+        result.outcome,
+        result.merit,
+        result.stats,
+        () => this.gameRelayGuest?.requestReturnToTown(),
+        result.captureGuardCount,
+      )
+      return
+    }
+    if (result.outcome === 'victory' && result.campaignProgressRaw) {
+      try {
+        localStorage.setItem(DEFENSE_CAMPAIGN_PROGRESS_STORAGE_KEY, result.campaignProgressRaw)
+      } catch (error) {
+        console.warn('[worker-battle] failed to persist defense campaign progress', error)
+      }
+    }
+    if (!this.defenseCampaignHud) return
+    const campaign = this.defenseCampaignConfig
+    if (campaign?.careerMissionId) {
+      this.relayCareerResultShown = true
+      this.careerMeritAwarded = result.careerMeritAwarded ?? 0
+      this.armyCommandUI?.setEnabled(false)
+    }
+    const onNext = result.outcome === 'victory' && campaign && !campaign.careerMissionId && campaign.stageId < 9
+      ? () => this._returnToNextDefenseCampaignSetup()
+      : undefined
+    this.defenseCampaignHud.showResult(
+      result.outcome,
+      () => {
+        this._cleanupWorkerBattleBeforeNavigate()
+        window.location.reload()
+      },
+      () => campaign?.careerMissionId ? this.gameRelayGuest?.requestReturnToTown() : this._returnToHome(),
+      result.allowObserve,
+      onNext,
+      result.stats,
+      result.showSquadStats,
+    )
+  }
+
+  private _relayedSettledCareerResult(): GameRelayResult | undefined {
+    const mission = this.careerProfile?.activeMission
+    if (!mission?.result) return undefined
+    if (this.fieldMissionId) {
+      const stats = this.careerResultStats ?? this.battleStats.snapshot(this.npcs, this.player)
+      const prison = mission.prisonBreak
+      return {
+        kind: 'field',
+        outcome: mission.result.outcome,
+        merit: mission.result.merit.total,
+        stats,
+        captureGuardCount: mission.result.outcome === 'failure' && mission.id === this.fieldMissionId && prison?.stage === 'captured'
+          ? prisonGuardCount(prison) : undefined,
+      }
+    }
+    if (this.defenseCampaignConfig?.careerMissionId) {
+      const stats = this.careerResultStats ?? this.battleStats.snapshot(this.npcs, this.player)
+      return {
+        kind: 'campaign',
+        outcome: mission.result.outcome === 'victory' ? 'victory' : 'defeat',
+        allowObserve: false,
+        stats,
+        showSquadStats: this.defenseCampaignConfig.commandGrouping === 'squad',
+        careerMeritAwarded: mission.result.merit.total,
+      }
+    }
+    return undefined
+  }
+
+  private _saveRelayedCareerMissionManually(): { ok: boolean; raw?: string } {
+    if (!this._hasActiveCareerMission() || this._isCareerCommandFinished()) return { ok: false }
+    const skillsOk = this._flushCareerSkillProgression()
+    let missionOk = true
+    if (this.careerBattleCheckpoint) {
+      missionOk = this._persistCareerBattle(true, 0, { commit: true, manual: true })
+    } else if (this.veteranOutpostCheckpoint) {
+      missionOk = this._persistCareerVeteranOutpostCheckpoint({ immediate: true, manual: true })
+    } else if (this.defenseCampaignConfig?.careerMissionId) {
+      missionOk = this._persistPersonalOutpost(true, 0, true)
+    }
+    const ok = skillsOk && missionOk
+    const raw = ok ? gameStorage().getItem(CAREER_STORAGE_KEY) ?? undefined : undefined
+    return ok && raw ? { ok: true, raw } : { ok: false }
+  }
+
+  private _returnRelayedCareerToTown(): { ok: boolean; raw?: string; returnToSergeant?: boolean } {
+    if (!this._flushCareerSkillProgression()) return { ok: false }
+    const profile = this.careerStore.loadChecked().profile
+    if (profile?.activeMission?.prisonBreak?.stage === 'captured') {
+      const captured = beginPrisonBreak(profile, this.fieldMissionId ?? undefined)
+      if (!captured || !this.careerStore.save(captured)) return { ok: false }
+      this.careerProfile = captured
+      const raw = gameStorage().getItem(CAREER_STORAGE_KEY) ?? undefined
+      return raw ? { ok: true, raw, returnToSergeant: false } : { ok: false }
+    }
+    const activeMissionId = this.fieldMissionId ?? (this.careerBattleCheckpoint
+      ? this.defenseCampaignConfig?.careerMissionId
+      : this.defenseCampaignConfig?.careerVeteranOutpost?.missionId
+        ?? this.defenseCampaignConfig?.careerCommanderOutpost?.missionId)
+    const next = activeMissionId
+      ? profile?.activeMission ? this.bridgeLaunch ? clearCareerBridgeBattle(profile, activeMissionId)
+        : clearCareerMission(profile, activeMissionId) : profile
+      : profile ? clearCareerOutpost(profile) : null
+    const completed = Boolean(profile && (profile.activeMission?.result || profile.claimedBattleIds.includes(
+      profile.activeMission?.id ?? profile.activeOutpostMission?.id ?? '')))
+    const returned = next && refitTownCommandForSceneChange(next)
+    const recovered = returned && completed ? stageMissionReturnRebuild(returned, townRoster().map(spec => ({ spec })),
+      profile!.activeMission?.personalSquad ?? profile!.activeOutpostMission?.personalSquad ?? returned.personalSquadRuntime) : returned
+    if (!recovered || !this.careerStore.save(recovered)) return { ok: false }
+    this.careerProfile = recovered
+    if (completed) markCareerMissionReturnToSergeant()
+    const raw = gameStorage().getItem(CAREER_STORAGE_KEY) ?? undefined
+    return raw ? { ok: true, raw, returnToSergeant: peekCareerMissionReturnFlag() } : { ok: false }
+  }
+
+  private _persistRelayedCareerSave(raw: string, returnToSergeant: boolean): boolean {
+    try {
+      localStorage.setItem(CAREER_STORAGE_KEY, raw)
+      if (returnToSergeant) markCareerMissionReturnToSergeant()
+      return true
+    } catch (error) {
+      console.warn('[worker-battle] failed to persist relayed career save', error)
+      return false
+    }
+  }
+
+  private _completeRelayedReturnToTown(): void {
+    this._cleanupWorkerBattleBeforeNavigate()
+    try {
+      sessionStorage.removeItem(CAREER_OUTPOST_SESSION_KEY)
+      sessionStorage.removeItem('sagaburst_campaign_config_v2')
+      sessionStorage.removeItem('sagaburst_battle_config_v2')
+      sessionStorage.setItem(TOWN_ENTRY_KEY, '1')
+    } catch { /* ignore */ }
+    window.location.href = window.location.pathname
+  }
+
+  private _showRelayedSaveRetry(purpose: 'settlement' | 'return', retry: () => void): void {
+    if (this.fieldBattleHud) {
+      this.fieldBattleHud.showSaveRetry(retry)
+      return
+    }
+    if (document.pointerLockElement) document.exitPointerLock()
+    document.getElementById('campaign-result-modal')?.remove()
+    const modal = document.createElement('div')
+    modal.id = 'campaign-result-modal'
+    const card = document.createElement('div')
+    card.className = 'campaign-result-card'
+    const message = document.createElement('p')
+    message.textContent = purpose === 'return' ? '回城狀態還沒存好，軍功不會重複發，請再試一次。' : '戰果還沒存好，請再試一次。'
+    const button = document.createElement('button')
+    button.textContent = '重試保存'
+    button.onclick = () => { modal.remove(); retry() }
+    card.append(message, button)
+    modal.append(card)
+    document.body.appendChild(modal)
+  }
+
+  private _cleanupWorkerBattleBeforeNavigate(): void {
+    setCoopBadgeHidden(false)
+    this.gameRelayGuest?.dispose()
+    this.gameRelayGuest = undefined
+    this.simulatedView?.dispose()
+    this.simulatedView = undefined
+    this.coopGuest?.dispose()
+    this.coopGuest = undefined
+    this.relayStartPrompt?.remove()
+    this.relayStartPrompt = null
+    terminateWorkerBattle()
+    try {
+      sessionStorage.removeItem('sagaburst_coop_guest_launch')
+    } catch { /* ignore */ }
+  }
+
+  private _isBodyInView(position: THREE.Vector3, radius: number): boolean {
+    this._frustumSphere.set(position, radius)
+    return this._cameraFrustum.intersectsSphere(this._frustumSphere)
   }
 
   /** Co-op guest: the command menu drives only the guest's own squad mirrors; orders go to the host. */
@@ -410,11 +929,15 @@ export class Game {
     const formation = this.commandTerrainMesh
       ? new FormationController(this.scene, this.camera, guest.ownSquad, this.commandTerrainMesh, this.obstacles, this.navigationWorld, null)
       : null
+    formation?.setBattleFormationLeader(() => this.player)
     this.armyCommandController.close()
     this.commandSelectionMarker?.dispose()
     this.armyCommandController = new ArmyCommandController(
       guest.ownSquad, faction, this.input, this.armyCommandUI, formation,
-      order => { if (order !== 'follow') this.soundManager.playCommanderCommand(faction, order) },
+      (order, _target, formation) => {
+        const voice = commanderCommandVoice(order, formation)
+        if (voice) this.soundManager.playCommanderCommand(faction, voice)
+      },
       'follow',
       () => !this.player.dead && this.controlMode !== 'spectator',
       this.inventoryManager, 'squad', true,
@@ -472,7 +995,9 @@ export class Game {
       const savedPlayerT4Bow = savedInventory?.equippedRangedId === T4_RANGER_BOW_RANGED_ID
         || Boolean(savedInventory?.items?.some(item => item.id === T4_RANGER_BOW_RANGED_ID && item.quantity > 0))
       // Co-op guest: its own character (hero body, gear, mount) is built inside the host's mission.
-      const coopCharacter = coopGuestCharacterAssets()
+      const coopCharacter = isWorkerBattleActive() ? null : coopGuestCharacterAssets()
+      // Co-op guest: its own squad is mirrored from the host; this page must load those bodies and their gear too.
+      const coopSquad = coopCharacter ? coopGuestOwnSquad() : []
       const ownsCareerT4Bow = (personalProfile?.ownedWeapons.includes(T4_RANGER_BOW_RANGED_ID) ?? false)
         || Boolean(coopCharacter?.equipmentIds.includes(T4_RANGER_BOW_RANGED_ID))
       const usesPersonalT4Bow = personalMembers.some(member => member.type === 'ranger' || member.equipment?.ranged === T4_RANGER_BOW_RANGED_ID)
@@ -493,7 +1018,7 @@ export class Game {
       const coopSelectedFeline = felineVariantFromMountId(coopCharacter?.mountId)
       if (coopSelectedFeline) felineVariants.add(coopSelectedFeline)
       if (personalSelectedFeline) felineVariants.add(personalSelectedFeline)
-      for (const member of personalMembers) {
+      for (const member of [...personalMembers, ...coopSquad]) {
         const memberFeline = felineVariantFromMountId(member.equipment?.mount)
         if (memberFeline) felineVariants.add(memberFeline)
       }
@@ -518,7 +1043,7 @@ export class Game {
         game.clock.start(); requestAnimationFrame(game._loop)
         return game
       }
-      await Promise.all([prepareByzantineEquipment([...(coopCharacter?.equipmentIds ?? []), ...heavyPreload.equipmentIds, ...(rangerHorseArcherPlan ? rangerHorseArcherEquipmentIds(rangerHorseArcherPlan) : []), ...(battleConfig && !campaignConfig ? (['viking', 'roman'] as const).flatMap(faction => { const army = normalizeArmyConfig(battleConfig[faction], faction); return [...t5EquipmentIdsForArmy(army), ...t4EquipmentIdsForArmy(army)] }) : []), battleConfig?.playerLoadout?.meleeWeaponId, battleConfig?.playerLoadout?.shieldId, personalProfile?.equipment?.melee, personalProfile?.equipment?.shield, ...personalMembers.flatMap(member => { const { loadout } = personalMemberLoadout(member, personalProfile!.faction); return [loadout.meleeWeaponId, loadout.shieldId] })]), preloadPaladinEquipment(), preloadHighTierEquipment(), HumanoidAssetRegistry.preload(), HorseAssetRegistry.preload(renderer), BlackCatVisual.preloadVariants(felineVariants), SnowLeopardVisual.preload(), CorgiVisual.preload(), XongkoroVisual.preload()])
+      await Promise.all([prepareByzantineEquipment([...(coopCharacter?.equipmentIds ?? []), ...heavyPreload.equipmentIds, ...(rangerHorseArcherPlan ? rangerHorseArcherEquipmentIds(rangerHorseArcherPlan) : []), ...(battleConfig && !campaignConfig ? (['viking', 'roman'] as const).flatMap(faction => { const army = normalizeArmyConfig(battleConfig[faction], faction); return [...t5EquipmentIdsForArmy(army), ...t4EquipmentIdsForArmy(army)] }) : []), battleConfig?.playerLoadout?.meleeWeaponId, battleConfig?.playerLoadout?.shieldId, personalProfile?.equipment?.melee, personalProfile?.equipment?.shield, ...personalMembers.flatMap(member => { const { loadout } = personalMemberLoadout(member, personalProfile!.faction); return [loadout.meleeWeaponId, loadout.shieldId] }), ...coopSquad.flatMap(member => { const { loadout } = personalMemberLoadout(member, member.characterFaction); return [loadout.meleeWeaponId, loadout.shieldId] })]), preloadPaladinEquipment(), preloadHighTierEquipment(), HumanoidAssetRegistry.preload(), HorseAssetRegistry.preload(renderer), BlackCatVisual.preloadVariants(felineVariants), SnowLeopardVisual.preload(), CorgiVisual.preload(), XongkoroVisual.preload()])
       const heroAssets = new Set<HeroAssetId>()
       if (trainingGround) heroAssets.add('maki-archer-t4')
       if (rangerHorseArcherPlan) for (const assetId of RANGER_HORSE_ARCHER_HERO_ASSETS) heroAssets.add(assetId)
@@ -528,6 +1053,10 @@ export class Game {
       if (benchmarkSettings) heroAssets.add(createHeroBenchmarkScenario(benchmarkSettings).assetId)
       for (const member of personalMembers) {
         const hero = personalMemberLoadout(member, personalProfile!.faction).hero
+        if (hero) heroAssets.add(hero.visualAssetId)
+      }
+      for (const member of coopSquad) {
+        const hero = personalMemberLoadout(member, member.characterFaction).hero
         if (hero) heroAssets.add(hero.visualAssetId)
       }
       if (campaignConfig?.careerMissionKind === 'outpost-relief') {
@@ -673,6 +1202,13 @@ export class Game {
     this._flushCareerSkillProgression()
   }
   private campaignOriginalDefenders: NPC[] = []
+  /** Formations AI units stand in from the opening (the outpost gate testudo); never saved. */
+  private openingFormations?: OpeningBattleFormations<NPC>
+  private sweepWedgeKeys: string[] = []
+  private heavyEnemyWedgeKeys: string[] = []
+  private heavyEnemyWedgeOrder: 'attack' | 'defend' | null = null
+  /** A fresh outpost defence: its foot melee plug the gate in one testudo. */
+  private outpostGateTestudo: OutpostGateTestudoPlan | null = null
   private careerOriginalCommandSquads = new Map<NPC, NPC['squadId']>()
   private campaignReinforcementSpawned = false
   private campaignReinforcementArrived = false
@@ -688,6 +1224,20 @@ export class Game {
   /** LAN co-op: authoritative host bridge, or the guest's mirror of the host world. */
   private coopHost?: CoopHostMission
   private coopGuest?: CoopGuestMission
+  private gameRelayHost?: GameRelayHost
+  private gameRelayGuest?: GameRelayGuest
+  /** Worker: the battle holds still until the page player's first click on the field. */
+  private relayAwaitingPlayer = false
+  /** The field battle's sky; null on a town map, whose weather is a look only. */
+  private skyPreset: SkyPreset | null = null
+  /** Page: the prompt over the field until that first click. */
+  private relayStartPrompt: { remove(): void } | null = null
+  /** The single player: simulated by the Worker's scene, shown by the page's. */
+  private simulatedPlayer?: SimulatedPlayerHost
+  private playerFeedback?: PlayerFeedbackRelay
+  private simulatedView?: SimulatedPlayerView
+  private relayCareerResultShown = false
+  private lastFieldHud?: GameRelayHud
   private readonly coopVisualArrows = new WeakSet<ArrowProjectile>()
   /** Co-op guest: its own character's profile (in memory), separate from the host's mission profile. */
   private coopPlayerSource: CoopPlayerSource | null = null
@@ -729,10 +1279,22 @@ export class Game {
   private fieldBattleHud?: CaptainEagleHUD
   private fieldResultPending?: 'victory' | 'failure'
   private careerBattleCheckpoint?: CareerMissionCheckpoint
-  private readonly flushCareerBattleOnPageHide = (): void => { this._persistCareerBattle(true) }
-  private readonly flushPersonalOutpostOnPageHide = (): void => { this._persistPersonalOutpost(true) }
+  private readonly flushCareerBattleOnPageHide = (): void => {}
+  private readonly flushPersonalOutpostOnPageHide = (): void => {
+    if (!this._hasActiveCareerMission()) this._persistPersonalOutpost(true)
+  }
   private readonly careerVeteranActorMounts = new Map<string, Mount | null>()
   private damageNumbers!: DamageNumbers
+  private combatFeedback: CombatFeedbackDirector | null = null
+  private releaseCorpseRetention: (() => void) | null = null
+  private readonly _feedbackNpcs = new Map<string, NPC>()
+  private _feedbackNpcsFresh = false
+  private readonly _feedbackStructures = new Map<string, THREE.Object3D | null>()
+  private _feedbackHostiles = 0
+  /** Open battlefield ground under the player: snow on snowy maps and Viking outposts. */
+  private _footstepGround: FootstepSurface = 'grass'
+  private readonly _feedbackFooting: PlayerFooting = { position: new THREE.Vector3(), onFoot: false, surface: 'grass' }
+  private _feedbackHostileTimer = 0
   private arrows: ArrowProjectile[] = []
   private readonly projectileTargets = new ProjectileTargetIndex<Player | NPC | Mount | DamageReceiver>()
   private readonly projectilePlayerGroup: Player[] = []
@@ -747,13 +1309,24 @@ export class Game {
   private veteranOutpostCheckpoint: CareerMissionCheckpoint | null = null
   private careerOutpostDefenseGuide: MissionGuide | null = null
   private restoringCareerOutpostGate = false
-  private readonly flushVeteranOutpostOnPageHide = (): void => {
-    this._persistCareerVeteranOutpostCheckpoint({ immediate: true, periodic: true, force: true })
-  }
+  private careerPausePanel: HTMLElement | null = null
+  private careerPointerWasLocked = false
+  private readonly flushVeteranOutpostOnPageHide = (): void => {}
   private campaignSiegeAssault: CampaignSiegeAssault | null = null
+  private outpostWalkways: OutpostWalkways | null = null
   private previewCampaignGate: CampaignGateController | null = null
   /** Breakable scene structures in build order; co-op host and guest key them by index. */
   private coopStructureObstacles: readonly DamageableObstacle[] = []
+  /** Falling rain on a rainy field or town-map battle; the page reload on leaving the battle frees it. */
+  private rain: RainEffect | null = null
+  /** Town maps hide the rain while the camera is inside a walled building. */
+  private rainShelter: ((point: THREE.Vector3) => boolean) | null = null
+  /** Photo mode freezes the battle and flies the free camera with every HUD layer hidden. */
+  private photoMode = false
+  private photoModeFromSpectator = false
+  private readonly photoModeOverlay = new PhotoModeOverlay()
+  /** Cultural faction of the scene's player/host side, used for structure damage ownership. */
+  private playerSideStructureFaction: CharacterFaction = 'roman'
   private previewCampaignBreachController: CampaignBreachController | null = null
   private readonly navigationWorld = new NavigationWorld()
   private readonly chaseTargetCoordinator = new ChaseTargetCoordinator()
@@ -765,6 +1338,8 @@ export class Game {
   private armyCommandUI!: ArmyCommandUI
   private weaponWheelUI = new WeaponWheelUI()
   private armyCommandController!: ArmyCommandController
+  private formationController: FormationController | null = null
+  private commandFormationRegion: { minX: number; maxX: number; minZ: number; maxZ: number } | null = null
   private commandSelectionMarker?: ArmyCommandSelectionMarker
   private equipmentUI!: EquipmentUI
   private trainingGround: TrainingGround | null = null
@@ -783,6 +1358,11 @@ export class Game {
   private _subphaseFrameIndex = 0
   private _npcSubphaseCollector: NpcSubphaseCollector | null = null
   private _npcSubphaseAggregator: NpcSubphaseAggregator | null = null
+  /** Attached only for DEV devcombat, the same switch as RuntimeProfiler. */
+  private _renderProbe: RenderSubmitProbe | null = null
+  private readonly _population: PopulationCounts = emptyPopulation()
+  private readonly _careerOfficialIds = new Set<string>()
+  private readonly _careerEnemyIds = new Set<string>()
   private startingHorse: Mount | null = null
   private startingHorseMountId?: string
   private loadedSaveMount: Mount | null = null
@@ -793,12 +1373,16 @@ export class Game {
   private enemyHpFill!: HTMLElement
   private enemyHudTimer: number | null = null
 
-  private mountHud!: HTMLElement
-  private mountNameEl!: HTMLElement
-  private mountHpFill!: HTMLElement
+  private mountVital!: MountVitalHud
 
   private pickupHud!: PickupPrompt
   private readonly interactions = this._createInteractionController()
+  private readonly mountFrameEffects = {
+    updateInteractions: (dt: number) => this._updateInteractions(dt),
+    isCombatLocked: () => this._commanderOutpostCombatLocked(),
+    updateImpactDamage: () => this._updateImpactDamage(this.clock.elapsedTime),
+    persistPersonalOutpost: (dt: number) => this._persistPersonalOutpost(false, dt),
+  }
   private readonly customPickupPolicy: boolean
   private interactionInputCaptured = false
 
@@ -817,6 +1401,7 @@ export class Game {
   private readonly _aimRaycaster = new THREE.Raycaster()
   private readonly _aimScreenCenter = new THREE.Vector2(0, 0)
   private readonly _aimTargetRegistry = new AimTargetRegistry()
+  private lod2EquipmentBatcher: Lod2EquipmentBatcher | null = null
 
   private readonly _tmpHitPos = new THREE.Vector3()
   private readonly _debugAimPoint = new THREE.Vector3()
@@ -842,13 +1427,169 @@ export class Game {
   }
 
   // LOD & Spatial Partitioning
+  private readonly _cameraFrustum = new THREE.Frustum()
+  private readonly _projScreenMatrix = new THREE.Matrix4()
+  private readonly _frustumSphere = new THREE.Sphere()
   private static readonly _EMPTY_NPC_LIST: NPC[] = []
+  private static readonly _NOOP_MELEE = (): void => {}
+  private static readonly _NOOP_FIRE = (): boolean => false
+  private _activeLoopNpc: NPC | null = null
+  private _activeLoopCameraDistance = 0
+  private _activeLoopArrow: ArrowProjectile | null = null
+  private readonly _arrowPlayerStatus = {
+    dead: false,
+    controlMode: 'player' as PlayerControlMode,
+    isMounted: false,
+    hasMount: false,
+    spectatorOnly: false,
+  }
+  private readonly _arrowHitActions = {
+    showEnemyHud: (name: string, ratio: number) => this._showEnemyHud(name, ratio),
+    addArcheryXp: () => {},
+    updateMountHp: (ratio: number) => {
+      this.mountVital.setHp(ratio)
+    },
+    hideMountHud: () => {
+      this.mountVital.hide()
+    },
+  }
+  private readonly _onLoopNpcMeleeHit = (damage: number, isPlayer: boolean, targetNpc?: NPC, targetMount?: Mount): void => {
+    const npc = this._activeLoopNpc!
+    if (isPlayer) {
+      if (!this.player.targetable) return
+      const result = damagePlayer(
+        this.player,
+        damage,
+        this.hpBar,
+        this.inventoryManager.equippedShield?.id ?? null,
+        {
+          source: createNpcCombatActorRef(npc),
+          method: 'melee',
+          contact: npc.weaponSweep.contact,
+          weaponId: npc.meleeWeaponId ?? undefined,
+          emit: this.combatEvents.emit,
+        },
+      )
+      if (result.hitSuccess) {
+        if (npc.meleeCombatKind === 'lance') this.soundManager.playLanceImpact(npc.currentLod, true)
+        else this.soundManager.playSwordHit(npc.currentLod, true)
+        this._updateMountHud()
+      }
+    } else if (targetNpc) {
+      const result = damageNpc(targetNpc, damage, {
+        contact: npc.weaponSweep.contact,
+        source: createNpcCombatActorRef(npc),
+        method: 'melee',
+        weaponId: npc.meleeWeaponId ?? undefined,
+        emit: this.combatEvents.emit,
+      })
+      if (result.hitSuccess) {
+        if (npc.meleeCombatKind === 'lance') this.soundManager.playLanceImpact(npc.currentLod, false, targetNpc.combatPosition)
+        else this.soundManager.playSwordHit(npc.currentLod, false, targetNpc.combatPosition)
+      }
+    } else if (targetMount) {
+      const result = damageMount(targetMount, damage, {
+        contact: npc.weaponSweep.contact,
+        source: createNpcCombatActorRef(npc),
+        method: 'melee',
+        weaponId: npc.meleeWeaponId ?? undefined,
+        emit: this.combatEvents.emit,
+      })
+      if (result.hitSuccess) {
+        if (npc.meleeCombatKind === 'lance') this.soundManager.playLanceImpact(npc.currentLod, false, targetMount.group.position)
+        else this.soundManager.playSwordHit(npc.currentLod, false, targetMount.group.position)
+      }
+    }
+  }
+  private readonly _onLoopNpcRangedFire = (
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    visualKind: 'arrow' | 'pilum',
+    lifecycle?: ProjectileFlightBudget,
+  ) => {
+    const npc = this._activeLoopNpc!
+    const arrow = ArrowProjectile.acquire(
+      this.scene,
+      origin,
+      direction,
+      npc.rangedProjectileSpeed,
+      npc.rangedDamage,
+      npc.faction,
+      false,
+      visualKind,
+      {
+        source: createNpcCombatActorRef(npc),
+        hostileToPlayer: npc.hostileToPlayer,
+        weaponId: npc.rangedWeaponId,
+        emit: this.combatEvents.emit,
+      },
+      lifecycle,
+    )
+    this.arrows.push(arrow)
+    this.coopHost?.onProjectile(origin, direction, npc.rangedProjectileSpeed, visualKind, npc.faction)
+    if (visualKind === 'arrow') this.soundManager.playBowRelease(npc.currentLod, false, this._activeLoopCameraDistance)
+    return undefined
+  }
+  private readonly _onLoopArrowActorContact = (
+    arrow: ArrowProjectile, target: Player | NPC | Mount | DamageReceiver, contact: CombatContact, point: THREE.Vector3,
+  ): void => { this.combatFeedback?.embedProjectile(arrow, target, contact, point) }
+
+  private readonly _onLoopArrowHitTarget = (
+    damage: number,
+    hitPos: THREE.Vector3,
+    targetName: string,
+    hpRatio: number,
+    isPlayer: boolean,
+    _npc?: NPC,
+    isMountHit?: boolean,
+  ): void => {
+    const arrow = this._activeLoopArrow!
+    const impactLod = isPlayer
+      ? (isMountHit && this.player.currentMount ? this.player.currentMount.currentLod : 0)
+      : (_npc && isMountHit && _npc.mount ? _npc.mount.currentLod : _npc?.currentLod ?? 0)
+    this.soundManager.playProjectileImpact(impactLod, arrow.isPlayerFired || isPlayer, isPlayer ? undefined : hitPos)
+    if (arrow.isPlayerFired && !isPlayer) {
+      this.damageNumbers.spawn(damage, hitPos)
+    }
+    this._arrowPlayerStatus.dead = this.player.dead
+    this._arrowPlayerStatus.controlMode = this.controlMode
+    this._arrowPlayerStatus.isMounted = this.player.isMounted
+    this._arrowPlayerStatus.hasMount = Boolean(this.player.currentMount)
+    this._arrowPlayerStatus.spectatorOnly = this.player.spectatorOnly
+    handleProjectileHitEffects(
+      isPlayer,
+      arrow.isPlayerFired,
+      targetName,
+      hpRatio,
+      Boolean(isMountHit),
+      this._arrowPlayerStatus,
+      this._arrowHitActions,
+    )
+  }
+  private readonly _onLoopArrowDamagePlayer = (damage: number, context?: CombatDamageContext) => damagePlayer(
+    this.player,
+    damage,
+    this.hpBar,
+    this.inventoryManager.equippedShield?.id ?? null,
+    context,
+  )
+  private readonly _onLoopArrowHitObstacle = (
+    damage: number,
+    hitPos: THREE.Vector3,
+    obstacle: DamageableObstacle,
+    hpRatio: number,
+  ): void => {
+    const arrow = this._activeLoopArrow!
+    if (!arrow.isPlayerFired) return
+    this.damageNumbers.spawn(Math.round(damage), hitPos)
+    this._showEnemyHud(obstacle.displayName, hpRatio)
+  }
   private readonly _nearbyNpcBuffer: NPC[] = []
   private readonly _impactCandidates: NPC[] = []
   private readonly _entityCollisionBroadPhase = new EntityCollisionBroadPhase()
   private readonly combatMountGrid = new SpatialGrid<Mount>(8)
   private readonly meleeMountCandidates: Mount[] = []
-  private npcGrid = new SpatialGrid<NPC>(20)
+  private npcGrid = new SpatialGrid<NPC>(4)
   private readonly npcFactionGrids: Record<Faction, SpatialGrid<NPC>> = {
     [Faction.PLAYER]: new SpatialGrid<NPC>(20),
     [Faction.ENEMY]: new SpatialGrid<NPC>(20),
@@ -873,7 +1614,8 @@ export class Game {
     this.renderer = renderer
     // Far actors hold no shadow caster; skip walking them in the shadow pass (output unchanged).
     installShadowCasterCulling(renderer, visit => {
-      for (const npc of this.npcs) visit(npc.group, npc.currentLod)
+      // LOD1 humanoids draw their LOD2 mesh (same skeleton and pose, proven in Lod1ShadowProxy) into the shadow map.
+      for (const npc of this.npcs) visit(npc.group, npc.currentLod, npc.characterVisualGroup)
       for (const mount of this.mounts) visit(mount.group, mount.currentLod)
     })
     this.customPickupPolicy = Boolean(battleConfig && !campaignConfig && !bridgeLaunch && !battleConfig.careerEagleMissionId && !battleConfig.careerFelineMissionId && !tutorialLaunch && !isTrainingGround)
@@ -885,7 +1627,7 @@ export class Game {
         || session.stage !== tutorialLaunch.stage || isTrainingGround !== (session.stage === 'recruit')
         || profile?.activeMission || profile?.activeOutpostMission || profile?.activeRace || profile?.careerRetirement
         || profile?.townEvent?.state === 'hostile' || campaignConfig || bridgeLaunch || battleConfig?.careerEagleMissionId || battleConfig?.careerFelineMissionId) {
-        throw new Error('教學場景與保存的生涯 session 不符。')
+        throw new Error('這段訓練跟你目前的角色對不上，請回城鎮重新開始。')
       }
       this.tutorialFaction = profile.faction
     }
@@ -912,7 +1654,7 @@ export class Game {
         }
         if (this.bridgeLaunch) this.bridgeRuntime = new CareerBridgeBattleRuntime(mission)
         this.careerBattleCheckpoint = new CareerMissionCheckpoint(() => this.careerStore.loadChecked().profile ?? this.careerProfile!,
-          profile => this._commitCareerBattleCheckpoint(profile))
+          profile => this._commitCareerBattleCheckpoint(profile), { autoSave: false })
       } else if (campaignConfig?.careerVeteranOutpost || campaignConfig?.careerCommanderOutpost) {
         const careerOutpost = campaignConfig.careerVeteranOutpost ?? campaignConfig.careerCommanderOutpost!
         const mission = this.careerProfile?.activeMission
@@ -931,6 +1673,7 @@ export class Game {
             if (saved) this.careerProfile = profile
             return saved
           },
+          { autoSave: false },
         )
       } else if (!this.careerProfile?.activeOutpostMission || !campaignConfig
         || this.careerProfile.activeOutpostMission.id !== campaignConfig.careerMissionId
@@ -957,8 +1700,19 @@ export class Game {
             && (event.type === 'damage_applied' || event.type === 'actor_killed')
             && event.target.allegiance === Faction.ENEMY
             && (event.target.targetType === 'npc' ? event.target.targetId : event.target.ownerActorId)?.startsWith(`${outpostMission.id}:`) === true,
+          () => !this.careerProfile?.claimedBattleIds.includes(outpostMission.id),
         ) : undefined,
     )
+
+    // Presentation only: settled combat events add camera shake and brief hit-stop holds.
+    this.combatEvents.subscribe(new CombatFeelDirector({
+      addTrauma: amount => { if (this.controlMode === 'player') this.thirdPersonCamera?.addTrauma(amount) },
+      holdActor: (actorId, seconds) => this._holdActorForImpact(actorId, seconds),
+      nudgeTarget: (target, strength) => {
+        if (target.targetType !== 'training') return
+        this.trainingGround?.dummies.find(dummy => dummy.damageTarget.targetId === target.targetId)?.nudge(this.player.position, strength)
+      },
+    }).handle)
 
     this.initialization = this.initialize(battleConfig, campaignConfig, progress).catch(error => {
       this.compass?.dispose()
@@ -979,6 +1733,10 @@ export class Game {
     progress: (text: string) => void): Promise<void> {
     // ── Scene ──
     this.scene = new THREE.Scene()
+    this.lod2EquipmentBatcher = new Lod2EquipmentBatcher(this.scene)
+    this.scene.userData.syncLod2EquipmentBatcher = (camera: THREE.Camera) => {
+      this.lod2EquipmentBatcher?.syncActors(camera, this.npcs)
+    }
 
     // ── Camera ──
     this.camera = new THREE.PerspectiveCamera(
@@ -1040,15 +1798,39 @@ export class Game {
     let damageableObstacles: DamageableObstacle[]
 
     if (isRomanTownBattle || isVikingTownBattle) {
+      setActiveWeather(null)
       const townFaction = isRomanTownBattle ? 'roman' : 'viking'
       await preloadArchitectureStatues()
-      const townWorld = new TownWorld(townFaction, this.scene, Faction.TOWN)
+      // A town map shows the battle's weather as a look only, like the Career Town (`TownSky`).
+      const skyQuery = import.meta.env.DEV ? startupQuery.get('sky') : null
+      const townSky: SkyPreset = SKY_PRESETS.includes(skyQuery as SkyPreset) ? skyQuery as SkyPreset
+        : SKY_PRESETS[Math.floor(Math.random() * SKY_PRESETS.length)]
+      const townWorld = new TownWorld(townFaction, this.scene, Faction.TOWN, { sky: townSky })
+      if (townSky === 'rain') {
+        this.rain = new RainEffect(this.scene)
+        this.rainShelter = point => townWorld.isSheltered(point)
+      }
+      // Same layered wall navigation as the Career Town: inner ramps, rampart walk,
+      // gatehouse decks and the command watchtower, so troops can fight on the walls.
+      this.navigationWorld.setTownRamparts(townWorld.fortifications.rampartLayout)
+      this.navigationWorld.townNav!.setSiegeGates(townWorld.gates)
+      this.navigationWorld.townNav!.setWatchtower(townWorld.commandWatchtower)
       terrainMesh = townWorld.terrainMesh
       obstacles = townWorld.obstacles
       obstacleMeshes = [townWorld.terrainMesh, townWorld.fortifications.root]
       damageableObstacles = []
     } else {
-      createSky(this.scene, resolveShadowMapSize(startupQuery), previewOutpostFaction === 'viking' || isSnowBattle)
+      // A mission keeps its sky across reloads; DEV `?sky=dusk` pins one for review.
+      const skyQuery = import.meta.env.DEV ? startupQuery.get('sky') : null
+      const skyKey = this.fieldMissionId ?? this.captainEagleMissionId ?? campaignConfig?.careerMissionId
+      const skyPreset: SkyPreset = SKY_PRESETS.includes(skyQuery as SkyPreset) ? skyQuery as SkyPreset
+        : this.isTrainingGround ? 'day' : skyKey ? skyPresetForKey(skyKey) : SKY_PRESETS[Math.floor(Math.random() * SKY_PRESETS.length)]
+      const snowy = previewOutpostFaction === 'viking' || isSnowBattle
+      createSky(this.scene, resolveShadowMapSize(startupQuery), snowy, skyPreset)
+      setActiveWeather(skyPreset)
+      this.skyPreset = skyPreset
+      if (skyPreset === 'rain') this.rain = new RainEffect(this.scene)
+      this._footstepGround = snowy ? 'snow' : 'grass'
       const terrain = createTerrain(this.scene, {
         fortifiedCampFaction: isSnowBattle ? 'viking' : previewOutpostFaction,
         riverCrossing: isBridgeBattle,
@@ -1098,8 +1880,9 @@ export class Game {
         this._applyCampaignBreachOrders(attackerFaction)
       })
       if (outpost.walkways) {
+        this.outpostWalkways = outpost.walkways
         this.navigationWorld.setOutpostWalkways(outpost.walkways.layout)
-        if (isMobileSiegeRampEnabled(campaignConfig)) {
+        if (!isWorkerBattleActive() && isMobileSiegeRampEnabled(campaignConfig)) {
           this.campaignSiegeAssault = new CampaignSiegeAssault(this.scene, obstacles, outpost.walkways,
             this.navigationWorld, outpost.gateController, outpost.breachController, () => this.npcs,
             ramp => { for (const mesh of ramp.damageable.hitMeshes) this._aimTargetRegistry.addStaticTarget(mesh) },
@@ -1116,7 +1899,9 @@ export class Game {
 
     const heavyMissionForObstacles = this.felineMissionId ? this.careerProfile?.activeMission : undefined
     if (isCareerHeavyFieldBattle(heavyMissionForObstacles) && heavyMissionForObstacles.templateId === VETERAN_IRON_TIDE_ID) {
-      createCaltropBarrier(this.scene, veteranCaltropWorldRects(planVeteranCaltropDefense(), this.careerProfile!.faction), obstacles)
+      const caltrops = createCaltropBarrier(this.scene, veteranCaltropWorldRects(planVeteranCaltropDefense(), this.careerProfile!.faction),
+        obstacles, { obstacleMeshes, ownerFaction: this.careerProfile!.faction })
+      damageableObstacles.push(...caltrops.damageables)
     }
     if (this.felineMissionId && this.careerProfile && isMigratedCareerFieldMission(this.careerProfile.activeMission)) {
       this.careerFieldDeployment = createCareerFieldDeployment(this.careerProfile)
@@ -1133,6 +1918,7 @@ export class Game {
       }
     }
     this.obstacles = obstacles
+    setObstaclePathQuerySource(this.obstacles, true)
     this.navigationWorld.sync(this.obstacles)
     this._aimTargetRegistry.addStaticTarget(terrainMesh)
     this.commandTerrainMesh = terrainMesh
@@ -1163,9 +1949,10 @@ export class Game {
             ? 'roman'
             : 'viking')
     const isRoman = playerFaction === 'roman'
+    this.playerSideStructureFaction = playerFaction
     this.input = new PlayerInput()
     // Co-op guest: the host's save builds the mission; the guest's own save builds its character.
-    this.coopPlayerSource = isCoopGuestLaunch() ? coopGuestPlayerSource(this.careerProfile) : null
+    this.coopPlayerSource = isCoopGuestLaunch() && !isWorkerBattleActive() ? coopGuestPlayerSource(this.careerProfile) : null
     const bodyProfile = this.coopPlayerSource?.read() ?? this.careerProfile
     const playerHeroId = bodyProfile ? resolveCareerHeroAsset(bodyProfile) ?? undefined : campaignConfig?.playerHeroId ?? battleConfig?.playerHeroId ?? validationHero
     this.player = new Player(this.scene, bodyProfile?.faction ?? playerFaction, playerHeroId, bodyProfile ? resolveCareerOrdinaryTier(bodyProfile) : resolveOrdinarySoldierTier(campaignConfig?.playerVisualTier ?? battleConfig?.playerVisualTier))
@@ -1189,6 +1976,10 @@ export class Game {
       this._npcSubphaseCollector = new NpcSubphaseCollector()
       this._npcSubphaseAggregator = new NpcSubphaseAggregator()
     }
+    if (import.meta.env.DEV && this.isDevCombat) {
+      this._renderProbe = new RenderSubmitProbe()
+      this._renderProbe.attach(this.renderer)
+    }
 
     // Resolve BattleSpawnPlan if applicable
     let battlePlan: BattleSpawnPlan | null = null
@@ -1207,6 +1998,9 @@ export class Game {
         battlePlan = createCareerVeteranOutpostSpawnPlan(campaignConfig, 'initial', {
           deployRampartGarrison,
         })
+        if (campaignConfig.careerMissionKind === 'veteran-outpost-defense' && !hasRampartCheckpoint && !isCoopGuestLaunch()) {
+          this.outpostGateTestudo = planOutpostGateTestudo(battlePlan.npcSpecs, campaignConfig.defenderFaction)
+        }
       } else if (campaignConfig.careerCommanderOutpost) {
         battlePlan = createCareerCommanderOutpostSpawnPlan(campaignConfig, 'initial', this.careerProfile?.activeMission)
       } else {
@@ -1216,6 +2010,9 @@ export class Game {
           deployRampartGarrison, careerGarrison: Boolean(campaignConfig.careerMissionId),
         })
         this._identifyPersonalOutpostWave(battlePlan, 'initial')
+        if (campaignConfig.careerMissionKind === 'outpost-defense' && !hasRampartCheckpoint && !isCoopGuestLaunch()) {
+          this.outpostGateTestudo = planOutpostGateTestudo(battlePlan.npcSpecs, campaignConfig.defenderFaction)
+        }
       }
     } else if (this.bridgeLaunch && this.careerProfile) {
       battlePlan = createCareerBridgeSpawnPlan(this.careerProfile)
@@ -1332,16 +2129,45 @@ export class Game {
     this.enemyNameEl = document.getElementById('enemy-name')!
     this.enemyHpFill = document.getElementById('enemy-hp-fill')!
 
-    this.mountHud    = document.getElementById('mount-hud')!
-    this.mountNameEl = document.getElementById('mount-name')!
-    this.mountHpFill = document.getElementById('mount-hp-fill')!
+    this.mountVital  = new MountVitalHud()
 
     // ── Combat & Enemies ──
-    if (campaignConfig && battlePlan && (campaignConfig.careerVeteranOutpost
+    const workerBattlePage = isWorkerBattleActive()
+    if (!workerBattlePage && campaignConfig && battlePlan && (campaignConfig.careerVeteranOutpost
       || campaignConfig.careerCommanderOutpost && battlePlan.npcSpecs.some(spec => spec.characterFaction !== campaignConfig.defenderFaction))) {
       this._prepareCampaignSiegePlan(battlePlan)
     }
-    if (campaignConfig && battlePlan) {
+    if (campaignConfig && battlePlan && workerBattlePage) {
+      const capabilities = defenseCampaignCapabilities(campaignConfig)
+      const careerOutpost = campaignConfig.careerVeteranOutpost ?? campaignConfig.careerCommanderOutpost
+      const veteranOutpost = campaignConfig.careerVeteranOutpost
+      const commanderOutpost = campaignConfig.careerCommanderOutpost
+      const relief = campaignConfig.careerMissionKind === 'outpost-relief'
+      this.defenseCampaignHud = new DefenseCampaignHUD(
+        campaignConfig.stageId,
+        careerOutpost?.playerFaction ?? campaignConfig.defenderFaction,
+        {
+          relief,
+          playerIsAttacker: veteranOutpost?.templateId === 'veteran-outpost-assault',
+          reinforcementsEnabled: capabilities.reinforcementsEnabled,
+          reinforcementArrivalTracked: veteranOutpost?.templateId === 'veteran-dread-outpost',
+          returnToTown: Boolean(campaignConfig.careerMissionId),
+          meritAwarded: () => this.careerMeritAwarded,
+          ...(veteranOutpost ? {
+            veteranMission: true,
+            missionTitle: veteranOutpost.templateId === 'veteran-dread-outpost'
+              ? 'Dread Outpost · 恐怖前哨防禦'
+              : 'Outpost Assault · 強攻前哨',
+          } : {}),
+          ...(commanderOutpost ? {
+            veteranMission: true,
+            missionTitle: 'Outpost Last Stand · 前哨決戰',
+            squadBreakdown: true,
+          } : {}),
+          ...(campaignConfig.careerMissionKind === 'captain-outpost-defense' ? { veteranMission: true, missionTitle: 'Frontline Command · 前線指揮' } : {}),
+        },
+      )
+    } else if (campaignConfig && battlePlan) {
       this.campaignOriginalDefenders = []
       if (campaignConfig.careerCommanderOutpost) {
         this._queueCommanderOutpostDeployment(battlePlan, campaignConfig)
@@ -1350,6 +2176,7 @@ export class Game {
       } else {
         const spawned = await this._executeBattleSpawnPlan(battlePlan, progress)
         for (const npc of spawned) this._configureCampaignInitialNpc(npc, campaignConfig)
+        this._formOutpostGateTestudo(spawned)
       }
       const careerOutpost = campaignConfig.careerVeteranOutpost ?? campaignConfig.careerCommanderOutpost
       const commanderAssaultActive = campaignConfig.careerCommanderOutpost?.runtimeState.activePhase === 'assault'
@@ -1383,6 +2210,7 @@ export class Game {
           campaignConfig.careerReliefPhase === 'charge', { chargeAfterFollow: true,
             squads: this._makeMountedMissionSquads(this.npcs, [1, 2]),
             acceptsActor: npc => !officialPlayerOwnsActor(this._careerCommandMission()?.officialSquad, npc.combatantId),
+            wedges: { formations: this._openingFormations(), key: 'relief-wedge', snap: !this._personalOutpostMission()?.battle },
           })
         this.reliefMarch.start()
       }
@@ -1506,22 +2334,27 @@ export class Game {
         : fieldMission?.templateId === COMMANDER_IRON_LEGION_ID
         ? { title: 'COMMANDER VII · 鐵甲軍團決戰', force: '正式六貓騎兵' }
         : isCareerHeavyFieldBattle(fieldMission) ? { title: getHeavyFieldMissionDefinition(fieldMission.templateId)?.name ?? '重騎兵戰場', force: '正式友軍' } : undefined)
-      this._applyCareerPlayerHealthForCheckpoint()
-      this._declareFieldBattleRoster(battlePlan)
+      if (!workerBattlePage) {
+        this._applyCareerPlayerHealthForCheckpoint()
+        this._declareFieldBattleRoster(battlePlan)
+      }
     } else if (this.captainEagleMissionId && battlePlan) {
       this.fieldBattleHud = new CaptainEagleHUD()
-      this._applyCareerPlayerHealthForCheckpoint()
-      this._declareFieldBattleRoster(battlePlan)
+      if (!workerBattlePage) {
+        this._applyCareerPlayerHealthForCheckpoint()
+        this._declareFieldBattleRoster(battlePlan)
+      }
     } else if (battleConfig && battlePlan) {
-      await this._executeBattleSpawnPlan(battlePlan, progress)
+      if (!workerBattlePage) await this._executeBattleSpawnPlan(battlePlan, progress)
       if (this.tutorialLaunch?.stage === 'captain') {
         for (const npc of this.npcs) npc.setTacticalOrder('defend')
       } else this.battleController = new BattleController(
         battleConfig,
         () => this.battleStats.snapshot(this.npcs, this.player),
         battleConfig.commandGrouping === 'squad',
+        () => { if (this.gameRelayGuest) this._cleanupWorkerBattleBeforeNavigate() },
       )
-      this.battleController?.initCounts(this.npcs, this.player)
+      if (!workerBattlePage) this.battleController?.initCounts(this.npcs, this.player)
     }
 
     if (
@@ -1554,7 +2387,7 @@ export class Game {
           startingHorse.group.position.set(playerSpawn.x, 35, playerSpawn.z)
         } else {
           const landing = findEagleLandingPosition({ ...playerSpawn, yaw: mountHeading }, this.obstacles, [], 300, 140)
-          if (!landing) { startingHorse.dispose(); throw new Error('找不到 xongkoro 可安全起降的出生位置') }
+          if (!landing) { startingHorse.dispose(); throw new Error('找不到讓巨鷹降落的空地') }
           startingHorse.group.position.copy(landing)
         }
       }
@@ -1565,6 +2398,19 @@ export class Game {
     }
     
     this.damageNumbers = new DamageNumbers()
+    // Presentation only: impact particles, tiered numbers, hit marker, hurt flash, combat audio and music.
+    this.combatFeedback = new CombatFeedbackDirector(this.scene, {
+      locate: (id, out) => this._locateForFeedback(id, out),
+      isMounted: id => id === PLAYER_ACTOR_ID ? this.player.isMounted : this._feedbackNpc(id)?.isMounted ?? false,
+      lodOf: id => id.startsWith('mount:') ? this.mounts.find(mount => `mount:${mount.group.uuid}` === id)?.currentLod : this._feedbackNpc(id)?.currentLod,
+      damageNumbers: this.damageNumbers,
+      soundscape: () => this.soundManager?.combatSoundscape ?? null,
+      reactiveBody: id => this._feedbackNpc(id),
+      parryablePlayer: () => this.player,
+    })
+    this.combatEvents.subscribe(this.combatFeedback.handle)
+    // A battle keeps its dead on the field until the scene ends; settled corpses no longer animate.
+    this.releaseCorpseRetention = retainCorpsesWhile(() => true)
 
     // ── RPG Systems & Inventory ──
     this.staminaBar       = new StaminaBar()
@@ -1594,19 +2440,21 @@ export class Game {
       this._setInventoryManager(inventory)
       this.player.setMaxHp(resolveCareerPlayerMaxHp(source?.read() ?? this.careerProfile, this.basePlayerMaxHp))
       this.player.setHp(this.player.maxHp)
-      this.controlsHint.textContent = 'WASD 移動 ｜ Shift 衝刺 ｜ 左鍵攻擊 ｜ 右鍵／F 舉盾瞄準 ｜ Tab 裝備 ｜ 滾輪切換武器'
+      this.controlsHint.textContent = '左鍵 攻擊 · 右鍵 舉盾／瞄準 · V 盾擊 · Shift 衝刺 · 滾輪 換武器'
     }
     this.combatEvents.subscribe(event => this._awardPlayerSkillXpFromEvent(event))
-    if (this.felineMissionId && this.careerFieldDeployment) {
-      this.felineChargeUnsubscribe = this.combatEvents.subscribe(event => this._handleMigratedFieldDamage(event))
-    } else if (this.felineMissionId && isCareerHeavyFieldBattle(this.careerProfile?.activeMission)) {
-      this.felineChargeUnsubscribe = this.combatEvents.subscribe(event => this._handleHeavyEnemyDamage(event))
-    } else if (this.felineMissionId && this.careerProfile?.activeMission?.commanderMission?.felineChargeTriggered !== true) {
-      this.felineChargeUnsubscribe = this.combatEvents.subscribe(event => this._handleFelineVanguardDamage(event))
+    if (!workerBattlePage) {
+      if (this.felineMissionId && this.careerFieldDeployment) {
+        this.felineChargeUnsubscribe = this.combatEvents.subscribe(event => this._handleMigratedFieldDamage(event))
+      } else if (this.felineMissionId && isCareerHeavyFieldBattle(this.careerProfile?.activeMission)) {
+        this.felineChargeUnsubscribe = this.combatEvents.subscribe(event => this._handleHeavyEnemyDamage(event))
+      } else if (this.felineMissionId && this.careerProfile?.activeMission?.commanderMission?.felineChargeTriggered !== true) {
+        this.felineChargeUnsubscribe = this.combatEvents.subscribe(event => this._handleFelineVanguardDamage(event))
+      }
+      await this._restorePersonalOutpostBattle(progress)
+      this._deployPersonalOutpost()
+      await this.personalSquad?.waitForSpawns()
     }
-    await this._restorePersonalOutpostBattle(progress)
-    this._deployPersonalOutpost()
-    await this.personalSquad?.waitForSpawns()
     const outpostPlacement = previewOutpostFaction ? getCampaignOutpostPlacement(previewOutpostFaction) : null
     const formationRegion = outpostPlacement ? {
       minX: outpostPlacement.centerX - outpostPlacement.halfWidth,
@@ -1614,19 +2462,23 @@ export class Game {
       minZ: Math.min(outpostPlacement.frontZ, outpostPlacement.backZ),
       maxZ: Math.max(outpostPlacement.frontZ, outpostPlacement.backZ),
     } : null
+    this.commandFormationRegion = this.personalSquad ? null : formationRegion
     const formationController = new FormationController(
       this.scene, this.camera, this.hasCareerOfficialCommand ? this.npcs : this.personalSquad?.actors ?? this.npcs,
-      terrainMesh, obstacles, this.navigationWorld, this.personalSquad ? null : formationRegion,
+      terrainMesh, obstacles, this.navigationWorld, this.commandFormationRegion,
     )
+    this.formationController = formationController
+    formationController.setBattleFormationLeader(() => this.player)
     this.armyCommandController = new ArmyCommandController(
       this.hasCareerOfficialCommand ? this.npcs : this.personalSquad?.actors ?? this.npcs,
       playerFaction,
       this.input,
       this.armyCommandUI,
       formationController,
-      (order, target) => {
+      (order, target, formation) => {
         if (!this.hasCareerOfficialCommand || target === 'all' || target === 'squad:personal') this.personalSquad?.resumeCommand(order)
-        if (order !== 'follow') this.soundManager.playCommanderCommand(playerFaction, order)
+        const voice = commanderCommandVoice(order, formation)
+        if (voice) this.soundManager.playCommanderCommand(playerFaction, voice)
         if (this.hasCareerOfficialCommand) this._persistPersonalOutpost(true)
       },
       campaignConfig || this.bridgeLaunch || this.felineMissionId || this.tutorialLaunch ? 'defend' : (this.isDevCombat || isBridgePreview) ? 'defend' : 'attack',
@@ -1681,6 +2533,17 @@ export class Game {
         this.runtimeProfiler.reset(now)
         return this.runtimeProfiler.getSnapshotGeneration()
       }
+      ;(window as any).__getRuntimeProfilerFrames = () => this.runtimeProfiler.getFrameSamples()
+      ;(window as any).__getNpcSubphaseSnapshots = () => this.runtimeProfiler.getSubphaseSnapshots()
+      ;(window as any).__countSkinnedMeshes = () => countSkinnedMeshes(this.scene)
+      ;(window as any).__measureGpuRender = () => measureGpuRender(this.renderer)
+      // Frozen-scene A/B of optional render paths; production keeps every path on.
+      ;(window as any).__perfToggle = (name: string, enabled: boolean) => {
+        if (name === 'lod1EquipmentBatch') return { name, enabled: this.lod2EquipmentBatcher?.setLod1Enabled(enabled) ?? null }
+        if (name === 'lod1ShadowProxy') return { name, enabled: setLod1ShadowProxyEnabled(this.renderer, enabled) }
+        throw new Error(`Unknown perf toggle: ${name}`)
+      }
+      ;(window as any).__forceHumanoidLod = (level: number | null) => this._forceHumanoidLod(level)
 
       if (query.has('humanoidLod2Control')) {
         ;(window as any).__setHumanoidLod2Representation = (optimized: boolean) => this._setHumanoidLod2Representation(Boolean(optimized))
@@ -1692,67 +2555,73 @@ export class Game {
 
     this._bindPlayerCombatCallbacks(campaignConfig)
 
-    if (campaignConfig?.careerVeteranOutpost || campaignConfig?.careerCommanderOutpost) this._restoreCareerVeteranPlayerStateAndShowTerminalResult()
-    else if (this.captainEagleMissionId) this._restoreFieldBattlePlayer()
-    else if (this.bridgeLaunch || this.felineMissionId) { /* Restore after rider and orphan mounts materialize. */ }
-    else this._restorePersonalOutpostPlayer()
-    this.initializing = false
-    if (!this.bridgeLaunch && !this.felineMissionId) this._persistPersonalOutpost(true)
-    if (this.careerBattleCheckpoint) {
-      if (!this.bridgeLaunch && !this.felineMissionId && !this._persistCareerBattle(true)) throw new Error('Captain battlefield initial checkpoint could not be saved')
-      if (this.fieldMissionId && battlePlan) {
-        if (this.bridgeLaunch) this._declareFieldBattleRoster(battlePlan)
-        this._queueFieldBattleRoster(battlePlan)
-        await gameplayNpcSpawns.wait(this.fieldRosterBatch!,
-          (done, total) => progress(`${this.bridgeLaunch ? '部署橋頭部隊' : this.felineMissionId ? (this.careerFieldDeployment ? `部署${this.careerFieldDeployment.title}部隊` : isCareerHeavyFieldBattle(this.careerProfile?.activeMission) ? '部署鐵騎戰場部隊' : '部署六貓騎兵團') : '部署巨鷹部隊'} ${done} / ${total}…`))
-        if (this.bridgeLaunch || this.felineMissionId) this._restoreFieldBattlePlayer()
-        if (!this._persistCareerBattle(true)) throw new Error('Career field initial deployment could not be saved')
-        if (this.bridgeRuntime?.deployment.phase === 'spawning'
-          && !this.bridgeRuntime.completeEnemyDeployment(this.fieldRosterBatch?.ready === true, state => this._saveBridgeDeployment(state))) {
-          throw new Error('Bridgehead enemy deployment could not be saved')
+    if (workerBattlePage) {
+      this.initializing = false
+      if (this.bridgeLaunch || this.felineMissionId) this.player.group.visible = true
+    } else {
+      if (campaignConfig?.careerVeteranOutpost || campaignConfig?.careerCommanderOutpost) this._restoreCareerVeteranPlayerStateAndShowTerminalResult()
+      else if (this.captainEagleMissionId) this._restoreFieldBattlePlayer()
+      else if (this.bridgeLaunch || this.felineMissionId) { /* Restore after rider and orphan mounts materialize. */ }
+      else this._restorePersonalOutpostPlayer()
+      this.initializing = false
+      if (!this.bridgeLaunch && !this.felineMissionId) this._persistPersonalOutpost(true, 0, true)
+      if (this.careerBattleCheckpoint) {
+        if (!this.bridgeLaunch && !this.felineMissionId && !this._persistCareerBattle(true, 0, { commit: true })) throw new Error('Captain battlefield initial checkpoint could not be saved')
+        if (this.fieldMissionId && battlePlan) {
+          if (this.bridgeLaunch) this._declareFieldBattleRoster(battlePlan)
+          this._queueFieldBattleRoster(battlePlan)
+          await gameplayNpcSpawns.wait(this.fieldRosterBatch!,
+            (done, total) => progress(`${this.bridgeLaunch ? '部署橋頭部隊' : this.felineMissionId ? (this.careerFieldDeployment ? `部署${this.careerFieldDeployment.title}部隊` : isCareerHeavyFieldBattle(this.careerProfile?.activeMission) ? '鐵騎正在列陣' : '六貓騎兵團正在集結') : '巨鷹正在集結'} ${done} / ${total}…`))
+          if (this.bridgeLaunch || this.felineMissionId) this._restoreFieldBattlePlayer()
+          if (this.felineMissionId) this._formOpeningRiderWedges()
+          if (!this._persistCareerBattle(true, 0, { commit: true })) throw new Error('Career field initial deployment could not be saved')
+          if (this.bridgeRuntime?.deployment.phase === 'spawning'
+            && !this.bridgeRuntime.completeEnemyDeployment(this.fieldRosterBatch?.ready === true, state => this._saveBridgeDeployment(state, true))) {
+            throw new Error('Bridgehead enemy deployment could not be saved')
+          }
+        }
+        const terminal = this.careerProfile?.activeMission?.result
+        if (terminal) {
+          if (!this.fieldMissionId) this._showDefenseCampaignResult(terminal.outcome === 'victory' ? 'victory' : 'defeat')
         }
       }
-      const terminal = this.careerProfile?.activeMission?.result
-      if (terminal) {
-        if (!this.fieldMissionId) this._showDefenseCampaignResult(terminal.outcome === 'victory' ? 'victory' : 'defeat')
-      }
-    }
 
-    if (campaignConfig?.careerCommanderOutpost) {
-      if (!this._persistCareerVeteranOutpostCheckpoint({ immediate: true })) {
-        throw new Error('Commander initial deployment could not be saved')
+      if (campaignConfig?.careerCommanderOutpost) {
+        if (!this._persistCareerVeteranOutpostCheckpoint({ immediate: true, force: true })) {
+          throw new Error('Commander initial deployment could not be saved')
+        }
+        this.commanderOutpostDeploymentCheckpointed = true
+        if (this.careerOutpostTerminalResultPending) {
+          const result = this.careerOutpostTerminalResultPending
+          this.careerOutpostTerminalResultPending = undefined
+          this._showDefenseCampaignResult(result)
+        }
+        const state = this.defenseCampaignRuntime!.getSnapshot()
+        // Restore only remaining timed jobs; Loading never waits for future arrivals.
+        if (state.activePhase === 'assault' && !state.battleFinished && !this.careerProfile?.activeMission?.result) {
+          this._queueDefenseCampaignWave('attackers')
+        }
       }
-      this.commanderOutpostDeploymentCheckpointed = true
-      if (this.careerOutpostTerminalResultPending) {
-        const result = this.careerOutpostTerminalResultPending
-        this.careerOutpostTerminalResultPending = undefined
-        this._showDefenseCampaignResult(result)
-      }
-      const state = this.defenseCampaignRuntime!.getSnapshot()
-      // Restore only remaining timed jobs; Loading never waits for future arrivals.
-      if (state.activePhase === 'assault' && !state.battleFinished && !this.careerProfile?.activeMission?.result) {
-        this._queueDefenseCampaignWave('attackers')
-      }
-    }
 
-    if (this.bridgeLaunch) {
-      const mission = this.careerProfile!.activeMission!
-      if (!this.fieldRosterBatch?.ready || !mission.bridgeBattle?.ready) {
-        throw new Error('Bridgehead deployment did not complete')
+      if (this.bridgeLaunch) {
+        const mission = this.careerProfile!.activeMission!
+        if (!this.fieldRosterBatch?.ready || !mission.bridgeBattle?.ready) {
+          throw new Error('Bridgehead deployment did not complete')
+        }
+        this.player.group.visible = true
+        if (!mission.result) for (const npc of this.npcs) {
+          if (!npc.dead && this.bridgeRuntime!.targetIds.has(npc.combatantId) && !this.fieldCheckpoint?.actors[npc.combatantId]?.order) npc.setTacticalOrder('charge')
+        }
       }
-      this.player.group.visible = true
-      if (!mission.result) for (const npc of this.npcs) {
-        if (!npc.dead && this.bridgeRuntime!.targetIds.has(npc.combatantId) && !this.fieldCheckpoint?.actors[npc.combatantId]?.order) npc.setTacticalOrder('charge')
+      if (this.felineMissionId) {
+        const mission = this.careerProfile!.activeMission!
+        validateFelineDeploymentReadiness({
+          spawnBatchReady: Boolean(this.fieldRosterBatch?.ready),
+          battleReady: Boolean(mission.felineBattle?.ready),
+          personalSquadReady: this.personalSquad ? Boolean(this.personalSquad.ready) : undefined,
+        })
+        this.player.group.visible = true
       }
-    }
-    if (this.felineMissionId) {
-      const mission = this.careerProfile!.activeMission!
-      validateFelineDeploymentReadiness({
-        spawnBatchReady: Boolean(this.fieldRosterBatch?.ready),
-        battleReady: Boolean(mission.felineBattle?.ready),
-        personalSquadReady: this.personalSquad ? Boolean(this.personalSquad.ready) : undefined,
-      })
-      this.player.group.visible = true
     }
     if (isInitialSpectator) this._enterSpectatorMode('initial')
 
@@ -1789,10 +2658,10 @@ export class Game {
       })
       Object.assign(window, { __heroBenchmark: recorder })
     }
-    if (this.veteranOutpostCheckpoint) window.addEventListener('pagehide', this.flushVeteranOutpostOnPageHide)
-    if (this.careerProfile) window.addEventListener('pagehide', this.flushCareerSkillsOnPageHide)
-    if (this.personalSquad || this.hasCareerOfficialCommand) window.addEventListener('pagehide', this.flushPersonalOutpostOnPageHide)
-    if (this.careerBattleCheckpoint) window.addEventListener('pagehide', this.flushCareerBattleOnPageHide)
+    if (!workerBattlePage && !this._hasActiveCareerMission()) {
+      if (this.careerProfile) window.addEventListener('pagehide', this.flushCareerSkillsOnPageHide)
+      if (this.personalSquad || this.hasCareerOfficialCommand) window.addEventListener('pagehide', this.flushPersonalOutpostOnPageHide)
+    }
 
     if (!isInitialSpectator) {
       this.hpBar.setFill(this.player.hpRatio)
@@ -1826,10 +2695,19 @@ export class Game {
 
     if (this.renderer && this.scene && this.camera) {
       try {
-        this.renderer.render(this.scene, this.camera)
+        this._renderMainScene()
       } catch (error) {
         if (import.meta.env?.DEV) console.warn('Initial pre-render pass skipped:', error)
       }
+    }
+  }
+
+  private _renderMainScene(): void {
+    if (HumanoidAssetRegistry.undrawn) return
+    if (this.lod2EquipmentBatcher) {
+      this.lod2EquipmentBatcher.renderScene(this.renderer, this.camera, this.npcs)
+    } else {
+      this.renderer.render(this.scene, this.camera)
     }
   }
 
@@ -1838,7 +2716,7 @@ export class Game {
     this.player.onFireArrow = (evt) => {
       if (this.fieldMissionId && this.careerProfile?.activeMission?.phase !== 'ENGAGING') return false
       if (this._commanderOutpostCombatLocked()) return false
-      const arrow = new ArrowProjectile(
+      const arrow = ArrowProjectile.acquire(
         this.scene,
         evt.origin,
         evt.direction,
@@ -1864,11 +2742,10 @@ export class Game {
     // Player Death notify & Spectator transition
     this.player.onPlayerDeath = () => {
       this._enterSpectatorMode('death')
-      if (this.careerBattleCheckpoint) this._persistCareerBattle(true)
+      if (this.careerBattleCheckpoint) this._syncInMemoryCareerBattle()
       if (campaignConfig?.careerVeteranOutpost || campaignConfig?.careerCommanderOutpost) {
         const mission = this.careerProfile?.activeMission
         if (mission) mission.playerDead = true
-        this._persistCareerVeteranOutpostCheckpoint({ immediate: true })
       }
     }
 
@@ -1881,7 +2758,7 @@ export class Game {
     for (const dummy of this.trainingGround.dummies) dummy.group.traverse(node => {
       if (node instanceof THREE.Mesh) this._aimTargetRegistry.addStaticTarget(node)
     })
-    this.controlsHint.textContent = 'WASD 移動 · Shift 加速 · Space 跳躍 · E 上下坐騎 · 左鍵近戰 · 右鍵／F 瞄準舉盾 · Tab 裝備 · Esc 訓練選單'
+    this.controlsHint.textContent = '左鍵 攻擊 · 右鍵 舉盾／瞄準 · V 盾擊 · E 上下馬 · Esc 訓練選單'
     this.trainingUI = new TrainingGroundUI({
       onEquipment: () => this._toggleEquipment(),
       onRefill: () => this._refillTraining(), onReset: () => this._resetTraining(), onExit: () => this._exitTraining(),
@@ -1919,12 +2796,16 @@ export class Game {
       this.trainingGround.addTutorialMarker(this.tutorialScene.movementPoint.x, this.tutorialScene.movementPoint.z)
       for (const element of document.querySelectorAll<HTMLElement>('[data-training="exit"], [data-training="pause-exit"]')) element.textContent = '稍後繼續 · 返回城鎮'
       const title = document.querySelector('#training-ground-ui .training-title small')
-      if (title) title.textContent = '本次 Career 操作訓練 · 免費借用資源 · 不累積戰鬥 XP'
+      if (title) title.textContent = '操作訓練 · 裝備和坐騎隨便用 · 不累積熟練度'
       const character = document.querySelector<HTMLSelectElement>('#training-ground-ui select')
       if (character) character.disabled = true
     }
     this.armyCommandController.onAccepted = event => {
       if (this.tutorialLaunch?.stage !== 'captain' || event.target !== 'squad:1' || event.participantCount <= 0) return
+      if (event.order === 'formation') {
+        this.tutorialScene?.operation(event.battleKind === 'testudo' ? 'testudo' : event.battleKind === 'circle' ? 'circle' : 'formation')
+        return
+      }
       this.tutorialScene?.operation(event.order)
     }
     this.armyCommandController.onNavigation = (event, target) => {
@@ -1976,7 +2857,14 @@ export class Game {
     this.inventoryManager?.dispose()
     this.pickupHud?.dispose()
     for (const arrow of this.arrows) arrow.destroy()
+    this.arrows.length = 0
+    ProjectileInstanceBatch.dispose(this.scene)
+    this.lod2EquipmentBatcher?.dispose()
+    this.lod2EquipmentBatcher = null
+    if (this.obstacles.length > 0) setObstaclePathQuerySource(this.obstacles, false)
     this._aimTargetRegistry.clear(); this.damageNumbers.clear(); this.weaponWheelUI.dispose()
+    this.combatFeedback?.dispose(); this.combatFeedback = null
+    this.releaseCorpseRetention?.(); this.releaseCorpseRetention = null
     this.soundManager.updateHorseGallopLoops([])
     for (const timer of [this.hintTimer, this.notifyTimer, this.enemyHudTimer, this.deathBannerTimer]) if (timer !== null) clearTimeout(timer)
     this.renderer.dispose(); this.renderer.forceContextLoss()
@@ -2018,13 +2906,14 @@ export class Game {
     this.player.group.visible = true
     this.thirdPersonCamera = new ThirdPersonCamera(this.camera, this.player)
     this.thirdPersonCamera.setYaw(0)
-    if (this.controlsHint) this.controlsHint.textContent = 'WASD 移動 · 滑鼠轉向 · 左鍵近戰 · 右鍵或 F 瞄準＋左鍵射擊 · E 騎乘／下馬 · Tab 裝備 · Esc 訓練選單'
+    if (this.controlsHint) this.controlsHint.textContent = '左鍵 攻擊 · 右鍵 瞄準＋左鍵 射擊 · V 盾擊 · E 上下馬 · Esc 訓練選單'
     this.thirdPersonCamera.update(this.input, 0, this.obstacles)
     this.trainingUI?.setDamage(null)
     this.trainingUI?.updateLabels(this.camera)
     this.damageNumbers.clear()
+    this.combatFeedback?.clear()
     this.enemyHud.classList.remove('visible')
-    this.mountHud.classList.remove('visible')
+    this.mountVital.hide()
     this.deathBanner?.classList.remove('visible')
     this.spectatorBadge?.classList.remove('visible')
     this.showDeathBannerOnNextSpectatorLock = false
@@ -2070,8 +2959,13 @@ export class Game {
     this.pickupHud?.dispose()
     for (const arrow of this.arrows) arrow.destroy()
     this.arrows.length = 0
+    ProjectileInstanceBatch.dispose(this.scene)
+    this.lod2EquipmentBatcher?.dispose()
+    this.lod2EquipmentBatcher = null
     this._aimTargetRegistry.clear()
     this.damageNumbers.clear()
+    this.combatFeedback?.dispose(); this.combatFeedback = null
+    this.releaseCorpseRetention?.(); this.releaseCorpseRetention = null
     this.weaponWheelUI.dispose()
     this.soundManager.updateHorseGallopLoops([])
     for (const timer of [this.hintTimer, this.notifyTimer, this.enemyHudTimer, this.deathBannerTimer]) if (timer !== null) clearTimeout(timer)
@@ -2093,9 +2987,7 @@ export class Game {
       get player() { return game.player },
       mounts: this.mounts,
       showRiddenMountHud: mount => {
-        this.mountNameEl.textContent = `坐騎：${mount.displayName}${mount.armorImpactMax > 0 ? ` · 護甲 ${Math.ceil(mount.armorImpactRemaining)}/${mount.armorImpactMax}` : ''}`
-        this.mountHpFill.style.width = '100%'
-        this.mountHud.classList.add('visible')
+        this.mountVital.show(mount, 1)
       },
     })
   }
@@ -2123,6 +3015,35 @@ export class Game {
       })
     }
     return { optimized, controlledRomanLod2 }
+  }
+
+  private readonly _forcedLodDistances = new Map<THREE.LOD, number[]>()
+
+  /**
+   * DEV-only measurement aid: pins every NPC humanoid THREE.LOD to `level` by moving its
+   * distance thresholds, so the normal LOD update (and the equipment/animation hooks that
+   * follow it) selects that level on the next render. `null` restores the original thresholds.
+   */
+  private _forceHumanoidLod(level: number | null): { forced: number, restored: number } {
+    let forced = 0
+    let restored = 0
+    for (const [lod, distances] of this._forcedLodDistances) {
+      distances.forEach((distance, index) => { if (lod.levels[index]) lod.levels[index].distance = distance })
+      restored++
+    }
+    this._forcedLodDistances.clear()
+    if (level === null) return { forced, restored }
+    for (const npc of this.npcs) {
+      npc.characterVisualGroup.traverse(object => {
+        if (!(object instanceof THREE.LOD) || object.levels.length < 2) return
+        this._forcedLodDistances.set(object, object.levels.map(entry => entry.distance))
+        const pinned = Math.min(Math.max(0, Math.floor(level)), object.levels.length - 1)
+        // A finite far threshold: hysteresis scales it, and Infinity * hysteresis would be NaN.
+        object.levels.forEach((entry, index) => { entry.distance = index === 0 ? 0 : index <= pinned ? index * 1e-6 : 1e9 })
+        forced++
+      })
+    }
+    return { forced, restored }
   }
 
   private _updateDevCombatStatus(): void {
@@ -2222,6 +3143,7 @@ export class Game {
       const variant = horseVariantForStableKey(stableKey)
       const mount = trackNpcSpawn(new Mount(this.scene, mountTypeFromId(spec.loadout?.mountId), spec.x, spec.z, spec.spawnY, variant))
       npc.mountVehicle(mount)
+      if (mount.isFlyingMount) mount.beginDeployedFlight()
       this.mounts.push(mount)
       this._aimTargetRegistry.registerMount(mount)
     }
@@ -2270,6 +3192,70 @@ export class Game {
       })
     }
     batch.seal()
+  }
+
+  /** Blocks formed at the opening without a command: the gate testudo and the mission wedges. */
+  private _openingFormations(): OpeningBattleFormations<NPC> {
+    return this.openingFormations ??= new OpeningBattleFormations<NPC>(() => this.navigationWorld, this.obstacles, battleFormationTraitsOf)
+  }
+
+  /**
+   * Cavalry Sweep: the friendly melee riders ride out in wedges and charge in them. Iron Encounter /
+   * Iron Tide: the enemy riders hold, advance and charge in wedges. Player-owned actors stay free.
+   */
+  private _formOpeningRiderWedges(): void {
+    const mission = this.careerProfile?.activeMission
+    if (!mission || mission.id !== this.felineMissionId) return
+    const riders = (ids: readonly string[]) => {
+      const set = new Set(ids)
+      return this.npcs.filter(npc => !npc.dead && set.has(npc.combatantId) && !officialPlayerOwnsActor(mission.officialSquad, npc.combatantId)
+        && isWedgeRider(battleFormationTraitsOf(npc)))
+    }
+    const centroid = (npcs: readonly NPC[]) => npcs.reduce((sum, npc) => ({ x: sum.x + npc.combatPosition.x / npcs.length, z: sum.z + npc.combatPosition.z / npcs.length }), { x: 0, z: 0 })
+    const deployment = this.careerFieldDeployment
+    if (deployment?.kind === 'cavalry-sweep') {
+      if (mission.fieldFriendlyCharge) return
+      const yaw = deployment.playerYaw
+      this.sweepWedgeKeys = openRiderWedges(this._openingFormations(), 'sweep-wedge', riders(mission.friendlyActorIds),
+        { x: Math.sin(yaw), z: Math.cos(yaw) }, 'attack', { fallbackGoal: deployment.enemyCenter })
+      return
+    }
+    const state = mission.commanderMission?.heavyField
+    if (!state || !isCareerHeavyFieldBattle(mission) || (mission.templateId !== SOLDIER_IRON_ENCOUNTER_ID && mission.templateId !== VETERAN_IRON_TIDE_ID)) return
+    const order = heavyTacticalOrder(mission.templateId, 'enemy', state)
+    const enemies = riders(mission.targetActorIds)
+    const friendlyIds = new Set(mission.friendlyActorIds)
+    const friendlies = this.npcs.filter(npc => !npc.dead && friendlyIds.has(npc.combatantId))
+    if (!enemies.length || !friendlies.length) return
+    const from = centroid(enemies), to = centroid(friendlies)
+    const forward = new THREE.Vector3(to.x - from.x, 0, to.z - from.z)
+    if (forward.lengthSq() < 1e-6) return
+    forward.normalize()
+    this.heavyEnemyWedgeKeys = openRiderWedges(this._openingFormations(), 'iron-wedge', enemies, forward,
+      order === 'defend' ? 'defend' : 'attack', { fallbackGoal: to })
+    this.heavyEnemyWedgeOrder = order === 'defend' ? 'defend' : 'attack'
+  }
+
+  /**
+   * Commands the enemy wedges once per order change. A wedge charges by itself on Attack (it opens
+   * near the enemy), so the mission's Charge is Attack for it.
+   */
+  private _commandHeavyEnemyWedges(order: TacticalOrder): void {
+    const mode = order === 'defend' ? 'defend' : 'attack'
+    if (mode === this.heavyEnemyWedgeOrder) return
+    this.heavyEnemyWedgeOrder = mode
+    for (const key of this.heavyEnemyWedgeKeys) this.openingFormations?.command(key, mode)
+  }
+
+  /** Stands the planned gate testudo straight onto its seats, holding the gate. */
+  private _formOutpostGateTestudo(spawned: readonly NPC[]): void {
+    const plan = this.outpostGateTestudo
+    if (!plan) return
+    const ids = new Set(plan.actorIds)
+    const members = spawned.filter(npc => ids.has(npc.combatantId))
+    if (!members.length) return
+    this._openingFormations().open({ key: 'outpost-gate', actors: members, at: { front: plan.front }, forward: plan.forward,
+      mode: 'defend', snap: true, maxWidth: plan.maxWidth })
   }
 
   private _configureCampaignInitialNpc(npc: NPC, campaign: DefenseCampaignLaunchConfig, restorePosition = true): void {
@@ -2355,13 +3341,13 @@ export class Game {
     if (deployment.kind === 'veteran-field') {
       const squadId = deployment.enemySquadIdsByActorId[targetId]
       if (squadId !== undefined && this._activateMigratedVeteranSquad(mission, squadId)) {
-        this._persistHeavyState('伏兵已驚動；狀態將隨下次戰場存檔重試。')
+        this._persistHeavyState('伏兵已驚動。')
       }
       return
     }
     if (!mission.sweepAlerted) {
       this._activateMigratedFieldBanditCamp(mission)
-      this._persistHeavyState('盜匪已被驚動；狀態將隨下次戰場存檔重試。')
+      this._persistHeavyState('盜匪已被驚動。')
     }
   }
 
@@ -2390,7 +3376,7 @@ export class Game {
       if (triggered.length) {
         let changed = false
         for (const squadId of triggered) changed = this._activateMigratedVeteranSquad(mission, squadId) || changed
-        if (changed) this._persistHeavyState('敵軍部隊已投入戰鬥；狀態將隨下次戰場存檔重試。')
+        if (changed) this._persistHeavyState('敵軍投入戰鬥。')
       }
       return
     }
@@ -2399,7 +3385,7 @@ export class Game {
       if (alerted) {
         const wasAlerted = Boolean(mission.sweepAlerted)
         this._activateMigratedFieldBanditCamp(mission)
-        if (!wasAlerted) this._persistHeavyState('盜匪營地已警戒；狀態將隨下次戰場存檔重試。')
+        if (!wasAlerted) this._persistHeavyState('盜匪營地有了戒備。')
       }
       // Alert (80m) only wakes the camp; the friendly charge keeps its own 60m threshold.
       const closeEnough = observers.some(p =>
@@ -2415,7 +3401,7 @@ export class Game {
     if (banditAlerted) {
       const wasAlerted = Boolean(mission.sweepAlerted)
       this._activateMigratedFieldBanditCamp(mission)
-      if (!wasAlerted) this._persistHeavyState('營地盜匪已發現我方；狀態將隨下次戰場存檔重試。')
+      if (!wasAlerted) this._persistHeavyState('營地盜匪發現我們了。')
       return
     }
     const captain = deployment.captainActorId ? this.npcs.find(n => n.combatantId === deployment.captainActorId && !n.dead) : undefined
@@ -2429,12 +3415,14 @@ export class Game {
   private _issueMigratedFieldCharge(mission: ActiveCareerMission, friendlyIds: ReadonlySet<string>): void {
     if (mission.fieldFriendlyCharge) return
     mission.fieldFriendlyCharge = true
+    for (const key of this.sweepWedgeKeys) this.openingFormations?.command(key, 'attack')
     for (const npc of this.npcs) {
       if (npc.dead || !friendlyIds.has(npc.combatantId) || npc.tacticalOrder === 'charge') continue
+      if (this.openingFormations?.owns(npc)) continue
       if (officialPlayerOwnsActor(mission.officialSquad, npc.combatantId)) continue
       npc.setTacticalOrder('charge')
     }
-    this._persistHeavyState('友軍已發動衝鋒；狀態將隨下次戰場存檔重試。')
+    this._persistHeavyState('友軍衝鋒！')
   }
 
   /** The mission-wide order of one heavy-cavalry actor; formation holds use real formation targets. */
@@ -2444,6 +3432,8 @@ export class Game {
     const side = npc.faction === Faction.PLAYER ? 'friendly' : 'enemy'
     const plan = heavyCommandPlan(mission.templateId, side, state)
     const facing = new THREE.Vector3(0, 0, npc.faction === Faction.PLAYER === (this.careerProfile?.faction === 'viking') ? -1 : 1)
+    // An enemy rider seated in a wedge takes the order with his wedge.
+    if (side === 'enemy' && this.openingFormations?.owns(npc)) { this._commandHeavyEnemyWedges(plan.order); return }
     if (plan.kind === 'charge' || plan.kind === 'plain') { npc.setTacticalOrder(plan.order); return }
     if (plan.kind === 'march') {
       const captainId = this.heavyDeployment?.captainActorId
@@ -2468,8 +3458,8 @@ export class Game {
     else npc.setTacticalOrder(plan.order)
   }
 
-  private _persistHeavyState(notify: string): void {
-    if (!this._persistCareerBattle(true)) this._showNotify(notify, 1800)
+  private _persistHeavyState(_notify: string): void {
+    this._syncInMemoryCareerBattle()
   }
 
   private _handleHeavyEnemyDamage(event: CombatEvent): void {
@@ -2480,9 +3470,10 @@ export class Game {
     state.enemyChargeTriggered = true
     this.felineChargeUnsubscribe?.(); this.felineChargeUnsubscribe = undefined
     const targets = new Set(mission.targetActorIds)
-    for (const npc of this.npcs) if (!npc.dead && targets.has(npc.combatantId)) npc.setTacticalOrder('charge')
+    this._commandHeavyEnemyWedges('charge')
+    for (const npc of this.npcs) if (!npc.dead && targets.has(npc.combatantId) && !this.openingFormations?.owns(npc)) npc.setTacticalOrder('charge')
     this.soundManager.playCommanderCommand(this.careerProfile!.faction === 'roman' ? 'viking' : 'roman', 'charge')
-    this._persistHeavyState('敵軍已衝鋒；狀態將隨下次戰場存檔重試。')
+    this._persistHeavyState('敵軍衝鋒！')
   }
 
   /** Throttled march / formation / 20m counter-charge checks (4 Hz). */
@@ -2508,7 +3499,7 @@ export class Game {
         this.heavyGuide?.dispose(); this.heavyGuide = null
         for (const npc of this.npcs) if (!npc.dead && friendlyIds.has(npc.combatantId)) this._applyHeavyFieldOrder(npc, mission)
         this.soundManager.playCommanderCommand(this.careerProfile!.faction, 'formation')
-        this._persistHeavyState('隊形已完成；狀態將隨下次戰場存檔重試。')
+        this._persistHeavyState('隊形列好了。')
       }
       return
     }
@@ -2520,7 +3511,7 @@ export class Game {
       if (isHeavyFormationComplete(distances, this.heavyFormationElapsed)) {
         state.enemyReleased = true
         for (const npc of this.npcs) if (!npc.dead && enemyIds.has(npc.combatantId)) this._applyHeavyFieldOrder(npc, mission)
-        this._persistHeavyState('敵軍已進攻；狀態將隨下次戰場存檔重試。')
+        this._persistHeavyState('敵軍進攻！')
       }
     }
     if (state.counterChargeTriggered) return
@@ -2535,10 +3526,11 @@ export class Game {
     if (!friendly.length || !enemy.length || !shouldTriggerHeavyCounterCharge(state, heavyFrontlineDistance(friendly, enemy))) return
     state.counterChargeTriggered = true
     const chargers = spec.counterCharge === 'friendly' ? friendlyIds : enemyIds
-    for (const npc of this.npcs) if (!npc.dead && chargers.has(npc.combatantId)) npc.setTacticalOrder('charge')
+    if (spec.counterCharge === 'enemy') this._commandHeavyEnemyWedges('charge')
+    for (const npc of this.npcs) if (!npc.dead && chargers.has(npc.combatantId) && !this.openingFormations?.owns(npc)) npc.setTacticalOrder('charge')
     const side = spec.counterCharge === 'friendly' ? this.careerProfile!.faction : this.careerProfile!.faction === 'roman' ? 'viking' : 'roman'
     this.soundManager.playCommanderCommand(side, 'charge')
-    this._persistHeavyState('反衝鋒已觸發；狀態將隨下次戰場存檔重試。')
+    this._persistHeavyState('反衝鋒！')
   }
 
   private _handleFelineVanguardDamage(event: CombatEvent): void {
@@ -2559,7 +3551,7 @@ export class Game {
       const enemyFaction = next.faction === 'roman' ? 'viking' : 'roman'
       this.soundManager.playCommanderCommand(enemyFaction, 'charge')
     })) return
-    if (!this.careerStore.save(next)) this._showNotify('敵軍已衝鋒；狀態將隨下次戰場存檔重試。')
+    if (!this.careerStore.save(next)) this._showNotify('敵軍衝鋒！')
   }
 
   private _persistCareerReliefCharge(): void {
@@ -2569,7 +3561,7 @@ export class Game {
       || mission.id !== this.defenseCampaignConfig?.careerMissionId || mission.reliefPhase === 'charge') return
     const next = { ...fresh, activeOutpostMission: { ...mission, reliefPhase: 'charge' as const } }
     if (this.careerStore.save(next)) this.careerProfile = next
-    else this._showNotify('無法保存衝鋒進度；重新載入可能重播命令。')
+    else this._showNotify('衝鋒進度沒存到；重新載入後可能要再下一次令。')
   }
 
   private _personalOutpostMission() {
@@ -2648,7 +3640,7 @@ export class Game {
     const next = this.careerProfile && stageOfficialCommandOrder(this.careerProfile, participants, order, assignments,
       npc => snapshotCommandActor(npc, this.careerVeteranActorMounts.get(npc.combatantId) ?? undefined))
     if (!next) return true
-    if (!this.careerStore.save(next)) { this._showNotify('命令尚未保存，部隊維持原指揮權。'); return false }
+    if (!this.careerStore.save(next)) { this._showNotify('命令沒存到，部隊照舊聽原本的指揮。'); return false }
     this.careerProfile = next
     return true
   }
@@ -2776,6 +3768,8 @@ export class Game {
         const controlled = officialPlayerOwnsActor(mission.officialSquad, npc.combatantId)
         const restoreOrder = !mission.officialSquad?.actorIds.includes(npc.combatantId) || controlled
         if (actor) restoreCommandActor(npc, restoreOrder ? actor : { ...actor, order: undefined, formation: undefined }, this.careerVeteranActorMounts.get(npc.combatantId) ?? undefined)
+        // A saved flight is the battle as it was. A fresh eagle was only parked on its pad.
+        if (npc.mount?.isFlyingMount && !actor?.mount?.flight) npc.mount.beginDeployedFlight()
         // The persisted one-shot trigger is authoritative over an older actor checkpoint.
         // This intentionally restores Charge without replaying the voice/horn.
         if (this.felineMissionId && npc.faction === Faction.ENEMY && mission.commanderMission?.felineChargeTriggered) {
@@ -2786,7 +3780,7 @@ export class Game {
           const index = mission.officialSquad?.actorIds.indexOf(npc.combatantId) ?? -1
           if (index >= 0) npc.assignFollowTarget(this.player, index, officialFollowLocalOffset(index, npc.isMounted, Boolean(this.careerProfile?.personalSquad?.members.length)))
         }
-        if (!this.bridgeLaunch && !this.felineMissionId && !this._persistCareerBattle(true)) throw new Error('Captain Eagle actor checkpoint could not be saved')
+        if (!this.bridgeLaunch && !this.felineMissionId && !this._persistCareerBattle(true, 0, { commit: true })) throw new Error('Captain Eagle actor checkpoint could not be saved')
       })
     }
     if ((this.bridgeLaunch || this.felineMissionId) && restoreOrphans) for (const orphan of (this.bridgeLaunch
@@ -2808,7 +3802,7 @@ export class Game {
       })
     }
     batch.seal(() => {
-      if (!this.bridgeLaunch && !this.felineMissionId && !this._persistCareerBattle(true)) throw new Error('Career field deployment could not be saved')
+      if (!this.bridgeLaunch && !this.felineMissionId && !this._persistCareerBattle(true, 0, { commit: true })) throw new Error('Career field deployment could not be saved')
     })
   }
 
@@ -2915,22 +3909,38 @@ export class Game {
     return saved
   }
 
-  private _persistCareerBattle(force = false, dt = 0): boolean {
+  private _syncInMemoryCareerBattle(): void {
+    if (!this.careerBattleCheckpoint || !this.careerProfile) return
+    const mission = this._buildCareerBattleCheckpoint()
+    if (!mission) return
+    const next = cloneCareerProfile(this.careerProfile)
+    next.activeMission = mission
+    this.careerProfile = next
+  }
+
+  private _persistCareerBattle(force = false, dt = 0, options: { commit?: boolean; manual?: boolean } = {}): boolean {
     if (this.initializing || this.spawningStopped || !this.careerBattleCheckpoint || !this.careerProfile) return !this.careerBattleCheckpoint
     this.careerBattleCheckpoint.advance(dt)
     return this.careerBattleCheckpoint.persist(() => this._buildCareerBattleCheckpoint() ?? this.careerProfile!.activeMission!,
-      { immediate: force, periodic: true }) || !force
+      { immediate: force || Boolean(options.manual), periodic: true, force: Boolean(options.commit), manual: Boolean(options.manual) }) || (!force && !options.manual)
   }
 
-  /** Publish each deployment phase before allowing its spawn/combat side effects. */
-  private _saveBridgeDeployment(state: BridgeBattleDeployment): boolean {
-    return this.careerBattleCheckpoint!.persist(() => {
+  /** Publish each deployment phase in memory, or commit to disk when `persistToStore` is set (initial launch). */
+  private _saveBridgeDeployment(state: BridgeBattleDeployment, persistToStore = true): boolean {
+    const buildMission = () => {
       const mission = this._buildCareerBattleCheckpoint()!
       mission.bridgeDeployment = { ...state }
       mission.commanderMission!.deploymentComplete = state.phase === 'assault' && this.fieldRosterBatch?.ready === true
       mission.phase = state.phase === 'assault' ? 'ENGAGING' : 'ASSEMBLING'
       return mission
-    }, { immediate: true })
+    }
+    if (!persistToStore && this.careerProfile) {
+      const next = cloneCareerProfile(this.careerProfile)
+      next.activeMission = buildMission()
+      this.careerProfile = next
+      return true
+    }
+    return this.careerBattleCheckpoint!.persist(buildMission, { immediate: true, force: true })
   }
 
   private _restoreFieldBattlePlayer(): void {
@@ -2998,6 +4008,7 @@ export class Game {
     if (this.bridgeRuntime) {
       const runtime = this.bridgeRuntime
       runtime.observe(mission, this.npcs)
+      this.lastFieldHud = { kind: 'bridgehead', enemyAlive: runtime.enemyAlive, deployment: { ...runtime.deployment } }
       this.fieldBattleHud?.updateBridgehead(runtime.enemyAlive, runtime.deployment)
       if (this.fieldResultPending) return
       if (mission.result) {
@@ -3008,16 +4019,16 @@ export class Game {
       this.bridgeDeploymentRetrySeconds = Math.max(0, this.bridgeDeploymentRetrySeconds - dt)
       if (this.bridgeDeploymentRetrySeconds === 0) {
         if (runtime.deployment.phase === 'preparing' && runtime.deployment.preparationRemainingSeconds === 0) {
-          if (runtime.beginEnemyDeployment(state => this._saveBridgeDeployment(state))) {
+          if (runtime.beginEnemyDeployment(state => this._saveBridgeDeployment(state, false))) {
             this._queueFieldBattleRoster(createCareerBridgeSpawnPlan(this.careerProfile!, 'attackers'), false)
           } else {
             this.bridgeDeploymentRetrySeconds = 1
-            this._showNotify('準備完成，等待存檔成功後敵軍才會出現', 1500)
+            this._showNotify('準備完成，存好檔後敵軍就會出現', 1500)
           }
         } else if (runtime.deployment.phase === 'spawning' && this.fieldRosterBatch?.ready) {
-          if (!runtime.completeEnemyDeployment(this.fieldRosterBatch.ready, state => this._saveBridgeDeployment(state))) {
+          if (!runtime.completeEnemyDeployment(this.fieldRosterBatch.ready, state => this._saveBridgeDeployment(state, false))) {
             this.bridgeDeploymentRetrySeconds = 1
-            this._showNotify('敵軍部署完成，正在重試儲存戰場', 1500)
+            this._showNotify('敵軍已到，正在存檔', 1500)
           }
         }
       }
@@ -3028,20 +4039,45 @@ export class Game {
       return
     }
     // Heavy-cavalry and migrated field battles are decided by the whole friendly force, never by the player alone.
-    const officialIds = new Set(isCareerHeavyFieldBattle(mission) || isMigratedCareerFieldMission(mission)
-      ? mission.friendlyActorIds : mission.officialSquad?.actorIds)
-    const enemyIds = new Set(mission.targetActorIds)
-    const officialAlive = this.npcs.filter(npc => !npc.dead && officialIds.has(npc.combatantId)).length
-    const enemyAlive = this.npcs.filter(npc => !npc.dead && enemyIds.has(npc.combatantId)).length
+    const officialIds = this._careerOfficialIds
+    officialIds.clear()
+    for (const id of (isCareerHeavyFieldBattle(mission) || isMigratedCareerFieldMission(mission)
+      ? mission.friendlyActorIds : mission.officialSquad?.actorIds) ?? []) officialIds.add(id)
+    const enemyIds = this._careerEnemyIds
+    enemyIds.clear()
+    for (const id of mission.targetActorIds) enemyIds.add(id)
+    let officialAlive = 0, enemyAlive = 0, eagleOfficialPower = 0, eagleEnemyPower = 0
+    const isEagleBattle = mission.kind === 'captain-eagle-battle'
+    for (const npc of this.npcs) {
+      if (officialIds.has(npc.combatantId)) {
+        if (!npc.dead) officialAlive++
+        if (isEagleBattle && hasAerialCombatPower(npc)) eagleOfficialPower++
+      }
+      if (enemyIds.has(npc.combatantId)) {
+        if (!npc.dead) enemyAlive++
+        if (isEagleBattle && hasAerialCombatPower(npc)) eagleEnemyPower++
+      }
+    }
     const pending = this.fieldRosterBatch?.pending ?? 0
     const ready = this.fieldRosterBatch?.ready === true && (!this.personalSquad || this.personalSquad.ready)
     const roster = this._careerCommandHudRoster()
     const officialCounts = roster && countArmyHudRoster(roster, 'squad:1')
     const personalCounts = roster && countArmyHudRoster(roster, 'squad:personal')
-    this.fieldBattleHud?.update(ready, this.felineMissionId ? officialAlive : officialCounts?.alive ?? officialAlive,
-      personalCounts?.alive ?? this.personalSquad?.aliveCombatants ?? 0, enemyAlive,
-      pending + (personalCounts?.pending ?? 0),
-      !this.felineMissionId && officialCounts && personalCounts ? { official: officialCounts, personal: personalCounts } : undefined)
+    const officialHudAlive = this.felineMissionId ? officialAlive : officialCounts?.alive ?? officialAlive
+    const privateHudAlive = personalCounts?.alive ?? this.personalSquad?.aliveCombatants ?? 0
+    const pendingTotal = pending + (personalCounts?.pending ?? 0)
+    const hudCounts = !this.felineMissionId && officialCounts && personalCounts
+      ? { official: officialCounts, personal: personalCounts } : undefined
+    this.lastFieldHud = {
+      kind: 'field',
+      ready,
+      officialAlive: officialHudAlive,
+      privateAlive: privateHudAlive,
+      enemyAlive,
+      pending: pendingTotal,
+      ...(hudCounts ? { counts: hudCounts } : {}),
+    }
+    this.fieldBattleHud?.update(ready, officialHudAlive, privateHudAlive, enemyAlive, pendingTotal, hudCounts)
     if (!ready) return
     if (this.fieldResultPending) return
     if (mission.result) {
@@ -3049,7 +4085,7 @@ export class Game {
       return
     }
     if (mission.phase !== 'ENGAGING') {
-      if (!this._persistCareerBattle(true)) return
+      this._syncInMemoryCareerBattle()
       for (const npc of this.npcs) if (!npc.dead && Game._isMissionRosterActor(npc) && !officialPlayerOwnsActor(mission.officialSquad, npc.combatantId)) {
         if (this.felineMissionId && isCareerHeavyFieldBattle(mission)) this._applyHeavyFieldOrder(npc, mission)
         else npc.setTacticalOrder(this.felineMissionId
@@ -3060,11 +4096,15 @@ export class Game {
     if (mission.kind === 'captain-eagle-battle') {
       // Eagle Battle is decided by aerial combat power only: ground riders and riders whose eagle is gone do not count.
       const personalActors = this.personalSquad?.actors ?? []
-      const personalPending = Math.max(0, (this.personalSquad?.aliveCombatants ?? 0) - personalActors.filter(npc => !npc.dead).length)
+      let personalAliveCount = 0, personalAerialCount = 0
+      for (const npc of personalActors) {
+        if (!npc.dead) personalAliveCount++
+        if (hasAerialCombatPower(npc)) personalAerialCount++
+      }
+      const personalPending = Math.max(0, (this.personalSquad?.aliveCombatants ?? 0) - personalAliveCount)
       const outcome = resolveCaptainEagleBattleOutcome(
-        this.npcs.filter(npc => enemyIds.has(npc.combatantId)).filter(hasAerialCombatPower).length,
-        this.npcs.filter(npc => officialIds.has(npc.combatantId)).filter(hasAerialCombatPower).length
-          + personalActors.filter(hasAerialCombatPower).length + personalPending
+        eagleEnemyPower,
+        eagleOfficialPower + personalAerialCount + personalPending
           + (hasPlayerAerialCombatPower(this.player) ? 1 : 0))
       if (outcome) this._showFieldBattleResult(outcome)
     } else if (enemyAlive === 0) this._showFieldBattleResult('victory')
@@ -3081,10 +4121,10 @@ export class Game {
     const claim = settleCareerBattleResult({
       store: this.careerStore,
       flushSkills: () => this._flushCareerSkillProgression(),
-      persistBattle: () => this._persistCareerBattle(true),
+      persistBattle: () => this._persistCareerBattle(true, 0, { commit: true }),
       claim: fresh => {
         const claimed = this.bridgeLaunch ? commitCareerBridgeBattleResult(this.careerStore, this.fieldMissionId!, stats)
-          : claimCareerFieldResult(fresh, this.fieldMissionId!, outcome, stats.player, stats.meritPlayer ?? stats.player, this.npcs.find(npc => npc.faction === Faction.ENEMY)?.characterFaction)
+          : claimCareerFieldResult(fresh, this.fieldMissionId!, outcome, stats.player, stats.meritPlayer ?? stats.player, this.npcs.find(npc => npc.faction === Faction.ENEMY)?.characterFaction, stats.personalSkillXp)
         return claimed && { profile: claimed.profile, durable: !!this.bridgeLaunch }
       },
     })
@@ -3093,8 +4133,22 @@ export class Game {
     this.fieldResultPending = undefined
     const mission = claim.profile.activeMission!
     const prison = mission.prisonBreak
-    this.fieldBattleHud?.showResult(outcome, mission.result!.merit.total, stats, () => this._returnToCareerTown(),
-      outcome === 'failure' && mission.id === this.fieldMissionId && prison?.stage === 'captured' ? prisonGuardCount(prison) : undefined)
+    const captureGuardCount = outcome === 'failure' && mission.id === this.fieldMissionId && prison?.stage === 'captured'
+      ? prisonGuardCount(prison) : undefined
+    if (this.gameRelayHost) {
+      const raw = gameStorage().getItem(CAREER_STORAGE_KEY)
+      const resultPayload: GameRelayResult = {
+        kind: 'field',
+        outcome,
+        merit: mission.result!.merit.total,
+        stats,
+        ...(captureGuardCount !== undefined ? { captureGuardCount } : {}),
+      }
+      if (raw) this.gameRelayHost.publishSave(raw, 'settlement', { result: resultPayload })
+      else this.gameRelayHost.publishResult(resultPayload)
+      return
+    }
+    this.fieldBattleHud?.showResult(outcome, mission.result!.merit.total, stats, () => this._returnToCareerTown(), captureGuardCount)
   }
 
   private _identifyPersonalOutpostWave(plan: BattleSpawnPlan, wave: 'initial' | 'attackers' | 'reinforcement'): void {
@@ -3310,10 +4364,21 @@ export class Game {
     restoreCareerAerialState(this.player, this.startingHorse, this.careerProfile?.playerAerialState, `outpost:${this.defenseCampaignConfig?.careerMissionId}`)
   }
 
-  private _persistPersonalOutpost(force = false, dt = 0): boolean {
+  private _hasActiveCareerMission(): boolean {
+    if (this.trainingGround || this.isModelStudio) return false
+    if (this.gameRelayGuest) {
+      return Boolean(this.careerProfile && !this.relayCareerResultShown
+        && (this.defenseCampaignConfig?.careerMissionId || this.fieldMissionId))
+    }
+    return Boolean(!this.coopGuest
+      && (this.careerBattleCheckpoint || this.veteranOutpostCheckpoint || this.defenseCampaignConfig?.careerMissionId))
+  }
+
+  private _persistPersonalOutpost(force = false, dt = 0, allowCareerCommit = false): boolean {
     if (this.initializing || this.spawningStopped) return true
-    if (this.careerBattleCheckpoint) return this._persistCareerBattle(force, dt)
+    if (this.careerBattleCheckpoint) return this._persistCareerBattle(force, dt, { commit: allowCareerCommit })
     if (!this.careerProfile || !this.defenseCampaignConfig?.careerMissionId) return true
+    if (this._hasActiveCareerMission() && !allowCareerCommit) return true
     const personal = this.personalSquad?.checkpoint()
     this.personalCheckpointElapsed += dt
     const critical = JSON.stringify([personal?.state, this.player.dead, this.player.isFalling, this.player.currentMount?.dead, this.campaignSpawnWave,
@@ -3323,7 +4388,7 @@ export class Game {
       })])
     if (!force && this.personalCheckpointElapsed < 5 && critical === this.personalCriticalState) return true
     if (this.defenseCampaignConfig?.careerVeteranOutpost || this.defenseCampaignConfig?.careerCommanderOutpost) {
-      const saved = this._persistCareerVeteranOutpostCheckpoint({ immediate: true })
+      const saved = this._persistCareerVeteranOutpostCheckpoint({ immediate: true, force: allowCareerCommit })
       if (saved) { this.personalCheckpointElapsed = 0; this.personalCriticalState = critical }
       return saved
     }
@@ -3367,7 +4432,7 @@ export class Game {
   private _campaignFactionAlive(faction: 'roman' | 'viking'): number {
     let alive = 0
     for (const npc of this.npcs) {
-      if (!npc.dead && npc.combatOwnership !== 'player-personal' && npc.characterFaction === faction) alive++
+      if (!npc.dead && !npc.coopPuppet && npc.combatOwnership !== 'player-personal' && npc.characterFaction === faction) alive++
     }
     return alive
   }
@@ -3720,6 +4785,15 @@ export class Game {
 
   private _persistCareerVeteranOutpostCheckpoint(reason: CareerMissionCheckpointReason = { immediate: true }): boolean {
     if (this.initializing || this.spawningStopped || !this.veteranOutpostCheckpoint || !this.careerProfile) return false
+    if (!this.veteranOutpostCheckpoint.autoSave && !reason.force && !reason.manual) {
+      const mission = this._buildCareerVeteranOutpostCheckpoint()
+      if (mission) {
+        const next = cloneCareerProfile(this.careerProfile)
+        next.activeMission = mission
+        this.careerProfile = next
+      }
+      return true
+    }
     return this.veteranOutpostCheckpoint.persist(
       () => this._buildCareerVeteranOutpostCheckpoint() ?? this.careerProfile!.activeMission!,
       reason,
@@ -3848,9 +4922,9 @@ export class Game {
       const claim = settleCareerBattleResult({
         store: this.careerStore,
         flushSkills: () => this._flushCareerSkillProgression(),
-        persistBattle: () => careerMissionOutpost ? this._persistCareerVeteranOutpostCheckpoint({ immediate: true }) : this._persistPersonalOutpost(true),
+        persistBattle: () => careerMissionOutpost ? this._persistCareerVeteranOutpostCheckpoint({ immediate: true, force: true }) : this._persistPersonalOutpost(true, 0, true),
         claim: fresh => careerMissionOutpost || this.careerBattleCheckpoint
-          ? claimCareerMission(fresh, campaign.careerMissionId!, result === 'victory' ? 'victory' : 'failure', stats.player, stats.meritPlayer)
+          ? claimCareerMission(fresh, campaign.careerMissionId!, result === 'victory' ? 'victory' : 'failure', stats.player, stats.meritPlayer, stats.personalSkillXp)
           : claimCareerOutpost(fresh, campaign.careerMissionId!, result, stats),
       })
       if (claim.status !== 'saved') { this._showCareerOutpostSaveRetry(result); return }
@@ -3860,6 +4934,37 @@ export class Game {
         : claim.profile.outpostBattleRecords?.find(record => record.id === campaign.careerMissionId)?.merit.total ?? 0
     }
     if (this.defenseCampaignRuntime?.getSnapshot().battleFinished) this.careerOutpostDefenseGuide?.hide()
+    if (this.gameRelayHost) {
+      if (campaign?.careerMissionId) {
+        const raw = gameStorage().getItem(CAREER_STORAGE_KEY)
+        const resultPayload: GameRelayResult = {
+          kind: 'campaign',
+          outcome: result,
+          allowObserve,
+          stats,
+          showSquadStats: campaign.commandGrouping === 'squad',
+          careerMeritAwarded: this.careerMeritAwarded,
+        }
+        if (raw) this.gameRelayHost.publishSave(raw, 'settlement', { result: resultPayload })
+        else this.gameRelayHost.publishResult(resultPayload)
+        return
+      }
+      let campaignProgressRaw: string | undefined
+      if (result === 'victory' && campaign && !campaign.careerMissionId) {
+        try {
+          campaignProgressRaw = localStorage.getItem(DEFENSE_CAMPAIGN_PROGRESS_STORAGE_KEY) ?? undefined
+        } catch { /* ignore */ }
+      }
+      this.gameRelayHost.publishResult({
+        kind: 'campaign',
+        outcome: result,
+        allowObserve,
+        stats,
+        showSquadStats: campaign?.commandGrouping === 'squad',
+        ...(campaignProgressRaw ? { campaignProgressRaw } : {}),
+      })
+      return
+    }
     this.defenseCampaignHud.showResult(
       result,
       () => {
@@ -3877,18 +4982,18 @@ export class Game {
     if (document.pointerLockElement) document.exitPointerLock()
     const modal = document.createElement('div'); modal.id = 'campaign-result-modal'
     const card = document.createElement('div'); card.className = 'campaign-result-card'
-    const message = document.createElement('p'); message.textContent = 'Career 結算尚未保存，請重試。'
+    const message = document.createElement('p'); message.textContent = '戰果還沒存好，請再試一次。'
     const retry = document.createElement('button'); retry.textContent = '重試保存軍功'
     retry.onclick = () => { modal.remove(); this._showDefenseCampaignResult(result) }
     card.append(message, retry); modal.append(card); document.body.append(modal)
   }
 
   private _returnToCareerTown(): void {
-    if (!this._flushCareerSkillProgression()) { this._showNotify('無法保存技能進度，請重試'); return }
+    if (!this._flushCareerSkillProgression()) { this._showNotify('熟練度沒存好，請再試一次'); return }
     const profile = this.careerStore.loadChecked().profile
     if (profile?.activeMission?.prisonBreak?.stage === 'captured') {
       const captured = beginPrisonBreak(profile, this.fieldMissionId ?? undefined)
-      if (!captured || !this.careerStore.save(captured)) { this._showNotify('無法保存被俘狀態，請重試'); return }
+      if (!captured || !this.careerStore.save(captured)) { this._showNotify('被俘的狀態沒存好，請再試一次'); return }
       // Do not run ordinary mission-return cleanup over the capture capability or its troop snapshots.
       this.careerProfile = captured
       this._disposeCareerOutpostBattleActors()
@@ -3898,6 +5003,7 @@ export class Game {
       sessionStorage.removeItem('sagaburst_campaign_config_v2')
       sessionStorage.removeItem('sagaburst_battle_config_v2')
       sessionStorage.setItem(TOWN_ENTRY_KEY, '1')
+      if (this.coopHost) { this.coopHost.dispose(false); this.coopHost = undefined }
       window.location.href = window.location.pathname
       return
     }
@@ -3914,7 +5020,7 @@ export class Game {
     const returned = next && refitTownCommandForSceneChange(next)
     const recovered = returned && completed ? stageMissionReturnRebuild(returned, townRoster().map(spec => ({ spec })),
       profile.activeMission?.personalSquad ?? profile.activeOutpostMission?.personalSquad ?? returned.personalSquadRuntime) : returned
-    if (!recovered || !this.careerStore.save(recovered)) { this._showNotify('無法保存返回狀態，請重試'); return }
+    if (!recovered || !this.careerStore.save(recovered)) { this._showNotify('回城狀態沒存好，請再試一次'); return }
     this.careerProfile = recovered
     this.personalSquad?.endMission(true)
     this._disposeCareerOutpostBattleActors()
@@ -3934,6 +5040,12 @@ export class Game {
 
   private _disposeCareerOutpostBattleActors(): void {
     resetTerrainScenePolicy()
+    if (this.obstacles?.length) setObstaclePathQuerySource(this.obstacles, false)
+    if (this.scene) {
+      ProjectileInstanceBatch.dispose(this.scene)
+      this.lod2EquipmentBatcher?.dispose()
+      this.lod2EquipmentBatcher = null
+    }
     this.compass?.dispose()
     this.compass = undefined
     this.commandSelectionMarker?.dispose()
@@ -3944,6 +5056,7 @@ export class Game {
     for (const batch of this.spawnBatches) batch.cancel()
     this.personalSquad?.cleanup()
     this.campaignSiegeAssault?.dispose()
+    this.openingFormations?.clear(); this.openingFormations = undefined; this.sweepWedgeKeys = []; this.heavyEnemyWedgeKeys = []; this.heavyEnemyWedgeOrder = null
     for (const npc of this.npcs) { this._aimTargetRegistry?.unregisterNpc?.(npc); npc.dispose() }
     for (const mount of this.mounts) { this._aimTargetRegistry?.unregisterMount?.(mount); mount.dispose() }
     this.battleStats?.dispose?.()
@@ -3964,6 +5077,7 @@ export class Game {
   private _returnToNextDefenseCampaignSetup(): void {
     const campaign = this.defenseCampaignConfig
     if (!campaign || campaign.stageId >= 9) return
+    if (this.gameRelayGuest) this._cleanupWorkerBattleBeforeNavigate()
 
     if (document.pointerLockElement) {
       document.exitPointerLock()
@@ -3988,6 +5102,7 @@ export class Game {
   }
 
   private _returnToHome(): void {
+    if (this.gameRelayGuest) this._cleanupWorkerBattleBeforeNavigate()
     if (document.pointerLockElement) {
       document.exitPointerLock()
     }
@@ -4046,12 +5161,10 @@ export class Game {
         this._commanderOutpostSquadCounts())
       const pending = this.commanderOutpostDeploymentBatch?.pending ?? this.commanderOutpostDeploymentTotal
       hud.updateDeploymentProgress(this.commanderOutpostDeploymentTotal - pending, this.commanderOutpostDeploymentTotal)
-      this.veteranOutpostCheckpoint?.advance(dt)
-      this._persistCareerVeteranOutpostCheckpoint({ immediate: false, periodic: true })
       return
     }
     if (commanderOutpost && !this.commanderOutpostDeploymentCheckpointed) {
-      this.commanderOutpostDeploymentCheckpointed = this._persistCareerVeteranOutpostCheckpoint({ immediate: true })
+      this.commanderOutpostDeploymentCheckpointed = this._persistCareerVeteranOutpostCheckpoint({ immediate: true, force: true })
       // The 60-second preparation clock starts only after the fully registered
       // official/private roster has an authoritative recovery checkpoint.
       if (!this.commanderOutpostDeploymentCheckpointed) {
@@ -4168,8 +5281,6 @@ export class Game {
         this.careerOutpostDefenseGuide.updateOutpostDefense(phase, this.player.position, yaw, rallyPoint, enemySideAlive)
       }
     }
-    this.veteranOutpostCheckpoint?.advance(dt)
-    this._persistCareerVeteranOutpostCheckpoint({ immediate: false, periodic: true })
   }
 
   // ── Pointer Lock ──
@@ -4183,10 +5294,10 @@ export class Game {
             ? '點擊繼續觀戰 ｜ CLICK TO RESUME SPECTATING'
             : '點擊進入觀戰 ｜ CLICK TO START SPECTATING'
         } else {
-          promptEl.textContent = '💀 你已陣亡 — 點擊繼續觀戰 ｜ CLICK TO RESUME SPECTATING'
+          promptEl.textContent = '💀 你倒下了 — 點一下繼續觀戰'
         }
         if (subEl) {
-          subEl.textContent = '(按 ESC 暫停 / 釋放游標 ｜ 自由觀戰模式)'
+          subEl.textContent = '（Esc 暫停 ｜ 自由觀戰）'
         }
       } else {
         promptEl.textContent = isResume ? '點擊繼續戰鬥 ｜ CLICK TO RESUME' : '點擊進入戰鬥 ｜ CLICK TO ENTER BATTLE'
@@ -4199,7 +5310,7 @@ export class Game {
 
   private _showDeathBanner(): void {
     if (!this.deathBanner) return
-    this.deathBanner.textContent = '💀 你已陣亡 — 自由觀戰模式'
+    this.deathBanner.textContent = '💀 你倒下了 — 觀戰中'
     this.deathBanner.classList.add('visible')
     if (this.deathBannerTimer !== null) clearTimeout(this.deathBannerTimer)
     this.deathBannerTimer = window.setTimeout(() => {
@@ -4230,11 +5341,8 @@ export class Game {
     this.renderer.domElement.addEventListener('click', unlockAudio, { signal: this.sceneListeners.signal })
     window.addEventListener('pointerdown', unlockAudio, { once: true, signal: this.sceneListeners.signal })
 
-    if (this.isModelStudio || isNoLock) {
-      this.lockOverlay.style.display = 'none'
-      this.lockOverlay.classList.add('hidden')
-    } else if (document.pointerLockElement) {
-      // If pointer lock was already acquired from user gesture, enter directly without overlay
+    if (!showsEntryLockOverlay({ noLock: isNoLock, modelStudio: this.isModelStudio, locked: Boolean(document.pointerLockElement), workerBattle: isWorkerBattleActive() })) {
+      // Already locked by the click that chose the battle, or a worker battle whose first click on the field locks it.
       this.lockOverlay.style.display = 'none'
       this.lockOverlay.classList.add('hidden')
     } else {
@@ -4243,6 +5351,14 @@ export class Game {
       this.lockOverlay.classList.remove('hidden')
     }
 
+    // Esc in a plain battle releases the cursor onto this overlay; it carries the presentation switches.
+    const overlaySettings = document.getElementById('lock-overlay-settings')
+    if (overlaySettings) {
+      overlaySettings.replaceChildren()
+      appendCombatPresentationToggles(overlaySettings, 'lock-overlay-setting', this.sceneListeners.signal)
+      // A switch flips a setting; it must not also resume the battle.
+      overlaySettings.addEventListener('click', event => event.stopPropagation(), { signal: this.sceneListeners.signal })
+    }
     this.lockOverlay.addEventListener('click', () => {
       if (!this.equipmentUI?.visible) {
         this.lockOverlay.style.display = 'none'
@@ -4256,13 +5372,24 @@ export class Game {
       }
     }, { signal: this.sceneListeners.signal })
     document.addEventListener('pointerlockchange', () => {
+      const locked = Boolean(document.pointerLockElement)
+      const released = this.careerPointerWasLocked && !locked
+      this.careerPointerWasLocked = locked
+      if (document.pointerLockElement && this.relayStartPrompt) {
+        this.relayStartPrompt.remove()
+        this.relayStartPrompt = null
+        this.gameRelayGuest?.beginBattle()
+      }
       if (document.pointerLockElement || isNoLock || this.isModelStudio) {
         this.lockOverlay.style.display = 'none'
         this.lockOverlay.classList.add('hidden')
         this._scheduleHintHide()
         this._consumePendingDeathBanner()
       } else {
-        if (!this.equipmentUI?.visible) {
+        if (released && !this.equipmentUI?.visible && !this.careerPausePanel
+          && this._careerPauseMenuAvailable()) {
+          this._openCareerPauseMenu()
+        } else if (!this.equipmentUI?.visible && !this.careerPausePanel) {
           this._updateLockOverlayPrompt(true)
           this.lockOverlay.style.display = 'flex'
           this.lockOverlay.classList.remove('hidden')
@@ -4286,8 +5413,12 @@ export class Game {
     const gate = this.previewCampaignGate
     if (!gate || this.player.dead || this.controlMode === 'spectator'
       || this.equipmentUI.visible) return
+    if (this.gameRelayGuest) {
+      this.gameRelayGuest.toggleGate()
+      return
+    }
     if (this.defenseCampaignConfig && !this.campaignAttackersStarted) {
-      this._showNotify('🚪 部署中：敵軍開始進場後可按 G 開門')
+      this._showNotify('🚪 敵軍進場後，才能按 G 開門')
       return
     }
     if (gate.state === 'destroyed') {
@@ -4307,6 +5438,10 @@ export class Game {
     this._showNotify(!changed && occupied
       ? '🚪 門口有人或馬，無法關門'
       : gate.state === 'open' ? '🚪 營門已開啟 · G 關門' : '🚪 營門已關閉 · G 開門')
+    if (changed && this.gameRelayHost) {
+      this.coopHost?.flushSiegeNow()
+      this.gameRelayHost.requestReportNow()
+    }
   }
 
   // ── Keyboard Shortcuts ──
@@ -4327,7 +5462,7 @@ export class Game {
   }
 
   private _isCareerCommandFinished(): boolean {
-    return Boolean(this.fieldResultPending || this.careerProfile?.activeMission?.result
+    return Boolean(this.relayCareerResultShown || this.fieldResultPending || this.careerProfile?.activeMission?.result
       || this.defenseCampaignConfig?.careerMissionId && this.defenseCampaignRuntime?.getSnapshot().battleFinished)
   }
 
@@ -4335,7 +5470,7 @@ export class Game {
   private _updateCommandSelectionMarker(dt: number): void {
     this.commandSelectionMarker?.update(
       !this.isModelStudio && !this.player.dead && this.controlMode === 'player'
-        && !this._isCareerCommandFinished() && !this.equipmentUI.visible && !this.trainingUI?.paused,
+        && !this._isCareerCommandFinished() && !this.equipmentUI.visible && !this.trainingUI?.paused && !this.careerPausePanel,
       this.camera, dt)
   }
 
@@ -4343,19 +5478,136 @@ export class Game {
     const careerEnded = this._isCareerCommandFinished()
     this.interactionInputCaptured = false
     if (this.player.dead || this.controlMode !== 'player' || careerEnded) this.armyCommandUI?.setEnabled(false)
-    if (this.equipmentUI.visible) {
+    if (this.equipmentUI.visible || this.careerPausePanel) {
       this.input.clear()
       this.player.clearTownAction()
       return
     }
     if (!this.isModelStudio && !this.player.dead && this.controlMode === 'player' && !careerEnded) {
       this.interactionInputCaptured = this.armyCommandController.update()
-      if (this.interactionInputCaptured) this.player.clearTownAction()
+      if (this.interactionInputCaptured) {
+        if (this.simulatedView) this.simulatedView.cancelAction()
+        else this.player.clearTownAction()
+      }
     }
   }
 
+  /** A co-op guest can always pause to leave the room, whatever the host's mission state. */
+  private _careerPauseMenuAvailable(): boolean {
+    return Boolean(this.coopGuest && !this.gameRelayGuest) || this._hasActiveCareerMission() && !this._isCareerCommandFinished()
+  }
+
+  private _openCareerPauseMenu(message?: string): void {
+    if (!this._careerPauseMenuAvailable() || this.equipmentUI.visible) return
+    this.careerPausePanel?.remove()
+    this.input.clear()
+    this._clearPickupFocus()
+    this.player.clearTownAction()
+    this.armyCommandUI?.setEnabled(false)
+    this.lockOverlay.style.display = 'none'
+    this.lockOverlay.classList.add('hidden')
+    if (document.pointerLockElement) document.exitPointerLock()
+    const panel = document.createElement('section')
+    panel.id = 'career-mission-pause-panel'
+    panel.className = 'town-panel'
+    panel.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:10002;min-width:340px;max-width:540px;background:#1b1712f0;color:#f2eadb;border:1px solid #8a6f45;border-radius:10px;padding:20px 22px;font:15px/1.6 system-ui;white-space:pre-line'
+    const heading = document.createElement('h2'); heading.textContent = '生涯模式 · 暫停'; heading.style.margin = '0 0 10px'
+    const body = document.createElement('p')
+    body.textContent = message ?? '按 S 存檔。不存就離開，下次會從任務開頭重來。'
+    const addButton = (label: string, action: () => void): void => {
+      const btn = document.createElement('button')
+      btn.className = 'town-button'; btn.textContent = label; btn.style.marginRight = '8px'; btn.onclick = action
+      panel.append(btn)
+    }
+    panel.append(heading, body)
+    addButton('繼續遊戲', () => this._closeCareerPauseMenu())
+    if (this.coopGuest && !this.gameRelayGuest) {
+      // The mission is the host's: a guest neither saves it nor reloads into it, it leaves the room.
+      body.textContent = message ?? '你在主機的任務裡，進度由主機存。'
+      addButton('離開房間', () => { this._closeCareerPauseMenu(false); void leaveCoopGuestRoom() })
+    } else {
+      addButton('存檔 (S)', () => this._saveCareerMissionManually())
+      addButton('返回主選單（不存檔）', () => this._returnToMainMenuWithoutSave())
+    }
+    appendCombatPresentationToggles(panel, 'town-button')
+    document.body.append(panel)
+    this.careerPausePanel = panel
+  }
+
+  private _closeCareerPauseMenu(restoreLock = true): void {
+    if (!this.careerPausePanel) return
+    this.careerPausePanel.remove()
+    this.careerPausePanel = null
+    this.input.clear()
+    this.player.clearTownAction()
+    if (!this._isCareerCommandFinished() && !this.player.dead && this.controlMode === 'player') {
+      this.armyCommandUI?.setEnabled(true)
+    }
+    if (restoreLock && !window.location.search.includes('nolock') && !this.trainingUI?.paused && !this.equipmentUI.visible) {
+      this.input.requestPointerLock()
+    }
+  }
+
+  private _saveCareerMissionManually(): void {
+    if (!this.careerPausePanel || !this._hasActiveCareerMission() || this._isCareerCommandFinished()) return
+    if (this.gameRelayGuest) {
+      this.gameRelayGuest.requestSave()
+      return
+    }
+    if (this.coopGuest) return
+    const skillsOk = this._flushCareerSkillProgression()
+    let missionOk = true
+    if (this.careerBattleCheckpoint) {
+      missionOk = this._persistCareerBattle(true, 0, { commit: true, manual: true })
+    } else if (this.veteranOutpostCheckpoint) {
+      missionOk = this._persistCareerVeteranOutpostCheckpoint({ immediate: true, manual: true })
+    } else if (this.defenseCampaignConfig?.careerMissionId) {
+      missionOk = this._persistPersonalOutpost(true, 0, true)
+    }
+    this._openCareerPauseMenu(skillsOk && missionOk ? '存好了。' : '存檔失敗。檢查一下瀏覽器空間，再按 S 試一次。')
+  }
+
+  private _returnToMainMenuWithoutSave(): void {
+    this._closeCareerPauseMenu(false)
+    if (this.gameRelayGuest) this._cleanupWorkerBattleBeforeNavigate()
+    this.careerSkillSave.cancel()
+    this._disposeCareerOutpostBattleActors()
+    window.removeEventListener('pagehide', this.flushVeteranOutpostOnPageHide)
+    window.removeEventListener('pagehide', this.flushCareerSkillsOnPageHide)
+    window.removeEventListener('pagehide', this.flushPersonalOutpostOnPageHide)
+    window.removeEventListener('pagehide', this.flushCareerBattleOnPageHide)
+    try {
+      sessionStorage.removeItem(CAREER_OUTPOST_SESSION_KEY)
+      sessionStorage.removeItem(TOWN_ENTRY_KEY)
+      sessionStorage.removeItem('sagaburst_campaign_config_v2')
+      sessionStorage.removeItem('sagaburst_battle_config_v2')
+    } catch (error) {
+      console.warn('Failed to clear Career launch session state:', error)
+    }
+    // Co-op host leaving Career: every guest is told the mission ended instead of waiting in it.
+    if (this.coopHost) { this.coopHost.dispose(); this.coopHost = undefined }
+    window.location.href = window.location.pathname
+  }
+
   private _setupShortcuts(): void {
+    this.renderer.domElement.addEventListener('click', () => {
+      if (this.photoMode && !window.location.search.includes('nolock')) this.input.requestPointerLock(this.renderer.domElement)
+    }, { signal: this.sceneListeners.signal })
     window.addEventListener('keydown', (e) => {
+      if (this.careerPausePanel) {
+        if (!e.repeat && e.code === 'KeyS') { e.preventDefault(); this._saveCareerMissionManually(); return }
+        if (!e.repeat && e.code === 'Escape') { e.preventDefault(); this._closeCareerPauseMenu(); return }
+        return
+      }
+      if (this.photoMode) {
+        if (!e.repeat && (e.code === 'KeyP' || e.code === 'Escape')) { e.preventDefault(); this._setPhotoMode(false) }
+        return
+      }
+      if (e.code === 'KeyP' && !e.repeat) {
+        e.preventDefault()
+        this._setPhotoMode(true)
+        return
+      }
       if (this.previewCampaignGate && e.code === 'KeyG'
         && (this.defenseCampaignConfig || import.meta.env.DEV)) {
         e.preventDefault()
@@ -4363,6 +5615,13 @@ export class Game {
         return
       }
 
+      if (e.code === 'KeyH' && this.gameRelayGuest && this.bridgeLaunch) {
+        e.preventDefault()
+        if (!e.repeat && !this.equipmentUI.visible && !this.relayCareerResultShown) {
+          this.gameRelayGuest.skipPreparation()
+        }
+        return
+      }
       if (e.code === 'KeyH' && this.bridgeRuntime?.deployment.phase === 'preparing' && !this.coopGuest) {
         e.preventDefault()
         if (!e.repeat && !this.equipmentUI.visible && !this.fieldResultPending && this.bridgeRuntime.skipPreparation()) {
@@ -4383,6 +5642,9 @@ export class Game {
           this.player.clearTownAction()
           this.equipmentUI.close()
           if (!window.location.search.includes('nolock') && !this.trainingUI?.paused) this.input.requestPointerLock()
+        } else if (this._careerPauseMenuAvailable()) {
+          e.preventDefault()
+          if (!e.repeat) this._openCareerPauseMenu()
         }
       }
     }, { signal: this.sceneListeners.signal })
@@ -4457,9 +5719,14 @@ export class Game {
       const next = cloneCareerProfile(this.careerProfile)
       next.skills = after
       this.careerProfile = next
-      this.careerSkillSave.markDirty()
-      if (levelsGained > 0) this._flushCareerSkillProgression()
-      else this._scheduleCareerSkillProgressionFlush()
+      // The Worker's own player earned the same; its save is the one that counts.
+      if (!this.gameRelayGuest) {
+        this.careerSkillSave.markDirty()
+        if (!this._hasActiveCareerMission()) {
+          if (levelsGained > 0) this._flushCareerSkillProgression()
+          else this._scheduleCareerSkillProgressionFlush()
+        }
+      }
     }
 
     if (levelsGained > 0) {
@@ -4533,7 +5800,7 @@ export class Game {
       return
     }
     const data = this.saveManager.load()
-    if (!data) { this._showNotify('存檔損壞或版本不支援；原資料已保留。'); return }
+    if (!data) { this._showNotify('這份存檔讀不了，但原檔沒有動過。'); return }
     if (this.player.isMounted) this.player.dismountFromMount()
 
     let newMountToLoad: Mount | null = null
@@ -4589,7 +5856,7 @@ export class Game {
         this.player.syncMountTransform()
       }
     } else {
-      this.mountHud.classList.remove('visible')
+      this.mountVital.hide()
     }
     if (data.falling) this.player.restorePendingFall(data.falling)
 
@@ -4599,33 +5866,54 @@ export class Game {
 
   private _mountPlayer(mount: Mount, initialHeading?: number): void {
     this.player.mountVehicle(mount, initialHeading)
-    if (!this.player.isMounted || this.player.currentMount !== mount) return
+    if (this.player.isMounted && this.player.currentMount === mount) this._showMounted(mount)
+  }
+
+  private _showMounted(mount: Mount): void {
     if (this.isTrainingGround) mount.visualHold = false
     this._aimTargetRegistry.unregisterMount(mount)
-    if (mount.isFlyingMount && this.controlsHint) this.controlsHint.textContent = 'xongkoro · 滑鼠轉向 · W 起飛 · S 減速／低空降落 · A/D 側傾轉彎 · Shift 衝刺 · 左鍵鷹擊 · 右鍵遠程瞄準 · E 卸乘'
+    if (mount.isFlyingMount && this.controlsHint) this.controlsHint.textContent = '巨鷹 · W 起飛 · S 減速降落 · 滑鼠 轉向 · 左鍵 鷹擊 · 右鍵 瞄準 · E 下鷹'
 
-    this.mountNameEl.textContent = `坐騎：${mount.displayName}${mount.armorImpactMax > 0 ? ` · 護甲 ${Math.ceil(mount.armorImpactRemaining)}/${mount.armorImpactMax}` : ''}`
-    this.mountHpFill.style.width = `${Math.max(0, (mount.currentHp / mount.maxHp) * 100)}%`
-    this.mountHud.classList.add('visible')
+    this.mountVital.show(mount)
   }
 
   private _updateMountHud(): void {
     const mount = this.player.isMounted ? this.player.currentMount : null
     const visible = Boolean(mount && !mount.dead && !this.player.dead && this.controlMode === 'player')
-    this.mountHud.classList.toggle('visible', visible)
-    if (visible && mount) {
-      this.mountNameEl.textContent = `坐騎：${mount.displayName}${mount.armorImpactMax > 0 ? ` · 護甲 ${Math.ceil(mount.armorImpactRemaining)}/${mount.armorImpactMax}` : ''}`
-      this.mountHpFill.style.width = `${Math.max(0, mount.currentHp / mount.maxHp * 100)}%`
-    }
+    this.mountVital.sync(mount, visible)
   }
 
   private _showNotify(msg: string, durationMs = 2000): void {
+    if (this.gameRelayHost) {
+      this.gameRelayHost.sendNotify(msg, durationMs)
+      return
+    }
     this.saveNotify.textContent = msg
     this.saveNotify.classList.add('visible')
     if (this.notifyTimer !== null) clearTimeout(this.notifyTimer)
     this.notifyTimer = window.setTimeout(() => {
       this.saveNotify.classList.remove('visible')
     }, durationMs)
+  }
+
+  /** Co-op peers share real time, so only an offline battle can be frozen for a photo. */
+  private _setPhotoMode(active: boolean): void {
+    if (active === this.photoMode) return
+    if (active && (this.coopHost || this.coopGuest || this.isModelStudio || this.equipmentUI.visible
+      || this.trainingUI?.paused || this.fieldResultPending)) return
+    this.input.clear()
+    this.player.clearTownAction()
+    this.photoMode = active
+    if (active) {
+      this.armyCommandController.close()
+      this.commandSelectionMarker?.hide()
+      this.photoModeFromSpectator = this.controlMode === 'spectator'
+      if (!this.photoModeFromSpectator) this.spectatorController.initFromCamera(this.camera)
+      this.photoModeOverlay.show()
+    } else {
+      // The third-person camera re-places itself next frame; a spectator keeps flying from here.
+      this.photoModeOverlay.hide()
+    }
   }
 
   private _enterSpectatorMode(reason: 'death' | 'initial' = 'death'): void {
@@ -4675,7 +5963,7 @@ export class Game {
 
     // 3. Replace bottom gameplay controls hint with spectator controls, keep visible
     if (this.controlsHint) {
-      this.controlsHint.innerHTML = 'WASD 移動 ｜ Space 上升 ｜ Ctrl 下降 ｜ Shift 加速 ｜ 滑鼠控制視角'
+      this.controlsHint.innerHTML = '觀戰 · WASD 移動 · Space／Ctrl 升降 · Shift 加速'
       this.controlsHint.classList.remove('hidden')
       if (this.hintTimer !== null) {
         clearTimeout(this.hintTimer)
@@ -4685,7 +5973,7 @@ export class Game {
 
     // 4. Hide player-only combat & interaction HUD
     this._clearPickupFocus()
-    this.mountHud?.classList.remove('visible')
+    this.mountVital?.hide()
     if (this.enemyHud) {
       this.enemyHud.classList.remove('visible')
       if (this.enemyHudTimer !== null) {
@@ -4707,6 +5995,7 @@ export class Game {
   // ── Enemy HUD UI update ──
   private _showEnemyHud(name: string, ratio: number): void {
     if (this.player.dead || this.controlMode === 'spectator') return
+    this.playerFeedback?.target(name, ratio)
     this.enemyNameEl.textContent = name
     this.enemyHpFill.style.width = `${Math.max(0, ratio * 100)}%`
 
@@ -4734,7 +6023,7 @@ export class Game {
       if (
         !damageable
         || damageable.destroyed
-        || !damageable.isDamageableBy(this.player.characterFaction)
+        || !damageable.isDamageableBy(this.playerSideStructureFaction)
       ) {
         continue
       }
@@ -4769,14 +6058,116 @@ export class Game {
       .filter(npc => !npc.dead && isPlayerHostileNpc(npc))
   }
 
+  private _feedbackNpc(id: string): NPC | undefined {
+    if (!this._feedbackNpcsFresh) {
+      this._feedbackNpcs.clear()
+      for (const npc of this.npcs) this._feedbackNpcs.set(npc.combatantId, npc)
+      this._feedbackNpcsFresh = true
+    }
+    return this._feedbackNpcs.get(id)
+  }
+
+  /** Feet position of a combat actor or target for presentation; ids follow CombatAttribution. */
+  private _locateForFeedback(id: string, out: THREE.Vector3): boolean {
+    if (id === PLAYER_ACTOR_ID) {
+      const mount = this.player.isMounted ? this.player.currentMount : null
+      if (mount && !mount.isFlyingMount) out.copy(mount.group.position)
+      else out.copy(this.player.position).setY(this.player.position.y - PLAYER_FOOT_OFFSET)
+      return true
+    }
+    if (id.startsWith('mount:')) {
+      const uuid = id.slice(6)
+      const mount = this.mounts.find(candidate => candidate.group.uuid === uuid)
+      if (!mount) return false
+      out.copy(mount.group.position)
+      return true
+    }
+    if (id.startsWith('training:')) {
+      const dummy = this.trainingGround?.dummies.find(candidate => candidate.damageTarget.targetId === id)
+      if (!dummy) return false
+      out.copy(dummy.group.position)
+      return true
+    }
+    if (id.startsWith('structure:')) {
+      const uuid = id.slice(10)
+      let root = this._feedbackStructures.get(uuid)
+      if (root === undefined) {
+        root = this.scene.getObjectByProperty('uuid', uuid) ?? null
+        this._feedbackStructures.set(uuid, root)
+      }
+      if (!root) return false
+      root.getWorldPosition(out)
+      return true
+    }
+    const npc = this._feedbackNpc(id)
+    if (!npc) return false
+    out.copy(npc.combatPosition)
+    return true
+  }
+
+  private _updateCombatFeedback(dt: number): void {
+    const feedback = this.combatFeedback
+    this._feedbackNpcsFresh = false
+    if (!feedback) return
+    this._feedbackHostileTimer -= dt
+    if (this._feedbackHostileTimer <= 0) {
+      this._feedbackHostileTimer = 0.5
+      this._feedbackHostiles = this.npcGrid.getNearbyInto(this.player.combatPosition, MUSIC_ENEMY_RADIUS, this._nearbyNpcBuffer)
+        .reduce((count, npc) => count + (!npc.dead && isPlayerHostileNpc(npc) ? 1 : 0), 0)
+    }
+    feedback.update(dt, {
+      camera: this.camera,
+      viewHeading: this.thirdPersonCamera ? this.thirdPersonCamera.cameraYaw + Math.PI : 0,
+      playerHpRatio: this.player.hpRatio,
+      playerDead: this.player.dead,
+      playerAction: this.player.combatAnimationAction,
+      nearbyHostiles: this._feedbackHostiles,
+      playing: this.controlMode === 'player' && !this.player.spectatorOnly,
+      footing: this._playerFooting(),
+    })
+  }
+
+  /** The nearest moving siege ramp grinds and creaks, louder the faster its crew pushes. */
+  private _updateSiegeRumble(): void {
+    const ramps = this.campaignSiegeAssault?.ramps
+    let nearest: { x: number; z: number } | null = null, level = 0, best = Infinity
+    if (ramps) for (const ramp of ramps) {
+      if (ramp.controller.currentSpeed <= 0) continue
+      const distance = ramp.position.distanceToSquared(this.player.position)
+      if (distance < best) { best = distance; nearest = ramp.position; level = ramp.controller.currentSpeed / SIEGE_RAMP.speed }
+    }
+    this.soundManager.combatSoundscape.setSiegeRumble(nearest, level)
+  }
+
+  private _playerFooting(): PlayerFooting {
+    const footing = this._feedbackFooting, player = this.player
+    footing.position.copy(player.position).setY(player.position.y - PLAYER_FOOT_OFFSET)
+    footing.onFoot = !player.isMounted && !player.dead
+    footing.surface = footingSurface(this._footstepGround, footing.position.y, getTerrainHeight(footing.position.x, footing.position.z))
+    return footing
+  }
+
+  private _holdActorForImpact(actorId: string, seconds: number): void {
+    if (actorId === PLAYER_ACTOR_ID) {
+      this.player.holdForImpact(seconds)
+      return
+    }
+    // In co-op the host's NPC clocks are authoritative and the guest only mirrors them.
+    if (this.coopHost || this.coopGuest) return
+    this.npcs.find(npc => npc.combatantId === actorId)?.holdForImpact(seconds)
+  }
+
   // ── Melee Combat Hit Detection (Player Sword -> Enemies / Damageable Obstacles) ──
   private _checkPlayerMeleeHits(): void {
-    if (this._commanderOutpostCombatLocked()) return
+    // Drained every frame so a shove that lands while combat is held never replays later.
+    const shieldBashLanded = this.player.consumeShieldBashImpact()
+    if (this.simulatedView || this._commanderOutpostCombatLocked()) return
     if (this.fieldMissionId && this.careerProfile?.activeMission?.phase !== 'ENGAGING') return
     const eagle = this.player.currentMount
     if (eagle?.isFlyingMount && !this.player.dead) {
       if (!eagle.eagleAttack?.active) return
-      const targets = [...this.npcs.filter(npc => !npc.dead && npc.faction !== this.player.faction), ...this.trainingGround?.dummies ?? []]
+      // Same rule as Player melee and mount impact: teammates and peaceful Town residents are spared.
+      const targets = [...this.npcs.filter(npc => !npc.dead && isPlayerHostileNpc(npc)), ...this.trainingGround?.dummies ?? []]
       for (const contact of eagle.traceEagleAttack(targets, this.mounts, this.obstacles)) {
         const target = contact.target as NPC | Mount | import('./combat/DamageReceiver').DamageReceiver
         const context = { source: createPlayerCombatActorRef(this.player), method: 'melee' as const,
@@ -4792,6 +6183,7 @@ export class Game {
       return
     }
     if (this.player.dead || this.controlMode === 'spectator' || this.player.spectatorOnly) return
+    if (shieldBashLanded) this._resolvePlayerShieldBash()
     const equippedMelee = this.inventoryManager.activeMelee
     if (!equippedMelee) {
       const strikes = this.player.consumeFistStrikes()
@@ -4850,8 +6242,8 @@ export class Game {
         ? damageMount(contact.mount, finalDamage, context) : isDamageReceiver(target) ? damageReceiver(target, finalDamage, context) : damageNpc(target as NPC, finalDamage, context)
       if (result.hitSuccess) {
         if (isCharge && this.player.currentMount) this.player.currentMount.skipImpactThisFrame = true
-        if (combatKind === 'lance') this.soundManager.playLanceImpact(0, true)
-        else this.soundManager.playSwordHit(0, true)
+        if (combatKind === 'lance') this.soundManager.playLanceImpact(0, true, target.combatPosition)
+        else this.soundManager.playSwordHit(0, true, target.combatPosition)
         if (result.appliedDamage > 0) this.damageNumbers.spawn(result.appliedDamage, target.combatPosition.clone().add(new THREE.Vector3(0, 1, 0)))
         this._showEnemyHud(result.targetName, result.hpRatio)
       }
@@ -4859,6 +6251,22 @@ export class Game {
       this._tryDamageObstacleWithMelee(this.player.getWeaponGripPosition(this._tmpGripPos), this.player.getSwordTipPosition(), damage)
     }
     if (combatKind === 'lance') this.player.updatePrevLanceTip()
+  }
+
+  /** The player's shield bash landed: shove the nearest hostiles in front, breaking a raised guard. */
+  private _resolvePlayerShieldBash(): void {
+    const source = createPlayerCombatActorRef(this.player)
+    resolveShieldBash(this.player.combatPosition, this.player.facingYaw, this._playerMeleeNpcTargets(SHIELD_BASH_RANGE + 1), {
+      canBreakGuard: !this.coopGuest,
+      hit: npc => damageNpc(npc, SHIELD_BASH_DAMAGE, {
+        source, method: 'melee', emit: this.combatEvents.emit, contact: { kind: 'body', time: 0, target: npc },
+      }).hitSuccess,
+      feedback: (npc, outcome) => {
+        if (this.playerFeedback) this.playerFeedback.shieldBash(npc.combatPosition, outcome === 'guard-break')
+        else playShieldBashFeedback(this.soundManager, this.damageNumbers, npc.combatPosition, outcome)
+        this._showEnemyHud(npcCombatDisplayName(npc), npc.hpRatio)
+      },
+    })
   }
 
   // ── World Pickup & Mount Interaction ──
@@ -4907,9 +6315,16 @@ export class Game {
       onDismounted: prevMount => {
         if (!this.player.isMounted && prevMount.type === MountType.HORSE && this.trainingGround?.mounts.includes(prevMount)) this.tutorialScene?.operation('dismounted')
         this._aimTargetRegistry.registerMount(prevMount)
-        this.mountHud.classList.remove('visible')
+        this.mountVital.hide()
       },
       mountPlayer: mount => this._mountPlayer(mount),
+      remote: () => {
+        const view = this.simulatedView, guest = this.coopGuest
+        return view && guest ? {
+          ride: mount => view.interact({ ride: mount && (guest.mirrorMountId(mount) ?? null) }),
+          pickUp: pickup => view.interact({ pickUp: pickup.weaponId, x: pickup.position.x, z: pickup.position.z }),
+        } : undefined
+      },
     })
   }
 
@@ -4919,10 +6334,10 @@ export class Game {
 
   /** Prevent living people, NPCs, and mounts from occupying the same space. */
   private _resolveEntityCollisions(): void {
-    const bodies: EntityCollisionBody[] = []
+    const bodies: (EntityCollisionBody & { mount?: Mount })[] = []
     const controlledMount = this.player.isMounted ? this.player.currentMount : null
 
-    if (this.player.spectatorOnly || this.player.isFalling || controlledMount?.isFlyingMount) {
+    if (this.simulatedView || this.player.spectatorOnly || this.player.isFalling || controlledMount?.isFlyingMount) {
       // Exclude non-participant spectator player from physical collision
     } else if (controlledMount) {
       bodies.push({
@@ -4953,14 +6368,18 @@ export class Game {
         bottomOffset: 0,
         walkSurfaces: true,
         pushWeight: 1.0,
+        formationId: npc.battleFormation?.commandId,
+        formationMoving: Boolean(npc.battleFormation && npc.tacticalOrder === 'formation' && npc.currentState !== AIState.IDLE),
       })
     }
 
     for (const mount of this.mounts) {
-      if (mount === controlledMount || mount.isFlyingMount) continue
+      // Dead mounts, like dead NPCs, leave the body pass; a retained corpse is scenery only.
+      if (mount === controlledMount || mount.isFlyingMount || mount.dead) continue
       const isCharging = mount.movementSpeed > COMBAT_BALANCE.mountImpact.minSpeed
       bodies.push({
         position: mount.group.position,
+        mount,
         mountedSurfaces: true,
         radius: 1.0,
         height: 2.6,
@@ -4974,21 +6393,24 @@ export class Game {
     // Direction A post-validation fallback
     for (const body of bodies) {
       if (body.anchored) continue
-      resolveObstacleCollision(
+      const collision = resolveObstacleCollision(
         body.position,
         body.position,
-        0,
-        true,
+        body.mount?.velY ?? 0,
+        body.mount?.onGround ?? true,
         body.radius,
         body.height,
         body.bottomOffset,
         this.obstacles,
         { walkSurfaces: body.walkSurfaces, mountedSurfaces: body.mountedSurfaces }
       )
+      if (collision.recovered) body.mount?.applyObstacleRecovery(collision)
+      body.mount?.riderNpc?.syncMountedPositionAfterCollision()
     }
   }
 
   private _updateImpactDamage(now: number): void {
+    if (this.simulatedView) return
     resolveMountImpacts(
       this.mounts,
       this.player,
@@ -5001,9 +6423,10 @@ export class Game {
         onPlayerMountHitReceiver: (target, result) => {
           this.damageNumbers.spawn(result.appliedDamage, target.combatPosition)
           this._showEnemyHud(result.targetName, result.hpRatio)
-          this.soundManager.playHorseImpact(this.player.currentMount?.currentLod ?? 0, true)
+          this.soundManager.playHorseImpact(this.player.currentMount?.currentLod ?? 0, true, target.combatPosition)
         },
         npcGrid: this.npcGrid,
+        selectHostileNpcGrid: (riderFaction) => selectHostileNpcGrid(riderFaction, this.playerHostileNpcGrid, this.npcFactionGrids),
         candidateBuffer: this._impactCandidates,
         onDamagePlayer: (damage, context) => damagePlayer(
           this.player,
@@ -5026,7 +6449,7 @@ export class Game {
           this._updateMountHud()
         },
         onNpcMountHitNpc: (_damage, attackerMount) => {
-          this.soundManager.playHorseImpact(attackerMount.currentLod, false)
+          this.soundManager.playHorseImpact(attackerMount.currentLod, false, attackerMount.group.position)
         },
       }
     )
@@ -5050,24 +6473,57 @@ export class Game {
     if (this.spawningStopped) return
     const profile = import.meta.env.DEV && this.isDevCombat
     const frameStart = profile ? performance.now() : 0
+    if (profile) {
+      this._renderProbe?.beginFrame()
+      resetPopulation(this._population)
+    }
     let t0 = 0
-    const dt = Math.min(this.clock.getDelta(), 0.05)
+    const realDt = Math.min(this.clock.getDelta(), 0.05)
+    // Final-blow slow motion stays offline: co-op peers share real time.
+    const dt = this.coopHost || this.coopGuest ? realDt : this.combatFeedback?.simulationDt(realDt) ?? realDt
     this._updateCareerTutorial(dt)
 
-    if (this.trainingUI?.paused || this.isTrainingGround && this.equipmentUI.visible) {
+    if (this.relayAwaitingPlayer) {
+      // Nothing moves until the page player clicks into the battle; commands, reports and snapshots still flow.
+      this.gameRelayHost?.update(realDt)
+      this.coopHost?.update(realDt)
+      return
+    }
+
+    if (this.trainingUI?.paused || this.careerPausePanel || this.isTrainingGround && this.equipmentUI.visible) {
       this.soundManager.updateEagleWingbeats([])
       this.input.clear()
       this._clearPickupFocus()
       this.player.clearTownAction()
+      // The battle goes on behind the menu: its player lets go of the keys.
+      this.simulatedView?.send(this.input, this.thirdPersonCamera, this._debugAimPoint, false)
       this.commandSelectionMarker?.hide()
-      this.renderer.render(this.scene, this.camera)
+      this._renderMainScene()
+      return
+    }
+
+    if (this.photoMode) {
+      this.soundManager.updateEagleWingbeats([])
+      this.spectatorController.update(this.input, realDt)
+      this._renderMainScene()
       return
     }
 
     if (import.meta.env.DEV && this._isSimulationFrozen) {
       this.soundManager.updateEagleWingbeats([])
-      if (profile) t0 = performance.now()
-      this.renderer.render(this.scene, this.camera)
+      if (profile) {
+        this.camera.updateMatrixWorld()
+        this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert()
+        this._projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+        this._cameraFrustum.setFromProjectionMatrix(this._projScreenMatrix)
+        for (const npc of this.npcs) {
+          const cameraDistance = npc.group.position.distanceTo(this.camera.position)
+          this._frustumSphere.set(npc.group.position, 6.0)
+          noteNpcPopulation(this._population, npc, cameraDistance, this._cameraFrustum.intersectsSphere(this._frustumSphere))
+        }
+        t0 = performance.now()
+      }
+      this._renderMainScene()
       const renderSubmitMs = profile ? performance.now() - t0 : 0
 
       if (profile) {
@@ -5083,6 +6539,8 @@ export class Game {
           impactMs: 0,
           renderSubmitMs,
           otherMs: Math.max(0, cpuFrameMs - renderSubmitMs),
+          population: this._population,
+          render: this._renderProbe?.sample(),
         }, frameEnd)
 
         if (newSnapshot || !this.hasDevCombatRenderedInitialHud) {
@@ -5095,18 +6553,32 @@ export class Game {
 
     this.modelStudio?.updateAnimations(dt)
 
+    this.gameRelayHost?.update(dt)
+
     // UI owns complete gestures before camera/player consume this frame's input.
     this._updatePlayerInputOwnership()
 
     // Camera update based on controlMode / studio
+    let followAfterPlayback = false
     if (this.modelStudio?.updateControls()) {
       // Studio orbit controls own the camera.
+    } else if (this.gameRelayHost?.applyCamera(this.camera)) {
+      // The page's camera, so culling matches what its player sees.
     } else if (this.controlMode === 'spectator') {
       this.spectatorController.update(this.input, dt)
+    } else if (this.simulatedView) {
+      // The played-back player moves below; the camera follows it there.
+      this.thirdPersonCamera.steer(this.input, dt)
+      followAfterPlayback = true
     } else {
       this.thirdPersonCamera.update(this.input, dt, this.obstacles)
     }
+    this.gameRelayGuest?.syncCamera(this.camera, dt)
     this.compass?.update(this.camera)
+    if (this.rain) {
+      if (this.rainShelter) this.rain.visible = !this.rainShelter(this.camera.position)
+      this.rain.update(dt, this.camera.position)
+    }
 
     this.aerialView.update(this.camera, this.scene, usesAerialView(
       Boolean(this.player.isMounted && this.player.currentMount?.isFlyingMount),
@@ -5126,23 +6598,33 @@ export class Game {
     this.weaponWheelUI.update(this.inventoryManager, !this.isModelStudio && !this.player.dead && this.controlMode === 'player' && !this.equipmentUI.visible, this.armyCommandController.wheelMode)
 
     // Update Player logic (Player handles dead state internally without processing inputs)
-    if (!this.isModelStudio) this.player.update(
+    const mayFight = !this._commanderOutpostCombatLocked()
+    if (this.simulatedView) {
+      this.simulatedView.send(this.input, this.thirdPersonCamera, cameraAimPoint, this.controlMode === 'player' && !this.equipmentUI.visible)
+      this.simulatedView.update(dt)
+      if (followAfterPlayback) this.thirdPersonCamera.follow(dt, this.obstacles)
+    }
+    const step = this.simulatedPlayer && !this.player.dead ? this.simulatedPlayer.begin(dt, mayFight)
+      : { input: this.input, yaw: currentYaw, aim: cameraAimPoint, active: mayFight }
+    // The page's player is played back above; only its collapse runs on the page's own clock.
+    if (!this.isModelStudio && (!this.simulatedView || this.player.dead)) this.player.update(
       dt,
-      this.input,
-      currentYaw,
-      cameraAimPoint,
+      step.input,
+      step.yaw,
+      step.aim,
       this.obstacles,
       this.staminaBar,
       this.quiverUI,
       this.soundManager,
       this.inventoryManager,
       this.skillManager.getRangedMultiplier(),
-      !this._commanderOutpostCombatLocked(),
+      step.active,
     )
 
     // The co-op guest shows the host's mission; only the host runs mission rules.
     if (!this.coopGuest) {
       this.campaignSiegeAssault?.update(dt)
+      this._updateSiegeRumble()
       this.personalSquad?.updateLifecycle()
       this._updateDefenseCampaign(dt)
       this._updateCareerBattle(dt)
@@ -5170,6 +6652,10 @@ export class Game {
     let devQueriesCount = 0
     let devReturnedNeighborsCount = 0
     let npcLoopIndex = 0
+    this.camera.updateMatrixWorld()
+    this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert()
+    this._projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+    this._cameraFrustum.setFromProjectionMatrix(this._projScreenMatrix)
     this.coopGuest?.updateWorld(dt)
     for (const npc of this.coopGuest ? Game._EMPTY_NPC_LIST : this.npcs) {
       // These root positions are world-space here, matching the mount LOD distance.
@@ -5179,6 +6665,9 @@ export class Game {
         npcLoopIndex++
         continue
       }
+      this._frustumSphere.set(npc.group.position, 6.0)
+      const inFrustum = this._cameraFrustum.intersectsSphere(this._frustumSphere)
+      if (profile) noteNpcPopulation(this._population, npc, cameraDistance, inFrustum)
 
       // Cohort: does this NPC fall in the sampled slice this frame?
       const inCohort = import.meta.env.DEV && this._npcSubphaseEnabled
@@ -5188,12 +6677,16 @@ export class Game {
 
       if (npc.hp <= 0) {
         // Dead NPCs still need animation update, but no AI/Boids
-        npc.update(dt, this.player, this.npcs, Game._EMPTY_NPC_LIST, this.obstacles, this.hpBar, 
-          () => {}, // dead npc can't hit
-          () => false, // dead npc can't shoot
+        npc.update(dt, this.player, this.npcs, Game._EMPTY_NPC_LIST, this.obstacles, this.hpBar,
+          Game._NOOP_MELEE,
+          Game._NOOP_FIRE,
           true, // skipBoidsAndObstacles
           cameraDistance,
-          collector
+          collector,
+          null,
+          null,
+          null,
+          inFrustum,
         )
         npcLoopIndex++
         continue
@@ -5239,93 +6732,30 @@ export class Game {
 
       const hostileNpcGrid = selectHostileNpcGrid(npc.faction, this.playerHostileNpcGrid, this.npcFactionGrids)
 
+      this._activeLoopNpc = npc
+      this._activeLoopCameraDistance = cameraDistance
       npc.update(
-        dt, 
+        dt,
         this.player,
         this.npcs,
         nearbyNPCs,
         this.obstacles,
-        this.hpBar, 
-        (damage, isPlayer, targetNpc, targetMount) => {
-          // Melee Hit Callback
-          if (isPlayer) {
-            if (!this.player.targetable) return
-            const result = damagePlayer(
-              this.player,
-              damage,
-              this.hpBar,
-              this.inventoryManager.equippedShield?.id ?? null,
-              {
-                source: createNpcCombatActorRef(npc),
-                method: 'melee',
-                contact: npc.weaponSweep.contact,
-                weaponId: npc.meleeWeaponId ?? undefined,
-                emit: this.combatEvents.emit,
-              },
-            )
-            if (result.hitSuccess) {
-              if (npc.meleeCombatKind === 'lance') this.soundManager.playLanceImpact(npc.currentLod, true)
-              else this.soundManager.playSwordHit(npc.currentLod, true)
-              this._updateMountHud()
-            }
-          } else if (targetNpc) {
-            const result = damageNpc(targetNpc, damage, {
-              contact: npc.weaponSweep.contact,
-              source: createNpcCombatActorRef(npc),
-              method: 'melee',
-              weaponId: npc.meleeWeaponId ?? undefined,
-              emit: this.combatEvents.emit,
-            })
-            if (result.hitSuccess) {
-              if (npc.meleeCombatKind === 'lance') this.soundManager.playLanceImpact(npc.currentLod, false)
-              else this.soundManager.playSwordHit(npc.currentLod, false)
-            }
-          } else if (targetMount) {
-            const result = damageMount(targetMount, damage, {
-              contact: npc.weaponSweep.contact,
-              source: createNpcCombatActorRef(npc),
-              method: 'melee',
-              weaponId: npc.meleeWeaponId ?? undefined,
-              emit: this.combatEvents.emit,
-            })
-            if (result.hitSuccess) {
-              if (npc.meleeCombatKind === 'lance') this.soundManager.playLanceImpact(npc.currentLod, false)
-              else this.soundManager.playSwordHit(npc.currentLod, false)
-            }
-          }
-        },
-        (origin, direction, visualKind, lifecycle) => {
-          // Ranged Fire Callback
-          const arrow = new ArrowProjectile(
-            this.scene,
-            origin,
-            direction,
-            npc.rangedProjectileSpeed, // Player and NPC share WeaponDatabase projectile speed
-            npc.rangedDamage, // Arrow damage
-            npc.faction,
-            false,
-            visualKind,
-            {
-              source: createNpcCombatActorRef(npc),
-              weaponId: npc.rangedWeaponId,
-              emit: this.combatEvents.emit,
-            },
-            lifecycle,
-          )
-          this.arrows.push(arrow)
-          this.coopHost?.onProjectile(origin, direction, npc.rangedProjectileSpeed, visualKind, npc.faction)
-          if (visualKind === 'arrow') this.soundManager.playBowRelease(npc.currentLod, false, cameraDistance)
-        },
+        this.hpBar,
+        this._onLoopNpcMeleeHit,
+        this._onLoopNpcRangedFire,
         skipBoidsAndObstacles,
         cameraDistance,
         collector,
         hostileNpcGrid,
         this.navigationWorld,
         this.chaseTargetCoordinator,
+        inFrustum,
       )
       npcLoopIndex++
     }
+    this._activeLoopNpc = null
     this.armyCommandController.postUpdate()
+    this.openingFormations?.update(dt)
     const npcUpdateMs = profile ? performance.now() - t0 : 0
     if (profile) {
       this.devGridStats.queriesPerFrame = devQueriesCount
@@ -5345,16 +6775,17 @@ export class Game {
     // Check Player Melee Sword Hits (runs outside mount/interaction)
     this._checkPlayerMeleeHits()
 
-    // 3. Mount / Interaction
-    if (profile) t0 = performance.now()
-    this._updateInteractions(dt)
-    const mountInteractionMs = profile ? performance.now() - t0 : 0
-
-    // 4. Impact / Damage (evaluated immediately after mount movement before physical separation)
-    if (profile) t0 = performance.now()
-    if (!this._commanderOutpostCombatLocked()) this._updateImpactDamage(this.clock.elapsedTime)
-    this._persistPersonalOutpost(false, dt)
-    const impactMs = profile ? performance.now() - t0 : 0
+    // 3–4. Mount movement and interactions, then impact before physical separation.
+    for (const mount of this.mounts) {
+      if (!mount.riderNpc && !mount.dead && !mount.disposed && !mount.isFlyingMount) {
+        this._frustumSphere.set(mount.group.position, 6.0)
+        mount.setCameraDistance(mount.group.position.distanceTo(this.camera.position))
+        mount.setInFrustum(this._cameraFrustum.intersectsSphere(this._frustumSphere))
+      }
+    }
+    const mountFrameTiming = runBattlefieldMountFrame(dt, this.mountFrameEffects, profile ? () => performance.now() : undefined)
+    const mountInteractionMs = mountFrameTiming?.mountInteractionMs ?? 0
+    const impactMs = mountFrameTiming?.impactMs ?? 0
 
     // Reset impact flag after impact checks complete for this frame
     for (const mount of this.mounts) {
@@ -5364,7 +6795,7 @@ export class Game {
     // 5. Entity Collision
     if (profile) t0 = performance.now()
     this._resolveEntityCollisions()
-    separateLocalPlayerFromPeer(this.player, this.coopHost?.guestProxy ?? this.coopGuest?.hostAvatar, this.obstacles)
+    separateLocalPlayerFromPeers(this.player, this.coopHost?.guestProxies ?? this.coopGuest?.peerBodies ?? [], this.obstacles)
     settleRiverCrossingDrowning(this.player, this.npcs, this.mounts, this.hpBar)
     const collisionMs = profile ? performance.now() - t0 : 0
 
@@ -5378,67 +6809,42 @@ export class Game {
     this.projectileTargets.reset(this.projectileTargetGroups)
     for (let i = this.arrows.length - 1; i >= 0; i--) {
       const arrow = this.arrows[i]
-      arrow.update(dt, this.player, this.npcs, this.obstacles, (damage, hitPos, targetName, hpRatio, isPlayer, _npc, isMountHit) => {
-        const impactLod = isPlayer
-          ? (isMountHit && this.player.currentMount ? this.player.currentMount.currentLod : 0)
-          : (_npc && isMountHit && _npc.mount ? _npc.mount.currentLod : _npc?.currentLod ?? 0)
-        this.soundManager.playProjectileImpact(impactLod, arrow.isPlayerFired || isPlayer)
-        if (arrow.isPlayerFired && !isPlayer) {
-          this.damageNumbers.spawn(damage, hitPos)
-        }
-        handleProjectileHitEffects(
-          isPlayer,
-          arrow.isPlayerFired,
-          targetName,
-          hpRatio,
-          Boolean(isMountHit),
-          {
-            dead: this.player.dead,
-            controlMode: this.controlMode,
-            isMounted: this.player.isMounted,
-            hasMount: Boolean(this.player.currentMount),
-            spectatorOnly: this.player.spectatorOnly,
-          },
-          {
-            showEnemyHud: (name, ratio) => this._showEnemyHud(name, ratio),
-            addArcheryXp: () => {},
-            updateMountHp: (ratio) => {
-              this.mountHpFill.style.width = `${Math.max(0, ratio * 100)}%`
-            },
-            hideMountHud: () => {
-              this.mountHud.classList.remove('visible')
-            },
-          },
-        )
-      },
-      (damage, context) => damagePlayer(
+      this._activeLoopArrow = arrow
+      // A host's shot on the guest's page (the Worker battle's screen too) sticks where it meets a
+      // mirrored body, shield, mount or wall; its damage still comes only from the host.
+      if (this.coopGuest && this.coopVisualArrows.has(arrow)) arrow.updatePresentation(dt, this.player, this.projectileTargets, this.obstacles, this._onLoopArrowActorContact)
+      else arrow.update(
+        dt,
         this.player,
-        damage,
-        this.hpBar,
-        this.inventoryManager.equippedShield?.id ?? null,
-        context,
-      ),
-      (damage, hitPos, obstacle, hpRatio) => {
-        if (!arrow.isPlayerFired) return
-        this.damageNumbers.spawn(Math.round(damage), hitPos)
-        this._showEnemyHud(obstacle.displayName, hpRatio)
-      },
-      this._commanderOutpostCombatLocked() || this.coopVisualArrows.has(arrow), this.mounts, this.trainingGround?.dummies,
-      this.projectileTargets,
-    )
+        this.npcs,
+        this.obstacles,
+        this._onLoopArrowHitTarget,
+        this._onLoopArrowDamagePlayer,
+        this._onLoopArrowHitObstacle,
+        this._commanderOutpostCombatLocked() || this.coopVisualArrows.has(arrow),
+        this.mounts,
+        this.trainingGround?.dummies,
+        this.projectileTargets,
+        this._onLoopArrowActorContact,
+        this.playerSideStructureFaction,
+      )
 
       if (!arrow.isAlive) {
         this.arrows.splice(i, 1)
       }
     }
+    this._activeLoopArrow = null
     const arrowMs = profile ? performance.now() - t0 : 0
 
     // Update Floating Damage numbers
     this._updateMountHud()
     this.damageNumbers.update(dt, this.camera)
+    this._updateCombatFeedback(dt)
     this.trainingUI?.updateLabels(this.camera)
+    if (this.trainingGround) for (const dummy of this.trainingGround.dummies) dummy.updateWobble(dt)
 
     this.coopHost?.update(dt)
+    this.simulatedPlayer?.end()
     this.combatTrajectoryDebugger?.update(this.player, this.npcs, this.arrows, this._debugAimPoint)
 
     // Seat the preview rider on this frame's animated saddle before drawing.
@@ -5454,7 +6860,7 @@ export class Game {
 
     // 7. Renderer Submit (measures synchronous CPU-side render submission, not GPU time)
     if (profile) t0 = performance.now()
-    this.renderer.render(this.scene, this.camera)
+    this._renderMainScene()
     const renderSubmitMs = profile ? performance.now() - t0 : 0
 
     if (profile) {
@@ -5473,13 +6879,15 @@ export class Game {
         impactMs,
         renderSubmitMs,
         otherMs,
+        population: this._population,
+        render: this._renderProbe?.sample(),
       }, frameEnd)
 
       // Keep subphase and raw NPC Update snapshots on the same ~1-second
       // reporting window. A full 8-frame cohort is never split.
       if (newSnapshot && this._npcSubphaseEnabled && this._npcSubphaseAggregator) {
         const subphaseSnapshot = this._npcSubphaseAggregator.flush()
-        if (subphaseSnapshot) this.runtimeProfiler.setNpcSubphaseSnapshot(subphaseSnapshot)
+        if (subphaseSnapshot) this.runtimeProfiler.setNpcSubphaseSnapshot(subphaseSnapshot, frameEnd)
       }
 
       if (newSnapshot || !this.hasDevCombatRenderedInitialHud) {

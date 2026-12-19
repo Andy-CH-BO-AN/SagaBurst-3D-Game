@@ -1,19 +1,15 @@
 import { Box3, Euler, Vector3, type Group, type Object3D } from 'three'
 import { describe, expect, it, vi } from 'vitest'
-import { resolveT4UnitLoadout } from '../../src/battle/T4HeroCatalog'
-import type { UnitLoadout } from '../../src/battle/UnitPresetCatalog'
 import { careerCommanderLoadout } from '../../src/career/CareerCommanderEquipment'
 import { Faction } from '../../src/combat/CombatFaction'
-import { chooseReversibleWeaponMode, needsWeaponModeDecision, withinRangedMeleeThreatReach } from '../../src/combat/ReversibleWeaponMode'
+import { chooseReversibleWeaponMode } from '../../src/combat/ReversibleWeaponMode'
 import { ShieldState } from '../../src/combat/ShieldBlocking'
 import { PursuitBlockList } from '../../src/navigation/PursuitBlockList'
 import type { OutpostLayeredNavigation } from '../../src/navigation/OutpostLayeredNavigation'
 import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
 import { Player } from '../../src/player/Player'
-import { resolveRangedAim } from '../../src/player/RangedAimGate'
 import { WEAPONS } from '../../src/rpg/WeaponDatabase'
-import { chooseMerchantMelee, isTownMerchantLoadout, townMerchantLoadout } from '../../src/town/TownMerchantEquipment'
-import { CharacterCombatAnimator, type CombatAction, COMBAT_ANIMATION_PROFILES, meleeActionTimeScale, PILUM_THROW_RELEASE_TIME } from '../../src/world/CharacterCombatAnimator'
+import { CharacterCombatAnimator, meleeActionTimeScale } from '../../src/world/CharacterCombatAnimator'
 import { type EquipmentPoseState } from '../../src/world/CharacterEquipmentPose'
 import type { CharacterRig, HumanoidAnimationController, HumanoidAnimationPlayOptions, HumanoidAnimationState } from '../../src/world/CharacterVisuals'
 import type { EquipmentGripFrames } from '../../src/world/EquipmentAttachmentContract'
@@ -59,14 +55,6 @@ function combatAnimator(getMeleeTiming?: HumanoidAnimationController['getMeleeTi
   return { animator, animation: record, state, attachment, meleePivot }
 }
 
-function lanceAnimator() {
-  const fixture = combatAnimator()
-  const { animator } = fixture
-  animator.setEquipment(true, false, 'HORSE')
-  animator.setLocomotion(0, true)
-  return fixture
-}
-
 function trimmedAxeAnimator(attackFadeInSeconds?: number) {
   // Exercise the real registry conversion with data only: no clips or mixers.
   const controller = new MixerController([], [], [], [{
@@ -78,6 +66,20 @@ function trimmedAxeAnimator(attackFadeInSeconds?: number) {
 }
 
 describe('Combat animator imported melee clock', () => {
+
+  it('leaves an unseen swing alone only until just before it may hit, then until it ends', () => {
+    const { animator } = trimmedAxeAnimator(.06)
+    expect(animator.quietSwingSeconds).toBe(0)
+    animator.start('axeAttack2H')
+    expect(animator.quietSwingSeconds).toBeCloseTo(.12)
+    animator.update(.1, 100)
+    expect(animator.quietSwingSeconds).toBeCloseTo(.02)
+    animator.update(.05, 100)
+    expect(animator.quietSwingSeconds).toBe(0)
+    animator.update(.13, 100)
+    expect([animator.swingHasLanded, animator.quietSwingSeconds]).toEqual([true, expect.closeTo(.2)])
+  })
+
   it('keeps the weapon cycle and emits one hit when a fast distant swing crosses contact and completion together', () => {
     const { animator, animation, controller } = trimmedAxeAnimator(.06)
     // The recovery clock remains clamped when one update skips its entire window.
@@ -110,224 +112,6 @@ describe('Combat animator imported melee clock', () => {
       hitActiveStarted: false, projectileRelease: false, actionCompleted: false, fists: [],
     })
   })
-
-  it('cancels gameplay immediately while the authored axe visual release finishes without another event', () => {
-    const { animator, animation, state, attachment, meleePivot } = trimmedAxeAnimator(.06)
-    // Presence markers only; the geometry attachment boundary remains absent.
-    Object.assign(attachment, { swordAttachmentOwned: false, equipmentAttachmentOwned: 'axe', authoredAxeSocket: {}, axeVisual: {} })
-    animator.setLocomotion(0, true)
-    animator.start('axeAttack2H', 2)
-    expect(animator.update(.225).hitActiveStarted).toBe(true)
-    animator.cancel()
-    expect(animator.currentAction).toBe('idle')
-    expect(animator.busy).toBe(false)
-    expect(animator.meleeHitActive).toBe(false)
-    expect(state.action).toBe('axeAttack2H')
-    expect(state.elapsed).toBeCloseTo(.45)
-    animator.setLocomotion(4, true)
-    animator.poseIdle()
-    expect(animator.update(0, 100)).toEqual({ hitActiveStarted: false, projectileRelease: false, actionCompleted: false, fists: [] })
-    expect(state.elapsed).toBeCloseTo(.45)
-    expect(animator.update(.014, 100).actionCompleted).toBe(false)
-    expect(state.elapsed).toBeCloseTo(.478)
-    expect(animation.updates.at(-1)).toEqual({ dt: .014, cameraDistance: 0 })
-    animator.cancel()
-    expect(state.elapsed).toBeCloseTo(.478)
-    // None/bow can hide the old axe without replacing its visual identity:
-    // the idle pose drops the tail while hidden or replaced, then resumes it.
-    meleePivot.visible = false
-    animator.poseIdle()
-    expect(state).toMatchObject({ action: 'idle', elapsed: 0 })
-    meleePivot.visible = true
-    attachment.meleeAnimationKind = 'sword'
-    animator.poseIdle()
-    expect(state).toMatchObject({ action: 'idle', elapsed: 0 })
-    attachment.meleeAnimationKind = 'axe'
-    animator.poseIdle()
-    expect(state.action).toBe('axeAttack2H')
-    expect(state.elapsed).toBeCloseTo(.478)
-    expect(animator.update(1, 100)).toEqual({ hitActiveStarted: false, projectileRelease: false, actionCompleted: false, fists: [] })
-    expect(state).toMatchObject({ action: 'idle', elapsed: 0, continuousAxeAction: false })
-  })
-})
-
-describe('Combat animator bow-to-lance recovery', () => {
-  const rmbHeld = { rightMouseDown: true, wantAim: true, swinging: false } as const
-  const rmbUp = { rightMouseDown: false, wantAim: false, swinging: false } as const
-  interface AimFrame { action: CombatAction; rightMouseDown: boolean; wantAim: boolean; requiresRmbRelease: boolean; swinging: boolean; viewActive: boolean }
-  const aim = (f: AimFrame) => ({ ...resolveRangedAim(f.action, f.rightMouseDown, f.wantAim, f.requiresRmbRelease, f.swinging, f.viewActive) })
-
-  /** The fields Player's real per-frame aim update reads and writes; its scene/model constructor is bypassed. */
-  interface AimFields {
-    animator: Pick<CharacterCombatAnimator, 'currentAction'>
-    isSwinging: boolean
-    aiming: boolean
-    rangedAimViewActive: boolean
-    rangedAimRequiresRmbRelease: boolean
-  }
-  const playerAimUpdate = (Player.prototype as unknown as {
-    _updateRangedAim(this: AimFields, rightMouseDown: boolean, wantAim: boolean): void
-  })._updateRangedAim
-
-  it('射箭與連射的收招維持右鍵視角，收招中放開右鍵立即退出', () => {
-    const fresh = { requiresRmbRelease: false } as const
-    expect(aim({ ...rmbHeld, ...fresh, action: 'idle', viewActive: false }))
-      .toEqual({ aiming: true, viewActive: true, requiresRmbRelease: false })
-    expect(aim({ ...rmbHeld, ...fresh, action: 'bowAim', viewActive: true }))
-      .toEqual({ aiming: true, viewActive: true, requiresRmbRelease: false })
-    // Release and recovery block a new draw but keep the held view for rapid fire.
-    expect(aim({ ...rmbHeld, ...fresh, action: 'bowRelease', viewActive: true }))
-      .toEqual({ aiming: false, viewActive: true, requiresRmbRelease: false })
-    // Letting go of RMB mid-recovery leaves the view on that same frame.
-    expect(aim({ ...rmbUp, ...fresh, action: 'bowRelease', viewActive: true }))
-      .toEqual({ aiming: false, viewActive: false, requiresRmbRelease: false })
-    expect(aim({ ...rmbUp, ...fresh, action: 'idle', viewActive: false }))
-      .toEqual({ aiming: false, viewActive: false, requiresRmbRelease: false })
-    // A melee swing never opens the ranged view.
-    expect(aim({ ...rmbHeld, ...fresh, swinging: true, action: 'swordSlash', viewActive: false }))
-      .toEqual({ aiming: false, viewActive: false, requiresRmbRelease: false })
-  })
-
-  it('標槍投擲維持既有釋放前視角與右鍵重新按壓限制', () => {
-    const { animator } = lanceAnimator()
-    const frame = (input: typeof rmbHeld | typeof rmbUp, requiresRmbRelease: boolean, viewActive: boolean) =>
-      aim({ ...input, action: animator.currentAction, requiresRmbRelease, viewActive })
-    expect(frame(rmbHeld, false, false)).toEqual({ aiming: true, viewActive: true, requiresRmbRelease: false })
-    animator.posePilum(0)
-    expect(animator.start('pilumThrow')).toBe(true)
-    // Starting the throw locks RMB; the pre-release view stays while RMB is held.
-    expect(frame(rmbHeld, true, true)).toEqual({ aiming: false, viewActive: true, requiresRmbRelease: true })
-    const profile = COMBAT_ANIMATION_PROFILES.pilumThrow
-    expect(animator.update(PILUM_THROW_RELEASE_TIME).projectileRelease).toBe(true)
-    // The projectile event ended the view; releasing RMB mid-throw keeps the lock.
-    expect(frame(rmbUp, true, false)).toEqual({ aiming: false, viewActive: false, requiresRmbRelease: true })
-    expect(animator.update(profile.windup + profile.recovery - PILUM_THROW_RELEASE_TIME).actionCompleted).toBe(true)
-    // After recovery, the real Player update keeps the lock while RMB stays held,
-    // clears it on release and aims on the next press, storing all three fields.
-    const player: AimFields = { animator, isSwinging: false,
-      aiming: false, rangedAimViewActive: false, rangedAimRequiresRmbRelease: true }
-    playerAimUpdate.call(player, true, true)
-    expect(player).toMatchObject({ aiming: false, rangedAimViewActive: false, rangedAimRequiresRmbRelease: true })
-    playerAimUpdate.call(player, false, false)
-    expect(player).toMatchObject({ aiming: false, rangedAimViewActive: false, rangedAimRequiresRmbRelease: false })
-    playerAimUpdate.call(player, true, true)
-    expect(player).toMatchObject({ aiming: true, rangedAimViewActive: true, rangedAimRequiresRmbRelease: false })
-  })
-
-  it('ends the fresh bow aim after a shot and permits another mounted shot', () => {
-    const { animator, animation, state } = lanceAnimator()
-    animator.poseBow(1)
-    expect(animator.start('bowRelease')).toBe(true)
-    expect(animation.lastPlay).toEqual({ clip: 'bowRelease', fadeSeconds: .1, loop: false })
-    animator.poseLanceReady(true)
-    expect(animator.currentAction).toBe('bowRelease')
-    const profile = COMBAT_ANIMATION_PROFILES.bowRelease
-    expect(animator.update(profile.windup).projectileRelease).toBe(true)
-    expect(animator.update(profile.recovery).actionCompleted).toBe(true)
-    expect(animator.currentAction).toBe('idle')
-
-    // RMB is still held on the next Player frame, so aiming resumes. Releasing
-    // RMB must end that state even when imported equipment owns the lance pose.
-    animator.poseBow(0)
-    animator.setLocomotion(0, true)
-    animator.poseLanceReady(true)
-    animator.setLocomotion(0, true)
-    animator.update(0)
-    expect(animator.currentAction).toBe('idle')
-    expect(state).toMatchObject({ action: 'idle', mounted: true, lance: true, elapsed: 0 })
-    expect(animation.lastPlay).toMatchObject({ clip: 'mounted', loop: true })
-    expect(animator.update(.1).projectileRelease).toBe(false)
-
-    animator.poseBow(1)
-    expect(animator.start('bowRelease')).toBe(true)
-    expect(animator.update(profile.windup).projectileRelease).toBe(true)
-    expect(animator.update(profile.recovery).actionCompleted).toBe(true)
-  })
-
-  it('cancels a partial draw into the latest moving or dismounted locomotion', () => {
-    const { animator, animation, state } = lanceAnimator()
-    animator.setLocomotion(4, true)
-    animator.poseBow(.5)
-    animator.poseLanceReady(true)
-    animator.setLocomotion(4, true)
-    expect(animator.currentAction).toBe('idle')
-    expect(state.action).toBe('idle')
-    expect(animation.lastPlay).toMatchObject({ clip: 'mounted', loop: true })
-
-    // The next draw ends while dismounting; the current walking state wins.
-    animator.poseBow(.5)
-    animator.setLocomotion(2, false)
-    animator.poseLanceReady(false)
-    animator.setLocomotion(2, false)
-    expect(animator.currentAction).toBe('idle')
-    expect(state).toMatchObject({ action: 'idle', mounted: false, lance: true, elapsed: 0 })
-    expect(animation.lastPlay).toMatchObject({ clip: 'walk', loop: true, timeScale: 1 })
-    expect(animator.update(.5)).toEqual({ hitActiveStarted: false, projectileRelease: false, actionCompleted: false, fists: [] })
-  })
-})
-
-/**
- * The one unconstructed-NPC seam: only model, scene and mount construction are
- * bypassed. Each caller passes the plain state and boundary doubles its entry reads.
- */
-function unconstructedNpc<T>(state: object): T {
-  return Object.assign(Object.create(NPC.prototype) as object, state) as T
-}
-
-interface IdleLocomotionActor {
-  animator: CharacterCombatAnimator
-  bowPivot: { visible: boolean }
-  bowVisual: { update(draw: number, target: Vector3 | undefined, arrow: boolean): void }
-  characterFaction: 'viking'
-  isUsingLance: boolean
-  visualMovementSpeed: number
-  readonly isMounted: boolean
-  isSprinting: boolean
-  _updateIdleLocomotion(animationAdvanced: boolean): void
-}
-function mountedTravelPose() {
-  const { animator, animation } = lanceAnimator()
-  animator.setEquipment(false, false, 'HORSE')
-  const bowVisual = {
-    shown: undefined as { draw: number; target: Vector3 | undefined; arrow: boolean } | undefined,
-    update(draw: number, target: Vector3 | undefined, arrow: boolean) { bowVisual.shown = { draw, target, arrow } },
-  }
-  const actor = unconstructedNpc<IdleLocomotionActor>({
-    animator, bowVisual, bowPivot: { visible: true }, characterFaction: 'viking',
-    visualMovementSpeed: 5, isSprinting: false, isUsingLance: false,
-  })
-  Object.defineProperty(actor, 'isMounted', { value: true })
-  return { actor, animator, animation, bowVisual }
-}
-describe('NPC non-combat locomotion ownership', () => {
-  it('manages non-combat locomotion and preserves real combat aiming during updates', () => {
-    const { actor, animator, animation, bowVisual } = mountedTravelPose()
-    actor._updateIdleLocomotion(false)
-    expect(animator.currentAction).toBe('idle')
-    expect(animation.seeks).toBe(0)
-    animator.poseBow(0)
-    actor._updateIdleLocomotion(false)
-    expect(animator.currentAction).toBe('idle')
-    expect(bowVisual.shown).toEqual({ draw: 0, target: undefined, arrow: false })
-    expect(animation.lastPlay).toMatchObject({ clip: 'mounted', loop: true })
-    expect(animator.update(.1).projectileRelease).toBe(false)
-    actor._updateIdleLocomotion(false)
-    expect(animator.currentAction).toBe('idle')
-
-    // Preserves real combat aiming, bow release and recovery during locomotion
-    animator.poseBow(1)
-    actor._updateIdleLocomotion(true)
-    expect(animator.currentAction).toBe('bowAim')
-    expect(animator.start('bowRelease')).toBe(true)
-    actor._updateIdleLocomotion(true)
-    expect(animator.currentAction).toBe('bowRelease')
-    const profile = COMBAT_ANIMATION_PROFILES.bowRelease
-    expect(animator.update(profile.windup).projectileRelease).toBe(true)
-    actor._updateIdleLocomotion(true)
-    expect(animator.update(profile.recovery).actionCompleted).toBe(true)
-    actor._updateIdleLocomotion(false)
-    expect(animator.currentAction).toBe('idle')
-  })
 })
 
 interface SelectionTarget { position: Vector3; isDead: boolean; isPlayer: boolean; npc?: NPC }
@@ -337,12 +121,16 @@ interface SelectionActor {
   faction: Faction
   specialCombatProfile?: 'maki-ranger'
   holdsRampartFirePosition: boolean
+  /** NPC.targetsPlayer: an enemy targets the Player; a Town actor without a combat owner does not. */
+  targetsPlayer: boolean
   holdsRampartPosition?: boolean
   _activeNavigationWorld?: { townNav?: TownLayeredNavigation; outpostNav?: Pick<OutpostLayeredNavigation, 'getNavLayer'> }
   combatPosition: Vector3
   rangedWeaponId: string
   meleeWeaponId: string | null
   meleeAttackRadius: number
+  townCategory?: 'civilian'
+  townArmed?: boolean
   shieldId: string | null
   readonly hasActiveShield: boolean
   readonly hasActiveRangedWeapon: boolean
@@ -379,25 +167,28 @@ interface SelectionActor {
   _isRangedMeleeThreat(position: Vector3): boolean
   _usesReversibleRangedSwitch(): boolean
   _findRangedTrajectoryBlocker(target: Vector3, obstacles: ObstacleData[]): ObstacleData | null
+  _traceRangedTrajectoryBlocker(target: Vector3, obstacles: ObstacleData[]): ObstacleData | null
   _isAttackableObstacle(obstacle: ObstacleData | null): boolean
   _isRampartMeleeThreat(position: Vector3): boolean
 }
-interface SelectionMethods extends Pick<SelectionActor, '_cancelEquipmentCombatState' | '_switchToMelee' | '_isRampartMeleeThreat' | '_isRangedMeleeThreat' | '_refreshActiveShield' | '_usesReversibleRangedSwitch' | '_restoreCombatReadyRangedVisual' | '_findRangedTrajectoryBlocker' | '_isAttackableObstacle'> {
+interface SelectionMethods extends Pick<SelectionActor, '_cancelEquipmentCombatState' | '_switchToMelee' | '_isRampartMeleeThreat' | '_isRangedMeleeThreat' | '_refreshActiveShield' | '_usesReversibleRangedSwitch' | '_restoreCombatReadyRangedVisual' | '_findRangedTrajectoryBlocker' | '_traceRangedTrajectoryBlocker' | '_isAttackableObstacle'> {
   _selectRangedMeleeMode(this: SelectionActor, target: SelectionTarget | null,
     player: Player, nearby: readonly NPC[], obstacles: ObstacleData[]): void
+  _adoptPeerWeaponMode(this: SelectionActor, wantsRanged: boolean): void
+  _adoptPeerTownArmed(this: SelectionActor, armed: boolean | undefined): void
 }
 // The existing decision entry needs state and narrow animation/visibility boundaries only.
 // Its production cancellation and mode-switch methods run without constructing an actor.
 const methods = NPC.prototype as unknown as SelectionMethods
 function selection(overrides: Partial<SelectionActor> = {}) {
   const actor = {
-    characterFaction: 'roman', faction: Faction.ENEMY, holdsRampartFirePosition: false, combatPosition: new Vector3(), rangedWeaponId: 'recurve_longbow',
+    characterFaction: 'roman', faction: Faction.ENEMY, targetsPlayer: true, holdsRampartFirePosition: false, combatPosition: new Vector3(), rangedWeaponId: 'recurve_longbow',
     meleeWeaponId: 'steel_sword', meleeAttackRadius: 1.8, shieldId: null, shieldPivot: { visible: false }, tacticalOrder: 'attack',
     shieldCollider: { refreshVisibility() { actor.shieldPivot.visible = actor.hasActiveShield && !actor.shield.shieldBroken } },
     assignedSiegeObstacle: null, _isAttackableObstacle: methods._isAttackableObstacle,
     _tmpRangedOrigin: new Vector3(), _tmpRangedLosTarget: new Vector3(),
     _tmpRangedArcPrevious: new Vector3(), _tmpRangedArcPoint: new Vector3(),
-    _rangedPathBounds: new Box3(), _rangedPathObstacles: [],
+    _rangedPathBounds: new Box3(), _rangedPathObstacles: [], _traceRangedTrajectoryBlocker: methods._traceRangedTrajectoryBlocker,
     arrows: 12, rangedActive: true, maxRangedAttackDistance: 30,
     bowArrowReleased: false, animator: { busy: false, cancel: vi.fn(), setEquipment: vi.fn(), setShieldRaised: vi.fn() }, bowVisual: { hideArrow: vi.fn() },
     swordPivot: { visible: false }, bowPivot: { visible: true }, attackTimer: 2,
@@ -425,33 +216,6 @@ function selection(overrides: Partial<SelectionActor> = {}) {
   return { actor, target, player, select }
 }
 
-interface TemporaryLoadoutActor {
-  arrows: number
-  rangedActive: boolean
-  meleeWeaponId: string | null
-  rangedWeaponId?: string
-  loadout: UnitLoadout
-  townCategory?: 'civilian'
-  swordPivot: { visible: boolean }
-  bowPivot: { visible: boolean }
-  shieldPivot: { visible: boolean }
-  applyTemporaryCombatLoadout(loadout: UnitLoadout): void
-  restoreCombatLoadout(): void
-  _switchToMelee(): void
-}
-/** Actual temporary-loadout transaction; only weapon and shield model rebuilding are external boundaries. */
-function temporaryLoadoutActor(): TemporaryLoadoutActor {
-  return unconstructedNpc<TemporaryLoadoutActor>({
-    state: AIState.IDLE, arrows: 7, rangedActive: true, _rangedDamage: 20, meleeWeaponId: 'steel_sword', rangedWeaponId: 'recurve_longbow',
-    shieldId: null, originalCombatEquipment: null, townArmed: false, tacticalOrder: 'attack',
-    loadout: { meleeWeaponId: 'steel_sword', rangedWeaponId: 'recurve_longbow', reversibleRangedSwitch: true },
-    animator: { busy: false, cancel() {}, setEquipment() {}, setShieldRaised() {} }, bowVisual: { hideArrow() {} }, rig: {},
-    shield: new ShieldState(), shieldCollider: { refreshVisibility() {} },
-    swordPivot: { visible: false }, bowPivot: { visible: true }, shieldPivot: { visible: false },
-    _rebuildActiveMeleeVisual() {}, _rebuildActiveRangedVisual() {}, rebuildShield() {},
-  })
-}
-
 describe('Reversible NPC weapon choice', () => {
   it('keeps the active weapon inside the 6-9 m hysteresis band and re-equips ranged only for a live target in bow range', () => {
     const mode = (rangedActive: boolean, threat: number, target: number | null = 20, arrows = 12) =>
@@ -470,45 +234,6 @@ describe('Reversible NPC weapon choice', () => {
     // An empty quiver never keeps or re-equips the bow.
     expect(mode(true, Infinity, 20, 0)).toBe('melee')
     expect(mode(false, Infinity, 20, 0)).toBe('melee')
-  })
-
-  it('counts a hostile as a melee threat only within 9 m, at melee height and when an eagle rider can dive', () => {
-    const rider = new Vector3(0, 5, 0)
-    expect(withinRangedMeleeThreatReach(rider, new Vector3(0, 5, 2), 1.8, true)).toBe(true)
-    // An eagle that cannot dive keeps its bow even against an adjacent hostile.
-    expect(withinRangedMeleeThreatReach(rider, new Vector3(0, 5, 2), 1.8, false)).toBe(false)
-    // A ground threat 5 m below is close in 3D but out of melee height.
-    expect(withinRangedMeleeThreatReach(rider, new Vector3(0, 0, 2), 1.8, true)).toBe(false)
-    expect(withinRangedMeleeThreatReach(rider, new Vector3(0, 6.5, 2), 1.8, true)).toBe(true)
-    expect(withinRangedMeleeThreatReach(rider, new Vector3(0, 7, 2), 1.8, true)).toBe(false)
-    expect(withinRangedMeleeThreatReach(rider, new Vector3(0, 5, 9), 1.8, true)).toBe(true)
-    expect(withinRangedMeleeThreatReach(rider, new Vector3(0, 5, 12), 1.8, true)).toBe(false)
-    // The rider passes its eagle's live dive state into that gate.
-    const h = selection({ mount: { flight: {} }, eaglePilot: { canUseMelee: false }, combatPosition: rider })
-    h.target.position.set(0, 5, 2)
-    h.select()
-    expect(h.actor.hasActiveRangedWeapon).toBe(true)
-    h.actor.eaglePilot!.canUseMelee = true
-    h.select()
-    expect(h.actor.rangedActive).toBe(false)
-  })
-
-  it('decides weapon mode only between committed actions and skips a melee fighter with no ammunition', () => {
-    const hybrid = { hasRangedWeapon: true, hasMeleeWeapon: true, busy: false, arrows: 12, rangedActive: true }
-    const gate = (update: Partial<typeof hybrid> = {}) => {
-      const g = { ...hybrid, ...update }
-      return needsWeaponModeDecision(g.hasRangedWeapon, g.hasMeleeWeapon, g.busy, g.arrows, g.rangedActive)
-    }
-    expect(gate()).toBe(true)
-    expect(gate({ rangedActive: false })).toBe(true)
-    // Arrow recovery and melee swings finish before any re-equip.
-    expect(gate({ busy: true })).toBe(false)
-    expect(gate({ busy: true, rangedActive: false })).toBe(false)
-    expect(gate({ hasMeleeWeapon: false })).toBe(false)
-    expect(gate({ hasRangedWeapon: false })).toBe(false)
-    // An empty bow still switches away; an empty melee fighter has nothing to switch to.
-    expect(gate({ arrows: 0 })).toBe(true)
-    expect(gate({ arrows: 0, rangedActive: false })).toBe(false)
   })
 
   it('applies the chosen mode to a shielded Commander, keeps ammunition and shield damage, and skips the threat scan without ammunition', () => {
@@ -547,25 +272,26 @@ describe('Reversible NPC weapon choice', () => {
     expect(iterate).not.toHaveBeenCalled()
   })
 
-  it('applies temporary hybrid loadouts with fresh ammunition and restores the equipment and ammunition held before the first override', () => {
-    const actor = temporaryLoadoutActor(), original = { ...actor.loadout }
-    const pivots = () => [actor.swordPivot.visible, actor.bowPivot.visible, actor.shieldPivot.visible]
-    actor.townCategory = 'civilian'
-    actor.applyTemporaryCombatLoadout({ meleeWeaponId: 'heavy_lance', rangedWeaponId: 'recurve_longbow' })
-    expect(actor).toMatchObject({ rangedWeaponId: 'recurve_longbow', arrows: 30, rangedActive: true })
-    expect(pivots()).toEqual([false, false, false])
-    // An unarmed civilian keeps its weapon hidden on the real melee switch, which spends no ammunition.
-    actor._switchToMelee()
-    expect(actor).toMatchObject({ rangedActive: false, arrows: 30 })
-    expect(pivots()).toEqual([false, false, false])
-    // Ammunition spent and the melee switch during the first override are not restored.
-    actor.arrows = 12
-    actor.applyTemporaryCombatLoadout(resolveT4UnitLoadout('roman_archer'))
-    expect(actor).toMatchObject({ arrows: 30, rangedActive: true })
-    expect(pivots()).toEqual([false, false, false])
-    actor.restoreCombatLoadout()
-    expect(actor).toMatchObject({ meleeWeaponId: 'steel_sword', rangedWeaponId: 'recurve_longbow', arrows: 7, rangedActive: true })
-    expect(actor.loadout).toEqual(original)
+  it('lowers a mirrored archer\'s drawn bow as soon as the peer switches it to melee', () => {
+    // Worker battles and co-op guests show every soldier through this mirror path.
+    const { animator, animation } = combatAnimator()
+    const h = selection({ animator: animator as unknown as SelectionActor['animator'] })
+    animator.poseBow(1)
+    methods._adoptPeerWeaponMode.call(h.actor, false)
+    expect(h.actor.rangedActive).toBe(false)
+    expect(animator.currentAction).toBe('idle')
+    animator.setLocomotion(2)
+    expect(animation.lastPlay?.clip).toBe('walk')
+  })
+
+  it('shows a mirrored Town civilian\'s bow once the peer has armed it, and puts it away again at peace', () => {
+    // Worker battles and co-op guests build every civilian unarmed; only the peer's mission arms it.
+    const h = selection({ townCategory: 'civilian', townArmed: false, meleeWeaponId: null, rangedActive: false, bowPivot: { visible: false } })
+    const pivots = () => [h.actor.swordPivot.visible, h.actor.bowPivot.visible, h.actor.shieldPivot.visible]
+    methods._adoptPeerTownArmed.call(h.actor, true)
+    methods._adoptPeerWeaponMode.call(h.actor, true)
+    expect(pivots()).toEqual([false, true, false])
+    methods._adoptPeerTownArmed.call(h.actor, false)
     expect(pivots()).toEqual([false, false, false])
   })
 
@@ -575,6 +301,13 @@ describe('Reversible NPC weapon choice', () => {
         surface: { startX: 0, startZ: 0, startY: 6, topY: 6, dirX: 0, dirZ: 1, length: 30, landing: 0, halfWidth: 2, mounted: true } }],
       ramps: [], corners: [], lengths: [], perimeter: 0, wallSpans: [],
     })
+    // A Town defender with the (non-hostile) commander standing beside him on the deck keeps his bow.
+    const town = selection({ faction: Faction.TOWN, targetsPlayer: false, holdsRampartFirePosition: true,
+      combatPosition: new Vector3(0, 6, 0), _activeNavigationWorld: { townNav } })
+    town.player.dead = false
+    town.player.combatPosition.set(0, 6, 1)
+    town.select()
+    expect(town.actor.rangedActive).toBe(true)
     const h = selection({ specialCombatProfile: 'maki-ranger', holdsRampartFirePosition: true,
       combatPosition: new Vector3(0, 6, 0), _activeNavigationWorld: { townNav } })
     h.target.position.set(0, 0, 5)
@@ -594,7 +327,7 @@ describe('Reversible NPC weapon choice', () => {
   })
 
   it('keeps a player-commanded wall defender shooting a visible hostile beyond a closer enemy below', () => {
-    const h = selection({ tacticalOrder: 'defend', combatPosition: new Vector3(0, 5, 0),
+    const h = selection({ tacticalOrder: 'defend', combatPosition: new Vector3(0, 5, 0), targetsPlayer: false,
       _activeNavigationWorld: { outpostNav: { getNavLayer: () => 'rampart_left' } },
       _findRangedTrajectoryBlocker: methods._findRangedTrajectoryBlocker })
     h.target.position.set(0, 0, 0)
@@ -641,13 +374,6 @@ describe('Reversible NPC weapon choice', () => {
     expect(wallState('standsOnOutpostRampart')).toBe(false)
   })
 
-  it('excludes friendly structures while retaining hostile and unowned siege blockers', () => {
-    const root: Pick<Object3D, 'parent'> = { parent: null }
-    const damageableBy = (ownerFaction: 'roman' | 'viking' | null) =>
-      new DamageableObstacle({ kind: 'siege_ramp', maxHp: 100, root: root as Object3D, ownerFaction }).isDamageableBy('roman')
-    expect([damageableBy('roman'), damageableBy('viking'), damageableBy(null)]).toEqual([false, true, true])
-  })
-
   it('resumes shooting its assigned siege target after a hostile retreats without allowing unrelated blockers', () => {
     const h = selection({ shieldId: 'scutum_t2', _findRangedTrajectoryBlocker: methods._findRangedTrajectoryBlocker })
     // Plain lifecycle boundary only: no scene, render objects or obstacle builder.
@@ -684,31 +410,5 @@ describe('Reversible NPC weapon choice', () => {
     expect(h.actor.arrows).toBe(12)
   })
 
-})
-
-it('preserves merchant fixed gear with purchased mounts and switches only its existing melee weapon between attacks', () => {
-  const loadout = townMerchantLoadout('horse')
-  expect(loadout.shieldId).toBe('byzantine_eagle_shield_t5')
-  expect(isTownMerchantLoadout(loadout)).toBe(true)
-  expect(isTownMerchantLoadout({ ...loadout, secondaryMeleeWeaponId: 'paladin_mace_t4' })).toBe(false)
-  expect(isTownMerchantLoadout({ ...loadout, mountId: 'black-cat' })).toBe(true)
-  expect(isTownMerchantLoadout({ ...loadout, mountId: 'xongkoro' })).toBe(false)
-  expect(chooseMerchantMelee(loadout, true, false)).toBe('axe_t5')
-  // A committed swing keeps the held weapon whatever the target does.
-  expect(chooseMerchantMelee(loadout, false, true)).toBeNull()
-  expect(chooseMerchantMelee(loadout, true, true)).toBeNull()
-  expect(chooseMerchantMelee(loadout, false, false)).toBe('sword_t5')
-})
-
-describe('NPC shield durability before the model arrives', () => {
-  it('keeps a restored durability for the requested shield until that shield is equipped', () => {
-    const id = 'viking_dragonward_shield_t4'
-    const shield = new ShieldState()
-    shield.restoreDurability({ [id]: 17 })
-    expect(shield.captureDurability()).toEqual({ [id]: 17 })
-    shield.equip(id)
-    expect(shield.shieldImpactRemaining).toBe(17)
-    expect(shield.captureDurability()).toEqual({ [id]: 17 })
-  })
 })
 

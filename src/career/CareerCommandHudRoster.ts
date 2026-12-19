@@ -1,4 +1,4 @@
-import { isAutonomousTownGuard } from '../town/TownNativeGuardIdentity'
+import { isAutonomousTownGuard, isCommanderFourGateHallTrooper } from '../town/TownNativeGuardIdentity'
 import type { ArmyHudMember, ArmyHudMemberState, ArmyHudRoster } from '../battle/ArmyCommandHudRoster'
 import type { TacticalOrder } from '../battle/TacticalOrder'
 import { officialCommandSquads, type OfficialCommandAuthority } from './CareerCommandAuthority'
@@ -71,7 +71,7 @@ export function careerCommandHudRoster(source: CareerCommandHudSource): ArmyHudR
   const squads = official ? officialCommandSquads(official) : []
 
   for (const squad of squads) for (const id of squad.actorIds) {
-    if (isAutonomousTownGuard(id) || seen.has(id) || personalIds.has(id) || civilianIds.has(id)) continue
+    if ((isAutonomousTownGuard(id) && !isCommanderFourGateHallTrooper(id)) || seen.has(id) || personalIds.has(id) || civilianIds.has(id)) continue
     seen.add(id)
     const actor = live.get(id)
     const saved = official?.members?.[id]

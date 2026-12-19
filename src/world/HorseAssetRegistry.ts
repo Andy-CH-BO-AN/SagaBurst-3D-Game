@@ -1,14 +1,22 @@
-import { CHARACTER_LOD_DISTANCES, mountAnimationInterval } from './CharacterLODPolicy'
+import { CHARACTER_LOD_DISTANCES, FarAnimationCadence, mountAnimationInterval } from './CharacterLODPolicy'
 import { publicAssetUrl } from '../assets/publicAssetUrl'
 import * as THREE from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { createRuntimeGltfLoader, registerTextureRenderer, sharedKtx2Loader } from './RuntimeGltfLoader'
-import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js'
+import { cloneActorModel } from './ActorSkeleton'
 import { setHorseCorneaTransmission } from './HorseCorneaMaterial'
 import { shouldHorseCastShadow } from './HorseShadowPolicy'
 import { primeSkinnedTemplateBounds } from './SkinnedTemplateBounds'
 import { stopBoneEulerSync } from './BoneEulerSync'
 import { hideBoneOnlySubtrees } from './BoneRenderTraversal'
+import { installCachedSkeletonUpdate } from './CachedSkeletonUpdate'
+import { collapseEmptyShellLeaves } from './EmptyShellCollapse'
+import { skipMatrixWorldWhenHidden } from './DeathFade'
+import {
+  consolidateGenericLod2,
+  tryCreateGenericLod2ConsolidationTemplate,
+  type GenericLod2ConsolidationTemplate,
+} from './HumanoidLod2Consolidation'
 
 export type HorseAnimationState =
   | 'idle'
@@ -84,6 +92,7 @@ export interface HorseTemplate {
   gltf: GLTF
   bodyMaterials: THREE.MeshStandardMaterial[]
   lodMaterials?: THREE.Material[]
+  genericLod2Consolidation?: GenericLod2ConsolidationTemplate
 }
 
 export interface HorseDebugState {
@@ -114,7 +123,7 @@ export interface HorseInstance {
   playDeath(): void
   playStudioClip(state: HorseAnimationState): void
   togglePaused(): boolean
-  update(dt: number, cameraDistance?: number): void
+  update(dt: number, cameraDistance?: number, inFrustum?: boolean): boolean
   debugState(): HorseDebugState
   dispose(): void
 }
@@ -308,7 +317,8 @@ class HorseAnimationController {
   private oneShot: HorseAnimationState | null = null
   private oneShotRemaining = 0
   private paused = false
-  private farAccumulator = 0
+  private readonly farCadence = new FarAnimationCadence()
+  private wasInFrustum = true
   private playbackRate = 1
   private requestedPlaybackRate = 1
 
@@ -318,6 +328,7 @@ class HorseAnimationController {
     private readonly lod: THREE.LOD,
     private readonly getVariant: () => HorseAppearanceVariant,
     private readonly manifest: HorseAssetManifest,
+    private readonly onSkeletonDirty?: () => void,
   ) {
     for (const name of REQUIRED_CLIPS) this.actions.set(name, mixer.clipAction(clips.get(name)!))
     this.play('idle', 0, true)
@@ -343,6 +354,7 @@ class HorseAnimationController {
       else previous.stop()
     }
     this.current = state
+    this.onSkeletonDirty?.()
   }
 
   setLocomotion(speed: number): void {
@@ -386,17 +398,14 @@ class HorseAnimationController {
     return this.paused
   }
 
-  update(dt: number, cameraDistance = 0): void {
-    if (!Number.isFinite(dt) || dt <= 0 || this.paused) return
-    let step = dt
-    const interval = mountAnimationInterval(cameraDistance)
-    if (interval > 0) {
-      this.farAccumulator += dt
-      if (this.farAccumulator < interval) return
-      step = this.farAccumulator
-      this.farAccumulator = 0
-    }
+  update(dt: number, cameraDistance = 0, inFrustum = true): boolean {
+    if (!Number.isFinite(dt) || dt <= 0 || this.paused) return false
+    const enteredFrustum = !this.wasInFrustum && inFrustum
+    this.wasInFrustum = inFrustum
+    const step = this.farCadence.advance(dt, enteredFrustum ? 0 : mountAnimationInterval(cameraDistance, inFrustum))
+    if (step === null) return false
     this.mixer.update(step)
+    this.onSkeletonDirty?.()
     if (this.oneShot) {
       this.oneShotRemaining -= step
       if (this.oneShotRemaining <= 0) {
@@ -406,6 +415,7 @@ class HorseAnimationController {
         this.actions.get(this.requestedLocomotion)!.setEffectiveTimeScale(this.playbackRate)
       }
     }
+    return true
   }
 
   debugState(): HorseDebugState {
@@ -423,12 +433,13 @@ class HorseAnimationController {
 
   stop(): void {
     this.mixer.stopAllAction()
+    this.onSkeletonDirty?.()
   }
 }
 
 export function createHorseInstance(template: HorseTemplate, initialVariant: HorseAppearanceVariant): HorseInstance {
   primeSkinnedTemplateBounds(template.gltf.scene)
-  const root = cloneSkeleton(template.gltf.scene) as THREE.Group
+  const root = cloneActorModel(template.gltf.scene) as THREE.Group
   root.name = 'horse-mount-v2'
   const skeleton = bindSingleSkeleton(root)
   const lod = new THREE.LOD()
@@ -442,6 +453,7 @@ export function createHorseInstance(template: HorseTemplate, initialVariant: Hor
   for (let index = 0; index < levels.length; index++) {
     lod.attach(levels[index])
     lod.addLevel(levels[index], LOD_DISTANCES[index], 0.1)
+    if (index > 0) skipMatrixWorldWhenHidden(levels[index])
   }
   root.add(lod)
   cullHorseLod2TinyDetails(levels[2])
@@ -462,15 +474,30 @@ export function createHorseInstance(template: HorseTemplate, initialVariant: Hor
     bodyMeshes.forEach((mesh, i) => { mesh.material = template.lodMaterials?.[i] ?? template.bodyMaterials[variant] })
   }
   applyVariant(initialVariant)
+  if (template.genericLod2Consolidation) {
+    consolidateGenericLod2(levels[2], template.genericLod2Consolidation, 'horse')
+  }
+  stopBoneEulerSync(root)
+  hideBoneOnlySubtrees(root)
+  const skeletonCache = installCachedSkeletonUpdate(root)
+  let lastLodLevel = lod.getCurrentLevel()
+  lod.update = (camera) => {
+    THREE.LOD.prototype.update.call(lod, camera)
+    const nextLevel = lod.getCurrentLevel()
+    if (nextLevel !== lastLodLevel) {
+      lastLodLevel = nextLevel
+      if (nextLevel > 0) lod.levels[nextLevel]?.object.updateMatrixWorld(true)
+      skeletonCache.markDirty()
+    }
+  }
   const animation = new HorseAnimationController(
     mixer,
     normalizedClips(template.gltf),
     lod,
     () => appearanceVariant,
     template.manifest,
+    () => skeletonCache.markDirty(),
   )
-  stopBoneEulerSync(root)
-  hideBoneOnlySubtrees(root)
 
   return {
     root,
@@ -489,7 +516,7 @@ export function createHorseInstance(template: HorseTemplate, initialVariant: Hor
     playDeath: () => animation.playDeath(),
     playStudioClip: (state) => animation.playStudioClip(state),
     togglePaused: () => animation.togglePaused(),
-    update: (dt, cameraDistance = 0) => animation.update(dt, cameraDistance),
+    update: (dt, cameraDistance = 0, inFrustum = true) => animation.update(dt, cameraDistance, inFrustum),
     debugState: () => animation.debugState(),
     dispose: () => {
       animation.stop()
@@ -611,6 +638,7 @@ export class HorseAssetRegistry {
     for (const socket of REQUIRED_SOCKETS) requireObject(gltf.scene, socket)
     for (const name of Object.values(manifest.lodNodes)) requireObject(gltf.scene, name)
     for (const name of manifest.bodyMeshNames) requireMesh(gltf.scene, name)
+    collapseEmptyShellLeaves(gltf.scene, gltf.animations, Object.values(manifest.lodNodes))
 
     // Reuse external maps already loaded by GLTFLoader, including its sampler
     // settings. Source horses may use repeating UVs outside the unit square.
@@ -668,7 +696,13 @@ export class HorseAssetRegistry {
       material.needsUpdate = true
       return material
     })
-    return { manifest, gltf, bodyMaterials }
+    const bodyMeshSet = new Set<string>(manifest.bodyMeshNames)
+    const lod2Node = requireObject(gltf.scene, manifest.lodNodes.lod2)
+    const genericLod2Consolidation = tryCreateGenericLod2ConsolidationTemplate(lod2Node, {
+      culledDetailNames: HORSE_LOD2_CULLED_TINY_DETAIL_NAMES,
+      skipMesh: mesh => bodyMeshSet.has(mesh.name),
+    })
+    return { manifest, gltf, bodyMaterials, genericLod2Consolidation }
   }
 
   private static async loadArmored(renderer: THREE.WebGLRenderer): Promise<HorseTemplate> {
@@ -682,6 +716,7 @@ export class HorseAssetRegistry {
     firstSkinnedMesh(gltf.scene)
     normalizedClips(gltf)
     for (const name of [...REQUIRED_SOCKETS, ...Object.values(manifest.lodNodes)]) requireObject(gltf.scene, name)
+    collapseEmptyShellLeaves(gltf.scene, gltf.animations, Object.values(manifest.lodNodes))
     const textures = new Map<string, Promise<THREE.Texture>>()
     for (const [index, texture] of (gltf.parser?.json?.textures ?? []).entries()) {
       const imageIndex = texture.extensions?.KHR_texture_basisu?.source ?? texture.source
@@ -701,8 +736,14 @@ export class HorseAssetRegistry {
     ])
     const material = requireMesh(gltf.scene, manifest.bodyMeshNames[0]).material
     if (!(material instanceof THREE.MeshStandardMaterial)) throw new Error('Armored horse material is unsupported')
+    const bodyMeshSet = new Set<string>(manifest.bodyMeshNames)
+    const lod2Node = requireObject(gltf.scene, manifest.lodNodes.lod2)
+    const genericLod2Consolidation = tryCreateGenericLod2ConsolidationTemplate(lod2Node, {
+      skipMesh: mesh => bodyMeshSet.has(mesh.name),
+    })
     return { manifest, gltf, bodyMaterials: [material, material, material],
-      lodMaterials: manifest.bodyMeshNames.map(name => requireMesh(gltf.scene, name).material as THREE.Material) }
+      lodMaterials: manifest.bodyMeshNames.map(name => requireMesh(gltf.scene, name).material as THREE.Material),
+      genericLod2Consolidation }
   }
 
   static resolveTemplate(config: { variant?: HorseAppearanceVariant; armored?: boolean } = {}): HorseTemplate {

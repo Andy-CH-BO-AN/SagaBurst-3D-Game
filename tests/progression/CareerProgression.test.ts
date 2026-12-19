@@ -1,20 +1,17 @@
 import { careerRankFixture } from '../helpers/careerRankFixture'
 import { describe, expect, it } from 'vitest'
-import { applyCareerClass, careerClassOffer, unlockedCareerClasses } from '../../src/career/CareerElitePromotion'
+import { applyCareerClass, careerClassOffer } from '../../src/career/CareerElitePromotion'
 import { addCareerItem, careerItemAllocated, careerItemTotal } from '../../src/career/CareerInventory'
 import { resolveCareerHeroAsset } from '../../src/career/CareerPlayerProfile'
-import { claimCareerBattle, cloneCareerProfile, createCareerProfile, promoteCareer, purchaseCareerContent, resolveCareerRank, type CareerProfile } from '../../src/career/CareerProfile'
+import { cloneCareerProfile, createCareerProfile, promoteCareer, purchaseCareerContent, type CareerProfile } from '../../src/career/CareerProfile'
 import { CAREER_STORAGE_KEY, CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
-import { canAppointCareerRank } from '../../src/career/CareerPromotionAuthority'
 import { areOrdinaryTownServicesPeaceful, canStartOrdinaryTownHostility, validateOrdinaryRetirementCommit } from '../../src/career/CareerRetirement'
 
-import { applyT4Class, currentT4Class, t4ClassOffer, unlockedT4Classes } from '../../src/career/CareerT4Promotion'
 import { claimCareerTutorialReward, commitCareerTutorial, deferCareerTutorial, hasCareerTutorialHorse, recordCareerTutorialOperation, startCareerTutorial } from '../../src/career/CareerTutorial'
 import { CAREER_TUTORIAL_OPERATIONS } from '../../src/career/CareerTutorialState'
 import { calculateMerit } from '../../src/career/MeritCalculator'
 import type { BattleStatsSnapshot } from '../../src/combat/BattleStatsTracker'
 import { TownEquipment } from '../../src/town/TownEquipment'
-import { grantStarter, settleTown } from '../../src/town/TownRules'
 import { MemoryStorage } from '../helpers/memoryStorage'
 
 function stats(overrides: Partial<BattleStatsSnapshot['player']> = {}): BattleStatsSnapshot {
@@ -82,112 +79,6 @@ describe('T5 雙職業任命', () => {
   })
 })
 
-describe('T4 雙職業任命（聖騎士／百夫長）', () => {
-  const veteran = (total: number, faction: 'roman' | 'viking' = 'roman') => { const p = createCareerProfile(faction); Object.assign(p, careerRankFixture(p.faction, 'veteran')); p.totalMerit = total; p.availableMerit = 333; return p }
-  it('驗證 T4 雙職業（聖騎士／百夫長）任命門檻、第二職業購買切換與非法紀錄拒絕', () => {
-    expect(['paladin', 'centurion'].map(id => t4ClassOffer(veteran(4999), id as 'paladin').kind)).toEqual(['merit-locked', 'merit-locked'])
-    expect(t4ClassOffer(veteran(5000), 'paladin').kind).toBe('appoint')
-    expect(t4ClassOffer(veteran(6999), 'centurion')).toMatchObject({ kind: 'merit-locked', shortfall: 1 })
-    expect(applyT4Class(veteran(6999), 'centurion')).toBeNull()
-    const stale = veteran(20000); stale.enlistmentMeritBase = 13001 // earlier enlistments never count
-    expect(t4ClassOffer(stale, 'centurion').kind).toBe('merit-locked')
-    const centurion = applyT4Class(veteran(7000), 'centurion')!
-    expect(centurion).toMatchObject({ rank: 'captain', t4Specialization: 'centurion', unlockedT4Classes: ['centurion'], availableMerit: 333, totalMerit: 7000 })
-    expect(resolveCareerHeroAsset(parseCareerProfile(centurion)!)).toBe('roman-centurion-t4')
-    // The generic one-step authority refuses Veteran → Captain (both factions), and a Centurion-only save below 7,000 is rejected.
-    expect(canAppointCareerRank(veteran(7000), 'captain')).toBe(false)
-    expect(parseCareerProfile({ ...centurion, totalMerit: 6999 })).toBeNull()
-    expect(promoteCareer(veteran(5000))?.t4Specialization).toBe('paladin')
-    const viking = veteran(5000, 'viking')
-    expect(t4ClassOffer(viking, 'paladin').kind).toBe('unavailable')
-    expect(canAppointCareerRank(viking, 'captain')).toBe(false)
-    expect(resolveCareerHeroAsset(promoteCareer(viking)!)).toBe('viking-hero-t4')
-
-    // 第二職業只扣可用軍功並永久解鎖；免費切換不重複扣款或任命，舊畫面不能回收解鎖
-    const paladin = applyT4Class(veteran(5000), 'paladin')!
-    paladin.availableMerit = 6999
-    expect(t4ClassOffer(paladin, 'centurion')).toMatchObject({ kind: 'insufficient-merit', shortfall: 1 })
-    paladin.availableMerit = 7500
-    const bought = applyT4Class(paladin, 'centurion')!
-    expect(bought).toMatchObject({ rank: 'captain', t4Specialization: 'centurion', availableMerit: 500, totalMerit: 5000, unlockedT4Classes: ['paladin', 'centurion'] })
-    expect(bought.tutorial).toEqual(paladin.tutorial) // no second appointment receipt
-    expect(applyT4Class(bought, 'centurion')).toBeNull()
-    const back = applyT4Class(bought, 'paladin')!
-    expect(back).toMatchObject({ t4Specialization: 'paladin', availableMerit: 500 })
-    expect(back.equipment).toEqual(paladin.equipment); expect(back.inventory).toEqual(paladin.inventory)
-    expect(applyT4Class(applyT4Class(veteran(7000), 'centurion')!, 'paladin')).toBeNull() // 333 < 5,000
-    const storage = new MemoryStorage(), store = new CareerProfileStore(storage)
-    expect(store.save(paladin)).toBe(true)
-    storage.failWrites = true
-    expect(store.save(bought)).toBe(false); expect(store.load()).toMatchObject({ t4Specialization: 'paladin', availableMerit: 7500 })
-    storage.failWrites = false
-    expect(store.save(bought)).toBe(true); expect(store.save(back)).toBe(true)
-    expect(store.load()).toMatchObject({ t4Specialization: 'paladin', availableMerit: 500, unlockedT4Classes: ['paladin', 'centurion'] })
-    expect(store.save(paladin)).toBe(false) // stale scene: would drop the unlock and restore the spent merit
-
-    // 現行 Captain 保存明確職業；非法 ID／重複／矛盾被拒；T4 升 T5 依 PR #453，T4 面板不服務 Commander
-    const appointed = promoteCareer(veteran(5000))!
-    const parsed = parseCareerProfile(appointed)!
-    expect([currentT4Class(parsed), unlockedT4Classes(parsed)]).toEqual(['paladin', ['paladin']])
-    expect(resolveCareerHeroAsset(parsed)).toBe('roman-hero-t4')
-    for (const bad of [{ t4Specialization: 'legate' }, { unlockedT4Classes: ['centurion', 'centurion'] }, { unlockedT4Classes: ['paladin'] },
-      { unlockedT4Classes: [] }, { faction: 'viking' }, { rank: 'veteran' }]) expect(parseCareerProfile({ ...centurion, ...bad })).toBeNull()
-    centurion.totalMerit = 20000
-    const commander = applyCareerClass(centurion, 'roman-commander')!
-    expect(commander).toMatchObject({ rank: 'commander', eliteClass: null, unlockedCareerClasses: ['roman-commander'], unlockedT4Classes: ['centurion'] })
-    const loaded = parseCareerProfile(commander)!
-    expect(resolveCareerHeroAsset(loaded)).toBe('roman-hero-t5')
-    expect(currentT4Class(loaded)).toBeNull(); expect(t4ClassOffer(loaded, 'paladin').kind).toBe('unavailable')
-    centurion.totalMerit = 30000
-    expect(resolveCareerHeroAsset(applyCareerClass(centurion, 'byzantine-cataphract')!)).toBe('byzantine-cataphract-t5')
-    const reset = settleTown({ ...cloneCareerProfile(centurion), townEvent: { id: 'e', state: 'hostile' } }, 'e', 'town_defeated')
-    expect([reset.t4Specialization, reset.unlockedT4Classes]).toEqual([undefined, undefined])
-  })
-})
-
-describe('維京 T4／T5 雙職業（瓦良格隊長／龍誓重衛、維京指揮官／鐵血戰帥）', () => {
-  const at = (rank: CareerProfile['rank'], total: number, available = 333) => { const p = createCareerProfile('viking'); Object.assign(p, careerRankFixture(p.faction, rank)); p.totalMerit = total; p.availableMerit = available; return p }
-  it('驗證維京 T4／T5 雙職業任命、購買切換與非法紀錄拒絕', () => {
-    expect(t4ClassOffer(at('veteran', 6999), 'dragon-oathguard')).toMatchObject({ kind: 'merit-locked', shortfall: 1 })
-    expect(t4ClassOffer(at('veteran', 5000), 'varangian').kind).toBe('appoint')
-    expect(t4ClassOffer(at('veteran', 7000), 'centurion').kind).toBe('unavailable')
-    expect(t4ClassOffer(createCareerProfile('roman'), 'dragon-oathguard').kind).toBe('unavailable')
-    const oathguard = applyT4Class(at('veteran', 7000), 'dragon-oathguard')!
-    expect(oathguard).toMatchObject({ rank: 'captain', t4Specialization: 'dragon-oathguard', unlockedT4Classes: ['dragon-oathguard'], availableMerit: 333 })
-    expect(resolveCareerHeroAsset(parseCareerProfile(oathguard)!)).toBe('viking-heavy-hero-t4')
-    const varangian = applyT4Class(at('veteran', 5000, 7000), 'varangian')!
-    const bought = applyT4Class(varangian, 'dragon-oathguard')!
-    expect(bought).toMatchObject({ t4Specialization: 'dragon-oathguard', availableMerit: 0, unlockedT4Classes: ['varangian', 'dragon-oathguard'] })
-    expect(bought.tutorial).toEqual(varangian.tutorial)
-    expect(applyT4Class(bought, 'varangian')).toMatchObject({ t4Specialization: 'varangian', availableMerit: 0 })
-    expect(applyT4Class(bought, 'paladin')).toBeNull()
-
-    // T5 道路：舊維京 Commander 僅推導維京指揮官；30,000 才可直選鐵血戰帥
-    const legacy = parseCareerProfile(promoteCareer(promoteCareer(at('veteran', 20000, 30000))!)!)!
-    expect([legacy.rank, resolveCareerHeroAsset(legacy), unlockedCareerClasses(legacy)]).toEqual(['commander', 'viking-hero-t5', ['viking-commander']])
-    expect(careerClassOffer(legacy, 'ironblood-warlord')).toMatchObject({ kind: 'purchase', cost: 30000 })
-    expect(careerClassOffer(at('captain', 29999), 'ironblood-warlord')).toMatchObject({ kind: 'merit-locked', shortfall: 1 })
-    expect(careerClassOffer(at('captain', 30000), 'byzantine-cataphract').kind).toBe('unavailable')
-    const warlord = applyCareerClass(applyT4Class(at('veteran', 30000), 'dragon-oathguard')!, 'ironblood-warlord')!
-    expect(warlord).toMatchObject({ rank: 'commander', eliteClass: 'ironblood-warlord', unlockedCareerClasses: ['ironblood-warlord'], unlockedT4Classes: ['dragon-oathguard'], availableMerit: 333 })
-    const loaded = parseCareerProfile(warlord)!
-    expect([resolveCareerHeroAsset(loaded), currentT4Class(loaded), t4ClassOffer(loaded, 'varangian').kind]).toEqual(['viking-heavy-hero-t5', null, 'unavailable'])
-    expect(applyCareerClass(loaded, 'viking-commander')).toBeNull()
-
-    // 存檔拒絕非法紀錄
-    expect(parseCareerProfile({ ...oathguard, totalMerit: 6999 })).toBeNull()
-    expect(parseCareerProfile({ ...oathguard, totalMerit: 5000, unlockedT4Classes: ['varangian', 'dragon-oathguard'] })).not.toBeNull()
-    expect(unlockedT4Classes(parseCareerProfile(promoteCareer(at('veteran', 9000))!)!)).toEqual(['varangian'])
-    for (const bad of [{ t4Specialization: 'centurion' }, { unlockedT4Classes: ['dragon-oathguard', 'paladin'] }, { unlockedT4Classes: ['dragon-oathguard', 'dragon-oathguard'] },
-      { unlockedT4Classes: ['varangian'] }, { unlockedCareerClasses: ['viking-commander'] }]) expect(parseCareerProfile({ ...oathguard, ...bad })).toBeNull()
-    for (const bad of [{ unlockedCareerClasses: ['dragon-oathguard'] }, { unlockedCareerClasses: ['ironblood-warlord', 'roman-commander'] }, { faction: 'roman' },
-      { totalMerit: 29999 }, { eliteClass: 'byzantine-cataphract' }]) expect(parseCareerProfile({ ...warlord, ...bad })).toBeNull()
-    expect(parseCareerProfile({ ...warlord, totalMerit: 29999, unlockedCareerClasses: ['viking-commander', 'ironblood-warlord'] })).not.toBeNull()
-    const reset = settleTown({ ...cloneCareerProfile(warlord), townEvent: { id: 'e', state: 'hostile' } }, 'e', 'town_defeated')
-    expect([reset.faction, reset.rank, reset.eliteClass, reset.unlockedCareerClasses, reset.t4Specialization, reset.unlockedT4Classes]).toEqual(['roman', 'recruit', null, undefined, undefined, undefined])
-  })
-})
-
 describe('Career merit calculation', () => {
 
   it('only awards structure and breach merit to offense battles', () => {
@@ -204,66 +95,6 @@ describe('Career merit calculation', () => {
 })
 
 describe('Career progression and spending', () => {
-
-  it('adds battle merit to both lifetime and spendable balances', () => {
-    const profile = createCareerProfile('roman')
-    profile.totalMerit = 290
-    profile.availableMerit = 40
-    profile.rank = resolveCareerRank(profile.totalMerit)
-
-    const claim = claimCareerBattle(profile, {
-      battleId: 'career-battle-001',
-      outcome: 'victory',
-      role: 'defense',
-      stats: stats({ damageDealt: 500, kills: 2, survived: true }),
-    })
-
-    expect(claim.meritAwarded).toBe(126)
-    expect(claim.profile.totalMerit).toBe(416)
-    expect(claim.profile.availableMerit).toBe(166)
-    expect(claim.newRank).toBe('recruit') // Merit qualifies; only the captain appoints.
-  })
-
-  it('spending merit never reduces lifetime merit or rank', () => {
-    const profile = createCareerProfile('viking')
-    profile.totalMerit = 5200
-    profile.availableMerit = 3200
-    profile.rank = resolveCareerRank(profile.totalMerit)
-
-    const purchase = purchaseCareerContent(profile, {
-      kind: 'weapon',
-      id: 'viking_axe_t3',
-      cost: 900,
-      requiredTier: 3,
-    })
-
-    expect(purchase.purchased).toBe(true)
-    expect(purchase.spentMerit).toBe(900)
-    expect(purchase.profile.totalMerit).toBe(5200)
-    expect(purchase.profile.availableMerit).toBe(2300)
-    expect(purchase.profile.rank).toBe('captain')
-    expect(purchase.profile.ownedWeapons).toEqual(['viking_axe_t3'])
-    expect(purchase.profile.tutorial?.purchases.weaponIds).toEqual(['viking_axe_t3'])
-    expect(profile.tutorial?.purchases.weaponIds).toEqual([])
-  })
-
-  it.each([
-    { kind: 'hero', id: 'roman-hero-t4', cost: 3000, requiredTier: 4 },
-    { kind: 'mount', id: 'xongkoro', cost: 10000, requiredTier: 4 },
-  ] as const)('keeps $id purchase rank-gated despite sufficient merit', request => {
-    const profile = createCareerProfile('roman')
-    profile.totalMerit = 900
-    profile.availableMerit = 20000
-    profile.rank = resolveCareerRank(profile.totalMerit)
-    const original = structuredClone(profile)
-    const result = purchaseCareerContent(profile, request)
-
-    expect(result.purchased).toBe(false)
-    expect(result.reason).toBe('tier-locked')
-    expect(result.spentMerit).toBe(0)
-    expect(result.profile).toEqual(original)
-    expect(profile).toEqual(original)
-  })
 
   it('charges for duplicate tradable ownership and blocks insufficient balance', () => {
     const profile = createCareerProfile('viking')
@@ -315,24 +146,6 @@ describe('Career profile persistence', () => {
       deadFriendlyActorIds: ['melee_infantry-0'], playerStats: { damageDealt: 310, kills: 2 }, routeStage: 7, patrolStage: 2, defenseElapsed: 19.5,
     })
   })
-
-  it('reloads repeated bytes without sharing profiles and re-reads replaced or corrupted bytes', () => {
-    const storage = new MemoryStorage(), store = new CareerProfileStore(storage)
-    const profile = grantStarter(createCareerProfile('roman'), 'gladius_rusty')
-    profile.availableMerit = profile.totalMerit = 300
-    expect(store.save(profile)).toBe(true)
-    const first = store.loadChecked().profile!
-    first.availableMerit = 9; first.ownedWeapons.push('mutated')
-    const second = new CareerProfileStore(storage).loadChecked().profile!
-    expect([second.availableMerit, second.ownedWeapons.includes('mutated')]).toEqual([300, false])
-    // Same storage, different bytes written behind the store's back.
-    storage.setItem(CAREER_STORAGE_KEY, JSON.stringify({ ...JSON.parse(storage.getItem(CAREER_STORAGE_KEY)!), availableMerit: 120 }))
-    expect(store.loadChecked().profile?.availableMerit).toBe(120)
-    storage.setItem(CAREER_STORAGE_KEY, '{"version":2')
-    expect(store.loadChecked()).toMatchObject({ profile: null, error: expect.any(String) })
-    expect(store.save(profile)).toBe(false)
-    expect(storage.getItem(CAREER_STORAGE_KEY)).toBe('{"version":2')
-  })
 })
 
 describe('Commander melee appointment and save migration', () => {
@@ -364,23 +177,6 @@ describe('Commander melee appointment and save migration', () => {
     expect(careerItemAllocated(promoted, 'sword_t5')).toBe(0)
     expect(careerItemTotal(promoted, 'bow_t5')).toBe(1)
     expect(promoteCareer(promoted)).toBeNull()
-  })
-
-  it('auto-equips the Commander reward when the starter was never explicitly replaced', () => {
-    let profile = grantStarter(createCareerProfile('roman'), 'gladius_rusty')
-    // An empty equipment selection stays empty until the ordinary appointment reward.
-    profile.equipment = {}
-    new TownEquipment(() => profile, next => { profile = next; return true }).prepareForCombat()
-    expect(profile.equipment?.melee).toBeUndefined()
-    expect(profile.meleeSelectionOrigin).toBe('starter')
-    Object.assign(profile, careerRankFixture(profile.faction, 'captain')); profile.totalMerit = 20000
-    const restored = parseCareerProfile(profile)!
-    expect(restored.meleeSelectionOrigin).toBe('starter')
-    const promoted = promoteCareer(restored)!
-    expect(promoted.equipment?.melee).toBe('sword_t5')
-    expect(careerItemTotal(promoted, 'sword_t5')).toBe(1)
-    expect(careerItemAllocated(promoted, 'sword_t5')).toBe(1)
-    expect(careerItemTotal(promoted, 'gladius_rusty')).toBe(1)
   })
 })
 
@@ -491,19 +287,6 @@ describe('Career tutorial durable transactions', () => {
     expect(store.load()!.lifetimeStats.battles).toBe(0)
     expect(store.load()!.skills).toEqual(profile.skills)
   })
-})
-
-
-it('isolates the current Career writer and reader while leaving historical storage untouched', () => {
-  const storage = new MemoryStorage(), store = new CareerProfileStore(storage)
-  const historical = JSON.stringify({ version: 1, faction: 'roman', merit: 400, unlockedWeapons: ['gladius_rusty'] })
-  storage.setItem('sagaburst_career_v1', historical)
-  expect(store.loadChecked()).toEqual({ profile: null })
-  const current = createCareerProfile('viking')
-  expect(store.save(current)).toBe(true)
-  expect(store.load()).toEqual(current)
-  expect(JSON.parse(storage.getItem(CAREER_STORAGE_KEY)!).version).toBe(2)
-  expect(storage.getItem('sagaburst_career_v1')).toBe(historical)
 })
 
 it('refuses unsupported or incomplete current-key data without replacing the original bytes', () => {

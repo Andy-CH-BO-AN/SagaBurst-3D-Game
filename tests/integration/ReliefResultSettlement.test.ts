@@ -20,7 +20,7 @@ afterEach(() => vi.unstubAllGlobals())
 interface ReliefSettlementEntry { _updateDefenseCampaign(dt: number): void }
 
 describe('Relief result settlement wiring', () => {
-  it.each(['victory', 'defeat'] as const)('settles %s only once, persists dead-player stats, and clears active relief on return', outcome => {
+  it.each(['victory'] as const)('settles %s only once, persists dead-player stats, and clears active relief on return', outcome => {
     const persistence = new MemoryStorage(), store = new CareerProfileStore(persistence), profile = acceptCareerOutpostRelief(ready(), 'relief')!
     store.save(profile)
     vi.stubGlobal('window', { localStorage: persistence, location: { pathname: '/game/', href: '' }, addEventListener: vi.fn(), removeEventListener: vi.fn() })

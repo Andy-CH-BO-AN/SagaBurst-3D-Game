@@ -1,3 +1,4 @@
+import { hasDevCareerSaveTelemetrySink, recordDevCareerSaveTelemetry } from '../debug/TownDevProfiler'
 import { gameStorage } from '../save/GameStorage'
 import { PLAYER_MOUNT_IDS, type PlayerMountId } from '../battle/BattleConfig'
 import { type UnitPresetId } from '../battle/UnitPresetCatalog'
@@ -14,6 +15,7 @@ import { parseTownPatrolCheckpoint } from '../town/TownPatrolCheckpoint'
 import { isHeroAssetId, type HeroAssetId } from '../world/HeroAssetCatalog'
 import { horseVariantFromSave } from '../world/HorseAssetRegistry'
 import { parseActiveMission } from './ActiveMissionParser'
+import { packFourGateSave, unpackFourGateSave } from './FourGateSaveEncoding'
 import { parseCareerAerialState } from './CareerAerialState'
 import { parseOfficialCommandAuthority, parseTownCommandSquad } from './CareerCommandAuthority'
 import type { CareerDuelTier } from './CareerDuelState'
@@ -242,7 +244,8 @@ export function parseCareerProfile(value: unknown): CareerProfile | null {
   if (raw.activeMission !== undefined && !activeMission) return null
   const savedMission = raw.activeMission as Partial<ActiveCareerMission> | undefined
   if (savedMission?.prisonBreak && !activeMission?.prisonBreak) return null
-  // Never silently turn a rejected in-flight Commander V checkpoint into a peaceful Town.
+  // A rejected in-flight Commander V checkpoint stays on the bytes. Leaving it is an
+  // explicit career-entry action, never a silent parse.
   if ((savedMission?.kind === 'commander-four-gate-defense' || savedMission?.templateId === COMMANDER_FOUR_GATE_DEFENSE_ID)
     && !activeMission?.fourGateDefense) return null
   if ((savedMission?.kind === HEAVY_FIELD_KIND || (typeof savedMission?.templateId === 'string' && isHeavyFieldMissionId(savedMission.templateId)))
@@ -374,15 +377,30 @@ export function parseCareerProfile(value: unknown): CareerProfile | null {
   return profile
 }
 
+/** The enlistment with a rejected four-gate battle removed. Null when the save
+ * already reads, or when dropping that battle still does not produce a current profile. */
+export function careerWithoutRejectedFourGateMission(value: unknown): CareerProfile | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  if (parseCareerProfile(value)) return null
+  const raw = value as Record<string, unknown>
+  const mission = raw.activeMission
+  if (!mission || typeof mission !== 'object' || Array.isArray(mission)) return null
+  const saved = mission as Record<string, unknown>
+  if (saved.kind !== 'commander-four-gate-defense' && saved.templateId !== COMMANDER_FOUR_GATE_DEFENSE_ID) return null
+  const { activeMission: _mission, ...rest } = raw
+  return parseCareerProfile(rest)
+}
+
 /** Last stored bytes parsed per Storage. parseCareerProfile is a pure function of the bytes, so
- * identical bytes reuse its result; the cached profile is never handed out or mutated. */
+ * identical bytes reuse its result; save() records the profile it just wrote the same way. The
+ * cached profile is never handed out or mutated. */
 const parsedStoredBytes = new WeakMap<Storage, { bytes: string; profile: CareerProfile | null }>()
 
 /** Throws like JSON.parse for unreadable bytes; a rejected profile is null. */
 function parseStoredCareerBytes(storage: Storage, bytes: string): CareerProfile | null {
   const cached = parsedStoredBytes.get(storage)
   if (cached?.bytes === bytes) return cached.profile
-  const profile = parseCareerProfile(JSON.parse(bytes))
+  const profile = parseCareerProfile(unpackFourGateSave(JSON.parse(bytes)))
   parsedStoredBytes.set(storage, { bytes, profile })
   return profile
 }
@@ -395,7 +413,7 @@ export class CareerProfileStore {
       const raw = this.storage.getItem(CAREER_STORAGE_KEY)
       if (raw === null) return { profile: null }
       const parsed = parseStoredCareerBytes(this.storage, raw)
-      return parsed ? { profile: structuredClone(parsed) } : { profile: null, error: '生涯存檔損壞或版本不支援；原資料已保留。' }
+      return parsed ? { profile: structuredClone(parsed) } : { profile: null, error: '這份生涯存檔讀不了，但原檔沒有動過。' }
     } catch { return { profile: null, error: '無法讀取生涯存檔；原資料已保留。' } }
   }
 
@@ -405,7 +423,34 @@ export class CareerProfileStore {
     return result.profile
   }
 
+  /** Readable career behind a rejected four-gate battle. Does not write. */
+  rejectedFourGateCareer(): CareerProfile | null {
+    try {
+      const raw = this.storage.getItem(CAREER_STORAGE_KEY)
+      if (raw === null) return null
+      return careerWithoutRejectedFourGateMission(unpackFourGateSave(JSON.parse(raw)))
+    } catch { return null }
+  }
+
+  /** Explicitly end that unreadable battle and keep the enlistment. Other unreadable bytes stay untouched. */
+  abandonRejectedFourGateMission(): CareerProfile | null {
+    const next = this.rejectedFourGateCareer()
+    if (!next || next.activeMission) return null
+    try {
+      const serialized = JSON.stringify(cloneCareerProfile(next))
+      const stored = parseCareerProfile(JSON.parse(serialized))
+      if (!stored || stored.activeMission) return null
+      this.storage.setItem(CAREER_STORAGE_KEY, serialized)
+      parsedStoredBytes.set(this.storage, { bytes: serialized, profile: stored })
+      return structuredClone(stored)
+    } catch {
+      return null
+    }
+  }
+
   save(profile: CareerProfile): boolean {
+    const devTelemetry = import.meta.env.DEV && hasDevCareerSaveTelemetrySink()
+    const totalStart = devTelemetry ? performance.now() : 0
     try {
       const existingBytes = this.storage.getItem(CAREER_STORAGE_KEY)
       // Read-only below: comparisons against the durable save.
@@ -415,7 +460,9 @@ export class CareerProfileStore {
       if (stored?.tutorial?.careerId && profile.tutorial?.careerId !== stored.tutorial.careerId
         && !(stored.careerRetirement?.phase === 'completed'
           && profile.rank === 'recruit' && profile.totalMerit === 0 && !profile.careerRetirement)) return false
+      const parseStart = devTelemetry ? performance.now() : 0
       const parsed = parseCareerProfile(profile)
+      const parseMs = devTelemetry ? performance.now() - parseStart : 0
       if (!parsed) return false
       // Unlocks are permanent within an enlistment: a stale scene may not drop one (switching the class in use is allowed).
       if (stored && parsed.tutorial?.careerId === stored.tutorial?.careerId && parsed.enlistmentMeritBase === stored.enlistmentMeritBase
@@ -435,13 +482,35 @@ export class CareerProfileStore {
         && !parsed.activeOutpostMission?.officialSquad) return false
       if ((profile.activeMission?.kind === HEAVY_FIELD_KIND || (typeof profile.activeMission?.templateId === 'string' && isHeavyFieldMissionId(profile.activeMission.templateId)))
         && !parsed.activeMission) return false
+      // parseCareerProfile already returns a fresh profile with no object shared with the caller,
+      // so it is serialized as is. Rereading these bytes yields this same profile, so it becomes the
+      // cached parse and the next save or load skips parsing them again.
+      const stringifyStart = devTelemetry ? performance.now() : 0
+      // A four-gate battle stores each soldier's repeated records as their differences (FourGateSaveEncoding).
+      const serialized = JSON.stringify(packFourGateSave(parsed))
+      const stringifyMs = devTelemetry ? performance.now() - stringifyStart : 0
+      const setItemStart = devTelemetry ? performance.now() : 0
       this.storage.setItem(
         CAREER_STORAGE_KEY,
-        JSON.stringify(cloneCareerProfile(parsed)),
+        serialized,
       )
+      parsedStoredBytes.set(this.storage, { bytes: serialized, profile: parsed })
+      if (devTelemetry) {
+        const now = performance.now()
+        recordDevCareerSaveTelemetry({
+          atMs: now,
+          parseMs,
+          // Kept for benchmark comparisons with older runs; save no longer clones.
+          cloneMs: 0,
+          stringifyMs,
+          setItemMs: now - setItemStart,
+          totalMs: now - totalStart,
+          bytes: new TextEncoder().encode(serialized).length,
+        })
+      }
       return true
-    } catch {
-      console.warn('[CareerProfileStore] Failed to save:', CAREER_STORAGE_KEY)
+    } catch (error) {
+      console.warn('[CareerProfileStore] Failed to save:', CAREER_STORAGE_KEY, error)
       return false
     }
   }

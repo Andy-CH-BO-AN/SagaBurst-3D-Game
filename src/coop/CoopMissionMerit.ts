@@ -11,6 +11,7 @@ import { careerMissionMerit, cloneCareerProfile, type CareerProfile } from '../c
 import { CareerProfileStore } from '../career/CareerProfileStore'
 import { calculateMerit } from '../career/MeritCalculator'
 import { isPrisonBattleId, prisonEscapeMerit, type PrisonBattleId } from '../career/CareerPrisonBreak'
+import { addPersonalSkillXp, creditPersonalSquadSkillXp, parsePersonalSquadSkillXp, resolvePersonalSkillAward, type PersonalSquadSkillXp } from '../career/PersonalSquadSkills'
 
 export type CoopMissionKind = ActiveCareerMission['kind'] | 'outpost-defense' | 'outpost-relief' | 'prison-break'
 
@@ -22,6 +23,8 @@ export interface CoopMissionMerit {
   stats: PlayerBattleStats
   /** Prison break only: the encounter whose fixed escape reward applies. */
   prison?: PrisonBattleId
+  /** The guest's own HR squad skill XP, counted by the host; the guest credits it with this award. */
+  squadSkillXp?: PersonalSquadSkillXp
 }
 
 export function emptyCoopStats(): PlayerBattleStats {
@@ -42,6 +45,13 @@ export function recordCoopGuestEvent(stats: PlayerBattleStats, event: CombatEven
   }
 }
 
+/** Host: the guest squad's skill XP by the single-player member rules (#630). */
+export function recordCoopGuestSquadSkillXp(pending: PersonalSquadSkillXp, event: CombatEvent, squadIds: ReadonlySet<string>): void {
+  if (!squadIds.size || event.type !== 'damage_applied' && event.type !== 'hit_blocked') return
+  const award = resolvePersonalSkillAward(event, squadIds)
+  if (award) addPersonalSkillXp(pending, award.memberId, award.skill, award.xp)
+}
+
 /** The same merit the host's own claim would give for these stats. */
 export function coopMissionMeritTotal(record: CoopMissionMerit): number {
   if (record.kind === 'prison-break') return record.prison ? prisonEscapeMerit(record.prison, record.victory ? 'victory' : 'failure') : 0
@@ -59,7 +69,10 @@ export function parseCoopMissionMerit(value: unknown): CoopMissionMerit | null {
   const numbers = ['damageDealt', 'damageTaken', 'kills', 'structureDamage', 'structuresDestroyed', 'gateBreaches'] as const
   if (!s || numbers.some(key => typeof s[key] !== 'number' || !Number.isFinite(s[key]) || s[key]! < 0) || typeof s.survived !== 'boolean') return null
   if ((r.kind === 'prison-break') !== (r.prison !== undefined) || r.prison !== undefined && !isPrisonBattleId(r.prison)) return null
+  const squadSkillXp = r.squadSkillXp && typeof r.squadSkillXp === 'object'
+    ? parsePersonalSquadSkillXp(r.squadSkillXp, Object.keys(r.squadSkillXp).filter(id => /^personal:[A-Za-z0-9-]+$/.test(id)).slice(0, 30)) : undefined
   return { missionId: r.missionId, kind: r.kind as CoopMissionKind, victory: r.victory, ...(r.prison ? { prison: r.prison } : {}),
+    ...(squadSkillXp && Object.keys(squadSkillXp).length ? { squadSkillXp } : {}),
     stats: { damageDealt: s.damageDealt!, damageTaken: s.damageTaken!, kills: Math.floor(s.kills!), structureDamage: s.structureDamage!,
       structuresDestroyed: Math.floor(s.structuresDestroyed!), gateBreaches: Math.floor(s.gateBreaches!), survived: s.survived } }
 }
@@ -72,6 +85,7 @@ export function applyCoopMissionMerit(profile: CareerProfile, record: CoopMissio
   next.totalMerit += merit
   next.availableMerit += merit
   next.claimedBattleIds.push(record.missionId)
+  creditPersonalSquadSkillXp(next.personalSquad?.members, record.squadSkillXp)
   // The single-player escape writes only its fixed reward; the lost parent battle already counted.
   if (record.kind === 'prison-break') return { profile: next, merit }
   next.lifetimeStats.battles += 1

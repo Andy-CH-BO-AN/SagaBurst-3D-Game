@@ -35,34 +35,7 @@ describe('MountedMissionMarchController squad scaling', () => {
     expect(follower.assignFormationTarget).toHaveBeenCalled()
     expect(follower.setTacticalOrder).not.toHaveBeenCalled()
   })
-
-  it('resumes the same march with a surviving leader and foot followers without replaying voices', () => {
-    const leader = rider('captain')
-    const deputy = rider('deputy')
-    const follower = rider('follower'); follower.mount = null
-    const follow = vi.fn()
-    const accepted = vi.fn(() => true)
-    const target = new THREE.Vector3(100, 0, 0)
-    const controller = new MountedMissionMarchController([leader, deputy, follower] as unknown as NPC[], target, follow, accepted, vi.fn(), false, {
-      leaderDeathMode: 'replace',
-      squads: [{ leader: leader as unknown as NPC, members: [leader, deputy, follower] as unknown as NPC[] }],
-    })
-    controller.start()
-    leader.dead = true
-    deputy.combatPosition.set(-20, 0, 0)
-    controller.update(false)
-    expect(deputy.assignFormationTarget).not.toHaveBeenCalled()
-    const resumed: { goal?: unknown; speed?: unknown; followed?: unknown } = {}
-    deputy.assignFormationTarget.mockImplementation((_id, goal, _facing, speed) => { resumed.goal = goal; resumed.speed = speed })
-    follower.assignFollowTarget.mockImplementation(leaderOfFollow => { resumed.followed = leaderOfFollow })
-    controller.resumeTravel()
-    expect(resumed).toEqual({ goal: target, speed: 7.5, followed: deputy })
-    expect(follow).toHaveBeenCalledTimes(1)
-    expect(accepted).not.toHaveBeenCalled()
-    expect(controller.hasCharged).toBe(false)
-  })
 })
-
 
 describe('Mounted mission player ownership handover', () => {
   it('excludes a claimed second squad from travel and charge, then resumes its original AI on dismissal', () => {

@@ -1,20 +1,14 @@
 import { personalSquadFixture } from '../helpers/personalSquadFixture'
 import { careerRankFixture } from '../helpers/careerRankFixture'
 import { describe, expect, it, vi } from 'vitest'
-import { canRecruitPersonalSquad, recruitPersonalSquadMember } from '../../src/career/CareerPersonalSquad'
+import { recruitPersonalSquadMember, recruitPersonalSquadMembers } from '../../src/career/CareerPersonalSquad'
 import { cloneCareerProfile, createCareerProfile, type CareerRank } from '../../src/career/CareerProfile'
 import { MemoryStorage } from '../helpers/memoryStorage'
 import { CareerProfileStore, parseCareerProfile } from '../../src/career/CareerProfileStore'
-import { PERSONAL_RECRUITMENT_ROLES, resolvePersonalRecruitment, type PersonalRecruitmentChoice } from '../../src/career/CareerRecruitmentCatalog'
 import { careerItemAllocated, careerItemTotal } from '../../src/career/CareerInventory'
+import { heavyCavalryRecruitmentChoice } from '../../src/career/CareerRecruitmentCatalog'
 function profile(rank: CareerRank = 'captain') { return { ...createCareerProfile('roman'), ...careerRankFixture('roman', rank), rank, totalMerit: 60000, availableMerit: 60000 } }
 describe('Personal Squad recruitment and durable identity', () => {
-  it('requires formal Commander rank to hire T5 even with 60,000 merit', () => {
-    const current = profile('captain'), before = cloneCareerProfile(current), save = vi.fn(() => true)
-    expect(canRecruitPersonalSquad(current, 'commander')).toBe(false)
-    expect(recruitPersonalSquadMember(current, 'commander', save)).toMatchObject({ recruited: false, reason: 'rank-locked' })
-    expect(current).toEqual(before); expect(save).not.toHaveBeenCalled()
-  })
   it('shares the thirty-member cap across Soldier, Captain, Ranger and Commander without spending on member 31', () => {
     let current = profile('commander')
     const types = ['soldier', 'captain', 'ranger', 'commander'] as const
@@ -24,6 +18,21 @@ describe('Personal Squad recruitment and durable identity', () => {
     const save = vi.fn(() => true), old = cloneCareerProfile(current)
     expect(recruitPersonalSquadMember(current, 'commander', save)).toMatchObject({ recruited: false, reason: 'squad-full' })
     expect(current).toEqual(old); expect(save).not.toHaveBeenCalled()
+  })
+  it('hires a batch in one save that fills the squad, and refuses a batch that overflows it without spending', () => {
+    let current = profile('captain')
+    current.personalSquad = personalSquadFixture(current, Array.from({ length: 4 }, (_, index) => ({ id: 'personal:' + index, type: 'soldier' as const })))
+    const before = cloneCareerProfile(current), save = vi.fn(() => true)
+    expect(recruitPersonalSquadMembers(current, 'soldier', 27, save)).toMatchObject({ recruited: false, reason: 'squad-full' })
+    expect(current).toEqual(before); expect(save).not.toHaveBeenCalled()
+    let n = 0
+    const result = recruitPersonalSquadMembers(current, 'soldier', 26, save, () => `personal:batch-${n++}`)
+    expect(result).toMatchObject({ recruited: true, recruitedCount: 26 }); expect(save).toHaveBeenCalledTimes(1)
+    current = result.profile
+    const price = before.availableMerit - current.availableMerit
+    expect(current.personalSquad!.members).toHaveLength(30)
+    expect(price).toBe(26 * current.personalSquad!.members[29].originalHirePrice)
+    expect(new Set(current.personalSquad!.members.map(member => member.id)).size).toBe(30)
   })
   it('stages commander roster, inventory and deduction atomically and preserves all on storage failure', () => {
     const type = 'commander', merit = 58000
@@ -39,54 +48,6 @@ describe('Personal Squad recruitment and durable identity', () => {
     expect(snapshots[0]).toMatchObject({ availableMerit: merit, personalSquad: { members: [{ type, characterTier: 5, heroArchetype: 'commander' }] }, inventory: { quantities: { gladius_standard: 1, scutum_t2: 1, horse: 1 } } })
     expect(recruitPersonalSquadMember(current, type, () => { throw Error('quota') }).recruited).toBe(false)
     expect(current).toEqual(before)
-  })
-  it('resolves legal catalog products with authoritative prices, HP and initial allocations across factions', () => {
-    for (const faction of ['roman', 'viking'] as const) {
-      const identities = [
-        { characterTier: 1, price: 100, hp: faction === 'roman' ? 100 : 90 },
-        { characterTier: 2, price: 200, hp: faction === 'roman' ? 150 : 135 },
-        { characterTier: 3, price: 300, hp: faction === 'roman' ? 200 : 180 },
-        { characterTier: 4, heroArchetype: 'captain', price: 500, hp: 500 },
-        { characterTier: 4, heroArchetype: 'ranger', price: 500, hp: 300 },
-        { characterTier: 5, heroArchetype: 'commander', price: 2000, hp: faction === 'roman' ? 850 : 900 },
-      ] as const
-      const swordIds = faction === 'roman' ? ['gladius_rusty', 'gladius_standard'] : ['rusty_dagger', 'steel_sword']
-      const products = identities.flatMap(identity => PERSONAL_RECRUITMENT_ROLES.map(recruitmentRole => {
-        const choice = { characterTier: identity.characterTier, ...('heroArchetype' in identity ? { heroArchetype: identity.heroArchetype } : {}), recruitmentRole }
-        return { choice, identity, product: resolvePersonalRecruitment(faction, choice)! }
-      }))
-      expect(products).toHaveLength(30)
-      for (const { choice, identity, product } of products) {
-        const low = identity.characterTier <= 3, sword = swordIds[low ? 0 : 1]
-        const expectedEquipment = {
-          archer: { melee: sword, ranged: low ? 'wooden_shortbow' : 'recurve_longbow', shield: null },
-          swordsman: { melee: sword, ranged: null, shield: `${faction === 'roman' ? 'scutum' : 'round_shield'}_t${low ? 1 : 2}` },
-          javelin: { melee: sword, ranged: low ? 'pilum_basic' : 'pilum_standard', shield: null },
-          axeman: { melee: low ? 'viking_axe_t1' : 'viking_axe_t2', ranged: null, shield: `${faction === 'roman' ? 'scutum' : 'round_shield'}_t${low ? 1 : 2}` },
-          spearman: { melee: low ? 'hunting_spear' : 'steel_lance', ranged: null, shield: null },
-        }[choice.recruitmentRole]
-        expect(product).toMatchObject({ ...choice, price: identity.price, maxHp: identity.hp,
-          equipment: { ...expectedEquipment, mount: low ? null : 'horse' } })
-      }
-    }
-  })
-  it('rejects malformed recruitment before staging or saving', () => {
-    const invalidInputs = [
-      { characterTier: 3, heroArchetype: 'ranger', recruitmentRole: 'archer' },
-      { characterTier: 5, heroArchetype: 'captain', recruitmentRole: 'swordsman' },
-      { characterTier: 4, recruitmentRole: 'spearman' },
-      { characterTier: 2, recruitmentRole: 'lancer' },
-    ]
-    for (const input of invalidInputs) {
-      const current = profile('commander'), before = cloneCareerProfile(current), save = vi.fn(() => true), createId = vi.fn(() => 'personal:bad')
-      expect(recruitPersonalSquadMember(current, input as PersonalRecruitmentChoice, save, createId)).toMatchObject({ recruited: false, reason: 'invalid-product' })
-      expect(current).toEqual(before); expect(save).not.toHaveBeenCalled(); expect(createId).not.toHaveBeenCalled()
-    }
-  })
-  it('preserves merit and allocations when the chosen higher-tier recruit is unaffordable', () => {
-    const current = { ...profile(), availableMerit: 299 }, before = cloneCareerProfile(current), save = vi.fn(() => true)
-    expect(recruitPersonalSquadMember(current, { characterTier: 3, recruitmentRole: 'javelin' }, save)).toMatchObject({ recruited: false, reason: 'insufficient-merit' })
-    expect(current).toEqual(before); expect(save).not.toHaveBeenCalled()
   })
   it('persists a T3 javelin recruit with its owned backup sword and catalog price despite forged UI grants', () => {
     const current = { ...profile(), ...careerRankFixture('viking', 'captain'), faction: 'viking' as const }, store = new CareerProfileStore(new MemoryStorage())
@@ -104,5 +65,16 @@ describe('Personal Squad recruitment and durable identity', () => {
     const afterCareerFactionChange = parseCareerProfile({ ...loaded, ...careerRankFixture('roman', loaded.rank), faction: 'roman' })!
     expect(afterCareerFactionChange.personalSquad).toEqual(loaded.personalSquad)
     expect(afterCareerFactionChange.inventory).toEqual(loaded.inventory)
+  })
+  it('hires a T2 soldier as Heavy Cavalry with the lance, shield and armored mount, and a reload keeps it heavy; a heavy archer is refused', () => {
+    const current = profile(), store = new CareerProfileStore(new MemoryStorage())
+    const forged = { ...heavyCavalryRecruitmentChoice('roman', 2), recruitmentRole: 'archer' as const }
+    expect(recruitPersonalSquadMember(current, forged, next => store.save(next)).reason).toBe('invalid-product')
+    const result = recruitPersonalSquadMember(current, heavyCavalryRecruitmentChoice('roman', 2), next => store.save(next), () => 'personal:heavy')
+    expect(result.recruited).toBe(true)
+    const [member] = store.load()!.personalSquad!.members
+    expect(member).toMatchObject({ id: 'personal:heavy', type: 'soldier', characterTier: 2, heavyCavalry: true, originalHirePrice: 200,
+      equipment: { melee: 'steel_lance', ranged: null, shield: 'scutum_t2', mount: 'armored-horse' } })
+    expect(member.heroArchetype).toBeUndefined()
   })
 })

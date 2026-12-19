@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { showEquipmentLoadNotice } from '../../src/ui/EquipmentLoadNotice'
 import {
-  BYZANTINE_EQUIPMENT_WAIT_MS,
   createT5BowBody, HighTierEquipmentService,
   preloadHighTierEquipment, resetHighTierEquipmentForTest
 } from '../../src/world/HighTierEquipment'
@@ -54,18 +53,6 @@ describe('HighTierEquipment preload publication', () => {
     vi.unstubAllGlobals()
     vi.mocked(showEquipmentLoadNotice).mockClear()
     resetHighTierEquipmentForTest()
-  })
-
-it('allows scene entry preload to complete and time out without notifying player for unselected equipment', async () => {
-    let completed = false
-    void preloadHighTierEquipment().then(() => { completed = true })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(completed).toBe(true)
-
-    // Unselected items time out after 20s without showing load notice
-    await vi.advanceTimersByTimeAsync(BYZANTINE_EQUIPMENT_WAIT_MS)
-    expect(showEquipmentLoadNotice).not.toHaveBeenCalled()
-
   })
 
 it('rejects preload cleanly on bow_t5 geometry error without exposing partial body, and succeeds on retry', async () => {

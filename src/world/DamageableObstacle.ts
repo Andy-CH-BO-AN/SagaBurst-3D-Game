@@ -1,5 +1,17 @@
 import * as THREE from 'three'
+import { Faction } from '../combat/CombatFaction'
 import type { CharacterFaction } from './CharacterVisuals'
+
+/** Map combat allegiance (PLAYER vs ENEMY/BANDIT) to the cultural faction used by structure ownership. */
+export function resolveStructureAttackerFaction(
+  allegiance: Faction,
+  playerSideCulture: CharacterFaction,
+): CharacterFaction {
+  if (allegiance === Faction.ENEMY || allegiance === Faction.BANDIT) {
+    return playerSideCulture === 'roman' ? 'viking' : 'roman'
+  }
+  return playerSideCulture
+}
 
 export type DamageableObstacleKind =
   | 'siege_ramp'

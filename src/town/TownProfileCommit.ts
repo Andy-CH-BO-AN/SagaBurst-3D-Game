@@ -61,7 +61,7 @@ export interface TownProfileCommitRuntime {
   outskirts?: Pick<TownOutskirtsWarfareController, 'cooldownCheckpoint' | 'checkpoint'>
   patrol?: Pick<TownCavalryPatrolController, 'checkpoint'>
   eagleGarrison?: Pick<TownEagleGarrisonController, 'snapshot' | 'beginRefit'>
-  personalSquad?: Pick<TownPersonalSquadController, 'sceneKey' | 'captureForNewMission' | 'checkpoint' | 'cleanup' | 'beginMission' | 'regroupAfterMission'>
+  personalSquad?: Pick<TownPersonalSquadController, 'sceneKey' | 'captureForNewMission' | 'checkpoint' | 'cleanup' | 'beginMission' | 'regroupAfterMission' | 'materializeStandby'>
   captainPatrol?: Pick<CaptainPatrolCommandController, 'active' | 'checkpoint'>
   defense?: Pick<CommanderTownMissionController, 'active' | 'personalContribution'>
   mission?: Pick<BanditMissionController, 'ambientBandits' | 'personalContribution'>
@@ -313,7 +313,7 @@ export function commitTownProfile(runtime: TownProfileCommitRuntime, profile: Ca
   // Run after the last live snapshot, before saving. Nested handoffs must see
   // the same recovered player HP as this durable completed-return checkpoint.
   if (completedReturn && !rebuildTown) next = stageMissionReturnPlayerHealth(next, runtime.player?.maxHp)
-  if (!runtime.store.save(next)) { runtime.careerSaveFailures++; runtime.notice = '保存失敗，資料尚未變更。請確認瀏覽器儲存空間後重試。'; return false }
+  if (!runtime.store.save(next)) { runtime.careerSaveFailures++; runtime.notice = '沒存好，什麼都沒變。檢查一下瀏覽器空間再試一次。'; return false }
   if (completedReturn && !rebuildTown && runtime.player) {
     if (groundedTownReturn) {
       // A resolver that finds no legal point keeps the player on the spot they already stand on.
@@ -351,6 +351,7 @@ export function commitTownProfile(runtime: TownProfileCommitRuntime, profile: Ca
   const endedFormal = Boolean(runtime.profile.activeMission && !next.activeMission || runtime.profile.activeOutpostMission && !next.activeOutpostMission)
   const rankChanged = next.rank !== runtime.profile.rank
   runtime.profile = next
+  if (next.activeMission?.kind === 'commander-four-gate-defense' && next.activeMission.personalSquad) runtime.personalSquad?.materializeStandby()
   runtime.applyRetirementDeparture()
   if (restoringResidents) runtime.civilianCommand?.applySavedState(next.civilianCommandSquad)
   runtime.synchronizeEaglePatrolPolicy()

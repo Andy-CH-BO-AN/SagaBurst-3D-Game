@@ -11,8 +11,6 @@ import type { TownActorSpec } from '../town/TownRules'
 import { TOWN_CITY } from '../town/TownLayout'
 import { TOWN_PLAYABLE_WORLD_BOUND } from '../town/TownBounds'
 import { getTerrainHeight, type ObstacleData } from '../world/Terrain'
-import { eagleBowEngagementRange } from '../combat/EagleRangedCombat'
-import { WEAPONS } from '../rpg/WeaponDatabase'
 import { gameplayNpcSpawns, trackNpcSpawn, type NpcSpawnBatch, type NpcSpawnScheduler } from '../world/NpcSpawnScheduler'
 import { Faction, type NPC } from '../world/NPC'
 import type { Mount } from '../world/Mount'
@@ -23,7 +21,7 @@ import { CareerMissionCheckpoint } from './CareerMissionCheckpoint'
 import { acceptsCareerMissionStat, careerMissionCommandMeritPolicy, resolveCareerMissionOutcome, type ActiveCareerMission, type CareerMissionOutcome, type CareerMissionPhase } from './CareerMissionState'
 import { combatHpTotal, PlayerSideStalemate } from './PlayerSideStalemate'
 import { createDecapitationRoster, createSkyRaidRoster, isCommanderTownMission, recordCommanderObjectiveDeath, COMMANDER_SKY_RAID_REQUIRED_KILLS } from './CommanderMissionCatalog'
-import { needsDecapitationDeployment, planDecapitationDeployment, type DecapitationDeployment, type DeploymentThreat } from './CommanderDecapitationDeployment'
+import { decapitationOpeningThreat, needsDecapitationDeployment, planDecapitationDeployment, type DecapitationDeployment, type DeploymentThreat } from './CommanderDecapitationDeployment'
 import { careerEaglePadOwners } from './EaglePadReservations'
 
 export interface CommanderTownResident { spec: TownActorSpec; npc: NPC; homeMount?: Mount }
@@ -35,6 +33,7 @@ export class CommanderTownMissionController {
   readonly events = new CombatEventStream()
   readonly enemies: NPC[] = []
   readonly enemyMounts: Mount[] = []
+  readonly garrisonMounts: readonly Mount[] = []
   readonly groups: never[] = []
   readonly waitingEnemies: NPC[] = []
   personalActors: () => readonly NPC[] = () => []
@@ -49,7 +48,8 @@ export class CommanderTownMissionController {
   private spawnBatch?: NpcSpawnBatch
   private startedMissionId?: string
   private rosterCommitPending = false
-  private readonly checkpoint = new CareerMissionCheckpoint(() => this.readProfile(), profile => this.commit(profile))
+  private readonly checkpoint: CareerMissionCheckpoint
+  private readonly autoSave: boolean
   private objectiveUnsubscribe?: () => void
   initialDeployment?: DecapitationDeployment
 
@@ -62,7 +62,11 @@ export class CommanderTownMissionController {
     private readonly navigation: NavigationWorld,
     private readonly scheduler: NpcSpawnScheduler = gameplayNpcSpawns,
     private readonly deploymentEnvironment?: { obstacles: readonly ObstacleData[]; otherThreats: () => DeploymentThreat[] },
-  ) {}
+    autoSave = true,
+  ) {
+    this.autoSave = autoSave
+    this.checkpoint = new CareerMissionCheckpoint(() => this.readProfile(), profile => this.commit(profile), { autoSave })
+  }
 
   get active(): ActiveCareerMission | undefined {
     const mission = this.readProfile().activeMission
@@ -81,7 +85,17 @@ export class CommanderTownMissionController {
   get deploymentPositions(): readonly THREE.Vector3[] {
     return [...this.officialActors.filter(actor => !actor.dead).map(actor => actor.combatPosition), ...this.plannedPositions]
   }
-  get fieldNpcs(): NPC[] { return [...this.officialActors] }
+  get fieldNpcs(): NPC[] { return this.officialActors }
+  isMissionActor(npc: NPC): boolean {
+    if (this.cachedOfficialActorCount !== this.officialActors.length) {
+      this.cachedOfficialActorSet.clear()
+      for (const actor of this.officialActors) this.cachedOfficialActorSet.add(actor)
+      this.cachedOfficialActorCount = this.officialActors.length
+    }
+    return this.cachedOfficialActorSet.has(npc)
+  }
+  private readonly cachedOfficialActorSet = new Set<NPC>()
+  private cachedOfficialActorCount = -1
   get military(): NPC[] { return this.targetResidents }
   get defenders(): NPC[] { return this.officialActors }
   get civilians(): NPC[] { return this.residents.filter(resident => resident.spec.role === 'civilian').map(resident => resident.npc) }
@@ -118,13 +132,8 @@ export class CommanderTownMissionController {
       const profile = this.readProfile()
       const members = new Map(profile.personalSquad?.members.map(member => [member.id, member]))
       const groundCount = prepared.personalSquad?.memberIds.filter(id => members.get(id)?.equipment?.mount !== 'xongkoro').length ?? 0
-      const threats = this.residents.filter(({ npc }) => !npc.dead && npc.faction === Faction.ENEMY).map(({ npc, spec }) => {
-        const weapon = npc.rangedWeaponId ? WEAPONS[npc.rangedWeaponId] : undefined
-        // Native garrison boards on battle release: account for its mounted bow before takeoff.
-        const mountedRange = spec.eagle ? eagleBowEngagementRange('xongkoro', weapon) : undefined
-        return { x: spec.eagle?.home.x ?? npc.combatPosition.x, z: spec.eagle?.home.z ?? npc.combatPosition.z,
-          range: Math.max(npc.maxRangedAttackDistance, mountedRange ?? 0) }
-      })
+      const threats = this.residents.filter(({ npc }) => !npc.dead && npc.faction === Faction.ENEMY)
+        .map(({ npc, spec }) => decapitationOpeningThreat(spec, npc))
       this.initialDeployment = planDecapitationDeployment({ navigation: this.navigation,
         obstacles: this.deploymentEnvironment.obstacles, threats: [...threats, ...this.deploymentEnvironment.otherThreats()],
         officialCount: prepared.friendlyActorIds.length, personalCount: groundCount,
@@ -152,7 +161,7 @@ export class CommanderTownMissionController {
       this.objectiveUnsubscribe = this.events.subscribe(event => this.noteObjectiveEvent(event))
       for (const actor of this.officialActors) this.tracker.registerNpc(actor, true)
       if (deployed.commanderMission?.deploymentComplete) this.releaseCombat()
-      this.persistRuntimeProgress(true)
+      if (this.autoSave !== false) this.persistRuntimeProgress(true)
     })
     return true
   }
@@ -296,6 +305,7 @@ export class CommanderTownMissionController {
     npc.setMissionCombatTarget(active.commanderMission?.deploymentComplete ? undefined : null)
     npc.setTacticalOrder(active.commanderMission?.deploymentComplete ? 'attack' : 'defend')
     this.officialActors.push(npc)
+    this.cachedOfficialActorCount = -1
   }
 
   private positionPlayerAtPerimeter(active: ActiveCareerMission): void {
@@ -496,6 +506,7 @@ export class CommanderTownMissionController {
     for (const mount of this.enemyMounts) mount.dispose()
     this.skyRaidStalemate.reset()
     this.officialActors.length = 0; this.enemyMounts.length = 0; this.plannedPositions.length = 0
+    this.cachedOfficialActorSet.clear(); this.cachedOfficialActorCount = -1
     this.actorMounts.clear(); this.playerIssuedCommands.clear(); this.civilianCombat.clear(); this.checkpoint.reset()
     this.initialDeployment = undefined
   }

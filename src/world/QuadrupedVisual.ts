@@ -1,10 +1,17 @@
-import { CHARACTER_LOD_DISTANCES, MOUNT_ANIMATION_THROTTLE_DISTANCE, mountAnimationInterval } from './CharacterLODPolicy'
+import { CHARACTER_LOD_DISTANCES, FarAnimationCadence, MOUNT_ANIMATION_THROTTLE_DISTANCE, mountAnimationInterval } from './CharacterLODPolicy'
 import * as THREE from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { SkinnedSeatContact } from './SkinnedSeatContact'
 import { stopBoneEulerSync } from './BoneEulerSync'
 import { hideBoneOnlySubtrees } from './BoneRenderTraversal'
+import { installCachedSkeletonUpdate, type CachedSkeletonController } from './CachedSkeletonUpdate'
+import { skipMatrixWorldWhenHidden } from './DeathFade'
+import {
+  consolidateGenericLod2,
+  tryCreateGenericLod2ConsolidationTemplate,
+  type GenericLod2ConsolidationTemplate,
+} from './HumanoidLod2Consolidation'
 import { RiderSeatContactCache } from './RiderSeatContactCache'
 import {
   isQuadrupedAnimationState,
@@ -26,6 +33,8 @@ interface QuadrupedVisualConfig {
 
 /** Baked quadruped clips and independent skin instances share one playback/LOD owner. */
 const runtimeClips = new WeakMap<GLTF, THREE.AnimationClip[]>()
+/** Per-template generic LOD2 merge cache for quadruped body + armor equipment. */
+const quadrupedLod2Templates = new WeakMap<GLTF, Map<string, GenericLod2ConsolidationTemplate | null>>()
 /** Template clips without near-bind properties, shared by every instance of the asset. */
 function runtimeQuadrupedClips(template: GLTF): THREE.AnimationClip[] {
   let clips = runtimeClips.get(template)
@@ -67,8 +76,13 @@ export class QuadrupedVisual {
     contact.align(publish)
     this.poseChanged = false
   }
+
+  markSeatDirty(): void {
+    this.poseChanged = true
+    this.skeletonCache.markDirty()
+  }
   private cameraDistance = 0
-  private farAccumulator = 0
+  private readonly farCadence = new FarAnimationCadence()
   private poseChanged = true
   readonly skeleton: THREE.Skeleton
   readonly mixer: THREE.AnimationMixer
@@ -81,11 +95,13 @@ export class QuadrupedVisual {
   private oneShotAction: THREE.AnimationAction | null = null
   private oneShotDuration = 0
   private paused = false
+  private wasInFrustum = true
   private studio = false
   private disposed = false
   private elapsed = 0
   private playbackRate = 1
   private requestedPlaybackRate = 1
+  private readonly skeletonCache: CachedSkeletonController
 
   constructor(template: GLTF | null, private readonly config: QuadrupedVisualConfig) {
     if (!template) throw new Error(`${config.name} assets were not preloaded`)
@@ -118,9 +134,24 @@ export class QuadrupedVisual {
       }
       // Match the horse policy: only the nearest level casts; far levels skip the shadow pass.
       level.traverse(object => { if (object instanceof THREE.Mesh) object.castShadow = index === 0 })
+      if (index === 2) {
+        let byKey = quadrupedLod2Templates.get(template)
+        if (!byKey) {
+          byKey = new Map()
+          quadrupedLod2Templates.set(template, byKey)
+        }
+        const key = `${config.bodyPrefix}:${config.equipmentMeshes?.[2] ?? ''}`
+        let cached = byKey.get(key)
+        if (cached === undefined) {
+          cached = tryCreateGenericLod2ConsolidationTemplate(level) ?? null
+          byKey.set(key, cached)
+        }
+        if (cached) consolidateGenericLod2(level, cached, config.name)
+      }
       this.lod.attach(level)
       this.lod.addLevel(level, distance, .1)
       level.visible = index === 0
+      if (index > 0) skipMatrixWorldWhenHidden(level)
     }
     this.root.add(this.lod)
     this.saddleSeat = this.root.getObjectByName('socket_saddle_seat')!
@@ -132,6 +163,17 @@ export class QuadrupedVisual {
     this.root.updateMatrixWorld(true)
     stopBoneEulerSync(this.root)
     hideBoneOnlySubtrees(this.root)
+    this.skeletonCache = installCachedSkeletonUpdate(this.root)
+    let lastLodLevel = this.lod.getCurrentLevel()
+    this.lod.update = (camera) => {
+      THREE.LOD.prototype.update.call(this.lod, camera)
+      const nextLevel = this.lod.getCurrentLevel()
+      if (nextLevel !== lastLodLevel) {
+        lastLodLevel = nextLevel
+        if (nextLevel > 0) this.lod.levels[nextLevel]?.object.updateMatrixWorld(true)
+        this.skeletonCache.markDirty()
+      }
+    }
   }
 
   private play(clip: QuadrupedAnimationState, immediate = false): void {
@@ -148,6 +190,7 @@ export class QuadrupedVisual {
     }
     this.current = clip
     this.currentAction = next
+    this.skeletonCache?.markDirty()
   }
 
   setLocomotion(speed: number): void {
@@ -186,6 +229,7 @@ export class QuadrupedVisual {
     this.play(clip, true)
     this.mixer.update(0)
     this.root.updateMatrixWorld(true)
+    this.skeletonCache.markDirty()
   }
 
   togglePaused(): boolean { this.paused = !this.paused; return this.paused }
@@ -207,21 +251,24 @@ export class QuadrupedVisual {
         }
       }
     }
+    this.skeletonCache.markDirty()
   }
 
   /** Matches the horse cadence (CharacterLODPolicy.mountAnimationInterval).
    * World matrices are left to the renderer and to seat contact, which update their own chains. */
-  update(dt: number, cameraDistance = 0): void {
-    if (this.paused || !Number.isFinite(dt) || dt < 0) return
+  update(dt: number, cameraDistance = 0, inFrustum = true): boolean {
+    if (this.paused || !Number.isFinite(dt) || dt < 0) return false
     this.cameraDistance = cameraDistance
-    this.farAccumulator += dt
-    if (this.farAccumulator < mountAnimationInterval(cameraDistance)) return
+    const enteredFrustum = !this.wasInFrustum && inFrustum
+    this.wasInFrustum = inFrustum
+    const step = this.farCadence.advance(dt, enteredFrustum ? 0 : mountAnimationInterval(cameraDistance, inFrustum))
+    if (step === null) return false
     // Returning near consumes any pending far time once.
-    dt = this.farAccumulator
-    this.farAccumulator = 0
+    dt = step
     this.poseChanged = true
     this.elapsed += dt
     this.mixer.update(dt)
+    this.skeletonCache.markDirty()
     // Jump stays tucked until physics sends land; death stays fallen.
     if (!this.studio && this.oneShotAction && this.oneShot !== 'jump' && this.oneShot !== 'death') {
       if (this.oneShotAction.time >= this.oneShotDuration) {
@@ -231,6 +278,7 @@ export class QuadrupedVisual {
         this.play(this.locomotion)
       }
     }
+    return true
   }
 
   debugState() {

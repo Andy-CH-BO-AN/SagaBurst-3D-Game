@@ -1,157 +1,111 @@
-import { gatehouseLocal } from '../../src/town/TownGatehouse'
 import { SpatialGrid } from '../../src/world/SpatialGrid'
-import { commanderFourGateGarrisonSlots } from '../../src/career/CommanderFourGateDefenseRoster'
 import type { Player } from '../../src/player/Player'
 import { TownLayeredNavigation } from '../../src/navigation/TownLayeredNavigation'
-import { gateBreachLane } from '../../src/navigation/GateBreachPortal'
 import { describe, expect, it, onTestFinished } from 'vitest'
 
 import { type TownSiegeAttackerRole } from '../../src/career/TownFourGateSiege'
-import { planCommanderFourGateDefenseDeployment } from '../../src/career/CommanderFourGateDefenseDeployment'
 import { AIType, NPC, Faction } from '../../src/world/NPC'
-import { RampartDuty, type RampartDutyActor } from '../../src/battle/RampartDuty'
-import { parseCommandActorCheckpoint } from '../../src/career/CareerCommandAuthority'
-import { Vector3 } from 'three'
+import { Box3, Vector3 } from 'three'
 import { AvailableBreachEntrances } from '../../src/navigation/AvailableBreachEntrances'
 import { TownGateBreachPolicy } from '../../src/career/TownGateBreachPolicy'
-import { townAuthoredRoster, type TownActorSpec } from '../../src/town/TownRules'
 import { getTownRampartLayout, townRampartHeight } from '../../src/town/TownRamparts'
+import { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FULL_SIEGE_ID, createCommanderFourGateHallTroops, createCommanderFourGateReserveRiders, fourGateReserveTrooperLoadout, commanderFourGateDefenseSlots, commanderFourGateNativeSquadIds, commanderFourGateNorthReserveArcherIds } from '../../src/career/CommanderFourGateDefenseRoster'
+import { fourGateScenePopulation } from '../../src/town/FourGateScenePopulation'
+import { commanderFourGateRearMuster, spawnCommanderGarrisonBody } from '../../src/career/CommanderFourGateDefenseController'
+import { TOWN_PLAYABLE_WORLD_BOUND } from '../../src/town/TownBounds'
+import { townRoster } from '../../src/town/TownRules'
+import type { TownWorld } from '../../src/town/TownWorld'
+import { planCommanderFourGateDefenseDeployment } from '../../src/career/CommanderFourGateDefenseDeployment'
+import { createCommanderMission } from '../../src/career/CommanderMissionCatalog'
+import { parseActiveMission } from '../../src/career/ActiveMissionParser'
+import { createCareerProfile } from '../../src/career/CareerProfile'
+import { careerRankFixture } from '../helpers/careerRankFixture'
+import { fourGateNativeSpecs } from '../helpers/fourGateDefenseRuntime'
 
-import { getTerrainHeight, getWalkRampHeight } from '../../src/world/Terrain'
+import { getTerrainHeight } from '../../src/world/Terrain'
 import { SiegeConvoy } from '../../src/campaign/SiegeConvoy'
-import { ActorDouble, asNpc, MountDouble } from '../helpers/careerActorDoubles'
+import { ActorDouble, asNpc, MountDouble, recordingActorFactory } from '../helpers/careerActorDoubles'
 import { preparedTownSiege, townSiege } from '../helpers/townSiegeDoubles'
 import { PursuitBlockList } from '../../src/navigation/PursuitBlockList'
 
 const EMPTY_LAYOUT = { decks: [], ramps: [], corners: [], lengths: [], perimeter: 1, wallSpans: [] }
-/** An attacker body with its fixed sector role; cavalry rides a ground mount. */
-function attacker(id: string, role: TownSiegeAttackerRole, x = 200, z = 62): ActorDouble {
-  const actor = new ActorDouble(id, { faction: Faction.ENEMY, characterFaction: 'viking',
-    aiType: role === 'gate-cavalry' ? AIType.MELEE : AIType.RANGED, x, z })
-  if (role === 'gate-cavalry') actor.mountVehicle(new MountDouble('horse', x, z))
-  actor.tacticalOrder = 'attack'
-  return actor
-}
 
-// Exercise the full authored identity/capacity contract without allocating normal-Town
-// daily garrison or civilian homes. CaptainMissionPolicy keeps exact slot/order parity
-// with the positioned townRoster; TownResidentLayout owns those placement invariants.
+function fullSiegeMission(templateId: typeof COMMANDER_FULL_SIEGE_ID | typeof COMMANDER_FOUR_GATE_DEFENSE_ID = COMMANDER_FULL_SIEGE_ID) {
+  const profile = createCareerProfile('roman')
+  Object.assign(profile, careerRankFixture('roman', 'commander'), { totalMerit: 20_000, availableMerit: 20_000 })
+  return createCommanderMission(profile, templateId, 'garrison')!
+}
 
 describe('Siege deployment and shared rule ownership', () => {
 
-  it('keeps horse-equipped native infantry on supported wall slots and dismounted native cavalry at its gate', () => {
-    const ids = ['gate:north:0', 'gate:north:1', 'gate:north:7', 'captain', 'town-eagle-rider:1']
-    const residents = townAuthoredRoster().filter(actor => ids.includes(actor.id)), original = structuredClone(residents)
-    const layout = getTownRampartLayout()
-    const equipment = (actor: TownActorSpec) => ({ mounted: actor.id !== 'captain',
-      ranged: actor.unitKind === 'archer', flying: actor.duty === 'eagle_garrison' })
-    const deployment = planCommanderFourGateDefenseDeployment(residents, layout, [], equipment)
-    expect(deployment.sectors[0].wallActorIds).toEqual(['gate:north:0', 'gate:north:1', 'gate:north:7'])
-    expect(deployment.sectors.find(sector => sector.gateId === 'east')!.cavalryActorIds).toEqual(['captain'])
-    expect(deployment.stations.get('captain')?.kind).toBe('cavalry')
-    expect(deployment.stations.has('town-eagle-rider:1')).toBe(false)
-    const wall = deployment.sectors[0].wallActorIds.map(id => deployment.stations.get(id)!)
-    for (const station of wall) {
-      expect(station.kind).toBe('wall')
-      for (const [dx, dz] of [[1.25, 0], [-1.25, 0], [0, 1.25], [0, -1.25]]) {
-        const support = townRampartHeight(layout, station.x + dx, station.z + dz)
-        expect(support).not.toBeNull()
-        expect(Math.abs(support! - station.y)).toBeLessThanOrEqual(.4)
-      }
-    }
-    expect(Math.hypot(wall[0].x - wall[1].x, wall[0].z - wall[1].z)).toBeGreaterThanOrEqual(3.6)
-    expect(residents).toEqual(original)
+  it('parses a full-siege save only under its own template, never under the single-gate one', () => {
+    const saved = JSON.parse(JSON.stringify(fullSiegeMission()))
+    expect(parseActiveMission(saved, 'roman', 'commander')?.id).toBe(saved.id)
+    // The layout follows the id, so a single-gate template may never carry a full-siege id.
+    expect(parseActiveMission({ ...saved, templateId: 'commander-four-gate-defense' }, 'roman', 'commander')).toBeUndefined()
   })
 
-  it('posts each gate\'s foot archers at the tower windows, then the gallery, and sends only the overflow to the wall', () => {
-    const layout = getTownRampartLayout(), roster = townAuthoredRoster()
-    const deployment = planCommanderFourGateDefenseDeployment(roster, layout, [])
-    const byId = new Map(roster.map(actor => [actor.id, actor]))
-    for (const sector of deployment.sectors) {
-      const house = layout.gatehouses!.find(house => house.gate.id === sector.gateId)!
-      const archers = sector.wallActorIds.filter(id => ['ranged', 'archer'].includes(byId.get(id)!.unitKind ?? '') && !byId.get(id)!.mounted)
-      // The gatehouse floor spans both towers (|local x| <= 13.8); the towers start at |x| 7.
-      const local = (id: string) => gatehouseLocal(house.gate, deployment.stations.get(id)!)
-      const onGatehouse = archers.filter(id => {
-        const station = deployment.stations.get(id)!
-        return getWalkRampHeight(house.deck, station.x, station.z) !== null && Math.abs(local(id).x) <= 13.8
-      })
-      const inTowers = onGatehouse.filter(id => Math.abs(local(id).x) >= 7)
-      expect(archers.length).toBeGreaterThan(0)
-      expect(inTowers.length).toBe(Math.min(archers.length, 4))
-      expect(onGatehouse.length).toBeGreaterThanOrEqual(Math.min(archers.length, 10))
-      const posts = onGatehouse.map(id => deployment.stations.get(id)!)
-      for (const [i, a] of posts.entries()) for (const b of posts.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThanOrEqual(2.3)
-    }
+  it('musters every full-siege archer and heavy rider inside the world, at the gates nearer the border too', () => {
+    // The Town sits off-centre: the east gate has 50m less room before the world edge than the south gate.
+    const outside = commanderFourGateDefenseSlots(fullSiegeMission().id).filter(slot => slot.role === 'archer' || slot.role === 'heavy-cavalry')
+      .filter(slot => { const p = commanderFourGateRearMuster(slot); return Math.max(Math.abs(p.x), Math.abs(p.z)) > TOWN_PLAYABLE_WORLD_BOUND - 2 })
+      .map(slot => `${slot.gateId}:${slot.role}:${slot.slot}`)
+    expect(outside).toEqual([])
   })
 
-  it('posts the whole mission garrison on its own gate\'s wall after every native post', () => {
-    const layout = getTownRampartLayout(), roster = townAuthoredRoster()
-    const garrison = commanderFourGateGarrisonSlots('garrison')
-    const deployment = planCommanderFourGateDefenseDeployment(roster, layout, [], undefined, 2, garrison)
-    const native = planCommanderFourGateDefenseDeployment(roster, layout, [])
-    for (const [id, station] of native.stations) expect(deployment.stations.get(id)).toEqual(station)
-    for (const member of garrison) {
-      const station = deployment.stations.get(member.actorId)!, sector = deployment.sectors.find(s => s.gateId === member.gateId)!
-      expect(station.gateId).toBe(member.gateId)
-      expect(station.kind).toBe('wall')
-      const house = layout.gatehouses!.find(house => house.gate.id === member.gateId)!
-      expect(townRampartHeight(layout, station.x, station.z) ?? getWalkRampHeight(house.deck, station.x, station.z)).not.toBeNull()
-      expect(sector.wallActorIds).toContain(member.actorId)
-    }
+  it('starts each four-gate mission from the Town scene it really has: every native squad member is a resident there', () => {
+    const world = { faction: 'roman', obstacles: [], civicFloorY: () => 0 } as unknown as TownWorld
+    // The commander, the HR officer and the eagle trainer are the world's service residents, added beside the roster.
+    const service = new Set(['commander', 'hr-officer', 'eagle-trainer'])
+    const missing = ([COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FULL_SIEGE_ID] as const).flatMap(templateId => {
+      const mission = fullSiegeMission(templateId)
+      const scene = new Set(fourGateScenePopulation(mission.id, townRoster(), world).map(spec => spec.id))
+      return commanderFourGateNativeSquadIds(mission.id, mission.friendlyActorIds).filter(id => !scene.has(id) && !service.has(id))
+    })
+    expect(missing).toEqual([])
   })
 
-  it('requires explicit mounted wall permission, preserves it in checkpoints and clears it when command ownership is released', () => {
-    // RampartDuty is the duty state NPC delegates to; the actor supplies only its live order and mount.
-    const actor: RampartDutyActor = { tacticalOrder: 'defend', isMounted: true }, duty = new RampartDuty()
-    duty.activateTown(false)
-    expect(duty.isTownActive(actor)).toBe(false)
-    expect(duty.holdsPosition(actor)).toBe(false)
-    duty.activateTown(true)
-    expect(duty.isTownActive(actor)).toBe(true)
-    expect(duty.holdsPosition(actor)).toBe(true)
-    const saved = parseCommandActorCheckpoint({ status: 'deployed', order: actor.tacticalOrder,
-      townRampartGarrison: duty.isTownActive(actor), townRampartMounted: duty.isMountedTownEnabled })!
-    expect(saved).toEqual({ status: 'deployed', order: 'defend', townRampartGarrison: true, townRampartMounted: true })
-    duty.release()
-    expect(duty.isMountedTownEnabled).toBe(false)
-    expect(duty.holdsPosition(actor)).toBe(false)
-    duty.activateTown(saved.townRampartMounted === true)
-    expect(duty.holdsPosition(actor)).toBe(true)
-    duty.release(); const dismounted = { ...actor, isMounted: false }; duty.activateTown(false)
-    expect(duty.holdsPosition(dismounted)).toBe(true)
-    expect(duty.holdsPosition(actor)).toBe(false)
-    expect(duty.isMountedTownEnabled).toBe(false)
+  it('refuses to plan the full siege when one defender has no legal post, naming that defender instead of dropping or doubling up a post', () => {
+    const mission = fullSiegeMission()
+    // A solid block over the north gate's reserve archer ground (84m inside the gate): the first archer there has nowhere to stand.
+    // The plaza rider companies stand 82m or more along the walls, so they still find their posts.
+    const block = { box: new Box3(new Vector3(-25, -100, -56), new Vector3(25, 100, -6)), isBarricade: false }
+    const [first] = commanderFourGateNorthReserveArcherIds(mission.id)
+    expect(() => planCommanderFourGateDefenseDeployment(mission.id, fourGateNativeSpecs(mission), getTownRampartLayout(), [block]))
+      .toThrow(`No legal town defense station for ${first}`)
   })
 
-  it('requires explicit Outpost duty and does not reclaim a ranged melee attacker still standing on the rampart after release', () => {
-    const actor: RampartDutyActor = { tacticalOrder: 'attack', isMounted: false }, duty = new RampartDuty()
-    expect(duty.holdsPosition(actor)).toBe(false)
-    duty.activateOutpost()
-    expect(duty.isOutpostActive).toBe(true)
-    expect(duty.holdsPosition(actor)).toBe(true)
-    // Outpost duty never holds a mounted body, and movement orders always leave the wall.
-    expect(duty.holdsPosition({ ...actor, isMounted: true })).toBe(false)
-    expect(duty.holdsPosition({ ...actor, tacticalOrder: 'charge' })).toBe(false)
-    duty.release()
-    expect(duty.isOutpostActive).toBe(false)
-    expect(duty.holdsPosition(actor)).toBe(false)
-    // Once released, only an explicit Defend order keeps a foot archer's stationary fire on the wall; it never holds position.
-    const defender = { tacticalOrder: 'defend' as const, isMounted: false, standsOnOutpostRampart: true }
-    expect([duty.holdsPosition(defender), duty.holdsFirePosition(defender)]).toEqual([false, true])
-    expect(duty.holdsFirePosition({ ...defender, standsOnOutpostRampart: false })).toBe(false)
-    expect(duty.holdsFirePosition({ ...defender, isMounted: true })).toBe(false)
-    expect(duty.holdsFirePosition({ ...defender, tacticalOrder: 'attack' })).toBe(false)
-    expect(duty.holdsFirePosition({ ...defender, tacticalOrder: 'follow' })).toBe(false)
-    duty.activateOutpost()
-    const attacking = { ...defender, tacticalOrder: 'attack' as const, standsOnOutpostRampart: false }
-    expect([duty.holdsPosition(attacking), duty.holdsFirePosition(attacking)]).toEqual([true, true])
+  it('builds the full siege\'s 24 plaza riders in the saddle at their posts, the foot garrison on foot, and mounts the plaza lancers like the riders', () => {
+    const mission = fullSiegeMission(), factory = recordingActorFactory(), post = { x: 80, y: 1, z: -100, yaw: .7 }
+    const riders = createCommanderFourGateReserveRiders(mission.id, 'roman'), [foot] = createCommanderFourGateHallTroops(mission.id, 'roman')
+    const bodies = [...riders, foot].map(spec => spawnCommanderGarrisonBody(factory, spec, post, () => {}))
+    expect(riders).toHaveLength(24)
+    expect(bodies.filter(({ npc, mount }) => mount && npc.mount === mount && mount.group.position.x === 80 && mount.group.rotation.y === .7).length).toBe(24)
+    expect([bodies[24].mount, bodies[24].npc.mount ?? null]).toEqual([undefined, null])
+    // The plaza's T3 lancers ride the heavy riders' mount in the full siege; the single-gate siege keeps their horse.
+    const single = fullSiegeMission(COMMANDER_FOUR_GATE_DEFENSE_ID).id
+    expect((['roman', 'viking'] as const).map(faction => [fourGateReserveTrooperLoadout(faction, mission.id).mountId,
+      createCommanderFourGateReserveRiders(mission.id, faction)[0].loadout!.mountId, fourGateReserveTrooperLoadout(faction, single).mountId]))
+      .toEqual([['armored-horse', 'armored-horse', 'horse'], ['snow-leopard', 'snow-leopard', 'horse']])
+  })
+
+  it('routes a mounted reserve rider through the hall aisle before resuming the player order', () => {
+    const nav = new TownLayeredNavigation(EMPTY_LAYOUT)
+    const step = new Vector3(), goal = new Vector3(22, 0, 10), bay = new Vector3(8, 1, -8)
+    const exit = new Vector3(0, 0, 14)
+    nav.setMountedMuster({ minX: -10, maxX: 10, minZ: -15, maxZ: 1 }, exit, ['reserve'])
+    expect(nav.resolveMoveTarget(bay, goal, step, null, true, null, 'reserve')).toEqual({ ground: true })
+    expect(step.toArray()).toEqual([0, 1, -8])
+    expect(nav.resolveMoveTarget(step.clone(), goal, step, null, true, null, 'reserve')).toEqual({ ground: true })
+    expect(step.toArray()).toEqual(exit.toArray())
+    expect(nav.resolveMoveTarget(exit, goal, step, null, true, null, 'reserve')).toBeNull()
+    expect(nav.resolveMoveTarget(bay, goal, step, null, true, null, 'other')).toBeNull()
   })
 
   it('releases wall defenders and gate cavalry on ramp dock or gate destruction without event replay', () => {
     const events: string[] = []
     const policy = new TownGateBreachPolicy(event => { events.push(`${event.gateId}:${event.kind}`); return [`${event.gateId}:1`] })
-    policy.ramp('east', -1, true); policy.ramp('east', -1, true)
+    policy.ramp('east', 'town-siege-ramp:east:left', true); policy.ramp('east', 'town-siege-ramp:east:left', true)
     expect(events).toEqual(['east:wall'])
     expect(policy.gates.get('east')).toMatchObject({ dockedRampIds: ['town-siege-ramp:east:left'], cavalryEventHandled: false })
     expect(policy.gates.get('north')?.wallEventHandled).toBe(false)
@@ -180,65 +134,17 @@ describe('Siege deployment and shared rule ownership', () => {
     expect(actors.get('north:auto')!.tacticalOrder).toBe('defend')
     expect(h.siege.policy.gates.get('east')!.cavalryEventHandled).toBe(true)
   })
-
-  it('routes attacker roles through breach entrances and destroyed gates while preserving orders', () => {
-    const nav = new TownLayeredNavigation(EMPTY_LAYOUT, () => true), entries = nav.siegeEntrances
-    entries.set({ id: 'town-siege-ramp:east:left', gateId: 'east', type: 'siege-ramp', position: new Vector3(190, 8, 62),
-      approach: new Vector3(200, 0, 62), exit: new Vector3(145, 8, 62), mounted: true, walkable: true, faction: null, connectionId: 'east-ramp' })
-    entries.set({ id: 'town-siege-gate:north', gateId: 'north', type: 'gate', position: new Vector3(199, 0, 62),
-      approach: new Vector3(199, 0, 62), exit: new Vector3(195, 0, 62), mounted: true, walkable: true, faction: null, connectionId: 'north-gate' })
-    const roles = new Map<string, TownSiegeAttackerRole>([['east:gate-cavalry', 'gate-cavalry'], ['east:ranged', 'ranged'], ['east:air', 'air']])
-    const actors = [...roles].map(([id, role]) => attacker(id, role))
-    const h = townSiege({ sectors: [{ gateId: 'east', wallActorIds: [], cavalryActorIds: [], attackerActorIds: [...roles.keys()] }],
-      attackerRole: npc => roles.get(npc.combatantId)!, navigation: { townNav: nav, areConnected: () => true, sync: () => false } })
-    const gate = h.world.gates.get('east')!
-    const route = () => { for (const actor of actors) h.siege.resumeExternalMovement(asNpc(actor)) }
-    route()
-    expect(actors.map(npc => npc.campaignEntranceId)).toEqual([null, null, null])
-    expect(actors.map(npc => npc.siegeObstacle)).toEqual([gate.siegeObstacle, null, null])
-    expect(actors.map(npc => npc.tacticalOrder)).toEqual(['attack', 'attack', 'attack'])
-    gate.destroy()
-    entries.set({ id: 'town-siege-gate:east', gateId: 'east', type: 'gate', position: new Vector3(180, 0, 62),
-      approach: new Vector3(180, 0, 62), exit: new Vector3(176, 0, 62), mounted: true, walkable: true, faction: null, connectionId: 'east-gate' })
-    route()
-    expect(actors.map(npc => npc.campaignEntranceId)).toEqual(['town-siege-gate:east', null, null])
-    expect(actors.map(npc => npc.siegeObstacle)).toEqual([null, null, null])
-    expect(actors.map(npc => npc.tacticalOrder)).toEqual(['charge', 'attack', 'attack'])
-  })
-
-  it('retains actual ranged portal ownership until its body clears despite an inside lateral target', () => {
-    const nav = new TownLayeredNavigation(EMPTY_LAYOUT, () => true)
-    nav.siegeActive = true
-    const gateId = 'town-siege-gate:east', id = 'east:ranged-crossing'
-    nav.siegeEntrances.set({ id: gateId, gateId: 'east', type: 'gate', position: new Vector3(150, 0, 45),
-      approach: new Vector3(155, 0, 45), exit: new Vector3(145, 0, 45), portal: { halfWidth: 7, halfDepth: 1.2 },
-      mounted: true, walkable: true, faction: null, connectionId: 'east' })
-    const lane = 45 - gateBreachLane(id, false, 7), goal = new Vector3(130, 0, 90), out = new Vector3()
-    const npc = attacker(id, 'ranged', 149, lane)
-    npc.siegeObstacle = {}
-    const { siege } = townSiege({ sectors: [{ gateId: 'east', wallActorIds: [], cavalryActorIds: [], attackerActorIds: [id] }],
-      attackerRole: () => 'ranged', navigation: { townNav: nav, areConnected: () => true, sync: () => false } })
-    const route = () => siege.resumeExternalMovement(asNpc(npc))
-    // The live ranged caller starts with no preferred entrance, as in the reported bug.
-    route()
-    expect(npc.campaignEntranceId).toBe(gateId)
-    expect(nav.resolveMoveTarget(npc.combatPosition, goal, out, npc.campaignEntranceId, false, 'east', id)).toEqual({ ground: true })
-    expect(out.toArray()).toEqual([145, 0, lane])
-    // Between topology updates navigation must infer the same physical owner itself.
-    expect(nav.resolveMoveTarget(npc.combatPosition, goal, out, null, false, 'east', id)).toEqual({ ground: true })
-    expect(out.toArray()).toEqual([145, 0, lane])
-    expect(nav.resolveMoveTarget(npc.combatPosition, goal, out, null, false, null, id)).toBeNull()
-    expect(nav.resolveMoveTarget(npc.combatPosition, new Vector3(170, 0, 90), out, null, false, 'east', id)).toBeNull()
-    expect(npc.tacticalOrder).toBe('attack'); expect(npc.siegeObstacle).toBeNull()
-    npc.combatPosition.x = 148.1
-    expect(nav.hasClearedSiegeGate(npc.combatPosition, gateId, false)).toBe(true)
-    route(); expect(npc.campaignEntranceId).toBeNull()
-    expect(nav.resolveMoveTarget(npc.combatPosition, goal, out, null, false, 'east', id)).toBeNull()
-    npc.combatPosition.set(149, 0, 90) // Near the wall plane but outside the gate aperture.
-    route(); expect(npc.campaignEntranceId).toBeNull()
-    expect(nav.resolveMoveTarget(npc.combatPosition, goal, out, null, false, 'east', id)).toBeNull()
-    npc.combatPosition.set(130, 0, lane)
-    route(); expect(npc.campaignEntranceId).toBeNull()
+  it('lets the mission break up a sector\'s blocks before its breach orders, so their soldiers answer the breach', () => {
+    const held = Object.assign(new ActorDouble('east:testudo'), { tacticalOrder: 'defend' as NPC['tacticalOrder'], missionCombatTarget: null })
+    held.assignFormationTarget(-9000, new Vector3())
+    const broken: string[] = []
+    const h = preparedTownSiege({ sectors: [{ gateId: 'east', wallActorIds: [], cavalryActorIds: [held.combatantId] }],
+      beforeBreach: event => { broken.push(`${event.gateId}:${event.kind}`); held.setTacticalOrder('defend') } })
+    onTestFinished(() => h.siege.dispose())
+    h.siege.register(asNpc(held))
+    h.world.gates.get('east')!.destroy()
+    expect(broken).toEqual(['east:cavalry'])
+    expect([held.tacticalOrder, held.missionCombatTarget]).toEqual(['charge', undefined])
   })
   it('admits only rostered ground attackers to convoy detours and returns gate movement when vehicle front clears', () => {
     const convoy = new SiegeConvoy()
@@ -288,13 +194,13 @@ describe('Siege deployment and shared rule ownership', () => {
   })
 })
 
-it('四門騎兵先攔截本區城外敵人，清除後恢復攻門，突破後才追擊牆上及其他區域', () => {
+it('四門騎兵先攔截本區城外敵人，清除後恢復攻門，突破後先追擊地面其他區域，最後才上牆', () => {
   const entries = new AvailableBreachEntrances(), town = new TownLayeredNavigation(getTownRampartLayout(), () => true)
   const actor = {
     combatantId: 'east:rider', dead: false, siegeTransport: null, tacticalOrder: 'charge', hasFormationTarget: false,
     campaignBreachCompleted: false, campaignEntranceId: null as string | null, characterFaction: 'viking',
     aiType: AIType.MELEE, combatPosition: new Vector3(180, 0, 62), isMounted: true, mount: { isFlyingMount: false },
-    combatTargetPriority: undefined as NPC['combatTargetPriority'], assignedSiegeObstacle: null as unknown,
+    combatTargetPriority: undefined as NPC['combatTargetPriority'], combatTargetPriorityReach: undefined as NPC['combatTargetPriorityReach'], assignedSiegeObstacle: null as unknown,
     faction: Faction.ENEMY, targetsPlayer: false, missionCombatTarget: undefined,
     isTownRampartGarrisonActive: false, holdsRampartPosition: false, hasActiveRangedWeapon: false,
     hasSiegeObstacle: true, _pursuitTargetAllowed: NPC.prototype['_pursuitTargetAllowed'], pursuitBlockedTargets: new PursuitBlockList<NPC>(),
@@ -303,7 +209,8 @@ it('四門騎兵先攔截本區城外敵人，清除後恢復攻門，突破後�
     }, _isAttackableObstacle: NPC.prototype['_isAttackableObstacle'],
     assignSiegeObstacle(target: unknown) { this.assignedSiegeObstacle = target }, setTacticalOrder() {},
   }
-  const roles = { attackerRole: (): TownSiegeAttackerRole => 'gate-cavalry' }
+  let role: TownSiegeAttackerRole = 'gate-infantry'
+  const roles = { attackerRole: (): TownSiegeAttackerRole => role }
   let connected = true
   const { siege, world } = townSiege({ sectors: [{ gateId: 'east', wallActorIds: [], cavalryActorIds: [], attackerActorIds: [actor.combatantId] }],
     ...roles, navigation: { townNav: town, areConnected: () => connected, sync: () => false } })
@@ -315,6 +222,10 @@ it('四門騎兵先攔截本區城外敵人，清除後恢復攻門，突破後�
   entries.set({ id: 'east:ramp', gateId: 'east', type: 'siege-ramp', position: wall.combatPosition,
     approach: ground.combatPosition, exit: wall.combatPosition, walkable: true, mounted: true, faction: null, connectionId: 'east' })
   town.siegeEntrances.set(entries.entries.get('east:ramp')!)
+  // Gate infantry (Commander V's gate testudos) hack at the closed gate too, rather than taking the ramp.
+  route()
+  expect([actor.campaignEntranceId, actor.assignedSiegeObstacle]).toEqual([null, eastGate.siegeObstacle])
+  role = 'gate-cavalry'; actor.assignedSiegeObstacle = null
   route()
   expect(actor.campaignEntranceId).toBeNull()
   expect(actor.assignedSiegeObstacle).toBe(eastGate.siegeObstacle)
@@ -326,15 +237,19 @@ it('四門騎兵先攔截本區城外敵人，清除後恢復攻門，突破後�
   expect(hasObstacle()).toBe(false)
   const grid = new SpatialGrid<NPC>(20)
   grid.insert(wall); grid.insert(remote); grid.insert(ground)
-  const acquire = () => NPC.prototype['_findTarget'].call(actor as unknown as NPC, { dead: true, targetable: false } as Player, [], grid)
+  const acquire = (from: SpatialGrid<NPC> | null = grid, everyone: NPC[] = []) =>
+    NPC.prototype['_findTarget'].call(actor as unknown as NPC, { dead: true, targetable: false } as Player, everyone, from)
   expect(acquire()?.npc).toBe(ground)
   Object.assign(ground, { dead: true })
   expect(acquire()).toBeNull()
   expect(hasObstacle()).toBe(true)
   eastGate.destroy()
   route()
-  expect(actor.combatTargetPriority!(wall)).toBe(1)
+  // Through the gate first: from the ground, the wall comes after every ground defender, however remote.
+  expect(actor.combatTargetPriority!(wall)).toBe(3)
   expect(actor.combatTargetPriority!(remote)).toBe(2)
+  expect(acquire()?.npc).toBe(remote)
+  Object.assign(remote, { dead: true })
   expect(acquire()?.npc).toBe(wall)
   actor.combatPosition.copy(wall.combatPosition)
   expect(actor.combatTargetPriority!(wall)).toBe(0)
@@ -343,41 +258,32 @@ it('四門騎兵先攔截本區城外敵人，清除後恢復攻門，突破後�
   Object.assign(ground, { dead: false })
   connected = false
   expect(actor.combatTargetPriority!(ground)).toBe(0)
-})
 
-it('攔截相鄰 sector 眼前可達的地面敵人，超出固定分界帶後恢復原北門任務', () => {
-  let connected = true
-  const town = new TownLayeredNavigation(EMPTY_LAYOUT, () => true)
-  town.siegeEntrances.set({ id: 'east:open', gateId: 'east', type: 'gate', position: new Vector3(150, 0, 45),
-    approach: new Vector3(162, 0, 45), exit: new Vector3(138, 0, 45), mounted: true, walkable: true, faction: null, connectionId: 'east' })
-  const rider = {
-    combatantId: 'north:rider', dead: false, siegeTransport: null, tacticalOrder: 'charge', hasFormationTarget: false,
-    campaignBreachCompleted: false, campaignEntranceId: null as string | null, townSiegeGateId: 'north',
-    characterFaction: 'viking', aiType: AIType.MELEE, isMounted: true, mount: { isFlyingMount: false },
-    combatPosition: new Vector3(184, getTerrainHeight(184, -140), -140),
-    combatTargetPriority: undefined as NPC['combatTargetPriority'], priorityCombatTarget: null as NPC | null,
-    assignedSiegeObstacle: null as unknown, _isAttackableObstacle: NPC.prototype['_isAttackableObstacle'],
-    get hasTacticalCombatPriority() { return Object.getOwnPropertyDescriptor(NPC.prototype, 'hasTacticalCombatPriority')!.get!.call(this) },
-    assignSiegeObstacle(obstacle: unknown) { this.assignedSiegeObstacle = obstacle }, setTacticalOrder() {},
+  // The bounded search must pick exactly what ranking the whole army picks: gate closed or
+  // breached, from the ground or the wall, with defenders moving between two searches.
+  let seed = 7
+  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647
+  const placeAt = (p: Vector3) => {
+    p.set(random() < .5 ? 100 + random() * 120 : random() * 400 - 200, 0, random() < .5 ? random() * 80 : random() * 360 - 180)
+    const deck = townRampartHeight(town.layout, p.x, p.z)
+    p.y = deck !== null && random() < .5 ? deck : getTerrainHeight(p.x, p.z)
   }
-  const { siege, world } = townSiege({ sectors: [{ gateId: 'north', wallActorIds: [], cavalryActorIds: [], attackerActorIds: [rider.combatantId] }],
-    attackerRole: () => 'gate-cavalry', navigation: { townNav: town, areConnected: () => connected, sync: () => false } })
-  const gate = world.gates.get('north')!
-  const target = { dead: false, combatPosition: new Vector3(190, getTerrainHeight(190, -140), -140) } as NPC
-  siege.resumeExternalMovement(rider as unknown as NPC)
-  expect(rider.combatTargetPriority!(target)).toBe(0)
-  rider.priorityCombatTarget = target
-  const hasGateTask = () => Object.getOwnPropertyDescriptor(NPC.prototype, 'hasSiegeObstacle')!.get!.call(rider)
-  expect(hasGateTask()).toBe(false)
-  connected = false
-  expect(rider.combatTargetPriority!(target)).toBeNull()
-  connected = true
-  // Still only 12m away, but the target has left the fixed 24m sector overlap.
-  rider.combatPosition.set(218, getTerrainHeight(218, -140), -140)
-  target.combatPosition.set(230, getTerrainHeight(230, -140), -140)
-  expect(rider.combatTargetPriority!(target)).toBeNull()
-  expect(hasGateTask()).toBe(true)
-  expect(rider.assignedSiegeObstacle).toBe(gate.siegeObstacle)
-  expect(rider.campaignEntranceId).toBeNull()
-  expect(rider.townSiegeGateId).toBe('north')
+  const army = Array.from({ length: 24 }, () => target(0, 0, 0))
+  const choices = { close: 0, far: 0, none: 0 }
+  for (const state of ['closed', 'destroyed'] as const) {
+    Object.defineProperty(eastGate, 'state', { configurable: true, value: state })
+    for (let round = 0; round < 120; round++) {
+      connected = random() < .5
+      placeAt(actor.combatPosition)
+      for (const npc of army) if (round === 0 || random() < .4) placeAt(npc.combatPosition)
+      const live = army.slice(0, 1 + Math.floor(random() * army.length)), armyGrid = new SpatialGrid<NPC>(8)
+      for (const npc of live) armyGrid.insert(npc)
+      const expected = acquire(null, live)?.npc
+      expect(acquire(armyGrid)?.npc).toBe(expected)
+      if (!expected) choices.none++
+      else if (expected.combatPosition.distanceTo(actor.combatPosition) <= 64) choices.close++
+      else choices.far++
+    }
+  }
+  expect(Math.min(choices.close, choices.far, choices.none)).toBeGreaterThan(5)
 })

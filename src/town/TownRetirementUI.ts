@@ -4,13 +4,13 @@ import romanLegacy from '../assets/retirement/roman_legacy.webp?url'
 import vikingEscaped from '../assets/retirement/viking_escaped.webp?url'
 import vikingFallen from '../assets/retirement/viking_fallen.webp?url'
 import vikingLegacy from '../assets/retirement/viking_legacy.webp?url'
-import type { CareerProfile } from '../career/CareerProfile'
+import { CAREER_RANK_LABELS, type CareerProfile } from '../career/CareerProfile'
 import { commanderRetirementEligibility } from '../career/CareerRetirement'
 import './retirement-ending.css'
 
 const RETIREMENT_DETAIL = '完成十場指揮官任務，並至少一次守住敵軍全線進攻後，即可申請退休。'
 const RETIREMENT_DIALOGUE = '十場勝利。連敵軍的全線進攻，也沒能從你手中奪走這座城。\n\n你替這裡流的血已經夠多了。軍隊會記得你，城鎮也會記得你。\n\n交回軍令吧。帶上真正屬於你的士兵，到城外完成最後一次點名。\n\n謝謝你所做的一切。願你往後，不必再為任何人的命令拔劍。'
-const RETIREMENT_CONFIRMATION = '退休將永久結束你的 Commander 生涯。\n\n你將失去城鎮部隊指揮權，私人部隊會隨你離開。\n\n此選擇將進入 Career 結局，無法撤回。'
+const RETIREMENT_CONFIRMATION = '退休，就是放下指揮官的軍令。\n\n城鎮的軍隊不再聽你號令，只有你的私兵會跟你走。\n\n這是你生涯的最後一章，選了就不能回頭。'
 
 function button(parent: HTMLElement, label: string, action: () => void): HTMLButtonElement {
   const button = document.createElement('button')
@@ -66,20 +66,20 @@ export function retirementEndingView(profile: CareerProfile) {
     fallen: {
       images: { roman: romanFallen, viking: vikingFallen },
       title: '光榮退役',
-      subtitle: '他曾守住四座城門，最後卻死在自己守護的城前。',
-      body: '你曾替這座城守住四面城門。\n最後一次，沒有人替你守住退路。\n\n官方記錄宣稱，你在退役途中發動叛亂，最終被城鎮軍隊平定。\n\n軍冊上只留下四個字：\n\n光榮退役\n\n城鎮仍然安全。\n因為它最害怕的人，已經倒下。',
+      subtitle: '他曾守住這座城，最後卻死在自己守護的城前。',
+      body: '你曾替這座城守住城門防線。\n最後一次，沒有人替你守住退路。\n\n官方記錄宣稱，你在退役途中發動叛亂，最終被城鎮軍隊平定。\n\n軍冊上只留下四個字：\n\n光榮退役\n\n城鎮仍然安全。\n因為它最害怕的人，已經倒下。',
     },
     escaped: {
       images: { roman: romanEscaped, viking: vikingEscaped },
       title: '帶旗離城',
       subtitle: '你交出了軍權，卻從未失去追隨者。',
-      body: '你曾替這座城守住四面城門。\n最後一次，城門在你身後關上。\n\n戰鬥結束時，你仍然站著。\n軍權被收回，願意追隨你的人卻沒有散去。\n\n他們想讓你的退休成為一場葬禮。\n你卻帶著自己的旗，活著離開。\n\n從此，你不再為城鎮而戰。\n你只為自己，以及曾選擇站在你身旁的人拔劍。',
+      body: '你曾替這座城守住城門防線。\n最後一次，城門在你身後關上。\n\n戰鬥結束時，你仍然站著。\n軍權被收回，願意追隨你的人卻沒有散去。\n\n他們想讓你的退休成為一場葬禮。\n你卻帶著自己的旗，活著離開。\n\n從此，你不再為城鎮而戰。\n你只為自己，以及曾選擇站在你身旁的人拔劍。',
     },
     legacy: {
       images: { roman: romanLegacy, viking: vikingLegacy },
       title: '旗幟不倒',
       subtitle: '指揮官沒能回來，但他們帶著他的意志走出了戰場。',
-      body: '你曾替這座城守住四面城門。\n最後一次，你倒在了離城的路上。\n\n但願意追隨你的人沒有散去。\n他們撐過了追殺，或擊潰了全城的敵軍，讓你的旗仍然飄揚。\n\n你沒能活著離開。\n你的部隊卻帶著你的旗，走出了這場清算。',
+      body: '你曾替這座城守住城門防線。\n最後一次，你倒在了離城的路上。\n\n但願意追隨你的人沒有散去。\n他們撐過了追殺，或擊潰了全城的敵軍，讓你的旗仍然飄揚。\n\n你沒能活著離開。\n你的部隊卻帶著你的旗，走出了這場清算。',
     },
   } as const
 
@@ -90,6 +90,12 @@ export function retirementEndingView(profile: CareerProfile) {
   const metric = (value: number | undefined): string => typeof value === 'number' && Number.isFinite(value) && value >= 0
     ? Math.round(value).toLocaleString('zh-TW') : '—'
   const seconds = state.combatElapsedSeconds
+  const life = profile.lifetimeStats
+  const winRate = life.battles > 0 ? `${Math.round(life.victories / life.battles * 100)}%` : '—'
+  const duelTiers = [profile.unarmedDuelHighestDefeatedTier, ...Object.values(profile.duelHighestDefeatedTierByPreset ?? {})]
+    .flatMap(tier => typeof tier === 'number' && Number.isFinite(tier) ? [tier as number] : [])
+  const raceTimes = Object.values(profile.raceBestSeconds ?? {}).filter((time): time is number => typeof time === 'number' && Number.isFinite(time) && time > 0)
+  const bestRace = raceTimes.length ? Math.min(...raceTimes) : undefined
   return {
     ...ENDINGS[variant], variant,
     faction: profile.faction === 'viking' ? '維京' : '羅馬',
@@ -104,6 +110,24 @@ export function retirementEndingView(profile: CareerProfile) {
       ['私人部隊承受傷害', metric(battle?.personal?.damageTaken)],
       ['最後一戰持續時間', typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0
         ? `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}` : '—'],
+    ],
+    /** Whole-career review, read from the durable profile only. */
+    career: [
+      ['最終軍階', CAREER_RANK_LABELS[profile.rank] ?? '—'],
+      ['累計軍功', metric(profile.totalMerit)],
+      ['參戰場次', metric(life.battles)],
+      ['勝場（勝率）', `${metric(life.victories)}（${winRate}）`],
+      ['生涯擊殺', metric(life.kills)],
+      ['生涯造成傷害', metric(life.damage)],
+      ['建築傷害', metric(life.structureDamage)],
+      ['攻破城門', metric(life.breaches)],
+      ['戰場倒下', metric(life.deaths)],
+      ['完成任務', metric(profile.careerMissionCompletions ?? 0)],
+      ['前哨關卡', metric(profile.completedOutpostStages?.length ?? 0)],
+      ['單挑最高擊敗', duelTiers.length ? `T${Math.max(...duelTiers)}` : '—'],
+      ['賽馬最佳', bestRace === undefined ? '—' : `${Math.floor(bestRace / 60)}:${(bestRace % 60).toFixed(1).padStart(4, '0')}`],
+      ['私人部隊', metric(profile.personalSquad?.members.length ?? 0)],
+      ['擁有英雄', metric(profile.ownedHeroes.length)],
     ],
   }
 }
@@ -170,6 +194,15 @@ export function showCommanderRetirementEnding(profile: CareerProfile, actions: {
     cell.append(make('dt', '', label), make('dd', '', value)); grid.append(cell)
   }
   stats.append(caption, statsTitle, grid)
+  const career = make('section', 'retirement-stats retirement-career')
+  career.setAttribute('aria-labelledby', 'retirement-career-title')
+  const careerTitle = make('h2', '', '生涯回顧'); careerTitle.id = 'retirement-career-title'
+  const careerGrid = make('dl', 'retirement-stat-grid')
+  for (const [label, value] of ending.career) {
+    const cell = make('div', 'retirement-stat')
+    cell.append(make('dt', '', label), make('dd', '', value)); careerGrid.append(cell)
+  }
+  career.append(careerTitle, careerGrid)
   const story = make('details', 'retirement-story')
   story.append(make('summary', '', '閱讀完整故事'), make('p', '', ending.body))
   const controls = make('nav', 'retirement-controls'); controls.setAttribute('aria-label', '結局操作')
@@ -183,7 +216,7 @@ export function showCommanderRetirementEnding(profile: CareerProfile, actions: {
   confirmation.setAttribute('aria-describedby', 'retirement-confirm-warning')
   const card = make('div', 'retirement-confirm-card')
   const warningTitle = make('h2', '', '開啟新生涯？'); warningTitle.id = 'retirement-confirm-title'
-  const warning = make('p', '', '開啟新生涯將取代目前的 Career 存檔。確認後選擇陣營，成功保存時才會取代；取消將保留這段生涯。')
+  const warning = make('p', '', '開始新生涯，會取代目前這段。選好陣營、存檔成功後才會換掉；取消的話，這段生涯原封不動。')
   warning.id = 'retirement-confirm-warning'
   card.append(warningTitle, warning)
   const confirm = addButton(card, '確認，選擇陣營', () => { dispose(); actions.newCareer() }, 'retirement-primary')
@@ -197,7 +230,7 @@ export function showCommanderRetirementEnding(profile: CareerProfile, actions: {
       event.preventDefault(); (document.activeElement === cancel ? confirm : cancel).focus()
     }
   }
-  content.append(stats, story, controls)
+  content.append(stats, career, story, controls)
   screen.append(hero, content, confirmation); document.body.append(screen)
   title.focus({ preventScroll: true })
   return dispose

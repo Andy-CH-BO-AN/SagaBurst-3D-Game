@@ -126,8 +126,9 @@ export const ROMAN_TOWN_CENTER = {
   truss: { z: [-17, -12, -7, -2, 2], bottom: 10.2, depth: .35 },
   /** Wing rooms: outer shell `wall` thick on the front, back and outer sides; the nave side wall is the inner wall. */
   wing: { inner: 9, outer: 18.5, back: -14, front: 3.6, top: 7.3, rise: 2.4, wall: .6 },
-  /** Inner arch through each nave side wall (|x| 8.2–9) into its wing, between the z = ±2 trusses. */
-  wingArch: { z: 0, half: 1.5, height: 4.2 },
+  /** Inner arch through each nave side wall (|x| 8.2–9) into its wing, between the z = ±2 trusses.
+   * 4m wide, on two whole 2m navigation cells, so a route through it keeps 1m off either jamb. */
+  wingArch: { z: 0, half: 2, height: 4.2 },
   /** Left wing war council: map table with benches on both long sides and a chair at the head (|x| values). */
   council: { x: 14.2, z: -6.5, halfX: 1.2, halfZ: 2, top: .95, bench: 1.9, head: 2.9, footprint: { minX: 12, maxX: 16.4, minZ: -9.8, maxZ: -4.3 } },
   /** Right wing trophy hall: weapon rack along the front wall, standards along the outer wall, statue at the centre. */
@@ -336,7 +337,7 @@ function romanTownCenter(): BuildingSpec {
     interior: rect(-innerX, innerX, innerBack, wallBack),
     // Continuous 6m walkway from the ramp foot through the arch to the Sergeant.
     aisle: rect(-c.door.half, c.door.half, sergeant.z + SERVICE_ANCHOR_CLEARANCE + .2, c.portico.front + c.ramp.maxApproach),
-    anchors, colliders, height: c.tower.top + c.tower.rise + .4, maxHp: 900,
+    anchors, colliders, height: c.tower.top + c.tower.rise + .4, maxHp: 9000,
   }
 }
 
@@ -365,7 +366,7 @@ function romanHrCenter(): BuildingSpec {
     floor: [rect(-b.halfX, b.halfX, b.back, b.front), rect(-c.portico.halfX, c.portico.halfX, b.front, c.portico.front)],
     entrance: { x: 0, z: c.portico.front, yaw: 0, width: c.steps.half * 2, doorWidth: c.door.half * 2, height: c.door.height, approach: c.steps.front - c.portico.front },
     interior: rect(-innerX, innerX, innerBack, innerFront), aisle: rect(-1.4, 1.4, c.desk.front, c.portico.front),
-    anchors, colliders, height: c.portico.eave + c.portico.rise + .4, maxHp: 900,
+    anchors, colliders, height: c.portico.eave + c.portico.rise + .4, maxHp: 9000,
   }
 }
 
@@ -516,7 +517,7 @@ function vikingTownCenter(): BuildingSpec {
       approach: c.ramp.maxApproach, gradient: .1 },
     interior: rect(-innerX, innerX, innerBack, h.front - h.wall),
     aisle: rect(-c.door.half, c.door.half, sergeant.z + SERVICE_ANCHOR_CLEARANCE + .2, p.front + c.ramp.maxApproach),
-    anchors, colliders, height: c.roof.ridge + 1.8, maxHp: 900,
+    anchors, colliders, height: c.roof.ridge + 1.8, maxHp: 9000,
   }
 }
 
@@ -545,7 +546,7 @@ function vikingHrCenter(): BuildingSpec {
     floor: [rect(-b.halfX, b.halfX, b.back, b.front)],
     entrance: { x: 0, z: b.front, yaw: 0, width: c.steps.half * 2, doorWidth: c.door.half * 2, height: c.door.height, approach: c.steps.front - b.front },
     interior: rect(-innerX, innerX, innerBack, innerFront), aisle: rect(-1.3, 1.3, c.table.front, b.front),
-    anchors, colliders, height: c.roof.ridge + 1.6, maxHp: 900,
+    anchors, colliders, height: c.roof.ridge + 1.6, maxHp: 9000,
   }
 }
 
@@ -657,6 +658,43 @@ export function hrFloorNavigationEdges(hall: Pick<HRHallLayout, 'body' | 'portal
   }
   edges.push(rect(from, b.maxX, b.maxZ, b.maxZ))
   return edges.filter(edge => edge.minX <= edge.maxX)
+}
+
+/** Seals reach this far off the floor: past one 2m cell beyond the walls, short of open ground. */
+export const TOWN_CENTER_NAV_SEAL_BAND = 3
+
+/** Ground inside the town-center footprint that is neither floor nor the front ramp and lies
+ * within `TOWN_CENTER_NAV_SEAL_BAND` of the floor. Nav-only: the band and the back wall are not an
+ * entrance. Open ground farther out stays walkable, so a soldier pushed there can still route out;
+ * `NavigationWorld` snaps a sealed position only along a clear line, never through the wall. */
+export function townCenterFloorNavigationEdges(spec: BuildingSpec): LocalRect[] {
+  const entrance = spec.entrance
+  const half = entrance.width / 2
+  let regions = [spec.envelope]
+  for (const floor of spec.floor) regions = carveRect(regions, floor)
+  regions = carveRect(regions, rect(entrance.x - half, entrance.x + half, Math.min(entrance.z, spec.envelope.maxZ), spec.envelope.maxZ))
+  regions = regions.filter(region => region.maxX - region.minX > 1e-3 && region.maxZ - region.minZ > 1e-3)
+  const band = TOWN_CENTER_NAV_SEAL_BAND
+  const seals = regions.flatMap(region => spec.floor.flatMap(floor => {
+    const minX = Math.max(region.minX, floor.minX - band), maxX = Math.min(region.maxX, floor.maxX + band)
+    const minZ = Math.max(region.minZ, floor.minZ - band), maxZ = Math.min(region.maxZ, floor.maxZ + band)
+    return maxX - minX > 1e-3 && maxZ - minZ > 1e-3 ? [rect(minX, maxX, minZ, maxZ)] : []
+  }))
+  return seals
+}
+
+function carveRect(regions: readonly LocalRect[], hole: LocalRect): LocalRect[] {
+  const next: LocalRect[] = []
+  for (const region of regions) {
+    const minX = Math.max(region.minX, hole.minX), maxX = Math.min(region.maxX, hole.maxX)
+    const minZ = Math.max(region.minZ, hole.minZ), maxZ = Math.min(region.maxZ, hole.maxZ)
+    if (maxX - minX <= 1e-4 || maxZ - minZ <= 1e-4) { next.push(region); continue }
+    if (region.minX < minX - 1e-4) next.push(rect(region.minX, minX, region.minZ, region.maxZ))
+    if (region.maxX > maxX + 1e-4) next.push(rect(maxX, region.maxX, region.minZ, region.maxZ))
+    if (region.minZ < minZ - 1e-4) next.push(rect(minX, maxX, region.minZ, minZ))
+    if (region.maxZ > maxZ + 1e-4) next.push(rect(minX, maxX, maxZ, region.maxZ))
+  }
+  return next
 }
 
 /** Full doorway-to-interior corridors, including each real approach and rider clearance. */

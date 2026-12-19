@@ -6,7 +6,7 @@ import { DamageableObstacle } from '../world/DamageableObstacle'
 import { getTerrainHeight, type ObstacleData } from '../world/Terrain'
 import { createPalisadeSegment, createPalisadeStakeGeometry } from '../world/PalisadeSegment'
 import type { CharacterFaction } from '../world/CharacterVisuals'
-import { TOWN_CITY, TOWN_GATES, type TownGateId } from './TownLayout'
+import { TOWN_CITY, TOWN_GATE_MAX_HP, TOWN_GATES, type TownGateId } from './TownLayout'
 import { GATEHOUSE_SHELL } from './TownGatehouse'
 
 /** All obstacles share TownWorld's live array, also used by mounts, navigation and shots. */
@@ -111,7 +111,7 @@ export function createTownFortifications(faction: CharacterFaction, obstacles: O
     gateRoot.updateMatrixWorld(true)
     const gateHeight = faction === 'roman' ? 7 : TOWN_CITY.gateHeight
     const collisionBox = new THREE.Box3(new THREE.Vector3(-7, -1, -.5), new THREE.Vector3(7, gateHeight, .5)).applyMatrix4(gateRoot.matrixWorld)
-    const damageable = new DamageableObstacle({ kind: 'gate', maxHp: 520 * 4, root: leaves, ownerFaction: faction })
+    const damageable = new DamageableObstacle({ kind: 'gate', maxHp: TOWN_GATE_MAX_HP, root: leaves, ownerFaction: faction })
     const obstacle = { box: collisionBox, isBarricade: false, damageable }; obstacles.push(obstacle)
     gates.set(gate.id, new CampaignGateController({ defenderFaction: faction, damageable, obstacle, obstacles,
       leftHinge: hinges[0], rightHinge: hinges[1], openRotationY: Math.PI / 2, initialState: 'open' }))

@@ -34,7 +34,13 @@ function gitEvidence({ base, head, event }, cwd, env = process.env) {
     for (const sha of [base, head]) git(cwd, 'cat-file', '-e', sha + '^{commit}')
     const checkoutSha = git(cwd, 'rev-parse', 'HEAD')
     const mergeBaseSha = git(cwd, 'merge-base', base, head)
-    const parents = git(cwd, 'show', '-s', '--format=%P', checkoutSha).split(' ')
+    let parents = git(cwd, 'show', '-s', '--format=%P', checkoutSha).split(' ')
+    // A stacked PR's merge ref may use a same-tree merge of the base branch
+    // (the parent PR merged into dev) as its first parent. The tree is the base.
+    if (event === 'pull_request' && parents.length === 2 && parents[1] === head && parents[0] !== base
+      && SHA.test(parents[0]) && git(cwd, 'rev-parse', parents[0] + '^{tree}') === git(cwd, 'rev-parse', base + '^{tree}')) {
+      parents = [base, head]
+    }
     validateGitIdentity({ base, head, event, checkoutSha, mergeBaseSha, parents })
     if (env.GITHUB_ACTIONS === 'true') {
       if (env.GITHUB_SHA !== checkoutSha) throw Error('GITHUB_SHA differs from checkout')

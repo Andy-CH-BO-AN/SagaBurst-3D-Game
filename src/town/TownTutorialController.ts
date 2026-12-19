@@ -5,12 +5,20 @@ import type { TacticalOrder } from '../battle/TacticalOrder'
 import type { CareerProfile } from '../career/CareerProfile'
 import { cloneCareerProfile } from '../career/CareerProfile'
 import { careerShopProduct } from '../career/CareerShopCatalog'
-import { claimCareerTutorialReward, deferCareerTutorial, hasCareerTutorialHorse, recordCareerTutorialOperation, startCareerTutorial } from '../career/CareerTutorial'
-import { CAREER_TUTORIAL_STAGES, type CareerTutorialStageId } from '../career/CareerTutorialState'
+import {
+  careerTutorialRemainingRewardMerit,
+  claimCareerTutorialReward,
+  deferCareerTutorial,
+  hardSkipCareerTutorial,
+  hasCareerTutorialHorse,
+  recordCareerTutorialOperation,
+  startCareerTutorial,
+} from '../career/CareerTutorial'
+import { CAREER_TUTORIAL_OPERATIONS, CAREER_TUTORIAL_STAGES, type CareerTutorialStageId } from '../career/CareerTutorialState'
 import { MissionGuide } from '../career/MissionGuide'
 import type { CommandWatchtowerLayout } from './TownCommandWatchtowerLayout'
 import { townShopProducts } from './TownRules'
-import { TownTutorialHUD } from './TownUI'
+import { TownTutorialHUD, type TutorialHudMeta } from './TownUI'
 
 export interface TownTutorialHost {
   profile(): CareerProfile
@@ -67,7 +75,7 @@ export class TownTutorialController {
     const next = cloneCareerProfile(profile)
     if (mutate(next) === false) return false
     const saved = this.host.commit(next)
-    this.saveError = saved ? '' : '教學進度保存失敗，尚未完成。購買／導航會自動重試；對話按「重試」，軍令請再次下達。'
+    this.saveError = saved ? '' : '教學進度沒存好。買東西和指路會自動再試；對話請按「重試」，軍令請再下一次。'
     this.retryAfter = saved ? 0 : performance.now() + 1500
     if (!saved) this.hud.render('', '', this.saveError, this.host.blocked())
     return saved
@@ -122,7 +130,14 @@ export class TownTutorialController {
     const stage = this.activeStage()
     const deferred = stage ? null : this.guidedDeferred()
     let target: Vector3 | null = null, label = '', interact = true, text = ''
+    let meta: TutorialHudMeta | undefined
     const npc = (id: string, name: string) => { target = h.npcPosition(id); label = name }
+    const stageProgress = (id: CareerTutorialStageId) => {
+      const groups = CAREER_TUTORIAL_OPERATIONS[id]
+      const ops = t[id].operations
+      const idx = groups.findIndex(group => group.some(op => !ops.includes(op)))
+      return { current: idx === -1 ? groups.length : idx + 1, total: groups.length }
+    }
 
     if (stage === 'town') {
       let step = t.town.step
@@ -159,68 +174,146 @@ export class TownTutorialController {
         step = h.profile().tutorial?.town.step ?? step
       }
 
+      const progress = stageProgress('town')
       if (step === 'weapon') {
         npc('merchant', '武器店主')
-        text = '前往武器店購買第一把武器\n買好後按 Tab 開啟背包裝備；也可先找士官長空手接任務。'
+        text = '去武器店挑第一把武器\n也可以先空手接任務'
+        meta = {
+          eyebrow: '城鎮新兵引導', icon: 'shop', tone: 'tutorial', progress,
+          flow: [{ key: '順指標', label: '武器店' }, { key: 'E', label: '購買' }, { key: 'Tab', label: '裝備' }],
+        }
       } else if (step === 'duel') {
         npc('captain', '騎兵隊長')
-        text = '挑戰騎兵隊長\n靠近隊長按 E 開始切磋。'
+        text = '挑戰騎兵隊長'
+        meta = {
+          eyebrow: '城鎮新兵引導', icon: 'sword', tone: 'tutorial', progress,
+          flow: [{ label: '靠近隊長' }, { key: 'E', label: '開始切磋' }],
+        }
       } else if (step === 'horse') {
         const vendor = ['ranger', 'cat', 'eagle-trainer'].find(id => townShopProducts(id).some(item => item.id === 'horse'))
         if (vendor) npc(vendor, '軍用戰馬商人')
-        text = '購買第一匹戰馬\n順著指標前往馬店購買普通馬'
+        text = '購買第一匹戰馬'
+        meta = {
+          eyebrow: '城鎮新兵引導', icon: 'horse', tone: 'tutorial', progress,
+          flow: [{ key: '順指標', label: '馬店' }, { key: 'E', label: '購買普通馬' }],
+        }
       } else if (step === 'horse-use') {
-        text = '購買第一匹戰馬\n按 Tab → 坐騎，召喚並騎乘。'
+        text = '召喚並騎乘戰馬'
         interact = false
+        meta = {
+          eyebrow: '城鎮新兵引導', icon: 'horse', tone: 'tutorial', progress,
+          flow: [{ key: 'Tab', label: '坐騎' }, { label: '召喚並騎乘' }],
+        }
       } else if (step === 'horse-intro') {
         const horsePrice = careerShopProduct('horse')!.price
-        const affordable = h.profile().availableMerit >= horsePrice
+        const merit = h.profile().availableMerit
+        const affordable = merit >= horsePrice
         const hasHorse = hasCareerTutorialHorse(h.profile())
+        const missionsDone = Math.min(2, t.settledMissionIds.length)
         if (t.settledMissionIds.length >= 2 && (affordable || hasHorse)) {
           npc('deployment', '士官長')
-          text = hasHorse ? '返回士官長\n已完成兩次實戰，回士官長了解戰馬與賽馬' : '返回士官長\n已完成兩次實戰，回士官長了解購買戰馬'
+          text = hasHorse ? '回去找士官長\n聊聊你的戰馬' : '回去找士官長\n該買戰馬了'
+          meta = {
+            eyebrow: '城鎮新兵引導', icon: 'talk', tone: 'tutorial', progress,
+            flow: [{ label: '士官長' }, { key: 'E', label: '回報' }],
+          }
         } else if (t.settledMissionIds.length >= 2) {
-          text = `累積購馬軍功\n已完成 2/2 次實戰，目前軍功不足（戰馬需 ${horsePrice} 軍功）。`
+          text = '累積購馬軍功'
           interact = false
+          meta = {
+            eyebrow: '城鎮新兵引導', icon: 'merit', tone: 'tutorial', progress,
+            checks: [
+              { label: `實戰 ${missionsDone}/2`, done: true },
+              { label: `軍功 ${merit}/${horsePrice}`, done: false },
+            ],
+            flow: [{ label: '士官長' }, { key: 'E', label: '接正式任務' }],
+          }
         } else {
-          text = `完成正式戰鬥任務\n找士官長接受正式任務（已完成 ${Math.min(2, t.settledMissionIds.length)} / 2 次）`
+          text = '完成正式戰鬥任務'
           interact = false
+          meta = {
+            eyebrow: '城鎮新兵引導', icon: 'mission', tone: 'tutorial', progress,
+            checks: [
+              { label: `實戰 ${missionsDone}/2`, done: missionsDone >= 2 },
+              { label: `軍功 ${merit}/${horsePrice}`, done: affordable || hasHorse },
+            ],
+            flow: [{ label: '士官長' }, { key: 'E', label: '接正式任務' }],
+          }
         }
       } else if (step === 'report') {
         npc('deployment', '士官長')
-        text = '向士官長報到\n按 E 與士官長交談'
+        text = '向士官長報到'
+        meta = {
+          eyebrow: '城鎮新兵引導', icon: 'talk', tone: 'tutorial', progress,
+          flow: [{ label: '士官長' }, { key: 'E', label: '交談' }],
+        }
       } else if (step === 'duel-intro') {
         npc('deployment', '士官長')
-        text = '返回士官長\n按 E 向士官長回報，了解下一步'
+        text = '返回士官長'
+        meta = {
+          eyebrow: '城鎮新兵引導', icon: 'talk', tone: 'tutorial', progress,
+          flow: [{ label: '士官長' }, { key: 'E', label: '了解切磋' }],
+        }
       } else if (step === 'missions') {
         npc('deployment', '士官長')
-        text = '返回士官長\n切磋已結束，按 E 向士官長回報，接取第一個任務'
+        text = '返回士官長'
+        meta = {
+          eyebrow: '城鎮新兵引導', icon: 'mission', tone: 'tutorial', progress,
+          flow: [{ label: '士官長' }, { key: 'E', label: '接取首個任務' }],
+        }
       } else {
         npc('deployment', '士官長')
         text = '向士官長報到'
+        meta = {
+          eyebrow: '城鎮新兵引導', icon: 'talk', tone: 'tutorial', progress,
+          flow: [{ label: '士官長' }, { key: 'E', label: '交談' }],
+        }
       }
     } else if (stage === 'captain') {
       npc('deployment', '士官長')
-      text = '率領 30 人完成指揮演練\n找士官長開始隊長指揮訓練'
+      text = '30 人指揮演練'
+      meta = {
+        eyebrow: '隊長晉升訓練', icon: 'squad', tone: 'tutorial', progress: stageProgress('captain'),
+        flow: [{ label: '士官長' }, { key: 'E', label: '開始演練' }],
+      }
     } else if (stage === 'hr') {
+      const progress = stageProgress('hr')
       if (t.hr.step === 'recruited' && h.profile().personalSquad?.members.length) { this.record('hr', 'recruited'); return }
       if (t.hr.step === 'recruited') {
         npc('hr-officer', '人力資源官')
-        text = '招募第一位戰友\n前往 HR Center 挑選戰友'
+        text = '招募第一位戰友'
+        meta = {
+          eyebrow: '私人小隊引導', icon: 'squad', tone: 'tutorial', progress,
+          flow: [{ label: 'HR Center' }, { key: 'E', label: '招募戰友' }],
+        }
       } else {
-        text = '對戰友下達隨行命令\n按 Q 進入指揮 → 選擇 Personal Squad → Follow me'
+        text = '下達隨行命令'
         interact = false
+        meta = {
+          eyebrow: '私人小隊引導', icon: 'flag', tone: 'tutorial', progress,
+          flow: [{ key: 'Q', label: '指揮' }, { label: '私兵' }, { label: '跟隨' }],
+        }
       }
     } else if (deferred) {
-      npc(deferred === 'hr' ? 'hr-officer' : 'deployment', deferred === 'hr' ? '人力資源官' : '士官長')
-      text = `新手教學尚未完成\n返回${deferred === 'hr' ? '人力資源官' : '士官長'}，繼續上次教學`
+      const isHr = deferred === 'hr'
+      npc(isHr ? 'hr-officer' : 'deployment', isHr ? '人力資源官' : '士官長')
+      text = `新手教學尚未完成\n返回${isHr ? '人力資源官' : '士官長'}，繼續上次教學`
+      meta = {
+        eyebrow: '暫停中教學', icon: 'resume', tone: 'resume',
+        flow: [{ label: isHr ? '人力資源官' : '士官長' }, { key: 'E', label: '繼續上次教學' }],
+      }
     } else if (stage === 'commander') {
       const step = t.commander.step
+      const progress = stageProgress('commander')
       interact = false
       if (t.commander.status === 'available') {
         npc('deployment', '士官長')
         interact = true
-        text = '登上指揮塔，號令全軍\n向士官長了解指揮塔'
+        text = '登上指揮塔，號令全軍'
+        meta = {
+          eyebrow: '指揮官引導', icon: 'tower', tone: 'tutorial', progress,
+          flow: [{ label: '士官長' }, { key: 'E', label: '了解指揮塔' }],
+        }
       } else if (step.startsWith('tower-')) {
         if (this.towerRouteIndex === null) {
           this.towerRouteIndex = 0
@@ -240,16 +333,28 @@ export class TownTutorialController {
             if (!this.record('commander', 'tower-top')) return
           }
         }
-        text = '登上指揮塔，號令全軍\n沿入口與坡道前往塔頂'
+        text = '登上指揮塔頂'
+        meta = {
+          eyebrow: '指揮官引導', icon: 'tower', tone: 'tutorial', progress,
+          flow: [{ key: '沿指標', label: '入口坡道' }, { label: '塔頂觀察區' }],
+        }
+      } else if (step === 'all' || step === 'defend') {
+        text = '號令全軍防禦'
+        meta = {
+          eyebrow: '指揮官引導', icon: 'shield', tone: 'tutorial', progress,
+          flow: [{ key: 'Q', label: '指揮' }, { key: 'ALL', label: '全軍' }, { label: 'Defend' }],
+        }
       } else {
-        text = (step === 'all' || step === 'defend')
-          ? '登上指揮塔，號令全軍\n按 Q 進入指揮 → 選 ALL 全軍 → 下達 Defend'
-          : '登上指揮塔，號令全軍\n選取任一小隊 → Formation 列陣'
+        text = '命令小隊列陣'
+        meta = {
+          eyebrow: '指揮官引導', icon: 'formation', tone: 'tutorial', progress,
+          flow: [{ key: 'Q', label: '指揮' }, { label: '任一小隊' }, { label: 'Formation' }],
+        }
       }
     }
 
     const notice = performance.now() < this.notificationUntil ? this.notification : ''
-    this.hud.render(text, notice, this.saveError, false)
+    this.hud.render(text, notice, this.saveError, false, meta)
     this.guide.updateTutorial(h.playerPosition(), h.cameraYaw(), target, label, interact)
   }
 
@@ -343,8 +448,16 @@ export class TownTutorialController {
       this.busy = false
       button.disabled = false
       button.textContent = retryLabel
-      this.showError(panel, this.saveError || '進度保存失敗，請點擊重試。')
+      this.showError(panel, this.saveError || '進度沒存好，請點一下重試。')
     }
+  }
+
+  /** Rules and rewards sit in a strip under the NPC's line, so the line itself stays in character. */
+  private fact(panel: HTMLElement, text: string): void {
+    const note = document.createElement('p')
+    note.className = 'town-summary'
+    note.textContent = text
+    panel.append(note)
   }
 
   private button(parent: HTMLElement, label: string, action: () => void): HTMLButtonElement {
@@ -354,6 +467,33 @@ export class TownTutorialController {
     b.onclick = action
     parent.append(b)
     return b
+  }
+
+  private hardSkipButton(panel: HTMLElement, stage: CareerTutorialStageId): HTMLButtonElement | null {
+    const profile = this.host.profile()
+    const part = profile.tutorial?.[stage]
+    if (!part || part.status === 'locked' || part.status === 'completed') return null
+    const merit = careerTutorialRemainingRewardMerit(profile, stage)
+    const label = part.replay
+      ? '直接結束本次教學重播'
+      : merit > 0
+        ? `老手略過：不用教學（直領 ${merit} 軍功跳過）`
+        : '老手略過：不用教學（直接跳過）'
+    let awarded = 0
+    const btn = this.button(panel, label, () => {
+      this.saveAndClose(btn, panel, p => {
+        const result = hardSkipCareerTutorial(p, stage)
+        awarded = result.meritAwarded
+        return result.skipped
+      }, () => {
+        if (stage === 'commander') this.towerRouteIndex = null
+        this.notification = awarded > 0
+          ? `已跳過教學，直接領取 ${awarded} 軍功！`
+          : '已跳過教學。'
+        this.notificationUntil = performance.now() + 3500
+      })
+    })
+    return btn
   }
 
   private showError(panel: HTMLElement, text: string): void {
@@ -383,37 +523,42 @@ export class TownTutorialController {
         const step = t.town.step
         if (step === 'report') {
           if (bodyEl) {
-            bodyEl.textContent = '「新兵，歡迎加入軍團！空手也可以用左鍵拳擊並接取任務。\n\n建議去武器店挑一把趁手的武器，也可以稍後再買。首次購買獎勵會保留。」'
+            bodyEl.textContent = '「新兵，歡迎加入軍團。城外不太平，軍團需要每一雙手。\n\n先去武器店挑把趁手的傢伙。手頭緊也沒關係，拳頭一樣能上戰場。」'
           }
+          this.fact(panel, '第一次買武器有軍功獎勵，晚點再買也拿得到。')
           const accept = this.button(panel, '好，我這就去', () => {
             this.saveAndClose(accept, panel, p => recordCareerTutorialOperation(p, 'town', 'report'))
           })
           this.button(panel, '我晚點再去', () => this.host.closePanel())
-          const unarmed = this.button(panel, '先空手接任務，稍後買武器', () => {
+          const unarmed = this.button(panel, '先空手接任務', () => {
             this.saveAndClose(unarmed, panel, p => { deferCareerTutorial(p, 'town') }, () => this.host.openServices?.('deployment'))
           })
+          this.hardSkipButton(panel, 'town')
           this.servicesButton(panel, 'deployment')
           return true
         }
         if (step === 'duel-intro') {
           if (bodyEl) {
-            bodyEl.textContent = '「武器買好了？很好！不過裝備再好，也得有本事使用。\n\n我替你安排了一場與騎兵隊長的切磋。別擔心，輸了也有 20 軍功，贏了可是有 500 軍功。\n\n敢不敢接受挑戰？」'
+            bodyEl.textContent = '「武器到手了？很好。但兵器再好，也得有本事用。\n\n騎兵隊長答應陪你練兩手。敢不敢？」'
           }
+          this.fact(panel, '切磋獎勵：贏了 +500 軍功，輸了也有 +20。')
           const accept = this.button(panel, '當然，帶路吧！', () => {
             this.saveAndClose(accept, panel, p => recordCareerTutorialOperation(p, 'town', 'duel-intro'))
           })
           this.button(panel, '稍後再挑戰', () => this.host.closePanel())
+          this.hardSkipButton(panel, 'town')
           this.servicesButton(panel, 'deployment')
           return true
         }
         if (step === 'missions') {
           if (bodyEl) {
-            bodyEl.textContent = '「不錯，至少你已經知道真正的戰鬥是怎麼回事了。\n\n接下來去接幾個正式任務，累積軍功。等你有能力買馬，再回來找我。\n\n另外，想繼續切磋，也可以隨時找我安排。」'
+            bodyEl.textContent = '「不錯，你總算見識過真正的戰鬥了。\n\n去接幾個正式任務，替城鎮出點力。攢夠軍功買得起馬，再回來找我。想再切磋，也隨時說。」'
           }
           const accept = this.button(panel, '明白，我去接任務', () => {
             this.saveAndClose(accept, panel, p => recordCareerTutorialOperation(p, 'town', 'missions'))
           })
           this.button(panel, '稍後再說', () => this.host.closePanel())
+          this.hardSkipButton(panel, 'town')
           this.servicesButton(panel, 'deployment')
           return true
         }
@@ -423,13 +568,15 @@ export class TownTutorialController {
           if (t.settledMissionIds.length >= 2 && (affordable || hasHorse)) {
             if (bodyEl) {
               bodyEl.textContent = hasHorse
-                ? '「你已經完成兩次實戰，也已經擁有了戰馬！按 Tab 查看坐騎，召喚後即可騎乘。隨時可以找我參加繞城賽馬。」'
-                : '「你已經完成兩次實戰，累積了足夠的軍功。\n\n是時候給自己配備一匹真正的戰馬了！順著指標前往馬店挑選一匹普通馬，買下後我會額外發放 50 軍功作為裝備補助。」'
+                ? '「兩場實戰，還有了自己的戰馬，總算有點騎兵的樣子。\n\n想試試牠的腳力，隨時來找我，繞著城牆跑一圈。」'
+                : '「兩場實戰下來，你的軍功夠買一匹戰馬了。\n\n騎兵沒有馬，就只是走路的兵。去馬店挑一匹吧。」'
             }
+            this.fact(panel, hasHorse ? '按 Tab → 坐騎，召喚後就能騎乘。' : '買下第一匹普通馬，額外補助 50 軍功。')
             const accept = this.button(panel, hasHorse ? '明白了' : '好，我去挑選戰馬', () => {
               this.saveAndClose(accept, panel, p => recordCareerTutorialOperation(p, 'town', 'horse-intro'))
             })
             this.button(panel, '稍後再去', () => this.host.closePanel())
+            this.hardSkipButton(panel, 'town')
             this.servicesButton(panel, 'deployment')
             return true
           }
@@ -439,7 +586,7 @@ export class TownTutorialController {
         if (bodyEl) {
           bodyEl.textContent = t.captain.status === 'deferred'
             ? '「上次的指揮演練還沒結束，進度我替你留著。要繼續嗎？」'
-            : '「恭喜你晉升為騎兵隊長！從現在開始，你將擁有指揮三十名士兵的權限。\n\n我為你準備了一場指揮演練，熟悉如何帶領部隊變換隊形與發動衝鋒。準備好了嗎？」'
+            : '「恭喜升任騎兵隊長！從今天起，三十名弟兄的命交到你手上。\n\n先來場演練，練練怎麼帶他們變陣、衝鋒。準備好了嗎？」'
         }
         const launchBtn = this.button(panel, t.captain.status === 'deferred' ? '繼續 30 人指揮演練' : '開始 30 人指揮演練', () => {
           if (this.busy) return
@@ -449,19 +596,20 @@ export class TownTutorialController {
           this.busy = false
           if (!ok) {
             launchBtn.disabled = false
-            this.showError(panel, '演練轉場失敗，請稍後重試。')
+            this.showError(panel, '演練場沒能開啟，請稍後再試。')
           }
         })
         this.button(panel, '稍後再訓練', () => {
           this.change(p => { deferCareerTutorial(p, 'captain') })
           this.host.closePanel()
         })
+        this.hardSkipButton(panel, 'captain')
         this.servicesButton(panel, 'deployment')
         return true
       }
       if (lead === 'commander' && this.resumable(t.commander.status)) {
         if (bodyEl) {
-          bodyEl.textContent = '「指揮官，全軍現在聽候你的調遣！登上指揮塔頂，你將俯瞰整個城鎮的四門防線，號令所有城防小隊。\n\n準備好登上指揮塔號令全軍了嗎？」'
+          bodyEl.textContent = '「指揮官，全城守軍聽你號令。\n\n登上指揮塔，城牆與每一道城門都在你腳下。上去看看你的軍隊吧。」'
         }
         const accept = this.button(panel, '前往指揮塔', () => {
           this.saveAndClose(accept, panel, p => {
@@ -473,6 +621,7 @@ export class TownTutorialController {
           this.change(p => { deferCareerTutorial(p, 'commander') })
           this.host.closePanel()
         })
+        this.hardSkipButton(panel, 'commander')
         this.servicesButton(panel, 'deployment')
         return true
       }
@@ -489,6 +638,7 @@ export class TownTutorialController {
       }
       this.button(panel, '開始切磋', () => h.duel())
       this.button(panel, '還沒準備好', () => this.host.closePanel())
+      this.hardSkipButton(panel, 'town')
       this.servicesButton(panel, 'captain')
       return true
     }
@@ -496,8 +646,9 @@ export class TownTutorialController {
     if (serviceId === 'hr-officer' && this.resumable(t.hr.status)) {
       if (titleEl) titleEl.textContent = 'HR Officer · 人力資源官'
       if (bodyEl) {
-        bodyEl.textContent = '「隊長，恭喜你組建自己的部隊！在 HR Center，你可以招募專屬於你的私人戰友，上限 30 人。\n\n挑選第一位戰友加入你的隊伍吧！」'
+        bodyEl.textContent = '「隊長，你有資格組建自己的部隊了。\n\n在這裡招募的人不歸城防軍管，只聽你一個人的命令。挑第一位戰友吧。」'
       }
+      this.fact(panel, '私兵最多 30 人。')
       const accept = this.button(panel, '開始招募戰友', () => {
         this.saveAndClose(accept, panel, p => {
           startCareerTutorial(p, 'hr')
@@ -505,6 +656,7 @@ export class TownTutorialController {
         }, () => this.host.openRecruitmentPanel?.())
       })
       this.button(panel, '稍後再招募', () => this.host.closePanel())
+      this.hardSkipButton(panel, 'hr')
       this.servicesButton(panel, 'hr-officer')
       return true
     }
@@ -512,7 +664,7 @@ export class TownTutorialController {
     if (serviceId === 'commander' && this.resumable(t.commander.status)) {
       if (titleEl) titleEl.textContent = h.profile().faction === 'roman' ? '羅馬指揮官' : '維京指揮官'
       if (bodyEl) {
-        bodyEl.textContent = '「指揮官，全軍現在聽候你的調遣！登上指揮塔頂，你將俯瞰整個城鎮的四門防線，號令所有城防小隊。\n\n準備好登上指揮塔號令全軍了嗎？」'
+        bodyEl.textContent = '「指揮官，全城守軍聽你號令。\n\n登上指揮塔，城牆與每一道城門都在你腳下。上去看看你的軍隊吧。」'
       }
       const accept = this.button(panel, '前往指揮塔', () => {
         this.saveAndClose(accept, panel, p => {
@@ -524,6 +676,7 @@ export class TownTutorialController {
         this.change(p => { deferCareerTutorial(p, 'commander') })
         this.host.closePanel()
       })
+      this.hardSkipButton(panel, 'commander')
       this.servicesButton(panel, 'commander')
       return true
     }
@@ -540,6 +693,7 @@ export class TownTutorialController {
       : '「新兵訓練還沒完成，進度我替你留著。要從上次的地方繼續嗎？」'
     const go = this.button(panel, '繼續上次教學', () => stage === 'recruit' ? this.launchRecruit(go, panel)
       : this.saveAndClose(go, panel, p => { startCareerTutorial(p, 'town'); return p.tutorial?.town.status === 'active' }))
+    this.hardSkipButton(panel, stage)
     this.button(panel, '稍後再說', () => this.host.closePanel())
     this.servicesButton(panel, 'deployment')
   }
@@ -552,7 +706,7 @@ export class TownTutorialController {
     this.busy = false
     if (!ok) {
       button.disabled = false
-      this.showError(panel, '練習場轉場失敗，進度仍保留，請稍後重試。')
+      this.showError(panel, '練習場沒能開啟，進度還在，請稍後再試。')
     }
   }
 
@@ -573,7 +727,7 @@ export class TownTutorialController {
     const desc = document.createElement('p'); desc.className = 'town-summary'
     desc.textContent = (!t || !this.hasReviewOptions())
       ? '目前尚無已完成的訓練課程可供重溫。'
-      : '重溫過去的訓練課程。重播不重複發放軍功獎勵；中途暫停的重播可從這裡繼續。'
+      : '想複習哪一堂課？重播不會再發軍功，沒練完的可以接著練。'
     panel.append(desc)
     if (!t || !this.hasReviewOptions()) return
 
@@ -613,7 +767,7 @@ export class TownTutorialController {
     const t = this.host.profile().tutorial
     if (t && this.host.peaceful()) {
       if (t.town.step === 'weapon' && t.town.status !== 'deferred') {
-        const skip = this.button(panel, '延後購買武器教學（保留首次購買獎勵）', () => this.saveAndClose(skip, panel, p => { deferCareerTutorial(p, 'town') }))
+        const skip = this.button(panel, '晚點再買武器', () => this.saveAndClose(skip, panel, p => { deferCareerTutorial(p, 'town') }))
       }
       const resume = (label: string, stage: 'town' | 'captain' | 'commander') => this.button(panel, label, () => {
         const next = this.host.openPanel?.('士官長', '')
@@ -634,6 +788,8 @@ export class TownTutorialController {
       }
       if (t.captain.status === 'deferred') resume('繼續 30 人指揮演練', 'captain')
       if (t.commander.status === 'deferred') resume('繼續指揮塔訓練', 'commander')
+      const skipStage = this.activeStage() ?? this.guidedDeferred()
+      if (skipStage) this.hardSkipButton(panel, skipStage)
     }
   }
 

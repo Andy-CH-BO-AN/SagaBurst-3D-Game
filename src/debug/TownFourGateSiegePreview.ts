@@ -68,7 +68,7 @@ export async function launchTownFourGateSiegePreview(container: HTMLElement): Pr
     const text = query.get('restore') === '1' ? sessionStorage.getItem(PREVIEW_KEY) : null
     const saved = text ? parseTownFourGateSiegeCheckpoint(JSON.parse(text)) : undefined
     if (text && (!saved || saved.faction !== attacker)) throw new Error('Invalid preview checkpoint or faction mismatch')
-    world = new TownWorld(defender, scene, Faction.PLAYER, { fourGateSiege: true })
+    world = new TownWorld(defender, scene, Faction.PLAYER, { fourGateNavigation: true, siegeDockPassages: true, gateBarricades: true })
     const passageMeshCount = () => {
       let meshes = 0
       world!.siegeDockPassages!.root.traverse(object => { if (object instanceof THREE.Mesh) meshes++ })

@@ -6,23 +6,28 @@ export interface PoseTransform {
   scale: Vector3
 }
 
+interface PoseEntry {
+  target: PoseTransform
+  originPosition: Vector3; originRotation: Quaternion; originScale: Vector3
+  basePosition: Vector3; baseRotation: Quaternion; baseScale: Vector3
+  offsetPosition: Vector3; offsetRotation: Quaternion; offsetScale: Vector3
+}
+
 const identity = new Quaternion()
 
 /** Fixed local offsets, applied before equipment layers. No dynamic source/target slerp. */
 export class InertialPoseTransition {
-  private readonly entries: Array<{
-    target: PoseTransform
-    originPosition: Vector3; originRotation: Quaternion; originScale: Vector3
-    basePosition: Vector3; baseRotation: Quaternion; baseScale: Vector3
-    offsetPosition: Vector3; offsetRotation: Quaternion; offsetScale: Vector3
-  }>
+  /** Filled by the first transition: a kilobyte per bone, and most bodies never swing the two-handed axe. */
+  private entries: PoseEntry[] = []
   private readonly rotation = new Quaternion()
   private elapsed = 0
   private duration = 0
   private applied = false
 
-  constructor(targets: readonly PoseTransform[]) {
-    this.entries = targets.map(target => ({
+  constructor(private readonly targets: readonly PoseTransform[]) {}
+
+  private allocate(): void {
+    this.entries = this.targets.map(target => ({
       target,
       originPosition: new Vector3(), originRotation: new Quaternion(), originScale: new Vector3(),
       basePosition: new Vector3(), baseRotation: new Quaternion(), baseScale: new Vector3(),
@@ -39,6 +44,7 @@ export class InertialPoseTransition {
 
   /** Equipment must already be restored; retain the currently visible offset. */
   capture(): void {
+    if (this.entries.length === 0) this.allocate()
     for (const entry of this.entries) {
       entry.originPosition.copy(entry.target.position)
       entry.originRotation.copy(entry.target.quaternion)

@@ -792,7 +792,8 @@ export const PRESET_SCENARIO_K: BattleConfig = definePreset({
 
 /** Developer performance scenario L: 300v300 Six Feline Ranger horse archers, Formation, Initial Spectator; both armies charge.
  * These T3 buckets only lay out the formation slots; `createRangerHorseArcherScenarioPlan` turns every slot into
- * a Commander VI Ranger (T4 maki body, T5 bow) on the Six Feline mount mix, scaled 1.5x per side. */
+ * a Commander VI Ranger (T4 maki body, T5 bow) on the Six Feline mount mix, scaled 1.5x per side, then slides
+ * both armies out to the playable edge. H/K and every other preset stay on the shared front line. */
 export const PRESET_SCENARIO_L: BattleConfig = definePreset({
   mode: 'formation',
   spectator: true,

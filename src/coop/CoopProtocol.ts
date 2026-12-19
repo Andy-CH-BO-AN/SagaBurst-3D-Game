@@ -3,8 +3,10 @@
  * world snapshot is binary so a few hundred actors stay well under LAN budgets.
  */
 import type { CombatAction } from '../world/CharacterCombatAnimator'
+import type { AllegianceRimAttitude } from '../rendering/AllegianceRimLight'
+import type { BattleShieldPose } from '../battle/BattleFormation'
 
-export const COOP_PROTOCOL_VERSION = 1
+export const COOP_PROTOCOL_VERSION = 3
 export const COOP_SNAPSHOT_HZ = 20
 export const COOP_NO_ID = 0xffff
 
@@ -20,6 +22,23 @@ export function decodeAction(value: number): CombatAction { return COOP_ACTIONS[
 export const ACTOR_DEAD = 1, ACTOR_RANGED = 2, ACTOR_SHIELD = 4, ACTOR_SPRINT = 8, ACTOR_HIDDEN = 16
 /** Players only: weapons put away (an NPC's own visibility rules apply otherwise). */
 export const ACTOR_MELEE_STOWED = 32, ACTOR_SHIELD_STOWED = 64
+/** Town civilians only: armed for battle (a civilian at peace carries no weapons). */
+export const ACTOR_TOWN_ARMED = 128
+/**
+ * Bits 8–10 of an actor's flags: the battle-formation shield pose (testudo roof, crouched front rank…).
+ * Without it a mirror only knows "shield raised" and a standing testudo shows plain guards.
+ */
+const ACTOR_SHIELD_POSE_SHIFT = 8, ACTOR_SHIELD_POSE_MASK = 0b111 << ACTOR_SHIELD_POSE_SHIFT
+const SHIELD_POSES: readonly BattleShieldPose[] = ['crouchFront', 'front', 'frontHigh', 'overhead']
+export function encodeShieldPoseFlags(pose: BattleShieldPose | null): number {
+  const index = pose ? SHIELD_POSES.indexOf(pose) : -1
+  return index < 0 ? 0 : (index + 1) << ACTOR_SHIELD_POSE_SHIFT
+}
+export function decodeShieldPoseFlags(flags: number): BattleShieldPose | null {
+  return SHIELD_POSES[((flags & ACTOR_SHIELD_POSE_MASK) >> ACTOR_SHIELD_POSE_SHIFT) - 1] ?? null
+}
+/** Bit 11: the actor's shield took its last impact and is gone; its mirror must drop it too. */
+export const ACTOR_SHIELD_BROKEN = 1 << 11
 export const MOUNT_DEAD = 1, MOUNT_AIRBORNE = 2, MOUNT_HIDDEN = 4
 
 export interface CoopActorFrame {
@@ -56,7 +75,7 @@ export interface CoopSnapshot {
 
 const SNAPSHOT_TAG = 1
 const HEADER_BYTES = 1 + 4 + 4 + 4 + 2 + 2
-const ACTOR_BYTES = 2 + 12 + 2 + 2 + 1 + 1 + 1 + 2 + 2
+const ACTOR_BYTES = 2 + 12 + 2 + 2 + 1 + 2 + 1 + 2 + 2
 const MOUNT_BYTES = 2 + 12 + 2 + 2 + 2 + 1 + 2
 const ANGLE_SCALE = 10000
 
@@ -82,7 +101,7 @@ export function encodeSnapshot(snapshot: CoopSnapshot): Uint8Array {
     view.setInt16(o, angleI16(a.yaw), true); o += 2
     view.setUint16(o, clampU16(a.speed * 100), true); o += 2
     view.setUint8(o, encodeAction(a.action)); o += 1
-    view.setUint8(o, a.flags & 0xff); o += 1
+    view.setUint16(o, a.flags & 0xffff, true); o += 2
     view.setUint8(o, Math.max(0, Math.min(255, Math.round(a.draw * 255)))); o += 1
     view.setUint16(o, clampU16(a.hp * 10), true); o += 2
     view.setUint16(o, a.mountId, true); o += 2
@@ -119,7 +138,7 @@ export function decodeSnapshot(bytes: Uint8Array): CoopSnapshot | null {
     const yaw = view.getInt16(o, true) / ANGLE_SCALE; o += 2
     const speed = view.getUint16(o, true) / 100; o += 2
     const action = decodeAction(view.getUint8(o)); o += 1
-    const flags = view.getUint8(o); o += 1
+    const flags = view.getUint16(o, true); o += 2
     const draw = view.getUint8(o) / 255; o += 1
     const hp = view.getUint16(o, true) / 10; o += 2
     const mountId = view.getUint16(o, true); o += 2
@@ -137,6 +156,44 @@ export function decodeSnapshot(bytes: Uint8Array): CoopSnapshot | null {
     mounts.push({ id, x, y, z, yaw, pitch, speed, flags, hp })
   }
   return { time, guestHp, guestMaxHp, actors, mounts }
+}
+
+/**
+ * Allegiance rim attitude of a host actor as the host's rules see it (Town retaliation, Duel,
+ * ownership, the four-gate siege). The guest only shows it; its own AI and hits never read it.
+ * Sent as a JSON `rim` message of `[wireId, code]` pairs when it changes, not in every snapshot.
+ */
+const RIM_ATTITUDES: readonly AllegianceRimAttitude[] = ['neutral', 'ally', 'hostile']
+export type CoopRimUpdate = [id: number, code: number]
+export function encodeRimAttitude(attitude: AllegianceRimAttitude): number { return RIM_ATTITUDES.indexOf(attitude) }
+/** Valid `[id, attitude]` pairs of a `rim` message; anything malformed is dropped. */
+export function parseCoopRimUpdates(value: unknown): Array<[number, AllegianceRimAttitude]> {
+  if (!Array.isArray(value)) return []
+  const updates: Array<[number, AllegianceRimAttitude]> = []
+  for (const entry of value) {
+    if (!Array.isArray(entry) || entry.length !== 2) continue
+    const [id, code] = entry
+    const attitude = Number.isInteger(code) ? RIM_ATTITUDES[code as number] : undefined
+    if (Number.isInteger(id) && id > 0 && id < COOP_NO_ID && attitude) updates.push([id as number, attitude])
+  }
+  return updates
+}
+
+/**
+ * Whether the host spares a world actor from the guest's own hits (1) or not (0). Sent as a JSON
+ * `spare` message of `[wireId, flag]` pairs when it changes; an actor never named is not spared.
+ */
+export type CoopSpareUpdate = [id: number, spare: number]
+/** Valid `[id, flag]` pairs of a `spare` message; anything malformed is dropped. */
+export function parseCoopSpareUpdates(value: unknown): CoopSpareUpdate[] {
+  if (!Array.isArray(value)) return []
+  const updates: CoopSpareUpdate[] = []
+  for (const entry of value) {
+    if (!Array.isArray(entry) || entry.length !== 2) continue
+    const [id, spare] = entry
+    if (Number.isInteger(id) && id > 0 && id < COOP_NO_ID && (spare === 0 || spare === 1)) updates.push([id as number, spare])
+  }
+  return updates
 }
 
 /** Shortest signed turn from `from` to `to`. */

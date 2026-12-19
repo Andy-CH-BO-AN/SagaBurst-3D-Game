@@ -48,4 +48,9 @@ export function deferCareerTutorial(profile: CareerProfile, stage: CareerTutoria
   if (tutorial[stage].status !== 'completed' && tutorial[stage].status !== 'locked') tutorial[stage].status = 'deferred'
   if (tutorial.session?.stage === stage) delete tutorial.session
 }
-export { claimCareerTutorialReward,recordCareerTutorialOperation } from './CareerTutorialState';
+export {
+  careerTutorialRemainingRewardMerit,
+  claimCareerTutorialReward,
+  hardSkipCareerTutorial,
+  recordCareerTutorialOperation,
+} from './CareerTutorialState';

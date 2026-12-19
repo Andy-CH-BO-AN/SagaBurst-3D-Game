@@ -1,12 +1,17 @@
-import { isAutonomousTownGuard } from '../town/TownNativeGuardIdentity'
+import { isAutonomousTownGuard, isCommanderFourGateHallTrooper } from '../town/TownNativeGuardIdentity'
 import type { CharacterFaction } from '../world/CharacterVisuals'
 import type { CombatActorRef } from '../combat/CombatAttribution'
-import { emptyPersonalContribution, type PersonalCombatContribution } from '../combat/CommandMerit'
+import { emptyPersonalContribution, type PersonalCombatContribution, type PersonalContributionCounter } from '../combat/CommandMerit'
 import { clonePersonalMission, type PersonalActorCheckpoint, type PersonalActorPosition } from './CareerPersonalSquadMission'
 import { parseFallingRiderSnapshot } from '../movement/FallingRider'
 import { parseEagleFlightSnapshot } from '../movement/EagleFlightController'
 import type { TacticalOrder } from '../battle/TacticalOrder'
+import { isCommanderFullSiegeMission } from './CommanderFullSiegeId'
 import { MAX_CUSTOM_BATTLE_COMMAND_SQUADS as MAX_COMMAND_SQUADS, MAX_CUSTOM_BATTLE_COMMAND_SQUAD_SIZE as MAX_COMMAND_SQUAD_SIZE, type SquadId } from '../battle/CommandTarget'
+
+/** Largest production squad the full siege may save; every other authority keeps the custom-battle cap. */
+export const MAX_COMMANDER_MISSION_SQUAD_SIZE = 200
+
 import { Faction, type CombatOwnership } from '../combat/CombatFaction'
 import type { CareerRank } from './CareerProfile'
 
@@ -51,18 +56,44 @@ const validId = (value: unknown): value is string => typeof value === 'string' &
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const nonnegative = (value: unknown): number => finite(value) ? Math.max(0, value) : 0
 const orders: readonly TacticalOrder[] = ['follow', 'attack', 'charge', 'defend', 'formation']
+const savedStatus = (value: unknown): PersonalActorCheckpoint['status'] =>
+  value === 'reserve' || value === 'deployed' || value === 'dead' || value === 'exited' ? value : 'reserve'
 function parsePosition(value: unknown): PersonalActorPosition | undefined {
   if (!value || typeof value !== 'object') return undefined
   const raw = value as Partial<PersonalActorPosition>
-  return finite(raw.x) && finite(raw.z) && finite(raw.yaw)
-    ? { x: raw.x, z: raw.z, yaw: raw.yaw, ...(finite(raw.y) ? { y: raw.y } : {}) } : undefined
+  if (!finite(raw.x) || !finite(raw.z) || !finite(raw.yaw)) return undefined
+  const point: PersonalActorPosition = { x: raw.x, z: raw.z, yaw: raw.yaw }
+  if (finite(raw.y)) point.y = raw.y
+  return point
 }
 
 /** Official actor IDs use the same actor state schema without HR membership restrictions. */
 export function parseCommandActorCheckpoint(value: unknown): PersonalActorCheckpoint | undefined {
   if (!value || typeof value !== 'object') return undefined
   const raw = value as Partial<PersonalActorCheckpoint>
-  const status = raw.status && ['reserve', 'deployed', 'dead', 'exited'].includes(raw.status) ? raw.status : 'reserve'
+  // The four-gate roster is thousands of actors with only a pose, hp and sometimes a mount.
+  // Skipping the absent flight, fall and formation parsers keeps that record identical.
+  if (raw.fall == null && raw.formation == null && raw.boarding == null && raw.eaglePadId == null
+    && raw.outpostRampartGarrison == null && raw.townRampartGarrison == null
+    && (raw.mount == null || raw.mount.flight == null)) {
+    // Same keys in the same order as the full parser, assigned rather than spread.
+    const parsed: PersonalActorCheckpoint = { status: savedStatus(raw.status) }
+    const position = parsePosition(raw.position)
+    if (position) parsed.position = position
+    if (finite(raw.hp)) parsed.hp = nonnegative(raw.hp)
+    if (finite(raw.ammo)) parsed.ammo = Math.floor(nonnegative(raw.ammo))
+    if (finite(raw.shieldImpact)) parsed.shieldImpact = nonnegative(raw.shieldImpact)
+    if (raw.order && orders.includes(raw.order)) parsed.order = raw.order
+    if (raw.mount && finite(raw.mount.hp)) {
+      const mountPoint = parsePosition(raw.mount.position)
+      if (mountPoint) parsed.mount = {
+        armorImpactRemaining: finite(raw.mount.armorImpactRemaining) ? Math.min(50, nonnegative(raw.mount.armorImpactRemaining)) : undefined,
+        hp: nonnegative(raw.mount.hp), mounted: raw.mount.mounted === true, position: mountPoint,
+      }
+    }
+    return parsed
+  }
+  const status = savedStatus(raw.status)
   const point = parsePosition(raw.position)
   const mountPoint = parsePosition(raw.mount?.position)
   const formationPoint = parsePosition(raw.formation?.position)
@@ -101,7 +132,7 @@ function parseMembers(ids: readonly string[], raw: unknown): Record<string, Pers
 
 function parseContribution(raw: Partial<PersonalCombatContribution> | undefined): PersonalCombatContribution {
   const contribution = emptyPersonalContribution()
-  for (const key of Object.keys(contribution) as (keyof PersonalCombatContribution)[]) {
+  for (const key of Object.keys(contribution) as PersonalContributionCounter[]) {
     contribution[key] = finite(raw?.[key]) ? nonnegative(raw[key]) : 0
   }
   if (finite(raw?.damageTaken)) contribution.damageTaken = nonnegative(raw.damageTaken)
@@ -115,10 +146,15 @@ export function parseOfficialCommandAuthority(value: unknown): OfficialCommandAu
   if (!value || typeof value !== 'object') return undefined
   const raw = value as Partial<OfficialCommandAuthority>
   const commander = raw.commandRank === 'commander'
+  // Only the full siege's own production squads exceed the custom-battle squad cap: it fields 200 per squad.
+  const squadCap = raw.type === 'mission-official' && typeof raw.missionId === 'string' && isCommanderFullSiegeMission(raw.missionId)
+    ? MAX_COMMANDER_MISSION_SQUAD_SIZE : MAX_COMMAND_SQUAD_SIZE
   if ((raw.type !== 'mission-official' && raw.type !== 'town-command') || raw.squadId !== 1
     || (raw.townFaction !== 'roman' && raw.townFaction !== 'viking')
-    || !Array.isArray(raw.actorIds) || raw.actorIds.length > (commander ? MAX_COMMAND_SQUADS * MAX_COMMAND_SQUAD_SIZE : 100)
-    || !raw.actorIds.every(validId) || new Set(raw.actorIds).size !== raw.actorIds.length) return undefined
+    || !Array.isArray(raw.actorIds) || raw.actorIds.length > (commander ? MAX_COMMAND_SQUADS * squadCap : 100)
+    || !raw.actorIds.every(validId)) return undefined
+  const rosterIds = new Set(raw.actorIds)
+  if (rosterIds.size !== raw.actorIds.length) return undefined
   let squads: OfficialCommandSquad[] | undefined
   if (commander || raw.squads !== undefined || raw.commandRank !== undefined) {
     if (!commander
@@ -130,10 +166,10 @@ export function parseOfficialCommandAuthority(value: unknown): OfficialCommandAu
     for (const squad of raw.squads) {
       if (!squad || !Number.isInteger(squad.squadId) || squad.squadId < 1 || squad.squadId > MAX_COMMAND_SQUADS
         || squadIds.has(squad.squadId) || !Array.isArray(squad.actorIds) || !squad.actorIds.length
-        || squad.actorIds.length > MAX_COMMAND_SQUAD_SIZE) return undefined
+        || squad.actorIds.length > squadCap) return undefined
       squadIds.add(squad.squadId)
       for (const id of squad.actorIds) {
-        if (!validId(id) || actorIds.has(id) || !raw.actorIds.includes(id)) return undefined
+        if (!validId(id) || actorIds.has(id) || !rosterIds.has(id)) return undefined
         actorIds.add(id)
       }
       squads.push({ squadId: squad.squadId, actorIds: [...squad.actorIds],
@@ -201,9 +237,14 @@ export function officialActorSquadId(authority: OfficialCommandAuthority, actorI
   return officialSquadIndex(authority).squadOf.get(actorId)
 }
 
+/** False when officialCommandIsPlayerControlled is false for every actor: no squad is handed to the player. */
+export function officialCommandControlsAnySquad(authority: OfficialCommandAuthority): boolean {
+  return authority.commandedSquadIds ? authority.commandedSquadIds.length > 0 : authority.commandRank !== 'commander'
+}
+
 export function officialCommandIsPlayerControlled(authority: OfficialCommandAuthority, actorId: string): boolean {
   const squadId = officialActorSquadId(authority, actorId)
-  if (isAutonomousTownGuard(actorId) || squadId === undefined) return false
+  if ((isAutonomousTownGuard(actorId) && !isCommanderFourGateHallTrooper(actorId)) || squadId === undefined) return false
   return authority.commandedSquadIds ? authority.commandedSquadIds.includes(squadId) : authority.commandRank !== 'commander'
 }
 
@@ -239,7 +280,7 @@ export interface OfficialCommandActor {
 /** Callers validate mission/scene, army townFaction and runtime readiness. Appearance is not army allegiance (e.g. a Roman Ranger). */
 export function officialCommandAcceptsActor(authority: OfficialCommandAuthority, actor: OfficialCommandActor): boolean {
   const saved = authority.members?.[actor.combatantId]
-  return !isAutonomousTownGuard(actor.combatantId) && !actor.dead && saved?.status !== 'exited' && saved?.status !== 'dead' && saved?.hp !== 0
+  return (!isAutonomousTownGuard(actor.combatantId) || isCommanderFourGateHallTrooper(actor.combatantId)) && !actor.dead && saved?.status !== 'exited' && saved?.status !== 'dead' && saved?.hp !== 0
     && (actor.faction === Faction.TOWN || actor.faction === Faction.PLAYER)
     && actor.combatOwnership === authority.type
     && actor.squadId === officialActorSquadId(authority, actor.combatantId)

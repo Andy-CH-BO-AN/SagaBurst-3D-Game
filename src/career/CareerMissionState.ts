@@ -57,6 +57,7 @@ export interface CareerMissionMeritBreakdown {
   damage: number
   kills: number
   contribution: number
+  objective?: number
   total: number
 }
 
@@ -67,6 +68,7 @@ export interface CareerMissionResult {
   claimed: boolean
   meritStats?: BattleStatsSnapshot['player']
   defense?: { civilianSurvived: number; civilianDeaths: number }
+  objective?: { achieved: boolean; merit: number; summary: string }
 }
 
 export interface CareerMissionMountState {
@@ -269,6 +271,10 @@ export function careerMissionCommandMeritPolicy(mission: ActiveCareerMission,
   return { acceptsSource: personalMissionSourcePolicy(mission), initialContribution: mission.personalSquad?.contribution,
     initialMemberIds: mission.personalSquad?.memberIds.filter(id => mission.personalSquad!.members[id]?.status !== 'reserve'),
     departedSurvivors: () => read().personalSquad?.memberIds.filter(id => read().personalSquad!.members[id]?.status === 'exited') ?? [],
+    ...(mission.personalSquad ? { personalSkills: { memberIds: mission.personalSquad.memberIds, accepts: () => {
+      const current = read()
+      return !current.result && current.phase !== 'RESULT' && current.phase !== 'RETURNING'
+    } } } : {}),
     ...(mission.officialSquad?.type === 'mission-official' && mission.officialSquad.missionId === mission.id ? { official: {
       acceptsSource: officialMissionSourcePolicy(mission.officialSquad), initialContribution: mission.officialSquad.contribution,
       initialMemberIds: mission.officialSquad.actorIds,

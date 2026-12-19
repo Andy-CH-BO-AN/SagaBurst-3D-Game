@@ -28,9 +28,46 @@ jobs:
       base: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || '' }}
       head: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
       event: ${{ github.event_name }}
+  session-links:
+    # Public repository: no "<Name>-Session: <url>" from any AI service in new commits or PR text.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Reject AI session links in commit messages and pull request text
+        env:
+          RANGE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || '' }}
+          RANGE_HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node .github/scripts/lint-session-links.cjs "$RANGE_BASE" "$RANGE_HEAD"
+  pr-title:
+    # Pull request titles and descriptions must follow git-change-conventions.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Require a git-change-conventions pull request title and description
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node .github/scripts/lint-pr-title.cjs
   web:
-    needs: logic
-    # Preserve the existing required check: failed logic must fail web, not skip it.
+    needs: [logic, session-links, pr-title]
+    # Preserve the existing required check: failed logic, session-link lint, or PR title lint must fail web, not skip it.
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -38,6 +75,10 @@ jobs:
       # Always collect actionable Web build diagnostics, even if Related cannot
       # restore its exact-base seed. The final logic check still fails closed.
       - uses: actions/checkout@v4
+      - name: Lint AI doc links
+        run: node .github/scripts/lint-doc-links.cjs
+      - name: Lint direct combat-faction comparisons
+        run: node .github/scripts/lint-combat-faction.cjs
       - name: Lint GitHub Actions workflows
         run: |
           curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash | bash -s -- 1.7.7 /tmp
@@ -59,12 +100,16 @@ jobs:
         if: always()
         env:
           LOGIC_RESULT: ${{ needs.logic.result }}
+          SESSION_LINKS_RESULT: ${{ needs.session-links.result }}
+          PR_TITLE_RESULT: ${{ needs.pr-title.result }}
           VALIDATION_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           {
             echo '### Required job execution'
             echo "Logic result: $LOGIC_RESULT"
+            echo "Session-link lint result: $SESSION_LINKS_RESULT"
+            echo "PR title lint result: $PR_TITLE_RESULT"
             echo 'Web job: executed (its conclusion is reported by GitHub, not this step)'
             echo "PR/event head: $VALIDATION_HEAD"
             echo "Checkout ref SHA: $GITHUB_SHA"
@@ -72,6 +117,8 @@ jobs:
             echo 'Missing jobs cannot emit this summary; inspect the run externally with ci-check-jobs.cjs.'
           } >> "$GITHUB_STEP_SUMMARY"
           test "$LOGIC_RESULT" = success
+          test "$SESSION_LINKS_RESULT" = success
+          test "$PR_TITLE_RESULT" = success
   desktop:
     needs: logic
     # Skip desktop packaging/smoke for PRs into dev and all pushes. PRs into main

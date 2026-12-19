@@ -2,6 +2,8 @@ import type { CharacterIdentity, CharacterTier, HeroArchetype } from '../combat/
 import { addCareerItem, normalizeCareerInventory, type PersonalEquipment } from './CareerInventory'
 import { cloneCareerProfile, type CareerProfile } from './CareerProfile'
 import { defaultPersonalRecruitmentChoice, resolvePersonalRecruitment, type PersonalHeroVariantAssetId, type PersonalRecruitmentChoice, type PersonalRecruitmentRole } from './CareerRecruitmentCatalog'
+import { clonePersonalSkills, normalizePersonalSkills, planPersonalSkillUpgrade } from './PersonalSquadSkills'
+import { SKILL_IDS, type SkillId, type SkillState } from '../rpg/SkillManager'
 
 export const PERSONAL_SQUAD_LIMIT = 30
 export type PersonalSquadMemberType = 'soldier' | 'captain' | 'ranger' | 'commander'
@@ -13,7 +15,10 @@ export interface CareerPersonalSquadMember {
   recruitmentRole: PersonalRecruitmentRole
   /** Durable elite body (Centurion / Dragon Oathguard / Byzantine Cataphract / Ironblood Warlord); absent for the default classes. */
   visualAssetId?: PersonalHeroVariantAssetId
-
+  /** Hired as Heavy Cavalry (`resolvePersonalRecruitment` heavy kit); fights as the faction's Heavy Cavalry while mounted. */
+  heavyCavalry?: true
+  /** The Player's seven combat skills (#630). Absent until the first settled XP; absent reads as all Lv.1. */
+  skills?: SkillState
 }
 /** Live recruitment categories; prices and grants belong to the current catalog. */
 export const PERSONAL_SQUAD_PRODUCTS = [
@@ -26,34 +31,43 @@ export function canRecruitPersonalSquad(profile: Pick<CareerProfile, 'rank'>, ty
   return profile.rank === 'commander' || profile.rank === 'captain' && type !== 'commander'
 }
 export type RecruitmentFailure = 'rank-locked' | 'invalid-product' | 'insufficient-merit' | 'squad-full' | 'invalid-id' | 'save-failed'
-export interface RecruitmentResult { profile: CareerProfile; recruited: boolean; reason?: RecruitmentFailure }
+export interface RecruitmentResult { profile: CareerProfile; recruited: boolean; recruitedCount: number; reason?: RecruitmentFailure }
 /** Catalog-owned prices; ownership and currency are staged on a clone before one save. */
 export function recruitPersonalSquadMember(current: CareerProfile, choice: PersonalRecruitmentChoice | PersonalSquadMemberType,
   save: (profile: CareerProfile) => boolean, createId: () => string = () => `personal:${crypto.randomUUID()}`): RecruitmentResult {
-  const fail = (reason: RecruitmentFailure): RecruitmentResult => ({ profile: current, recruited: false, reason })
+  return recruitPersonalSquadMembers(current, choice, 1, save, createId)
+}
+/** Hires `count` identical members as one transaction: either every hire and its full price are saved, or nothing changes. */
+export function recruitPersonalSquadMembers(current: CareerProfile, choice: PersonalRecruitmentChoice | PersonalSquadMemberType, count: number,
+  save: (profile: CareerProfile) => boolean, createId: () => string = () => `personal:${crypto.randomUUID()}`): RecruitmentResult {
+  const fail = (reason: RecruitmentFailure): RecruitmentResult => ({ profile: current, recruited: false, recruitedCount: 0, reason })
   const input = typeof choice === 'string' && PERSONAL_SQUAD_PRODUCTS.some(item => item.type === choice)
     ? defaultPersonalRecruitmentChoice(choice, current.faction) : typeof choice === 'object' ? choice : undefined
   const product = input && resolvePersonalRecruitment(current.faction, input)
-  if (!product) return fail('invalid-product')
+  if (!product || !Number.isSafeInteger(count) || count < 1) return fail('invalid-product')
   const type = product.type
   if (!canRecruitPersonalSquad(current, type)) return fail('rank-locked')
   const members = current.personalSquad?.members ?? []
-  if (members.length >= PERSONAL_SQUAD_LIMIT) return fail('squad-full')
-  if (current.availableMerit < product.price) return fail('insufficient-merit')
-  const id = createId()
-  if (!/^personal:[A-Za-z0-9-]+$/.test(id) || members.some(member => member.id === id)) return fail('invalid-id')
+  if (members.length + count > PERSONAL_SQUAD_LIMIT) return fail('squad-full')
+  if (current.availableMerit < product.price * count) return fail('insufficient-merit')
+  const ids = new Set(members.map(member => member.id)), hires: CareerPersonalSquadMember[] = []
+  for (let i = 0; i < count; i++) {
+    const id = createId()
+    if (!/^personal:[A-Za-z0-9-]+$/.test(id) || ids.has(id)) return fail('invalid-id')
+    ids.add(id)
+    hires.push({ id, type, characterFaction: product.characterFaction, characterTier: product.characterTier,
+      ...(product.heroArchetype ? { heroArchetype: product.heroArchetype } : {}), ...(product.visualAssetId ? { visualAssetId: product.visualAssetId } : {}), recruitmentRole: product.recruitmentRole,
+      ...(product.heavyCavalry ? { heavyCavalry: true as const } : {}), originalHirePrice: product.price, equipment: { ...product.equipment } })
+  }
   const next = cloneCareerProfile(current)
   normalizeCareerInventory(next)
-  const equipment = { ...product.equipment }
-  for (const id of Object.values(equipment)) if (id) addCareerItem(next, id, 1)
-  next.availableMerit -= product.price
-  next.personalSquad = { members: [...(next.personalSquad?.members ?? []), { id, type, characterFaction: product.characterFaction, characterTier: product.characterTier,
-    ...(product.heroArchetype ? { heroArchetype: product.heroArchetype } : {}), ...(product.visualAssetId ? { visualAssetId: product.visualAssetId } : {}), recruitmentRole: product.recruitmentRole,
-    originalHirePrice: product.price, equipment }] }
+  for (const hire of hires) for (const id of Object.values(hire.equipment)) if (id) addCareerItem(next, id, 1)
+  next.availableMerit -= product.price * count
+  next.personalSquad = { members: [...(next.personalSquad?.members ?? []), ...hires] }
   const key = `${next.faction}:hr-recruit-${type}`
   next.townDialogueSeen = [...new Set([...(next.townDialogueSeen ?? []), key])]
   try { if (!save(next)) return fail('save-failed') } catch { return fail('save-failed') }
-  return { profile: next, recruited: true }
+  return { profile: next, recruited: true, recruitedCount: count }
 }
 export function parsePersonalSquad(value: unknown, _faction: CareerProfile['faction'] = 'roman'): { members: CareerPersonalSquadMember[] } | undefined {
   if (value === undefined) return undefined
@@ -76,12 +90,18 @@ export function parsePersonalSquad(value: unknown, _faction: CareerProfile['fact
         || equipment[slot] !== null && typeof equipment[slot] !== 'string')) throw new Error('Missing current recruitment identity')
     const visualAssetId = member.visualAssetId
     if (visualAssetId !== undefined && (member.characterTier === undefined || member.type !== 'commander' && member.type !== 'captain')) throw new Error('Invalid member hero variant')
-    const resolved = resolvePersonalRecruitment(characterFaction, { characterTier, heroArchetype, recruitmentRole, ...(visualAssetId ? { visualAssetId } : {}) })
+    const heavyCavalry = member.heavyCavalry
+    if (heavyCavalry !== undefined && heavyCavalry !== true) throw new Error('Invalid member heavy cavalry')
+    const resolved = resolvePersonalRecruitment(characterFaction, { characterTier, heroArchetype, recruitmentRole,
+      ...(visualAssetId ? { visualAssetId } : {}), ...(heavyCavalry ? { heavyCavalry } : {}) })
     if (!resolved || resolved.type !== member.type) throw new Error('Invalid member identity')
     const originalHirePrice = member.originalHirePrice
     if (originalHirePrice === undefined) throw new Error('Missing hire price')
     if (!Number.isSafeInteger(originalHirePrice) || originalHirePrice < 0) throw new Error('Invalid hire price')
+    const skills = member.skills as unknown
+    if (skills !== undefined && (!skills || typeof skills !== 'object' || Array.isArray(skills))) throw new Error('Invalid member skills')
     return { id: member.id, type: member.type, originalHirePrice, characterFaction, characterTier, ...(heroArchetype ? { heroArchetype } : {}), ...(visualAssetId ? { visualAssetId } : {}), recruitmentRole,
+      ...(heavyCavalry ? { heavyCavalry } : {}), ...(skills ? { skills: normalizePersonalSkills(skills) } : {}),
       equipment: {
         melee: equipment.melee, ranged: equipment.ranged, shield: equipment.shield, mount: equipment.mount,
       } }
@@ -92,16 +112,16 @@ export function personalSquadGreeting(profile: CareerProfile): string {
     case 'recruit': return '新兵？去兵營報到。\n這裡處理的是軍官自己的部隊，不是替你找同伴的地方。'
     case 'soldier': return '先學會跟著命令走，再來談帶人。\n等你真的有資格指揮自己的部隊，我們再談。'
     case 'veteran': return '你很能打，老兵。\n但能打，和能讓三十個人跟著你，是兩回事。\n等你晉升為隊長，再來找我。'
-    case 'commander': return 'Commander，需要補充你的人嗎？'
+    case 'commander': return '指揮官，需要補充你的人嗎？'
     case 'captain': return profile.townDialogueSeen?.includes(`${profile.faction}:hr-unlocked`)
       ? '隊長，需要補充你的隊伍嗎？'
-      : '隊長。現在你有資格建立自己的隨行隊伍了。\n最多三十人。他們不屬於巡邏隊，也不屬於城防軍，只聽你的命令。\nT1／T2／T3 士兵為 100／200／300 軍功，T4 隊長與遊俠各 500 軍功。\n他們會在人資中心待命。需要他們時，按 Q 下令「Follow me · 跟隨」；不用了，就下令「Dismiss · 收隊」讓他們回到這裡；要補血補給，再找我整補。'
+      : '隊長。你有資格建立自己的隨行隊伍了，最多三十人。\n他們不歸巡邏隊管，也不歸城防軍管，只聽你的命令。\n要用人時按 Q 叫他們「跟隨」；用完下令「收隊」，讓他們回這裡歇著，補人補給都找我。'
   }
 }
 export const PERSONAL_RECRUIT_DIALOGUE: Record<PersonalSquadMemberType, string> = {
-  soldier: '人已經登記到你的隊伍。\n需要他們時，按 Q 下令「Follow me · 跟隨」。',
+  soldier: '人登記好了，歸你了。\n要用人時，按 Q 叫他們「跟隨」。',
   captain: '這不是普通士兵。\n他能獨立帶人，但現在，他聽你的命令。',
-  ranger: '遊俠已經登記，並領取你選擇的兵種裝備。\n需要他們時，按 Q 下令「Follow me · 跟隨」。',
+  ranger: '遊俠登記好了，裝備也領了。\n要用人時，按 Q 叫他們「跟隨」。',
   commander: '指揮官已經登記到你的隊伍。\n他有統率全軍的能力，現在由你下令。',
 }
 
@@ -129,6 +149,37 @@ export function sellPersonalSquadMember(read: () => CareerProfile, authority: Pe
   next.availableMerit += refund
   try { if (!save(next)) return fail('save-failed') } catch { return fail('save-failed') }
   return { sold: true, profile: next, refund, reason: undefined }
+}
+
+export type PersonalSkillUpgradeFailure = Exclude<PersonalManagementFailure, 'invalid-item' | 'no-available-item' | 'last-weapon'> | 'not-ready' | 'insufficient-merit'
+export interface PersonalSkillUpgradeRequest { memberId: string; skill?: SkillId }
+/**
+ * HR spends merit to turn banked XP into levels: reaching Lv.n costs n × 10, and levels chain while the bar allows.
+ * `skill` absent upgrades every full skill of that member; several requests stage before one save ("全部升級").
+ */
+export function upgradePersonalSquadSkills(read: () => CareerProfile, authority: PersonalSquadAuthority,
+  requests: readonly PersonalSkillUpgradeRequest[], save: (profile: CareerProfile) => boolean) {
+  const current = read()
+  const fail = (reason: PersonalSkillUpgradeFailure) => ({ upgraded: false, profile: current, levels: 0, cost: 0, reason })
+  if (!canRecruitPersonalSquad(current)) return fail('rank-locked')
+  if (authority.state !== 'RESERVE' || current.activeMission || current.activeOutpostMission) return fail('not-reserve')
+  const next = cloneCareerProfile(current)
+  let levels = 0, cost = 0
+  for (const request of requests) {
+    const member = next.personalSquad?.members.find(member => member.id === request.memberId)
+    if (!member) return fail('missing-member')
+    const skills = clonePersonalSkills(normalizePersonalSkills(member.skills))
+    for (const id of request.skill ? [request.skill] : SKILL_IDS) {
+      const plan = planPersonalSkillUpgrade(skills[id])
+      skills[id] = plan.next; levels += plan.levels; cost += plan.cost
+    }
+    member.skills = skills
+  }
+  if (!levels) return fail('not-ready')
+  if (next.availableMerit < cost) return { ...fail('insufficient-merit'), cost }
+  next.availableMerit -= cost
+  try { if (!save(next)) return fail('save-failed') } catch { return fail('save-failed') }
+  return { upgraded: true, profile: next, levels, cost, reason: undefined }
 }
 
 /** Reuse member-sale rules, staging the whole selection before one persistent save. */

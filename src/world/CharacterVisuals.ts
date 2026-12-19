@@ -62,17 +62,26 @@ export interface HumanoidAnimationPlayOptions {
   startNormalizedTime?: number
 }
 
-export interface HumanoidSeekNextUpdate { dt: number; cameraDistance: number }
+export interface HumanoidSeekNextUpdate { dt: number; cameraDistance: number; inFrustum?: boolean }
 
 export interface HumanoidAnimationController {
   getMeleeTiming?(state: HumanoidAnimationState): HumanoidMeleeTiming | undefined
   /** Authored fist contact times for an imported punch clip; undefined means the procedural fallback owns it. */
   getPunchTiming?(state: HumanoidAnimationState): HumanoidPunchTiming | undefined
   playHitReaction?(): void
+  /** World-space head travel over the whole death clip, from the current pose; false when unknown. */
+  deathFallOffset?(head: THREE.Object3D, out: THREE.Vector3): boolean
   setEquipmentState?(state: Partial<import('./CharacterEquipmentPose').EquipmentPoseState>): void
   setSwordHandShape?(enabled: boolean): void
   setPoseLayersEnabled?(enabled: boolean): void
   setBowLocomotion?(state: 'idle' | 'walk' | 'run', timeScale: number): void
+  markSkeletonDirty?(): void
+  /** Present when the visual caches its skeletons: whether a pose change still waits to be drawn. */
+  isSkeletonDirty?: () => boolean
+  /** Shared far poses, when this visual can be drawn from them. */
+  readonly sharedPose?: import('./FarCrowd').FarCrowdPose | null
+  missingPoseKey?: string | null
+  crowdLook?: () => string | null
   play(state: HumanoidAnimationState, options?: HumanoidAnimationPlayOptions): boolean
   /** `cameraDistance` lets a far repeated sample of the same state keep the last pose.
    * `nextUpdate`: the caller calls `update(dt, cameraDistance)` next in this tick, with no other
@@ -81,8 +90,17 @@ export interface HumanoidAnimationController {
   has(state: HumanoidAnimationState): boolean
   getDuration(state: HumanoidAnimationState): number | undefined
   sampleInitialPose?(): void
-  update(dt: number, cameraDistance?: number): void
+  isDeathSettled?(): boolean
+  update(dt: number, cameraDistance?: number, inFrustum?: boolean): void
   stop(): void
+  /** Nobody can see this body: changes of gait and the steps of a bow draw wait until it is seen or must act. */
+  setUnseen?(unseen: boolean): void
+  /** Saves an unseen body's clip time instead of posing it; false when it has to be posed now. */
+  owePose?(dt: number): boolean
+  /** Clip time is saved up, so the bones are older than the action clock. */
+  readonly owesPose?: boolean
+  /** Poses the body at the time saved up so far. */
+  settleOwedPose?(): void
 }
 
 /** Contacts are in clip seconds (== action seconds at timeScale 1); one damage event per entry. */
@@ -239,6 +257,16 @@ function addLeg(
   knee.add(ankle)
   root.add(hip)
   return { hip, knee, ankle, foot, side, forwardBendSign: -1 }
+}
+
+/** Combat crouch behind a raised front shield (testudo / circle defending front rank). */
+export function applyCharacterCrouchPose(rig: CharacterRig): void {
+  for (const leg of [rig.leftLeg, rig.rightLeg]) {
+    const lead = leg.side < 0
+    setRigRotation(leg.hip, (lead ? -0.95 : -0.55) * leg.forwardBendSign, 0, leg.side * 0.14)
+    setRigRotation(leg.knee, (lead ? 1.45 : 1.35) * leg.forwardBendSign, 0, 0)
+    setRigRotation(leg.ankle, (lead ? -0.50 : -0.75) * leg.forwardBendSign, 0, 0)
+  }
 }
 
 export function applyCharacterMountedPose(rig: CharacterRig, mounted: boolean, kind: MountedPoseKind = 'BLACK_CAT'): void {

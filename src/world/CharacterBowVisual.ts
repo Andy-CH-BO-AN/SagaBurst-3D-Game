@@ -6,7 +6,7 @@ import { createMakiRangerBowInstance } from './MakiRangerEquipment'
 import { createT5Bow } from './HighTierEquipment'
 import { WeaponMeshFactory } from './WeaponMeshFactory'
 import { shareEquipmentGeometry } from './EquipmentGeometryRegistry'
-import { equipmentDetail, equipmentShadowUntil } from './EquipmentVisualLODController'
+import { equipmentDetail, equipmentLod2Proxy, equipmentShadowUntil } from './EquipmentVisualLODController'
 import { BOW_STRING_CONTACT, BOW_ARROW_REST } from './BowDrawHand'
 import {
   applyBowAttachment,
@@ -61,6 +61,34 @@ export const sampleBowBodyLocal = (
   return target
 }
 
+const cachedBowAssetLod2Geometries = new Map<string, THREE.BufferGeometry>()
+let cachedBowAssetLod2Material: THREE.MeshLambertMaterial | undefined
+
+function getAssetBowLod2Proxy(topTip: THREE.Vector3, botTip: THREE.Vector3): THREE.Mesh {
+  const key = `${topTip.y.toFixed(3)}:${topTip.z.toFixed(3)}:${botTip.y.toFixed(3)}:${botTip.z.toFixed(3)}`
+  let geometry = cachedBowAssetLod2Geometries.get(key)
+  if (!geometry) {
+    const midY = (topTip.y + botTip.y) * 0.5
+    const curve = new THREE.CatmullRomCurve3([
+      botTip.clone(),
+      new THREE.Vector3(0, THREE.MathUtils.lerp(botTip.y, midY, 0.45), botTip.z * 0.55 - 0.12),
+      new THREE.Vector3(0, midY, 0),
+      new THREE.Vector3(0, THREE.MathUtils.lerp(topTip.y, midY, 0.45), topTip.z * 0.55 - 0.12),
+      topTip.clone(),
+    ])
+    geometry = new THREE.TubeGeometry(curve, 6, 0.016, 4, false)
+    geometry.name = 'bow-asset-lod2-proxy'
+    geometry.computeBoundingBox()
+    geometry.computeBoundingSphere()
+    cachedBowAssetLod2Geometries.set(key, geometry)
+  }
+  const material = cachedBowAssetLod2Material ??= new THREE.MeshLambertMaterial({ color: 0x5c3a21 })
+  const mesh = equipmentLod2Proxy(equipmentShadowUntil(new THREE.Mesh(geometry, material), -1))
+  mesh.name = 'bow-asset-lod2-proxy'
+  mesh.receiveShadow = true
+  return mesh
+}
+
 /** Shared bow mesh, socket alignment, string, and nocked-arrow presentation. */
 export class CharacterBowVisual {
   private readonly topTip = new THREE.Vector3(0, 0.82, -0.04)
@@ -83,7 +111,6 @@ export class CharacterBowVisual {
   private drawContact?: THREE.Object3D
   private arrowRest?: THREE.Object3D
   private profile: BowGripProfile = DEFAULT_BOW_GRIP_PROFILE
-  private animatedAsset?: ReturnType<typeof createT5Bow>
 
   constructor(
     private readonly actionPivot: THREE.Group,
@@ -92,11 +119,9 @@ export class CharacterBowVisual {
   ) {}
 
   rebuild(weaponId: string, consolidateMaterialGroups = false): void {
-    this.dispose()
     if (weaponId === 'bow_t5') {
       const bow = createT5Bow()
       this.rebuildFromAsset(bow.model, bow.profile, bow.topTip, bow.bottomTip)
-      this.animatedAsset = bow
       return
     }
     if (weaponId === T4_RANGER_BOW_RANGED_ID) {
@@ -115,7 +140,8 @@ export class CharacterBowVisual {
     this.profile = profile
     this.gripPivot.clear()
     // A 3 cm stave is narrower than one battle shadow texel (~8 cm) beyond LOD0.
-    this.gripPivot.add(equipmentShadowUntil(model, 0))
+    this.gripPivot.add(equipmentDetail(equipmentShadowUntil(model, 0), 1))
+    this.gripPivot.add(getAssetBowLod2Proxy(topTip, botTip))
     // Authored string halves keep the source PBR surface and triangle detail.
     // Their unit-height geometry uses the same endpoint transforms as cylinders.
     const top = model.getObjectByName('bow-string-top')
@@ -147,10 +173,10 @@ export class CharacterBowVisual {
 
     this.nockedArrow = new THREE.Group()
     equipmentShadowUntil(this.nockedArrow, -1)
-    const shaft = equipmentShadowUntil(new THREE.Mesh(
+    const shaft = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(
       new THREE.CylinderGeometry(0.004, 0.004, 0.95, 6),
       materials.shaft,
-    ), -1)
+    ), -1), 1)
     shaft.rotation.x = Math.PI / 2
     this.nockedArrow.add(shaft)
 
@@ -211,11 +237,6 @@ export class CharacterBowVisual {
     // The bow body curves toward local -Z (the target), while the string nock
     // stays on the archer side at +Z and moves farther back as it is drawn.
     const ratio = THREE.MathUtils.clamp(drawRatio, 0, 1)
-    if (this.animatedAsset) {
-      this.animatedAsset.sampleDraw(arrowVisible ? ratio : 0)
-      this.topTip.copy(this.animatedAsset.topTip)
-      this.bottomTip.copy(this.animatedAsset.bottomTip)
-    }
     this.nockPosition.set(this.profile.gripRadius + 0.007, this.profile.gripLength / 2 + 0.015, 0.12 + ratio * 0.45)
     if (handGrip) {
       if (drawContact) {
@@ -264,10 +285,8 @@ export class CharacterBowVisual {
     return Number.isFinite(target.x + target.y + target.z)
   }
 
-  dispose(): void {
-    this.animatedAsset?.dispose()
-    this.animatedAsset = undefined
-  }
+  /** Bow bodies, strings and materials are shared asset resources; nothing per instance to release. */
+  dispose(): void {}
 
   getGripPosition(target: THREE.Vector3): THREE.Vector3 {
     return this.gripPivot.getWorldPosition(target)

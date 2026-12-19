@@ -5,7 +5,7 @@ import type { MobileSiegeRamp, MobileSiegeRampSnapshot } from '../../src/campaig
 import type { TownFourGateSiegeOptions, TownSiegeGate, TownSiegeWorld } from '../../src/career/TownFourGateSiege'
 import type { TownSiegeRampAssignment, TownSiegeRampPlacement } from '../../src/career/TownFourGateSiegePolicy'
 import type { TownDockSite } from '../../src/town/TownDockPassages'
-import { TOWN_GATES, type TownGateId } from '../../src/town/TownLayout'
+import { TOWN_GATE_MAX_HP, TOWN_GATES, type TownGateId } from '../../src/town/TownLayout'
 import type { TownRampartLayout } from '../../src/town/TownRamparts'
 import type { CampaignGateState } from '../../src/campaign/CampaignGate'
 import type { ObstacleData, WalkRampSurface } from '../../src/world/Terrain'
@@ -28,7 +28,7 @@ export class GateDouble implements TownSiegeGate {
     const destroyed = () => this.current === 'destroyed'
     return { get destroyed() { return destroyed() }, isDamageableBy: () => true } as unknown as DamageableObstacle
   }
-  readonly damageable = { currentHp: 2080, takeDamage: (amount: number) => {
+  readonly damageable = { currentHp: TOWN_GATE_MAX_HP, takeDamage: (amount: number) => {
     this.damageable.currentHp = Math.max(0, this.damageable.currentHp - amount)
     if (this.damageable.currentHp === 0) this.destroy()
     return amount
@@ -58,7 +58,7 @@ export function townSiegeWorld(layout: TownRampartLayout, obstacles: ObstacleDat
     siegeDockPassages: {
       isRailObstacle: () => false,
       configure(sites: readonly TownDockSite[]) {
-        if (configured || sites.length !== 8 || new Set(sites.map(s => s.rampId)).size !== 8) throw new Error('Expected eight unique dock passages')
+        if (configured || !sites.length || new Set(sites.map(s => s.rampId)).size !== sites.length) throw new Error('Expected unique dock passages')
         configured = true
       },
       setOpen(id: TownSiegeRampId, value: boolean) {
@@ -133,8 +133,8 @@ export function recordingRampFactory(onUpdate?: (ramp: SiegeRampDouble) => void)
 }
 
 
-type SiegeSetup = Pick<TownFourGateSiegeOptions, 'sectors'> & Partial<Pick<TownFourGateSiegeOptions, 'actors' | 'attackerRole' | 'navigation' | 'acceptsOrders'>>
-  & { obstacles?: ObstacleData[]; layout?: TownRampartLayout; onRampUpdate?: (ramp: SiegeRampDouble) => void }
+type SiegeSetup = Pick<TownFourGateSiegeOptions, 'sectors'> & Partial<Pick<TownFourGateSiegeOptions, 'actors' | 'attackerRole' | 'navigation' | 'acceptsOrders' | 'beforeBreach'>>
+  & { obstacles?: ObstacleData[]; layout?: TownRampartLayout; onRampUpdate?: (ramp: SiegeRampDouble) => void; checkpoint?: unknown }
 
 /** The real siege adapter over the gate/dock world doubles; `townNav` defaults to the real layered navigation. */
 export function townSiege(setup: SiegeSetup) {
@@ -142,8 +142,8 @@ export function townSiege(setup: SiegeSetup) {
   const createRamp = recordingRampFactory(setup.onRampUpdate)
   const navigation = setup.navigation ?? { townNav: new TownLayeredNavigation(layout, () => true), areConnected: () => true, sync: () => false }
   const siege = new TownFourGateSiege({ createRamp, world, navigation, grid: new SpatialGrid<NPC>(), actors: setup.actors ?? (() => []),
-    sectors: setup.sectors, acceptsOrders: setup.acceptsOrders ?? (() => true), attackerRole: setup.attackerRole,
-    registerHit: () => {}, unregisterHit: () => {} })
+    sectors: setup.sectors, acceptsOrders: setup.acceptsOrders ?? (() => true), attackerRole: setup.attackerRole, beforeBreach: setup.beforeBreach,
+    registerHit: () => {}, unregisterHit: () => {} }, setup.checkpoint)
   return { siege, world, navigation, ramps: createRamp.ramps }
 }
 

@@ -3,6 +3,7 @@ import { careerMissionTierForTemplateId } from './CareerMissionTier'
 import { resolveCareerReliefMount } from './CareerOutpostMission'
 import { CAREER_RANKS,enlistmentMerit,type CareerMissionTier,type CareerProfile,type CareerRank } from './CareerProfile'
 import { COMMANDER_MISSION_CATALOG,availableCommanderMissions,getCommanderMissionDefinition,type CommanderMissionDefinition } from './CommanderMissionCatalog'
+import { TIERED_FOUR_GATE_DEFENSE_CATALOG,getTieredFourGateDefenseAvailability,getTieredFourGateDefenseDefinition,type TieredFourGateDefenseDefinition } from './FourGateSiegeAssignment'
 import { HEAVY_FIELD_MISSION_CATALOG,getHeavyFieldMissionAvailability,getHeavyFieldMissionDefinition,type HeavyFieldMissionDefinition } from './HeavyFieldMission'
 import { VETERAN_MISSION_CATALOG,getVeteranMissionAvailability,getVeteranMissionDefinition,type VeteranMissionDefinition } from './VeteranMission'
 
@@ -38,7 +39,7 @@ export type RecruitMissionTemplate =
 
 
 
-export type CareerMissionTemplate = RecruitMissionTemplate | VeteranMissionDefinition | CaptainMissionDefinition | CommanderMissionDefinition | HeavyFieldMissionDefinition
+export type CareerMissionTemplate = RecruitMissionTemplate | VeteranMissionDefinition | CaptainMissionDefinition | CommanderMissionDefinition | HeavyFieldMissionDefinition | TieredFourGateDefenseDefinition
 
 const mission = (
   id: string,
@@ -91,6 +92,7 @@ export function getCareerMissionTemplate(id: string): CareerMissionTemplate | nu
     ?? getCaptainMissionDefinition(id)
     ?? getCommanderMissionDefinition(id)
     ?? getHeavyFieldMissionDefinition(id)
+    ?? getTieredFourGateDefenseDefinition(id)
 }
 
 export function availableRecruitMissions(profile: CareerProfile): RecruitMissionTemplate[] {
@@ -132,22 +134,37 @@ export function careerMissionTier(template: CareerMissionTemplate): CareerMissio
 
 export function careerMissionTemplatesForPage(profile: CareerProfile, page: CareerMissionPage): CareerMissionTemplate[] {
   if (page === 'commander') return [...COMMANDER_MISSION_CATALOG]
-  if (page === 'captain') return isCareerMissionPageUnlocked(profile, page) ? [...CAPTAIN_MISSION_CATALOG, ...heavyTemplatesForTier(4)] : []
+  if (page === 'captain') return isCareerMissionPageUnlocked(profile, page) ? [...CAPTAIN_MISSION_CATALOG, ...heavyTemplatesForTier(4), ...tieredFourGateTemplatesForTier(4)] : []
   if (page === 'veteran') {
-    return isCareerMissionPageUnlocked(profile, page) ? [...VETERAN_MISSION_CATALOG, ...heavyTemplatesForTier(3)] : []
+    return isCareerMissionPageUnlocked(profile, page) ? [...VETERAN_MISSION_CATALOG, ...heavyTemplatesForTier(3), ...tieredFourGateTemplatesForTier(3)] : []
   }
   const ordinary = availableRecruitMissions(profile).filter(template => careerMissionPage(template) === page)
-  return page === 'soldier' && isCareerMissionPageUnlocked(profile, page) ? [...ordinary, ...heavyTemplatesForTier(2)] : ordinary
+  return page === 'soldier' && isCareerMissionPageUnlocked(profile, page) ? [...ordinary, ...heavyTemplatesForTier(2), ...tieredFourGateTemplatesForTier(2)] : ordinary
 }
 
 function heavyTemplatesForTier(tier: CareerMissionTier): HeavyFieldMissionDefinition[] {
   return HEAVY_FIELD_MISSION_CATALOG.filter(template => careerMissionTier(template) === tier)
 }
 
+function tieredFourGateTemplatesForTier(tier: CareerMissionTier): TieredFourGateDefenseDefinition[] {
+  return TIERED_FOUR_GATE_DEFENSE_CATALOG.filter(template => careerMissionTier(template) === tier)
+}
+
 export function availableCareerMissionsForPage(profile: CareerProfile, page: CareerMissionPage): CareerMissionTemplate[] {
   if (page === 'commander') return availableCommanderMissions(profile)
-  if (page === 'captain') return [...availableCaptainMissions(profile), ...heavyTemplatesForTier(4).filter(template => getHeavyFieldMissionAvailability(profile, template.id).unlocked)]
+  if (page === 'captain') return [
+    ...availableCaptainMissions(profile),
+    ...heavyTemplatesForTier(4).filter(template => getHeavyFieldMissionAvailability(profile, template.id).unlocked),
+    ...tieredFourGateTemplatesForTier(4).filter(template => getTieredFourGateDefenseAvailability(profile, template.id).unlocked),
+  ]
   const heavyUnlocked = (template: CareerMissionTemplate) => template.kind === 'heavy-cavalry-field' && getHeavyFieldMissionAvailability(profile, template.id).unlocked
-  if (page === 'veteran') return careerMissionTemplatesForPage(profile, page).filter(template => template.kind === 'heavy-cavalry-field' ? heavyUnlocked(template) : getVeteranMissionAvailability(profile, template.id).unlocked)
-  return careerMissionTemplatesForPage(profile, page).filter(template => template.kind !== 'heavy-cavalry-field' || heavyUnlocked(template))
+  const fourGateUnlocked = (template: CareerMissionTemplate) => template.kind === 'commander-four-gate-defense' && getTieredFourGateDefenseAvailability(profile, template.id).unlocked
+  if (page === 'veteran') return careerMissionTemplatesForPage(profile, page).filter(template =>
+    template.kind === 'heavy-cavalry-field' ? heavyUnlocked(template)
+      : template.kind === 'commander-four-gate-defense' ? fourGateUnlocked(template)
+      : getVeteranMissionAvailability(profile, template.id).unlocked)
+  return careerMissionTemplatesForPage(profile, page).filter(template =>
+    template.kind === 'heavy-cavalry-field' ? heavyUnlocked(template)
+      : template.kind === 'commander-four-gate-defense' ? fourGateUnlocked(template)
+      : true)
 }

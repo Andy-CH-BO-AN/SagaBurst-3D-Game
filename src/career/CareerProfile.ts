@@ -10,12 +10,14 @@ import { calculateRecruitMissionMerit } from './CareerMissionMeritPolicy'
 import type { ActiveCareerMission, CareerMissionOutcome } from './CareerMissionState'
 import { careerMissionTierForTemplateId, type CareerMissionTier } from './CareerMissionTier'
 import { clonePersonalMission } from './CareerPersonalSquadMission'
+import { clonePersonalSkills, clonePersonalSquadSkillXp, creditPersonalSquadSkillXp, type PersonalSquadSkillXp } from './PersonalSquadSkills'
 import type { CareerBattleClaim, CareerBattleResult, CareerMissionClaim, CareerMountId, CareerProfile, CareerPurchaseRequest, CareerPurchaseResult, CareerPurchaseTier, CareerRank } from './CareerProfileTypes'
 import { careerShopProduct } from './CareerShopCatalog'
 import { hasFormalVictoryEvidence, recordCareerStoryFormalVictory, recordCareerStoryPurchase, settleCareerStoryEvent } from './CareerStoryEvents'
 import { cloneTownEquipment } from './CareerTownEquipmentState'
 import { claimCareerTutorialReward, createCareerTutorialState, recordCareerTutorialAppointment, recordCareerTutorialMissionSettlement, recordCareerTutorialOperation, recordCareerTutorialPurchase } from './CareerTutorialState'
 import { cloneCivilianCommandSquad } from './CivilianCommandAuthority'
+import { evaluateFourGateObjective } from './FourGateSiegeObjectives'
 import { calculateMerit } from './MeritCalculator'
 
 // The Career profile model lives in a type-only module that emits no JavaScript; this facade keeps every existing import path.
@@ -185,6 +187,7 @@ export function claimCareerMission(
   outcome: CareerMissionOutcome,
   stats: BattleStatsSnapshot['player'],
   meritStats: BattleStatsSnapshot['player'] = stats,
+  personalSkillXp: PersonalSquadSkillXp | undefined = current.activeMission?.personalSquad?.contribution.skillXp,
 ): CareerMissionClaim {
   const active = current.activeMission
   if (!active || active.id !== missionId) {
@@ -215,11 +218,21 @@ export function claimCareerMission(
   // The veteran's invitation settles in this same claim: its fixed award replaces the damage/kill reward of this one trial.
   const storyMerit = active.storyEventId && active.kind === 'arena-squad-trial'
     ? settleCareerStoryEvent(profile, active.storyEventId, missionId, outcome === 'victory' ? 'victory' : 'defeat') : null
-  const merit = storyMerit !== null ? { damage: 0, kills: 0, contribution: storyMerit, total: storyMerit }
+  const battleMerit = storyMerit !== null ? { damage: 0, kills: 0, contribution: storyMerit, total: storyMerit }
     : careerMissionMerit(active.kind, outcome, contribution)
+  const objectiveEval = active.kind === 'commander-four-gate-defense'
+    ? evaluateFourGateObjective(active.templateId, active.fourGateDefense?.objectiveProgress, stats, contribution) : undefined
+  const objectiveMerit = objectiveEval?.achieved ? objectiveEval.bonusMerit : 0
+  const merit = {
+    ...battleMerit,
+    ...(objectiveEval ? { objective: objectiveMerit } : {}),
+    total: battleMerit.total + objectiveMerit,
+  }
   profile.totalMerit += merit.total
   profile.availableMerit += merit.total
   profile.claimedBattleIds.push(missionId)
+  // Private-squad skill XP is credited in the same save as the claim; the claim guard above keeps it to once.
+  if (active.personalSquad) creditPersonalSquadSkillXp(profile.personalSquad?.members, personalSkillXp)
   const arenaTrial = active.kind === 'arena-squad-trial'
   if (active.kind !== 'duel' && !arenaTrial) recordCareerTutorialMissionSettlement(profile, missionId)
   profile.lifetimeStats.battles += 1
@@ -248,28 +261,33 @@ export function claimCareerMission(
     profile.lifetimeStats.structureDamage += Math.max(0, stats.structureDamage)
     profile.lifetimeStats.breaches += Math.max(0, Math.floor(stats.gateBreaches))
   }
+  // The profile clone above already holds its own copy of the mission (a four-gate battle's every
+  // soldier record); settle that copy instead of cloning the caller's records a second time.
+  const settled = profile.activeMission!
+  // The result screen reads the XP this claim credited, even when the claim had a fresher snapshot than the save.
+  if (settled.personalSquad && personalSkillXp) settled.personalSquad = { ...settled.personalSquad,
+    contribution: { ...settled.personalSquad.contribution, skillXp: clonePersonalSquadSkillXp(personalSkillXp) } }
   profile.activeMission = {
-    ...active,
+    ...settled,
     phase: 'RESULT',
-    ...(active.fourGateDefense ? { fourGateDefense: { ...structuredClone(active.fourGateDefense), phase: 'RESULT' as const } } : {}),
-    targetActorIds: [...active.targetActorIds],
-    friendlyActorIds: [...active.friendlyActorIds],
+    ...(settled.fourGateDefense ? { fourGateDefense: { ...settled.fourGateDefense, phase: 'RESULT' as const } } : {}),
     result: { outcome, stats: { ...stats }, merit, claimed: true,
-      ...(active.personalSquad || active.officialSquad ? { meritStats: contribution } : {}) },
+      ...(active.personalSquad || active.officialSquad ? { meritStats: contribution } : {}),
+      ...(objectiveEval ? { objective: { achieved: objectiveEval.achieved, merit: objectiveMerit, summary: objectiveEval.summary } } : {}) },
   }
   return { profile, meritAwarded: merit.total, alreadyClaimed: false }
 }
 
 export function clearCareerMission(current: CareerProfile, missionId: string): CareerProfile {
-  const profile = cloneCareerProfile(current)
-  if (profile.activeMission?.id === missionId) {
-    const home = profile.activeMission.duelTier === 5 ? profile.activeMission.duelCommanderHome : undefined
-    if (home) profile.townCommanderRecovery = { ...home, faction: profile.faction }
-    const duel = profile.activeMission
-    if (duel.duelMode === 'unarmed' && duel.duelTier !== 5 && duel.duelCommanderHome && duel.duelOpponentActorId)
-      profile.townDuelResidentRecovery = { ...duel.duelCommanderHome, faction: profile.faction, actorId: duel.duelOpponentActorId }
-    delete profile.activeMission
-  }
+  const duel = current.activeMission
+  if (duel?.id !== missionId) return cloneCareerProfile(current)
+  // The cleared mission is dropped, so its records (a four-gate battle holds every soldier's) are never copied.
+  const profile = cloneCareerProfile({ ...current, activeMission: undefined })
+  delete profile.activeMission
+  const home = duel.duelTier === 5 ? duel.duelCommanderHome : undefined
+  if (home) profile.townCommanderRecovery = { ...home, faction: profile.faction }
+  if (duel.duelMode === 'unarmed' && duel.duelTier !== 5 && duel.duelCommanderHome && duel.duelOpponentActorId)
+    profile.townDuelResidentRecovery = { ...duel.duelCommanderHome, faction: profile.faction, actorId: duel.duelOpponentActorId }
   return profile
 }
 
@@ -417,7 +435,8 @@ export function cloneCareerProfile(profile: CareerProfile): CareerProfile {
     ...(profile.townEquipment ? { townEquipment: cloneTownEquipment(profile.townEquipment) } : {}),
     ...(profile.inventory ? { inventory: { version: 1, quantities: { ...profile.inventory.quantities } } } : {}),
     skills: normalizeSkillState(profile.skills),
-    ...(profile.personalSquad ? { personalSquad: { members: profile.personalSquad.members.map(member => ({ ...member, ...(member.equipment ? { equipment: { ...member.equipment } } : {}) })) } } : {}),
+    ...(profile.personalSquad ? { personalSquad: { members: profile.personalSquad.members.map(member => ({ ...member, ...(member.equipment ? { equipment: { ...member.equipment } } : {}),
+      ...(member.skills ? { skills: clonePersonalSkills(member.skills) } : {}) })) } } : {}),
     ...(profile.personalSquadRuntime ? { personalSquadRuntime: clonePersonalMission(profile.personalSquadRuntime) } : {}),
     ...(profile.activeOutpostMission ? { activeOutpostMission: {
       ...profile.activeOutpostMission,

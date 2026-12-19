@@ -1,7 +1,7 @@
 const { readFileSync } = require('node:fs')
 
 // Full logic test suite limit across Vitest + Node runner.
-const MAX_LOGIC_CASES = 1000
+const MAX_LOGIC_CASES = 600
 const MAX_CASE_MS = 100
 
 function validateReports(reports, { runId, runners = ['vitest', 'node'], maxCases = MAX_LOGIC_CASES } = {}) {

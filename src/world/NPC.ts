@@ -1,11 +1,13 @@
 import { LiveActorRegistry } from './LiveActorRegistry'
-import { RangedSightReuse } from '../combat/RangedSightReuse'
+import { RangedSightReuse, RangedValueReuse } from '../combat/RangedSightReuse'
+import { obstacleTopologyRevision } from './ObstacleTopology'
 import { traceFistStrike, UNARMED_ATTACK_DISTANCE, UNARMED_DAMAGE, UNARMED_RANGE, UNARMED_STOP_DISTANCE } from '../combat/UnarmedCombat'
 import { resolveOrdinaryNpcHp } from '../combat/OrdinarySoldierProfile'
 import { resolveCharacterIdentity, type CharacterIdentity, type CharacterTier, type HeroArchetype } from '../combat/CharacterIdentity'
 import { FriendlyMovementBypass } from '../navigation/FriendlyMovementBypass'
 import { INFANTRY_MOVE_SPEED } from '../movement/MovementBalance'
-import { combatAllegiancesHostile } from '../combat/CombatFaction'
+import { activeWeather } from './Weather'
+import { combatAllegiancesHostile, combatAttitudeTowardPlayer } from '../combat/CombatFaction'
 import { RANGED_ATTACK_MIN, chooseReversibleWeaponMode, needsWeaponModeDecision, withinRangedMeleeThreatReach } from '../combat/ReversibleWeaponMode'
 import { CIVILIAN_PROFILE } from '../town/TownRules'
 import { townMerchantLoadout, isTownMerchantLoadout, isTownMerchantMountId, chooseMerchantMelee } from '../town/TownMerchantEquipment'
@@ -18,7 +20,13 @@ import { applyEquipmentAttachment } from './EquipmentAttachmentContract'
  */
 import * as THREE from 'three'
 import { ShieldState, ShieldCollider, WeaponSweep } from '../combat/ShieldBlocking'
-import { DeathFadeController, skipHiddenCorpseMatrices } from './DeathFade'
+import { DeathFadeController, skipHiddenCorpseMatrices, skipMatrixWorldWhenHidden } from './DeathFade'
+import { BOW_RELEASE_WINDUP, FAR_RIDER_CLEARANCE, FAR_SIGHT_REUSE_SCALE, FAR_THOUGHT_DISTANCE, LONGEST_FRAME, farThoughtInterval } from '../combat/FarThought'
+import { farBodyLook, type FarCrowdAnimation } from './FarCrowd'
+import { carryRigidVisual } from './RigidVisualCarry'
+import { HeldItemDrop } from './HeldItemDrop'
+import { SKIP_HIDDEN_MATRIX_SUBTREES } from './RenderExperiments'
+import { FarAnimationCadence, OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE, OFFSCREEN_SIEGE_STEP_DISTANCE, OFFSCREEN_SIEGE_STEP_INTERVAL } from './CharacterLODPolicy'
 import type { Player } from '../player/Player'
 import type { SpatialGrid } from './SpatialGrid'
 import type { HpBar } from '../ui/HpBar'
@@ -63,6 +71,7 @@ import { WeaponMeshFactory } from './WeaponMeshFactory'
 import { getUnitCombatProfile, BattleUnitType } from '../battle/BattleConfig'
 import { getDirectionalMovementFromVector, getEffectiveSpeedMultiplier } from '../movement/DirectionalMovement'
 import type { NpcSubphaseCollector } from '../debug/NpcSubphaseProfiler'
+import { actorOtherProbe, actorRuntimeProbe, chargeRuntime, chargeRuntimeSpan, chargeRuntimeState, chargeTownPeace, chargeTownTravel, markRuntime, type ActorRuntimeStateBranch } from '../debug/actorOtherProbe'
 import {
   COMBAT_BALANCE,
   getRangedCombatKind,
@@ -80,18 +89,22 @@ import { createFormationTarget, formationCheckpoint, refreshFormationTarget, typ
 import { hasOutpostMeleeConnection } from '../combat/MeleeContactQuery'
 import { FOLLOW_THRESHOLDS, followLocalOffset, followSlotWorldPosition } from '../battle/FollowOrder'
 import { FORMATION_ARRIVAL_DISTANCE } from '../battle/FormationMath'
+import type { BattleFormationSeatState, BattleShieldPose } from '../battle/BattleFormation'
 import {
   MAX_STAMINA,
   SPRINT_MULTIPLIER,
   STAMINA_DRAIN,
+  WEDGE_CHARGE_SPRINT_MULTIPLIER,
+  WEDGE_CHARGE_STAMINA_MULTIPLIER,
   STAMINA_REGEN,
   STAMINA_SPRINT_MIN,
 } from '../movement/MovementBalance'
 import { WEAPONS, type WeaponCombatKind } from '../rpg/WeaponDatabase'
+import { resolveMeleeSkillId, skillDamageMultiplier, skillHpBonus, unarmedSkillDamageMultiplier, type SkillState } from '../rpg/SkillManager'
 import type { NavigationWorld } from '../navigation/NavigationWorld'
 import type { ChaseTargetCoordinator } from '../navigation/ChaseTargetCoordinator'
 import { PursuitBlockList } from '../navigation/PursuitBlockList'
-import { DETECTION_RADIUS, isWithinEngagementRange, pursuitMayBreachGate, shouldRetainLayeredPursuitTarget } from '../navigation/PursuitPolicy'
+import { DETECTION_RADIUS, isElevatedSiegeOrFlyingTarget, isObstacleAttackableByActor, isWithinEngagementRange, pursuitMayBreachGate, shouldRetainLayeredPursuitTarget } from '../navigation/PursuitPolicy'
 import { TargetReacquireSchedule } from '../navigation/TargetReacquireSchedule'
 import { NavigationPathFollower, type NavigationRouteKind } from '../navigation/NavigationPathFollower'
 import { LayeredNavigationRoute, type LayeredNavigationRequest, type LayeredNavigationStep } from '../navigation/LayeredNavigationRoute'
@@ -107,9 +120,9 @@ import {
 import { damageObstacle, damageNpc, damageMount } from '../combat/DamageRouter'
 import { CombatEventSinkStack, createNpcCombatActorRef, type CombatEventSink, type CombatDamageContext } from '../combat/CombatAttribution'
 import { FallingRider, riderFallDamage, type FallingRiderSnapshot } from '../movement/FallingRider'
+import { CorpseSupportWatch } from '../movement/CorpseSupport'
 import { EagleFlightAI, type EagleFlightCommand, type EagleTactic } from '../movement/EagleFlightAI'
 import type { EagleTraffic } from './EagleAirspace'
-import { eagleBowEngagementRange } from '../combat/EagleRangedCombat'
 import { collectBallisticPathObstacles, BallisticIntercept, createProjectileFlightBudget, type ProjectileFlightBudget } from '../combat/ProjectileBallistics'
 import { projectileAmmoAfterLaunch, type ProjectileLaunchResult } from '../combat/ProjectileAdmission'
 import { XONGKORO } from '../movement/XongkoroConfig'
@@ -120,6 +133,7 @@ import {
   isEligibleMeleeCavalry,
   isTargetInForwardCone,
   findCavalryChargeTarget,
+  layeredStepSuppressesCharge,
   CAVALRY_PASSTHROUGH_DURATION,
 } from '../movement/ContinuousCavalryCharge'
 
@@ -136,6 +150,9 @@ export enum AIState {
 
 export { Faction } from '../combat/CombatFaction'
 import { Faction } from '../combat/CombatFaction'
+import { allegianceRimAttitude, bindAllegianceRimLight, type AllegianceRimAttitude } from '../rendering/AllegianceRimLight'
+import { ReactiveGuard, guardChance, guardThreatFrom } from '../combat/ReactiveGuard'
+import { selectShieldBashTargets, shieldBashOutcome, shieldBashPushAt, SHIELD_BASH_DAMAGE, SHIELD_BASH_GUARD_BREAK_SECONDS, SHIELD_BASH_PUSH_SECONDS, SHIELD_BASH_RECOVERY_SECONDS } from '../combat/ShieldBash'
 
 // Re-exported for the existing `NPC` import API; the enum is owned by NpcAIType.ts.
 export { AIType } from './NpcAIType'
@@ -195,6 +212,7 @@ const PROJECTILE_GRAVITY = 9.8
 const NPC_FALLBACK_PROJECTILE_SPEED = 20.0
 
 const CHASE_SPEED      = INFANTRY_MOVE_SPEED
+const ELEVATED_FIRE_POST_REFRESH_SECONDS = 0.4
 const FORMATION_MOVE_SPEED = CHASE_SPEED
 const PATROL_SPEED     = 2.2
 const AI_ATTACK_GAP    = 0.35
@@ -215,13 +233,59 @@ const NPC_DETOUR_STUCK_SECONDS = 0.75
 const NPC_DETOUR_FOOT_PROGRESS_DISTANCE = 0.25
 const NPC_DETOUR_MOUNTED_PROGRESS_DISTANCE = 0.45
 const NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES = 24
+/** Frames a blocked archer waits for the worker to name another target before searching himself. */
+const NPC_RANGED_SCAN_MAX_WAITS = 3
+/** A blocked melee pursuit first takes a hostile it can walk straight to within this reach. */
+const NPC_ADJACENT_RETARGET_RANGE = 8
+/** Grid buckets hold frame-start positions; search this much wider so a body that just crossed a cell is not missed. */
+const PRIORITY_SEARCH_MARGIN = 2
+/** Same-floor tolerance; anyone higher or lower than this is the layered route's problem. */
+const NPC_ADJACENT_RETARGET_MAX_RISE = 1.2
+/** Chase frames between adjacent scans while a blocked pursuit keeps hacking a structure. */
+const NPC_ADJACENT_RETARGET_INTERVAL_FRAMES = 12
 const RANGED_TRAJECTORY_SEGMENT_LENGTH = 3.0
 const RANGED_TRAJECTORY_MAX_SEGMENTS = 16
 export const RANGED_AI_LAUNCH_HEIGHT = 1.25
 const RANGED_AI_TARGET_HEIGHT = 1.4
 
+let cachedSiegeRampSource: readonly ObstacleData[] | null = null
+let cachedSiegeRampRevision = -1
+let cachedSiegeRampCount = -1
+const cachedSiegeRamps: ObstacleData[] = []
+
+function getCachedSiegeRampObstacles(obstacles: readonly ObstacleData[]): readonly ObstacleData[] {
+  const rev = obstacleTopologyRevision(obstacles)
+  if (cachedSiegeRampSource === obstacles && cachedSiegeRampRevision === rev && cachedSiegeRampCount === obstacles.length) {
+    return cachedSiegeRamps
+  }
+  cachedSiegeRampSource = obstacles
+  cachedSiegeRampRevision = rev
+  cachedSiegeRampCount = obstacles.length
+  cachedSiegeRamps.length = 0
+  for (let i = 0; i < obstacles.length; i++) {
+    if (obstacles[i].damageable?.kind === 'siege_ramp') cachedSiegeRamps.push(obstacles[i])
+  }
+  return cachedSiegeRamps
+}
+
 export const NPC_SEPARATION_RADIUS = 1.2
+/** Seat speed² (m²/s²) above which a battle-formation seat counts as marching. */
+const BATTLE_SEAT_MARCHING_SQ = .15 * .15
+/** How hard a marching soldier closes the gap to his seat (1/s): 2 halves the gap in about a third of a second. */
+const BATTLE_SEAT_GAIN = 2
+/** Turn rates (rad/s) of marching battle-formation soldiers. */
+const BATTLE_FOOT_TURN_RATE = 5
+const BATTLE_RIDER_TURN_RATE = 2.5
+/** A formation archer shoots only within this distance (m, squared) of his seat. */
+const BATTLE_RANGED_SEAT_LEASH_SQ = 2.5 * 2.5
 export const NPC_NEIGHBOR_QUERY_RADIUS = 2.0
+
+/** Spawn point (on the terrain unless placed on a floor) and the two patrol points beside it. */
+function npcSpawnWaypoints(x: number, z: number, y?: number): THREE.Vector3[] {
+  return [new THREE.Vector3(x, y ?? getTerrainHeight(x, z), z),
+    new THREE.Vector3(x - 10, getTerrainHeight(x - 10, z - 8), z - 8),
+    new THREE.Vector3(x + 8, getTerrainHeight(x + 8, z - 12), z - 12)]
+}
 
 export function computeDeterministicPhase(spawnX: number, spawnZ: number, name: string): number {
   let hash = 2166136261 >>> 0
@@ -249,6 +313,12 @@ interface CombatEquipmentSnapshot {
   shieldId: string | null
   ammo: number
   rangedActive: boolean
+}
+
+/** Every rank-0 target lies within `topPriorityRange`; `ranksBeyond` is false when nothing farther ranks at all. */
+export interface CombatTargetPriorityReach {
+  readonly topPriorityRange: number
+  readonly ranksBeyond: boolean
 }
 
 /** Co-op: the serializable construction arguments a peer needs to build the same-looking actor. */
@@ -290,12 +360,28 @@ export interface NpcPuppetFrame {
   draw: number
   hp: number
   dead: boolean
+  /** The peer's battle-formation shield pose (testudo roof, crouched front rank), held while the shield is raised. */
+  shieldPose?: BattleShieldPose | null
   /** Players only: weapon/shield put away; undefined keeps the NPC's own equipment visibility. */
   meleeStowed?: boolean
   shieldStowed?: boolean
+  /** Town civilians only: the peer's copy has taken up its weapons; undefined keeps this mirror's own state. */
+  townArmed?: boolean
+  /** The peer's held shield is broken; undefined keeps this mirror's own shield state. */
+  shieldBroken?: boolean
+}
+
+/** Bumped at every NPC simulation entry; scopes `blockerMemo` to one actor update. */
+let blockerQuerySerial = 0
+const blockerMemo = {
+  npc: null as object | null, serial: -1, obstacles: null as object | null, revision: -1, speed: 0, mountedHigh: false,
+  ox: 0, oy: 0, oz: 0, tx: 0, ty: 0, tz: 0, value: null as ObstacleData | null,
 }
 
 export class NPC {
+  private offFrustumVisualSleep = false
+  /** This far body is drawn from a shared pose; its own meshes are out of the scene. */
+  farCrowdDrawn = false
   private mountedOrbitActive = false
   private mountedBowCircling = false
   private readonly mountedBowAim = { yaw: 0, pitch: 0 }
@@ -305,6 +391,8 @@ export class NPC {
   private static readonly _cavalrySweepTargets: PhysicalCombatTarget[] = []
   private static readonly _cavalryHostileMounts: Mount[] = []
   readonly pendingFall = new FallingRider()
+  /** Drops a corpse whose support (a siege ramp, a walkway) was removed under it. */
+  private readonly corpseSupport = new CorpseSupportWatch()
   private fallContext: CombatDamageContext | undefined
   private readonly eaglePilot = new EagleFlightAI()
   private readonly eagleNeighbors: THREE.Vector3[] = []
@@ -379,11 +467,39 @@ export class NPC {
   private _meleeDamageOverride: number | undefined
   get meleeDamage(): number {
     if (this.duelUnarmed) return UNARMED_DAMAGE
-    return this._meleeDamageOverride ?? WEAPONS[this.meleeWeaponId ?? '']?.damageMax ?? 20
+    const damage = this._meleeDamageOverride ?? WEAPONS[this.meleeWeaponId ?? '']?.damageMax ?? 20
+    return this.personalSkills ? Math.round(damage * this.personalMeleeMultiplier()) : damage
   }
   set meleeDamage(value: number) { this._meleeDamageOverride = value }
   private _rangedDamage: number
-  get rangedDamage(): number { return this._rangedDamage }
+  get rangedDamage(): number {
+    return this.personalSkills ? Math.round(this._rangedDamage * skillDamageMultiplier(this.personalSkills.ranged.level)) : this._rangedDamage
+  }
+  /**
+   * Private-squad member's combat skills (#630), read when it attacks: the Player's damage, HP,
+   * Blocking and Armor Break formulas. Every other NPC leaves this unset.
+   */
+  personalSkills?: SkillState
+  private personalSkillBaseMaxHp?: number
+  private personalMeleeMultiplier(): number {
+    const weapon = WEAPONS[this.meleeWeaponId ?? '']
+    if (!weapon) return unarmedSkillDamageMultiplier(this.personalSkills!.unarmed.level)
+    return skillDamageMultiplier(this.personalSkills![resolveMeleeSkillId(weapon, this.hasActiveShield)].level)
+  }
+  /** Mount charges and Xongkoro talons train and scale with Mounted Impact. */
+  personalMountedImpactMultiplier(): number {
+    return this.personalSkills ? skillDamageMultiplier(this.personalSkills.mountedImpact.level) : 1
+  }
+  /** Spawn and HR upgrades: max HP gains the skill bonus while damage already taken stays taken. */
+  applyPersonalSkills(skills: SkillState): void {
+    this.personalSkills = skills
+    const base = this.personalSkillBaseMaxHp ??= this._maxHp
+    const maxHp = base + skillHpBonus(skills)
+    if (maxHp === this._maxHp) return
+    const lost = this._maxHp - this.currentHp
+    this._maxHp = maxHp
+    if (!this.dead) this.currentHp = Math.max(1, Math.min(maxHp, maxHp - lost))
+  }
   private _generatedAsCavalry: boolean
   get generatedAsCavalry(): boolean { return this._generatedAsCavalry }
   public mount: Mount | null = null
@@ -413,6 +529,7 @@ export class NPC {
   /** Mission transport owns movement while combat still uses this world-space root. */
   siegeTransport: string | null = null
   siegeTransportSpeed = 0
+  siegeRampPassenger = false
   siegeEvacuation: THREE.Vector3 | null = null
   siegeBypassTarget: THREE.Vector3 | null = null
   townSiegeGateId: import('../town/TownLayout').TownGateId | null = null
@@ -446,6 +563,7 @@ export class NPC {
   releaseOutpostRampartGarrison(): void { this.rampartDuty.release() }
   private rampartThreat: ObstacleData | null = null
   private rampartScanFrames = 0
+  private _rampartScanStaggered = false
   private readonly obstacleLocalToWorld = new THREE.Matrix4()
   get holdsRampartPosition(): boolean { return this.rampartDuty.holdsPosition(this) }
 
@@ -488,6 +606,16 @@ export class NPC {
     return Boolean(this.shieldId) && !this.rangedActive && (this.townCategory !== 'civilian' || this.townArmed)
   }
 
+  /** Formation rank. A broken shield does not hold the front. */
+  get shieldActive(): boolean {
+    return this.hasActiveShield && !this.shield.shieldBroken
+  }
+
+  /** Formation rank. A drawn bow stays with the archers; melee joins the shield ranks. */
+  get formationRanged(): boolean {
+    return Boolean(this.rangedWeaponId) && this.rangedActive
+  }
+
   get combatAmmo(): number { return this.arrows }
   get combatAmmoCapacity(): number { return this.rangedWeaponId ? 30 : 0 }
 
@@ -518,10 +646,22 @@ export class NPC {
   }
 
   get maxRangedAttackDistance(): number {
-    const kind = this.rangedCombatKind
-    if (!kind) return 22.0
-    const eagleRange = eagleBowEngagementRange(this.isMounted ? this.mount?.type : undefined, this.rangedWeaponId ? WEAPONS[this.rangedWeaponId] : undefined)
-    return eagleRange ?? getNpcRangedAttackRange(kind, this.isMounted) * (getHeroCombatModifiers(this.combatProfileId)?.rangedAttackRangeMultiplier ?? 1)
+    const range = getNpcRangedAttackRange(this.rangedCombatKind, this.isMounted, this.combatProfileId, this.mount?.type, this.rangedWeaponId)
+    if (!this.rangedCombatKind) return range
+    const post = this.elevatedFirePost && this.rangedCombatKind === 'bow' ? COMBAT_BALANCE.elevatedBowRangeMultiplier : 1
+    return range * post * activeWeather().rangedRangeMultiplier
+  }
+
+  /** On a wall walk, watchtower or Outpost rampart; refreshed a few times a second from the navigation layers. */
+  private elevatedFirePost = false
+  private elevatedFirePostTimer = 0
+
+  private _refreshElevatedFirePost(dt: number, navigationWorld: NavigationWorld | null): void {
+    if (this.rangedCombatKind !== 'bow' || !navigationWorld || this.mount?.isFlyingMount) { this.elevatedFirePost = false; return }
+    this.elevatedFirePostTimer -= dt
+    if (this.elevatedFirePostTimer > 0) return
+    this.elevatedFirePostTimer = ELEVATED_FIRE_POST_REFRESH_SECONDS
+    this.elevatedFirePost = navigationWorld.isElevatedFirePost(this.combatPosition)
   }
 
   get rangedProjectileSpeed(): number {
@@ -543,7 +683,6 @@ export class NPC {
   private rig: CharacterRig
   private externalPelvisHeight = 0
   private animator: CharacterCombatAnimator
-  private alertSprite: THREE.Sprite
 
   private swordPivot: THREE.Group
   private swordGripPivot: THREE.Group
@@ -558,6 +697,7 @@ export class NPC {
   combatMountGrid: SpatialGrid<Mount> | null = null
   private readonly combatMountCandidates: Mount[] = []
   bodyHitNodes: THREE.Object3D[] = []
+  headHitNode?: THREE.Object3D
   private readonly sweepGrip = new THREE.Vector3()
   private rangedTargetHeightOffset = 0
   private selectedShieldId: string | null = null
@@ -604,7 +744,11 @@ export class NPC {
   public pendingLanceChargeSpeed = 0
 
   private respawnTimer = 0
-  private readonly deathFade = new DeathFadeController()
+  private readonly deathFade = new DeathFadeController(true)
+  /** A corpse's weapon, shield and bow lie on the ground instead of in its hands. */
+  private readonly heldDrop = new HeldItemDrop()
+  /** Empty frame in the shield pivot that arrows stuck in the shield ride. */
+  private readonly shieldModelFrame = new THREE.Group()
   public respawnEnabled = true
   public readonly aimCollider: THREE.Mesh
   public readonly onDeathCallbacks: Array<(npc: NPC) => void> = []
@@ -653,7 +797,7 @@ export class NPC {
   private _cachedTargetNpc: NPC | null = null
   private _targetAcquisitionInitialized: boolean = false
   private readonly targetReacquire = new TargetReacquireSchedule()
-  private readonly _initialStaggerPhase: number
+  private _initialStaggerPhase: number
   private readonly _detourWaypoint = new THREE.Vector3()
   private readonly _detourProgressAnchor = new THREE.Vector3()
   private _detourActive = false
@@ -700,12 +844,20 @@ export class NPC {
   missionMovement = false
   /** Siege attackers may answer aircraft while retaining their assigned march. */
   missionAerialDefense = false
+  /** Seat in a player battle formation (testudo / wedge); any other order clears it. */
+  battleFormation: BattleFormationSeatState | null = null
+  private _battleScanFrames = 0
+  private _battleTargetNpc: NPC | null = null
+  private _battleTargetPlayer = false
   /** undefined uses normal AI; null holds fire; an actor restricts mission combat to that target. */
   private missionCombatTarget: NPC | Player | null | undefined = undefined
   /** Town duty policy: false rejects, 'defend' accepts without pursuit, true retains normal combat. */
   combatTargetAllowed?: (target: NPC | Player) => boolean | 'defend'
   /** Mission-owned priority; null excludes a target without changing allegiance. */
   combatTargetPriority?: (target: NPC | Player) => number | null
+  /** Where combatTargetPriority can currently rank a target, so acquisition need not rank the whole
+   * army; null when it promises nothing. Set and cleared together with combatTargetPriority. */
+  combatTargetPriorityReach?: () => CombatTargetPriorityReach | null
   private priorityCombatTarget: NPC | Player | null = null
   private layeredCombatMovement = false
   private readonly pursuitBlockedTargets = new PursuitBlockList<NPC | Player>()
@@ -764,6 +916,21 @@ export class NPC {
   private readonly _missionSight = new RangedSightReuse()
   private readonly _rampartSight = new RangedSightReuse()
   private readonly _rampartThreatSight = new RangedSightReuse()
+  private readonly _attackSight = new RangedSightReuse()
+  private readonly _chaseBlockerReuse = new RangedValueReuse<ObstacleData | null>()
+  private _chaseRangedScanFrames = 0
+  private _chaseRangedScanWaits = 0
+  private _adjacentRetargetFrames = 0
+  private readonly _adjacentRetargetCandidates: NPC[] = []
+  private _chaseRangedScanStaggered = false
+  private _lastControlledDirX = 0
+  private _lastControlledDirZ = 0
+  private _lastControlledSpeed = 0
+  private readonly _offscreenSiegeCadence = new FarAnimationCadence()
+  /** Seconds saved up since this actor last ran its update. */
+  private _savedStepSeconds = 0
+  private _sightReuseScale = 1
+  private _outerSiegeTierSafeFrames = 0
   private readonly _rampScanCandidates: ObstacleData[] = []
   private readonly _rampScanDistances: number[] = []
   private readonly _rampScanOrder: number[] = []
@@ -780,7 +947,97 @@ export class NPC {
   get currentState(): AIState { return this.state }
   get dead(): boolean { return this.state === AIState.DEAD }
   /** Completion comes from the death update, never normal visibility or visual LOD. */
-  get deathPresentationComplete(): boolean { return this.dead && this.deathFade.completed }
+  get deathPresentationComplete(): boolean {
+    return this.dead && this.deathFade.completed && (this.rig.animation?.isDeathSettled?.() ?? true)
+  }
+  /** Presentation-only node for directional stagger and the death turn; the gameplay root never rotates. */
+  get reactionVisual(): THREE.Object3D { return this.characterVisualGroup }
+  /** Shield raised on the AI's own reading of its target, outside a Defend order. Battle-local. */
+  private readonly reactiveGuard = new ReactiveGuard()
+  /** Mid-swing with a melee weapon: a nearby shield bearer may guard against it. */
+  get meleeSwinging(): boolean { return !this.dead && !this.hasActiveRangedWeapon && this.animator.busy }
+  /** Drawing or loosing a bow / javelin at its current target. */
+  get rangedAttacking(): boolean { return !this.dead && this.hasActiveRangedWeapon && this.state === AIState.ATTACK }
+  /** A shot aimed at this soldier lands in about `etaSeconds`; it may raise its shield in time. */
+  warnIncomingProjectile(etaSeconds: number): void {
+    if (this.dead || !this.shield.active || this.isMounted) return
+    this.reactiveGuard.warnProjectile(etaSeconds, guardChance(this.tier))
+  }
+  /** A perfect parry broke this attacker's swing: drop the attack and wait before the next one. */
+  applyParryStun(seconds: number): void {
+    if (this.dead) return
+    if (!this.hasActiveRangedWeapon && this.animator.busy) this.animator.cancel()
+    this.attackHitProcessed = true
+    this.reactiveGuard.drop()
+    this.attackTimer = Math.max(this.attackTimer, seconds)
+  }
+  /** Seconds a shield bash keeps this soldier's shield down, overriding Defend, formations and its own guard. */
+  private guardBrokenTimer = 0
+  get shieldRaised(): boolean { return this.shield.shieldRaised }
+  get guardBroken(): boolean { return this.guardBrokenTimer > 0 }
+  /** A shield bash knocked the guard aside: shield down and no attack until it recovers. */
+  applyGuardBreak(seconds: number): void {
+    if (this.dead) return
+    this.applyParryStun(seconds)
+    this.guardBrokenTimer = Math.max(this.guardBrokenTimer, seconds)
+    this.shield.shieldRaised = false
+    this.animator.setShieldRaised(false)
+    this.shieldCollider.refreshVisibility()
+  }
+  /** Testudo / circle front-row shield bearers take turns: shield bash, then swing. Battle-local. */
+  private formationBashNext = true
+  /** Seconds since this soldier's last shield bash: drives the shield-arm push. */
+  private bashPushElapsed = Infinity
+  private get _isFormationFrontShield(): boolean {
+    const seat = this.battleFormation
+    return Boolean(seat && (seat.kind === 'testudo' || seat.kind === 'circle')
+      && (seat.shieldPose === 'front' || seat.shieldPose === 'crouchFront')
+      && this.shield.active && !this.isMounted && !this.hasActiveRangedWeapon && !this.guardBroken)
+  }
+  /**
+   * Shoves the current target with the shield when it stands on foot within reach: a raised guard is
+   * knocked aside (the player's, or a soldier's up to the tier cap). Damage goes through the scene's
+   * usual NPC melee callback as a body contact, so no shield absorbs the shove itself.
+   */
+  private _tryFormationShieldBash(player: Player, targetInfo: NpcTargetInfo,
+    onHitEntity: (damage: number, isPlayer: boolean, targetNpc?: NPC, targetMount?: Mount) => void): boolean {
+    const target = targetInfo.isPlayer ? player : targetInfo.npc
+    if (!target || target.dead) return false
+    const toTarget = Math.atan2(targetInfo.position.x - this.combatPosition.x, targetInfo.position.z - this.combatPosition.z)
+    if (selectShieldBashTargets(this.combatPosition, toTarget, [target]).length === 0) return false
+    const guardBreak = target instanceof NPC
+      ? shieldBashOutcome(target) === 'guard-break'
+      : target.shieldRaised
+    Object.assign(this.weaponSweep.contact, { kind: 'body', time: 0, target, mount: undefined, attackSource: undefined, headshot: undefined })
+    const hpBefore = target.hp
+    onHitEntity(SHIELD_BASH_DAMAGE, targetInfo.isPlayer, target instanceof NPC ? target : undefined)
+    const hpAfter = target.hp
+    if (guardBreak && hpAfter < hpBefore && !target.dead) target.applyGuardBreak(SHIELD_BASH_GUARD_BREAK_SECONDS)
+    this.attackHitProcessed = true
+    this.attackTimer = SHIELD_BASH_PUSH_SECONDS + SHIELD_BASH_RECOVERY_SECONDS
+    this.bashPushElapsed = 0
+    return true
+  }
+  /** A lean reads on a standing body that is not mid-swing (the lean must not move a live weapon tip). */
+  get canStagger(): boolean {
+    return !this.dead && !this.isMounted && !this.pendingFall.active && this.currentLod < 2 && !this.animator.meleeHitActive
+  }
+  /** World heading (atan2(dx, dz)) the death clip carries the head toward; undefined when it barely moves sideways. */
+  deathFallHeading(): number | undefined {
+    const head = this.rig.head
+    if (!head || !this.rig.animation?.deathFallOffset?.(head, this._tmpDeathFall)) return undefined
+    const { x, z } = this._tmpDeathFall
+    return Math.hypot(x, z) < 0.25 ? undefined : Math.atan2(x, z)
+  }
+  private readonly _tmpDeathFall = new THREE.Vector3()
+  /** Upper torso bone: a projectile stuck in the body rides it, including the death fall. */
+  get torsoAnchor(): THREE.Object3D | undefined { return this.rig.upperChest ?? this.rig.spine ?? this.rig.pelvis }
+
+  /** Diagnostics only: whom this actor's combat AI is currently after (the mission target wins). */
+  get combatTargetForDebug(): NPC | 'player' | null {
+    const target = this.missionCombatTarget !== undefined ? this.missionCombatTarget : this._cachedTargetNpc ?? (this._cachedTargetIsPlayer ? 'player' : null)
+    return target instanceof NPC || target === 'player' || target === null ? target : 'player'
+  }
 
   /** Native travel can use CHASE animation/state without an enemy. Service callers need actual targets. */
   get hasLiveCombatTarget(): boolean {
@@ -801,6 +1058,8 @@ export class NPC {
   get hasFormationTarget(): boolean { return this.formationTarget !== null }
   get activeFollowTarget(): NPC | Player | null { return this.followTarget }
   get activeFollowSlotIndex(): number { return this.followSlotIndex }
+  /** A follower that broke off to fight a nearby enemy and will rejoin its leader afterwards. */
+  get isFollowCombatActive(): boolean { return this.tacticalOrder === 'follow' && this.followCombatActive }
   get activeFollowLocalOffset(): THREE.Vector3 { return this.followLocalOffset.clone() }
   get combatFormationCheckpoint(): FormationCheckpoint | undefined {
     const target = this.formationTarget
@@ -835,7 +1094,6 @@ export class NPC {
     this._cachedTargetIsPlayer = false
     this._cachedTargetNpc = null
     this._targetAcquisitionInitialized = false
-    this.alertSprite.visible = false
     if (!this.dead) this.state = AIState.IDLE
   }
 
@@ -849,7 +1107,6 @@ export class NPC {
     if (this.state === AIState.IDLE) {
       this.state = AIState.ALERT
       this.alertTimer = .4
-      this.alertSprite.visible = true
     }
     this._targetAcquisitionInitialized = false
   }
@@ -863,7 +1120,6 @@ export class NPC {
     if (firstDetection && this.state === AIState.IDLE) {
       this.state = AIState.ALERT
       this.alertTimer = .2
-      this.alertSprite.visible = true
     }
     this._targetAcquisitionInitialized = false
     this._clearNavigationPath()
@@ -880,7 +1136,7 @@ export class NPC {
     this._cachedTargetNpc = null
     this._targetAcquisitionInitialized = true
     this.targetReacquire.expedite()
-    if (this.missionMovement) return
+    if (this.missionMovement || this.battleFormation) return
     this.formationTarget = null
     if (this.state === AIState.IDLE) this.state = AIState.CHASE
     this._clearNavigationPath()
@@ -890,12 +1146,16 @@ export class NPC {
     return this.formationTarget?.commandId === commandId && this.formationTarget.reached
   }
 
+  settlePose(): void { this.animator?.settlePose?.() }
+
   getWeaponTipPosition(): THREE.Vector3 {
+    this.settlePose()
     if (this.banditHammerTip) return this.banditHammerTip.getWorldPosition(this._tmpWeaponTip)
     return weaponTipWorld(this.swordGripPivot, this.swordTipLocal, this._tmpWeaponTip, this.rig.meleeTipFollowsVisual)
   }
 
   getWeaponGripPosition(target: THREE.Vector3): THREE.Vector3 {
+    this.settlePose()
     if (this.banditHammerGrip) return this.banditHammerGrip.getWorldPosition(target)
     return weaponGripWorld(this.swordGripPivot, target)
   }
@@ -995,21 +1255,17 @@ export class NPC {
     this.rangedActive = Boolean(this.rangedWeaponId)
     this._syncActiveMeleeEquipment()
 
-    // Calibrate waypoints to terrain height
-    const baseTerrainY = spawnPlacement?.y ?? getTerrainHeight(spawnX, spawnZ)
-    const basePos = new THREE.Vector3(spawnX, baseTerrainY, spawnZ)
-
-    const wp1 = new THREE.Vector3(spawnX - 10, getTerrainHeight(spawnX - 10, spawnZ - 8), spawnZ - 8)
-    const wp2 = new THREE.Vector3(spawnX + 8, getTerrainHeight(spawnX + 8, spawnZ - 12), spawnZ - 12)
-    this.waypoints = [basePos.clone(), wp1, wp2]
+    this.waypoints = npcSpawnWaypoints(spawnX, spawnZ, spawnPlacement?.y)
 
     this.group = new THREE.Group()
     NPC.live.add(this)
     this.group.name = `npc_${faction}_${aiType}`
-    skipHiddenCorpseMatrices(this.group, () => this.deathPresentationComplete)
+    skipHiddenCorpseMatrices(this.group, () => this.deathPresentationComplete || this.offFrustumVisualSleep)
 
     this.characterVisualGroup = new THREE.Group()
     this.characterVisualGroup.rotation.y = 0 // Shared +Z gameplay heading; no per-faction flip.
+    skipHiddenCorpseMatrices(this.characterVisualGroup, () =>
+      this.offFrustumVisualSleep || this.farCrowdDrawn || (this.dead && (this.rig.animation?.isDeathSettled?.() ?? true)))
     this.group.add(this.characterVisualGroup)
 
     this.aimCollider = new THREE.Mesh(npcAimGeometry ??= new THREE.CylinderGeometry(0.45, 0.45, 1.85, 8),
@@ -1038,6 +1294,7 @@ export class NPC {
     this.headMesh = visual.headMesh as THREE.Mesh
     this.rig = visual.rig
     this.bodyHitNodes = [this.rig.left.elbow, this.rig.left.wrist, this.rig.right.elbow, this.rig.right.wrist, this.rig.leftLeg.ankle, this.rig.rightLeg.ankle]
+    this.headHitNode = this.rig.head
     if (faction === Faction.BANDIT) {
       this.banditHammerTip = this.bodyMesh.getObjectByName('hammer_tip')
       this.banditHammerGrip = this.bodyMesh.getObjectByName('hammer_grip')
@@ -1057,14 +1314,16 @@ export class NPC {
     this.rig.right.handSocket.add(this.swordPivot)
 
     this.bowPivot = new THREE.Group()
+    skipMatrixWorldWhenHidden(this.bowPivot)
     this.bowGripPivot = new THREE.Group()
     this.bowPivot.add(this.bowGripPivot)
     const rangedKind = this.rangedCombatKind
     this._rebuildActiveRangedVisual()
 
     this.shieldPivot = new THREE.Group()
+    this.shieldModelFrame.name = 'shield-model-frame'
     this.shieldCollider = new ShieldCollider(this.shieldPivot, this.shield,
-      () => this.hasActiveShield)
+      () => this.hasActiveShield, this.shieldModelFrame)
     this.rig.left.handSocket.add(this.shieldPivot)
     this.shieldPivot.position.set(0, 0.124, 0.019)
     this.shieldPivot.rotation.set(-1.42, Math.PI, -0.12)
@@ -1092,14 +1351,51 @@ export class NPC {
     // Equipment proxies are siblings of this LOD, so its render-time selection
     // reaches the detail children before the renderer submits those proxies.
     const humanoidLOD = this.bodyMesh.children.find((child): child is THREE.LOD => child instanceof THREE.LOD)
-    if (humanoidLOD) this.equipmentVisualLOD.followHumanoid(humanoidLOD)
-    this.alertSprite = this._createAlertSprite()
-    this.alertSprite.position.set(0, 2.3, 0)
-    this.alertSprite.visible = false
-    this.group.add(this.alertSprite)
+    if (humanoidLOD) {
+      this.equipmentVisualLOD.followHumanoid(humanoidLOD)
+      bindAllegianceRimLight(humanoidLOD, () => allegianceRimAttitude(this))
+    }
+    if (SKIP_HIDDEN_MATRIX_SUBTREES) {
+      const origGroupUpdate = this.group.updateMatrixWorld
+      this.group.updateMatrixWorld = (force?: boolean): void => {
+        if (!force && !this.mount) {
+          if (this.offFrustumVisualSleep) {
+            this.group.matrixWorldNeedsUpdate = true
+            return
+          }
+          if (this.farCrowdDrawn) {
+            if (this.group.matrixAutoUpdate) this.group.updateMatrix()
+            if (this.group.parent === null) this.group.matrixWorld.copy(this.group.matrix)
+            else this.group.matrixWorld.multiplyMatrices(this.group.parent.matrixWorld, this.group.matrix)
+            this.group.matrixWorldNeedsUpdate = false
+            return
+          }
+        }
+        origGroupUpdate.call(this.group, force)
+      }
+    }
 
-    this.group.position.copy(basePos)
+    carryRigidVisual(this.characterVisualGroup, {
+      active: () => !this.dead && !this.offFrustumVisualSleep && !this.farCrowdDrawn && this.animator.isFarRigidCarryEligible
+        && this.rig.animation?.isSkeletonDirty !== undefined,
+      posed: () => this.rig.animation!.isSkeletonDirty!(),
+      pivots: [this.swordPivot, this.bowPivot, this.shieldPivot],
+      // Axes and hammers are rolled about the grip by the attachment contract on every animator update.
+      live: () => this.swordPivot.visible && this.swordPivot.userData.axeVisual ? this.swordPivot : null,
+    })
+
+    this.group.position.copy(this.waypoints[0])
     scene.add(this.group)
+  }
+
+  /** A body built ahead of its spawn and never yet updated takes the spawn point it would have been built at. */
+  relocateUnspawned(x: number, z: number, y?: number): void {
+    this.spawnX = x
+    this.spawnZ = z
+    this.networkDescriptor.x = x; this.networkDescriptor.z = z; this.networkDescriptor.y = y
+    this._initialStaggerPhase = computeDeterministicPhase(x, z, this.name)
+    this.waypoints = npcSpawnWaypoints(x, z, y)
+    this.group.position.copy(this.waypoints[0])
   }
 
   private townArmed = false
@@ -1189,6 +1485,8 @@ export class NPC {
     this._refreshActiveShield()
     this.shieldCollider.refreshVisibility()
   }
+  /** A Town civilian holds its weapons only once a battle or retaliation has armed it. */
+  get townWeaponsDrawn(): boolean { return this.townCategory === 'civilian' && this.townArmed }
   /** Peace sheathes equipment; only the saved canonical loadout owns civilian weapons. */
   disarmTownCivilian(): void {
     if (this.townCategory !== 'civilian' || this.dead) return
@@ -1199,7 +1497,8 @@ export class NPC {
     this.bowPivot.visible = false
     this.shieldPivot.visible = false
   }
-  private get targetsPlayer(): boolean { return this.duelHostile || this.faction === Faction.ENEMY || this.faction === Faction.BANDIT || this.faction === Faction.TOWN && this.townHostile }
+  /** Town retaliation and a duel both turn this actor on the Player; the shared attitude rule decides. */
+  private get targetsPlayer(): boolean { return combatAttitudeTowardPlayer(this.faction, this.townHostile || this.duelHostile) === 'hostile' }
   get hostileToPlayer(): boolean { return this.targetsPlayer }
   /** Only town resident command handoffs change allegiance; appearance and identity stay intact. */
   setCommandAllegiance(faction: Faction.PLAYER | Faction.TOWN): void {
@@ -1226,7 +1525,6 @@ export class NPC {
     this._targetAcquisitionInitialized = false
     this._rangedVisibleTargetHoldFrames = 0
     this.playerHitFocus = 0
-    this.alertSprite.visible = false
     if (!this.dead) this.state = active ? AIState.CHASE : AIState.IDLE
     this._restoreCombatReadyRangedVisual()
   }
@@ -1234,7 +1532,7 @@ export class NPC {
     this.townHostile = false
     this.duelHostile = false
     this.respawnEnabled = false
-    this.animator.cancel()
+    if (!this.dead) this.animator.cancel()
     if (this.townCategory === 'civilian') this.disarmTownCivilian()
   }
   beginExternalThreat(): void {
@@ -1268,16 +1566,31 @@ export class NPC {
     if (this.townCategory === 'civilian') this.armTownCivilian(CIVILIAN_PROFILE.retaliationWeapon)
   }
   /** Peace uses animation and assigned motion only: no battle target search or A*. */
-  updateTownPeace(dt: number, distance: number, training: boolean, startAttack: boolean, speed = 0, trainingPhase = 0): boolean {
+  updateTownPeace(dt: number, distance: number, training: boolean, startAttack: boolean, speed = 0, trainingPhase = 0, inFrustum = true): boolean {
+    const probe = import.meta.env.DEV ? actorOtherProbe : null
+    const peaceStarted = probe ? performance.now() : 0
+    // Peace never receives obstacles; an actor that never moved through a world has none to lose.
+    if (this.dead && this.fallObstacles.length > 0) this.corpseSupport.check(this.group.position, this.fallObstacles, this.pendingFall)
     if (this.pendingFall.active) {
+      this.setOffFrustumVisualSleep?.(false)
       this._updateRiderFall(dt, this.fallObstacles)
-      this.animator.update(dt, distance)
+      this.animator.update(dt, distance, true)
+      if (probe) chargeTownPeace(probe, peaceStarted)
       return false
     }
     if (this.dead) {
-      if (!this.deathFade.update(this.group, dt)) this.animator.update(dt, distance)
+      this._sleepUnseenCorpse?.(distance, inFrustum)
+      this.heldDrop.update(dt)
+      if (!this.deathFade.update(this.group, dt) || this.rig.animation?.isDeathSettled?.() === false) this.animator.update(dt, distance, true)
+      if (probe) chargeTownPeace(probe, peaceStarted)
       return false
     }
+    if (this.mount) this.mount.setInFrustum?.(inFrustum)
+    const shouldSleepVisual = !inFrustum
+      && distance > OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE
+      && !this.animator.busy
+      && !this.mount?.isFlyingMount
+    this.setOffFrustumVisualSleep?.(shouldSleepVisual)
     this.animator.setEquipment(this.isUsingLance, this.hasActiveShield && this.townCategory !== 'civilian', this.mount?.type as MountedPoseKind)
     this.animator.setLocomotion(speed, this.isMounted, this.isSprinting && speed > 0)
     if (training && startAttack && !this.animator.busy) {
@@ -1287,13 +1600,18 @@ export class NPC {
     if (training && this.hasActiveRangedWeapon && this.rangedCombatKind === 'bow' && !this.animator.busy) {
       const charge = Math.min(1, trainingPhase / 1.3)
       this.animator.poseBow(charge)
-      this._tmpRangedTarget.set(0, 1.3, 4).applyQuaternion(this.group.quaternion).add(this.group.position)
-      this.bowVisual?.update(charge, this._tmpRangedTarget, true)
+      if (!this.offFrustumVisualSleep) {
+        this._tmpRangedTarget.set(0, 1.3, 4).applyQuaternion(this.group.quaternion).add(this.group.position)
+        this.bowVisual?.update(charge, this._tmpRangedTarget, true)
+      }
     }
-    const events = this.animator.update(dt, distance)
+    const events = this.animator.update(dt, distance, inFrustum)
     if (training && this.rangedCombatKind === 'javelin' && events.projectileRelease) this.bowPivot.visible = false
     if (this.isMounted) this._syncToMount()
-    if (this.townCategory === 'civilian') { this.swordPivot.visible = false; this.bowPivot.visible = false; this.shieldPivot.visible = false }
+    if (this.townCategory === 'civilian' && !this.townArmed) {
+      this.swordPivot.visible = false; this.bowPivot.visible = false; this.shieldPivot.visible = false
+    }
+    if (probe) chargeTownPeace(probe, peaceStarted)
     return events.projectileRelease
   }
   /** Physical boarding is a temporary movement override, preserving the player's exact air order. */
@@ -1307,20 +1625,37 @@ export class NPC {
   }
   /** Reuses tactical formation/follow movement without combat acquisition or attacks. */
   updateTownTravel(dt: number, distance: number, nearby: NPC[], obstacles: ObstacleData[], navigation: NavigationWorld,
-    followAnchor?: { position: THREE.Vector3; yaw: number }): void {
+    followAnchor?: { position: THREE.Vector3; yaw: number }, inFrustum = true): void {
+    const probe = import.meta.env.DEV ? actorOtherProbe : null
+    const travelStarted = probe ? performance.now() : 0
+    const peaceBefore = probe ? probe.townPeaceMs : 0
     this.fallObstacles = obstacles
-    if (this.pendingFall.active) { this._updateRiderFall(dt, obstacles); this.animator.update(dt, distance); return }
-    if (this.dead) { this.updateTownPeace(dt, distance, false, false); return }
+    if (this.dead) this.corpseSupport.check(this.group.position, obstacles, this.pendingFall)
+    if (this.pendingFall.active) {
+      this.setOffFrustumVisualSleep?.(false)
+      this._updateRiderFall(dt, obstacles)
+      this.animator.update(dt, distance, true)
+      if (probe) chargeTownTravel(probe, travelStarted, peaceBefore)
+      return
+    }
+    if (this.dead) {
+      this.updateTownPeace(dt, distance, false, false, 0, 0, true)
+      if (probe) chargeTownTravel(probe, travelStarted, peaceBefore)
+      return
+    }
     if (this.mount?.dead) this.dismountFromMount()
     if (this.mount?.flight) {
       this._updateEagleTravel(dt, nearby, obstacles, followAnchor)
-      this.updateTownPeace(dt, distance, false, false, this.mount.movementSpeed)
+      this.updateTownPeace(dt, distance, false, false, this.mount.movementSpeed, 0, inFrustum)
+      if (probe) chargeTownTravel(probe, travelStarted, peaceBefore)
       return
     }
     const previousPosition = this._tmpPreviousPosition.copy(this.group.position)
     this.visualMovementSpeed = 0
+    this._lastControlledSpeed = 0
     this.isSprinting = false
     this.mount?.setCameraDistance(distance)
+    this.mount?.setInFrustum?.(inFrustum)
     this.mount?.beginControlledFrame()
     this._activeNavigationWorld = navigation
     this._updateFormationMovement(dt, nearby, obstacles, false, navigation, followAnchor)
@@ -1335,7 +1670,9 @@ export class NPC {
     if (this.mount) this.mount.finishControlledFrame(dt, obstacles)
     else this._updateFootPhysics(previousPosition, dt, obstacles)
     this._updateMovementStamina(dt)
-    this.updateTownPeace(dt, distance, false, false, this.mount?.movementSpeed ?? this.visualMovementSpeed)
+    this._syncBattleShield()
+    this.updateTownPeace(dt, distance, false, false, this.mount?.movementSpeed ?? this.visualMovementSpeed, 0, inFrustum)
+    if (probe) chargeTownTravel(probe, travelStarted, peaceBefore)
   }
 
   /** Every constructed, undisposed NPC; co-op scene snapshots read it. */
@@ -1346,6 +1683,13 @@ export class NPC {
   coopPuppet = false
   /** Co-op host: the guest commands this actor (its proxy and its own squad); the host's command menu never does. */
   coopRemoteCommand = false
+  /**
+   * Co-op guest mirror only: the host's allegiance rim attitude for this actor. Presentation only;
+   * `hostileToPlayer`, targeting and damage never read it.
+   */
+  coopRimAttitude?: AllegianceRimAttitude
+  /** Co-op proxy: the guest player's own Blocking skill level, used by DamageRouter shield mitigation. */
+  coopBlockingLevel?: number
   private coopLastAction: CombatAction = 'idle'
 
   static fromNetworkDescriptor(scene: THREE.Scene, d: NpcNetworkDescriptor, combatEventSink?: CombatEventSink): NPC {
@@ -1362,8 +1706,31 @@ export class NPC {
     this.currentHp = Math.max(1, Math.round(maxHp * ratio))
   }
 
+  /** Co-op proxy rebuild: restore exact HP, maxHP and death state without ratio-scaling into a free heal. */
+  restoreCoopHealth(hp: number, maxHp: number, dead: boolean): void {
+    if (Number.isFinite(maxHp) && maxHp > 0) this._maxHp = maxHp
+    if (dead) {
+      this.currentHp = 0
+      this.state = AIState.DEAD
+      this.formationTarget = null
+      this._clearObstacleDetour()
+      this._clearSiegeFallback()
+      this.dismountFromMount()
+      this.deathFade.start(this.group)
+      this.animator.cancel()
+      this.animator.setEquipment(false, false, undefined, false)
+      this.rig.animation?.setEquipmentState?.({ mounted: false })
+      this.rig.animation?.play('death', { fadeSeconds: 0.12, loop: false })
+      return
+    }
+    this.currentHp = Math.max(1, Math.min(this._maxHp, Number.isFinite(hp) ? Math.round(hp) : this._maxHp))
+  }
+
   /** Planar presentation speed this frame (feet), for co-op snapshots. */
   get networkMovementSpeed(): number { return this.visualMovementSpeed }
+
+  /** The battle-formation shield pose a peer must show while this shield is raised. */
+  get networkShieldPose(): BattleShieldPose | null { return this.shield.shieldRaised ? this._battleShieldPose() : null }
 
   /** Current weapons, for a peer that must show the same held equipment. */
   get networkEquipment(): { melee: string | null; ranged: string | null; shield: string | null } {
@@ -1375,24 +1742,28 @@ export class NPC {
     if (this.pendingFall.active) this.pendingFall.clear()
     if (frame.dead) {
       if (!this.dead) this._applyDamage(Infinity, true)
-      if (!this.deathFade.update(this.group, dt)) this.animator.update(dt, cameraDistance)
+      // The host's corpse still moves: it drops when a destroyed siege tower or walkway leaves it
+      // in the air (CorpseSupportWatch). Its dropped weapons lie under the same root and come along.
+      if (!this.isMounted) this.group.position.set(frame.x, frame.y, frame.z)
+      this.heldDrop.update(dt)
+      if (!this.deathFade.update(this.group, dt) || this.rig.animation?.isDeathSettled?.() === false) this.animator.update(dt, cameraDistance)
       this.coopLastAction = 'idle'
       return
     }
     if (this.dead) this.respawn({ x: frame.x, y: frame.y, z: frame.z, yaw: frame.yaw })
-    this.currentHp = Math.max(1, Math.min(this.maxHp, frame.hp))
+    this._adoptPeerHp(frame.hp)
     if (this.mount?.dead) this.dismountFromMount()
+    if (this.selectedMeleeWeaponId !== this.heldMeleeWeaponId || this.selectedShieldId !== this.heldShieldId) this._adoptLoadedEquipment()
     const wantsRanged = frame.ranged && Boolean(this.rangedWeaponId)
     if (wantsRanged) this.arrows = Math.max(this.arrows, 1)
-    if (wantsRanged !== this.rangedActive && !this.animator.busy) {
-      if (wantsRanged) { this.rangedActive = true; this._restoreCombatReadyRangedVisual() }
-      else this._switchToMelee(false)
-    }
+    this._adoptPeerTownArmed(frame.townArmed)
+    this._adoptPeerWeaponMode(wantsRanged)
+    if (frame.shieldBroken !== undefined) this.shield.adoptPeerBroken(frame.shieldBroken)
     const shieldOn = this.shield.active && frame.shieldStowed !== true
     this.shield.shieldRaised = shieldOn && frame.shieldRaised
     this.shieldCollider.refreshVisibility()
     this.animator.setEquipment(this.isUsingLance && frame.meleeStowed !== true, shieldOn, this.mount?.type as MountedPoseKind | undefined, true)
-    this.animator.setShieldRaised(this.shield.shieldRaised)
+    this.animator.setShieldRaised(this.shield.shieldRaised, frame.shieldPose ?? null)
     this.rig.animation?.setEquipmentState?.({ mounted: this.isMounted })
     if (!this.isMounted) {
       this.group.position.set(frame.x, frame.y, frame.z)
@@ -1419,6 +1790,65 @@ export class NPC {
     if (frame.shieldStowed !== undefined) this.shieldPivot.visible = shieldOn
   }
 
+  /**
+   * Co-op mirror: take up the peer's weapon once its committed release or swing ends. A drawn bow
+   * is not committed, so putting the bow away also ends its aim; the peer did the same on its side.
+   */
+  private _adoptPeerWeaponMode(wantsRanged: boolean): void {
+    if (wantsRanged === this.rangedActive || this.animator.busy) return
+    if (wantsRanged) { this.rangedActive = true; this._restoreCombatReadyRangedVisual() }
+    else this._switchToMelee()
+  }
+
+  /**
+   * Co-op mirror: a Town civilian is built unarmed, and only the peer's mission arms it. Without this
+   * the mirror keeps its weapons hidden and draws and swings with empty hands. Weapons stay as the peer sent them.
+   */
+  private _adoptPeerTownArmed(armed: boolean | undefined): void {
+    if (armed === undefined || this.townCategory !== 'civilian' || armed === this.townArmed) return
+    this.townArmed = armed
+    this.swordPivot.visible = armed && !this.hasActiveRangedWeapon && this.meleeWeaponId !== null
+    this.bowPivot.visible = armed && this.hasActiveRangedWeapon
+    this._refreshActiveShield()
+    if (!armed) this.shieldPivot.visible = false
+  }
+
+  /** A mirror never takes the peer's hits itself, so a drop in its HP is what makes it flinch. */
+  private _adoptPeerHp(hp: number): void {
+    const next = Math.max(1, Math.min(this.maxHp, hp))
+    if (next < this.currentHp - .5 && this.currentLod < 2) this.rig.animation?.playHitReaction?.()
+    this.currentHp = next
+  }
+
+  /** Co-op mirror: the same body takes up other weapons. */
+  reequipCoopMirror(melee: string | null, ranged: string | null, shield: string | null): void {
+    this._cancelEquipmentCombatState()
+    this._setActiveMeleeWeapon(melee)
+    if ((this.rangedWeaponId ?? null) !== ranged) {
+      this.rangedWeaponId = ranged ?? undefined
+      if (!ranged) this.rangedActive = false
+      this._rebuildActiveRangedVisual()
+    }
+    this.shieldId = shield
+    this.rebuildShield()
+    this.swordPivot.visible = !this.hasActiveRangedWeapon && this.meleeWeaponId !== null
+    this.bowPivot.visible = this.hasActiveRangedWeapon
+  }
+
+  /** Co-op mirror: whether this page draws it; a corpse keeps its fall until that has played out. */
+  setCoopSeen(seen: boolean, cameraDistance: number): void {
+    if (this.dead) this._sleepUnseenCorpse(cameraDistance, seen)
+    else this.setOffFrustumVisualSleep(!seen)
+  }
+
+  /** Co-op mirror: a frame that only moves the body; its action and pose catch up with the next updateCoopPuppet. */
+  moveCoopPuppet(x: number, y: number, z: number, yaw: number, hp: number, seen: boolean): void {
+    this._adoptPeerHp(hp)
+    if (this.isMounted) { if (seen) this._syncToMount(); return }
+    this.group.position.set(x, y, z)
+    this.group.rotation.set(0, yaw, 0)
+  }
+
   dispose(): void {
     NPC.live.delete(this)
     this.equipmentDisposed = true
@@ -1432,8 +1862,6 @@ export class NPC {
     this.animator.cancel()
     this.rig.animation?.stop()
     disposeHumanoidInstanceSkeletons(this.characterVisualGroup)
-    this.alertSprite.material.map?.dispose()
-    this.alertSprite.material.dispose()
     this.group.removeFromParent()
   }
 
@@ -1498,7 +1926,7 @@ export class NPC {
     this.mount = null
     if (!this.rig.equipmentGripFrames) applyCharacterMountedPose(this.rig, false)
     this.rig.animation?.setEquipmentState?.({ mounted: false })
-    this.animator.setLocomotion(0, false)
+    if (!this.dead) this.animator.setLocomotion(0, false)
     this.rig.animation?.update(0)
     this._alignExternalVisualToMount(false)
     this.group.position.copy(mountPosition)
@@ -1513,7 +1941,7 @@ export class NPC {
     this.builtShieldId = this.shieldId
     this.shield.equip(this.shieldId)
     this.shieldCollider.setModel(this.shieldId)
-    this.animator?.cancel()
+    if (!this.dead) this.animator?.cancel()
     if (this.bowVisual) {
       this.bowArrowReleased = false
       this.attackTimer = 0
@@ -1525,6 +1953,8 @@ export class NPC {
     while (this.shieldPivot.children.length > 0) {
       this.shieldPivot.remove(this.shieldPivot.children[0])
     }
+    // Moves with the shield model, also when a corpse drops it.
+    this.shieldPivot.add(this.shieldModelFrame)
     if (this.shieldId) {
       WeaponMeshFactory.buildShield(this.shieldId, this.shieldPivot)
       polishWeaponMaterials(this.shieldPivot)
@@ -1727,6 +2157,7 @@ export class NPC {
     this.headMesh = visual.headMesh as THREE.Mesh
     this.rig = visual.rig
     this.bodyHitNodes = [this.rig.left.elbow, this.rig.left.wrist, this.rig.right.elbow, this.rig.right.wrist, this.rig.leftLeg.ankle, this.rig.rightLeg.ankle]
+    this.headHitNode = this.rig.head
     this._characterTier = tier
     this._maxHp = resolveOrdinaryNpcHp({ faction: this.characterFaction, tier }, this.maxHp)
     this.currentHp = Math.min(this.maxHp, Math.max(0, ratio * this.maxHp))
@@ -1748,7 +2179,10 @@ export class NPC {
     this._rebuildActiveRangedVisual()
     this._rebuildActiveMeleeVisual()
     const lod = this.bodyMesh.children.find((child): child is THREE.LOD => child instanceof THREE.LOD)
-    if (lod) this.equipmentVisualLOD.followHumanoid(lod)
+    if (lod) {
+      this.equipmentVisualLOD.followHumanoid(lod)
+      bindAllegianceRimLight(lod, () => allegianceRimAttitude(this))
+    }
     this.animator.setEquipment(this.isUsingLance, this.hasActiveShield, this.mount?.type as MountedPoseKind)
     this._alignExternalVisualToMount(Boolean(this.mount))
     this.rig.animation?.update(0)
@@ -1764,7 +2198,7 @@ export class NPC {
         meleeWeaponId: this.selectedMeleeWeaponId,
         meleeDamageOverride: this._meleeDamageOverride,
         rangedWeaponId: this.rangedWeaponId,
-        rangedDamage: this.rangedDamage,
+        rangedDamage: this._rangedDamage,
         shieldId: this.selectedShieldId,
         ammo: this.arrows,
         rangedActive: this.rangedActive,
@@ -1884,7 +2318,27 @@ export class NPC {
     }
   }
 
+  /** Charging out of an opened wedge: a faster, more tiring sprint, shield held up through each blow. */
+  private wedgeChargeRelease = false
+  private get wedgeChargeActive(): boolean {
+    return this.wedgeChargeRelease && this.tacticalOrder === 'charge' && !this.battleFormation
+  }
+
+  /** A charge lasts as long as the sprint: out of stamina, the soldier fights on under Attack. */
+  private _endSpentCharge(): void {
+    // A rider released from a wedge charges on its ride-through cycle, which the wedge ends itself.
+    if (this.tacticalOrder !== 'charge' || this.dead || this.stamina > 0 || this.wedgeChargeRelease) return
+    this.setTacticalOrder('attack')
+  }
+
+  releaseWedgeCharge(): void {
+    this.setTacticalOrder('charge')
+    this.wedgeChargeRelease = !this.dead
+  }
+
   setTacticalOrder(order: TacticalOrder): void {
+    this.wedgeChargeRelease = false
+    this.battleFormation = null
     this.pursuitBlockedTargets.clear()
     this.layeredCombatMovement = false
     if (order !== 'attack' && order !== 'defend') this.releaseOutpostRampartGarrison()
@@ -1913,6 +2367,7 @@ export class NPC {
 
   assignFormationTarget(commandId: number, target: THREE.Vector3, facing: THREE.Vector3, speedLimit?: number, arrivalOrder?: TacticalOrder, reached = false): void {
     if (this.dead) return
+    this.battleFormation = null
     this.pursuitBlockedTargets.clear()
     this.releaseOutpostRampartGarrison()
     this._clearNavigationPath()
@@ -1941,9 +2396,96 @@ export class NPC {
     return true
   }
 
+  /**
+   * Keep this soldier on its battle-formation seat. A moving seat is refreshed in place; a soldier
+   * that left its seat (a fight, a push) walks back only once its current blow has finished.
+   * Unlike assignFormationTarget, a live swing or drawn bow is never cancelled here.
+   */
+  holdBattleFormationSeat(seat: BattleFormationSeatState, position: THREE.Vector3, facing: THREE.Vector3, speedLimit: number): void {
+    if (this.dead) return
+    // A wall-walk seat keeps (or takes up) the rampart duty of its wall; any other seat gives it up.
+    if (seat.rampart && !this.isMounted) {
+      if (this.standsOnOutpostRampart) { if (!this.rampartDuty.isOutpostActive) this.rampartDuty.activateOutpost() }
+      else if (!this.isTownRampartGarrisonActive) this.rampartDuty.activateTown(false)
+    } else if (this.isTownRampartGarrisonActive || this.rampartDuty.isOutpostActive) this.releaseOutpostRampartGarrison()
+    if (this.battleFormation !== seat) {
+      if (this.mount?.isFlyingMount) this.setEagleFlightOrder(null)
+      this.assignSiegeObstacle(null)
+      this.followTarget = null
+      this.followSlotIndex = -1
+      this.followCombatActive = false
+      this._resetFollowNavigation()
+      this.battleFormation = seat
+      this._battleScanFrames = 0
+      if (seat.meleeOnly && this.rangedActive && !this.animator.busy && this.meleeWeaponId) this._switchToMelee()
+    }
+    const target = this.formationTarget
+    if (target && target.commandId === seat.commandId) {
+      // A marching seat moves a little every frame: track it exactly (no step quantisation, which
+      // made soldiers arrive, stop and restart several times a second).
+      if (target.position.distanceToSquared(position) > 2.25) this._clearNavigationPath()
+      if (target.position.distanceToSquared(position) > 1e-6) {
+        target.position.copy(position)
+        if (seat.velocity.x ** 2 + seat.velocity.z ** 2 <= BATTLE_SEAT_MARCHING_SQ) target.reached = false
+      }
+      target.facing.copy(facing).setY(0).normalize()
+      target.speedLimit = speedLimit
+      if (this.tacticalOrder !== 'formation' && this.state !== AIState.ATTACK) this.tacticalOrder = 'formation'
+      return
+    }
+    if (this.animator.busy || this.state === AIState.ATTACK) return
+    this._clearNavigationPath()
+    this._clearObstacleDetour()
+    this._friendlyBypass.clear()
+    this.tacticalOrder = 'formation'
+    this.formationTarget = createFormationTarget(seat.commandId, position, facing, speedLimit)
+    this.state = AIState.CHASE
+  }
+
+  /** Stands the soldier directly onto his opening battle-formation seat without walking there. */
+  snapToBattleFormationSeat(position: THREE.Vector3, heading: number): void {
+    this.group.position.copy(position)
+    this.group.rotation.y = heading
+    if (this.formationTarget) {
+      this.formationTarget.position.copy(position)
+      this.formationTarget.facing.set(Math.sin(heading), 0, Math.cos(heading))
+      this.formationTarget.reached = true
+    }
+    this.state = AIState.IDLE
+  }
+
+  /** Nearest enemy for a battle-formation seat, rescanned every few frames; the target in weapon reach, or null. */
+  private _battleFormationContact(player: Player, allNPCs: NPC[], hostileNpcGrid: SpatialGrid<NPC> | null,
+    playerBodyBaseOffset: number): NpcTargetInfo | null {
+    const seat = this.battleFormation
+    if (!seat) return null
+    if (this._battleTargetNpc?.dead) this._battleScanFrames = 0
+    if (--this._battleScanFrames <= 0) {
+      this._battleScanFrames = 4 + Math.floor(this._initialStaggerPhase * 4)
+      const found = this._findTarget(player, allNPCs, hostileNpcGrid)
+      this._battleTargetNpc = found && !found.isDead ? found.npc ?? null : null
+      this._battleTargetPlayer = Boolean(found && !found.isDead && found.isPlayer)
+    }
+    let info: NpcTargetInfo | null = null
+    if (this._battleTargetPlayer && !player.dead && player.targetable) {
+      info = { position: this._getPlayerPosition(player, this._tmpTargetPosition), isDead: false, isPlayer: true }
+    } else if (this._battleTargetNpc && !this._battleTargetNpc.dead) {
+      info = { position: this._battleTargetNpc.combatPosition, isDead: false, isPlayer: false, npc: this._battleTargetNpc }
+    }
+    seat.target = info ? { x: info.position.x, z: info.position.z } : null
+    // Archers loose as soon as an enemy is inside their weapon's real range, but only from their
+    // seats: one left behind by the march catches up first, then shoots again.
+    const seated = !this.formationTarget || this.combatPosition.distanceToSquared(this.formationTarget.position) <= BATTLE_RANGED_SEAT_LEASH_SQ
+    seat.contact = Boolean(info && (this.hasActiveRangedWeapon
+      ? seated && this.combatPosition.distanceToSquared(info.position) <= this.maxRangedAttackDistance ** 2
+      : this._isTargetInDefendRange(info.position, info.isPlayer ? playerBodyBaseOffset : 0)))
+    return seat.contact ? info : null
+  }
+
   assignFollowTarget(target: NPC | Player, slotIndex: number, localOffset = followLocalOffset(slotIndex, this.isMounted), marchSpeed?: number,
     anchor?: { position: THREE.Vector3; yaw: number }): void {
     if (this.dead || target === this) return
+    this.battleFormation = null
     this.pursuitBlockedTargets.clear()
     this.releaseOutpostRampartGarrison()
     if (this.mount?.isFlyingMount) this.setEagleFlightOrder(null)
@@ -2020,6 +2562,7 @@ export class NPC {
 
   private _getElevatedRangedAimPoint(targetWorld: THREE.Vector3): THREE.Vector3 {
     const origin = this._tmpRangedOrigin
+    this.settlePose()
     if (this.bowVisual) this.bowVisual.getNockPosition(origin)
     else origin.copy(this.group.position).setY(this.group.position.y + 1.0)
 
@@ -2058,28 +2601,6 @@ export class NPC {
     this.bowVisual?.update(drawRatio, aim, this.hasActiveRangedWeapon && !this.bowArrowReleased)
   }
 
-  private _createAlertSprite(): THREE.Sprite {
-    if (typeof document === 'undefined') {
-      return new THREE.Sprite()
-    }
-    const canvas = document.createElement('canvas')
-    canvas.width = 64
-    canvas.height = 64
-    const ctx = canvas.getContext('2d')!
-
-    ctx.fillStyle = '#ffeb3b'
-    ctx.font = 'bold 52px sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('!', 32, 32)
-
-    const texture = new THREE.CanvasTexture(canvas)
-    const mat = new THREE.SpriteMaterial({ map: texture, transparent: true })
-    const sprite = new THREE.Sprite(mat)
-    sprite.scale.set(0.8, 0.8, 1)
-    return sprite
-  }
-
   /** Applies an exact saved combat HP value without reapplying T4 damage modifiers. */
   restoreCombatHealth(hp: number): void {
     const restoredHp = Math.min(this.maxHp, Math.max(0, Number.isFinite(hp) ? hp : this.maxHp))
@@ -2089,6 +2610,9 @@ export class NPC {
     }
     if (!this.dead) this.currentHp = restoredHp
   }
+
+  /** Presentation hit-stop on this body's animation clock; total action time is unchanged. */
+  holdForImpact(seconds: number): void { this.animator.holdForImpact(seconds) }
 
   takeDamage(amount: number): boolean {
     return this._applyDamage(amount, false)
@@ -2100,11 +2624,12 @@ export class NPC {
     if (this.state === AIState.DEAD) return false
 
     this.currentHp = Math.max(0, this.currentHp - (environmental ? amount : applyHeroIncomingDamage(amount, this.combatProfileId)))
-    if (this.currentHp > 0 && amount > 0 && this.faction === Faction.BANDIT) this.rig.animation?.playHitReaction?.()
+    // Every faction flinches; the additive upper-body recoil never cancels an attack or its hit clock.
+    // LOD2 bodies are too small and coarse to read it, so they skip the extra mixer work.
+    if (this.currentHp > 0 && amount > 0 && this.currentLod < 2) this.rig.animation?.playHitReaction?.()
     if (this.state === AIState.IDLE && !this.encounterOrigin) {
       this.state = AIState.ALERT
       this.alertTimer = 0.4
-      this.alertSprite.visible = true
     }
 
     if (this.currentHp <= 0) {
@@ -2115,11 +2640,13 @@ export class NPC {
       this.state = AIState.DEAD
       this.deathFade.start(this.group)
       this.animator.cancel()
-      this.animator.setEquipment(this.isUsingLance, this.hasActiveShield, undefined, false)
+      // The corpse lets go of everything it held (see heldDrop below), so no grip or guard pose.
+      this.animator.setEquipment(false, false, undefined, false)
       this.rig.animation?.setEquipmentState?.({ mounted: false })
       this.rig.animation?.play('death', { fadeSeconds: 0.12, loop: false })
+      this.heldDrop.drop(this.group, [this.swordPivot, this.shieldPivot, this.bowPivot],
+        this.rig.pelvis && this.torsoAnchor ? [this.rig.pelvis, this.torsoAnchor] : undefined)
       this.respawnTimer = RESPAWN_TIME
-      this.alertSprite.visible = false
       for (const cb of this.onDeathCallbacks) cb(this)
     }
     return true
@@ -2325,12 +2852,11 @@ export class NPC {
   }
 
   private _isAttackableObstacle(obstacle: ObstacleData | null): obstacle is ObstacleData {
-    const damageable = obstacle?.damageable
-    return Boolean(
-      !this.duelHostile
-      && damageable
-      && !damageable.destroyed
-      && damageable.isDamageableBy(this.characterFaction)
+    return isObstacleAttackableByActor(
+      obstacle?.damageable,
+      this.characterFaction,
+      this.hasActiveRangedWeapon,
+      this.duelHostile,
     )
   }
 
@@ -2400,7 +2926,43 @@ export class NPC {
     return this._distanceToObstacleXZ(obstacle) <= this.meleeAttackRadius + extraReach
   }
 
+  /**
+   * The trace is a pure function of the shooter position, aim point, projectile speed and the
+   * obstacle set, so repeated queries with identical inputs inside one simulation entry (the
+   * rampart/attack/chase/mission sight caches are independent and tend to expire on the same
+   * frame) return the first result instead of re-tracing. Nothing carries across entries, and
+   * no entry open (serial 0) means no reuse.
+   */
   private _findRangedTrajectoryBlocker(
+    target: THREE.Vector3,
+    obstacles: ObstacleData[],
+  ): ObstacleData | null {
+    const memo = blockerMemo
+    const origin = this.combatPosition
+    const speed = this.rangedProjectileSpeed
+    const mountedHigh = this.isMountedTownRampartGarrisonEnabled && this.isMounted
+    const revision = obstacleTopologyRevision(obstacles)
+    const reusable = blockerQuerySerial > 0
+    if (reusable && memo.npc === this && memo.serial === blockerQuerySerial && memo.obstacles === obstacles
+      && memo.revision === revision && memo.speed === speed && memo.mountedHigh === mountedHigh
+      && memo.ox === origin.x && memo.oy === origin.y && memo.oz === origin.z
+      && memo.tx === target.x && memo.ty === target.y && memo.tz === target.z) return memo.value
+    const value = this._traceRangedTrajectoryBlocker(target, obstacles)
+    if (reusable) {
+      memo.npc = this
+      memo.serial = blockerQuerySerial
+      memo.obstacles = obstacles
+      memo.revision = revision
+      memo.speed = speed
+      memo.mountedHigh = mountedHigh
+      memo.ox = origin.x; memo.oy = origin.y; memo.oz = origin.z
+      memo.tx = target.x; memo.ty = target.y; memo.tz = target.z
+      memo.value = value
+    }
+    return value
+  }
+
+  private _traceRangedTrajectoryBlocker(
     target: THREE.Vector3,
     obstacles: ObstacleData[],
   ): ObstacleData | null {
@@ -2579,6 +3141,32 @@ export class NPC {
       }
     }
 
+    // Fast-path: consume worker-precomputed nearest unobstructed hostile target.
+    if (this._precomputedVisibleRangedReady && hostileNpcGrid) {
+      const pre = this._precomputedVisibleRangedNpc
+      const preValid = pre === null
+        || (pre !== this && pre !== this._cachedTargetNpc && !pre.dead
+          && combatAllegiancesHostile(this, pre) && this.combatTargetAllowed?.(pre) !== false)
+      if (preValid) {
+        if (pre !== null) {
+          const dSq = this.combatPosition.distanceToSquared(pre.combatPosition)
+          if (dSq >= minRangeSq && dSq <= maxRangeSq && dSq < bestDistSq) {
+            bestIsPlayer = false
+            bestNpc = pre
+            bestDistSq = dSq
+          }
+        }
+        if (!bestIsPlayer && bestNpc === null) return false
+        this._cachedTargetIsPlayer = bestIsPlayer
+        this._cachedTargetNpc = bestNpc
+        this._rangedVisibleTargetHoldFrames = NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES
+        this._clearObstacleDetour()
+        this._clearNavigationPath()
+        this._clearSiegeFallback()
+        return true
+      }
+    }
+
     // Eligible candidates are traced nearest-first (ties in scan order), so the
     // first clear one is exactly the closest clear target the scan would keep.
     const eligible = this._rangedTargetEligible, eligibleDistSq = this._rangedTargetEligibleDistSq
@@ -2629,6 +3217,60 @@ export class NPC {
     this._cachedTargetIsPlayer = bestIsPlayer
     this._cachedTargetNpc = bestNpc
     this._rangedVisibleTargetHoldFrames = NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES
+    this._clearObstacleDetour()
+    this._clearNavigationPath()
+    this._clearSiegeFallback()
+    return true
+  }
+
+  /**
+   * A blocked pursuit never breaks a structure while a hostile it can walk
+   * straight to stands beside it: the unreachable target is deferred and the
+   * nearest such hostile becomes the target instead.
+   */
+  private _trySwitchToAdjacentReachableTarget(
+    player: Player,
+    allNPCs: NPC[],
+    hostileNpcGrid: SpatialGrid<NPC> | null,
+    obstacles: ObstacleData[],
+    blockedTarget: NPC | Player | null,
+  ): boolean {
+    if (this.missionCombatTarget !== undefined) return false
+    if (this._adjacentRetargetFrames > 0) { this._adjacentRetargetFrames--; return false }
+    this._adjacentRetargetFrames = NPC_ADJACENT_RETARGET_INTERVAL_FRAMES
+    const origin = this.combatPosition
+    const radius = this._movementObstacleRadius(), height = this._movementObstacleHeight()
+    const walkable = (position: THREE.Vector3): boolean => Math.abs(position.y - origin.y) <= NPC_ADJACENT_RETARGET_MAX_RISE
+      && findBlockingObstacleAlongPath(origin, position, radius, height, 0, obstacles) === null
+    let bestIsPlayer = false
+    let bestNpc: NPC | null = null
+    let bestDistSq = NPC_ADJACENT_RETARGET_RANGE * NPC_ADJACENT_RETARGET_RANGE
+
+    if (this.targetsPlayer && blockedTarget !== player && player.targetable && !player.dead
+      && this.combatTargetAllowed?.(player) !== false && this._pursuitTargetAllowed(player)) {
+      const position = this._getPlayerPosition(player, this._tmpTargetPosition)
+      const distSq = origin.distanceToSquared(position)
+      if (distSq <= bestDistSq && walkable(position)) { bestIsPlayer = true; bestDistSq = distSq }
+    }
+    const candidates = hostileNpcGrid
+      ? hostileNpcGrid.getNearbyInto(origin, NPC_ADJACENT_RETARGET_RANGE, this._adjacentRetargetCandidates)
+      : allNPCs
+    for (const candidate of candidates) {
+      if (candidate === this || candidate === blockedTarget || candidate.dead || !combatAllegiancesHostile(this, candidate)
+        || this.combatTargetAllowed?.(candidate) === false || !this._pursuitTargetAllowed(candidate)) continue
+      const distSq = origin.distanceToSquared(candidate.combatPosition)
+      if (distSq >= bestDistSq || !walkable(candidate.combatPosition)) continue
+      bestIsPlayer = false
+      bestNpc = candidate
+      bestDistSq = distSq
+    }
+    this._adjacentRetargetCandidates.length = 0
+    if (!bestIsPlayer && bestNpc === null) return false
+
+    if (blockedTarget) this._deferUnreachableTarget(blockedTarget)
+    this._cachedTargetIsPlayer = bestIsPlayer
+    this._cachedTargetNpc = bestNpc
+    this._adjacentRetargetFrames = 0
     this._clearObstacleDetour()
     this._clearNavigationPath()
     this._clearSiegeFallback()
@@ -2780,6 +3422,7 @@ export class NPC {
       if (hadTarget && !targetValid) {
         // Invalid targets are never delayed by the AI LOD cadence.
         this._rangedVisibleTargetHoldFrames = 0
+        this._chaseRangedScanFrames = 0
         this._acquireTarget(player, allNPCs, hostileNpcGrid, chaseTargetCoordinator)
         this._scheduleTargetReacquire(player, true)
       } else if (targetValid && this._rangedVisibleTargetHoldFrames > 0) {
@@ -2788,7 +3431,12 @@ export class NPC {
         this._rangedVisibleTargetHoldFrames -= 1
       } else {
         if (this.targetReacquire.tick(this._getCachedTargetDistance(player))) {
+          const prevNpc = this._cachedTargetNpc
+          const prevPlayer = this._cachedTargetIsPlayer
           this._acquireTarget(player, allNPCs, hostileNpcGrid, chaseTargetCoordinator)
+          if (this._cachedTargetNpc !== prevNpc || this._cachedTargetIsPlayer !== prevPlayer) {
+            this._chaseRangedScanFrames = 0
+          }
           this._scheduleTargetReacquire(player, false)
         }
       }
@@ -2813,8 +3461,14 @@ export class NPC {
   }
 
   /** Eagle sensors keep the scene's hostile grid/mission policy, with a bounded 3D search. */
+  /** A charging rider still carrying on past the enemy he struck. */
+  get ridesThrough(): boolean { return this.cavalryPassthroughTimer > 0 }
+  /** How far a flying rider looks for prey. */
+  get eagleSearchRange(): number {
+    return this.hasActiveRangedWeapon ? Math.max(DETECTION_RADIUS, this.maxRangedAttackDistance) : DETECTION_RADIUS
+  }
   private _isEagleTargetInBounds(position: THREE.Vector3): boolean {
-    const range = this.hasActiveRangedWeapon ? Math.max(DETECTION_RADIUS, this.maxRangedAttackDistance) : DETECTION_RADIUS
+    const range = this.eagleSearchRange
     return Number.isFinite(position.x + position.y + position.z)
       && Math.abs(position.x) <= this.playableWorldBound && Math.abs(position.z) <= this.playableWorldBound
       && this.combatPosition.distanceToSquared(position) <= range * range
@@ -2822,7 +3476,7 @@ export class NPC {
 
   private _findEagleTarget(player: Player, allNPCs: NPC[], grid: SpatialGrid<NPC> | null):
     { position: THREE.Vector3; isDead: boolean; isPlayer: boolean; npc?: NPC } | null {
-    const range = this.hasActiveRangedWeapon ? Math.max(DETECTION_RADIUS, this.maxRangedAttackDistance) : DETECTION_RADIUS
+    const range = this.eagleSearchRange
     let nearest: NPC | null = null
     let distanceSq = range * range + 1e-6
     let playerTarget = false
@@ -2834,18 +3488,25 @@ export class NPC {
       distanceSq = this.combatPosition.distanceToSquared(playerPosition)
       if (this.playerHitFocus > 0) return { position: playerPosition, isDead: false, isPlayer: true }
     }
-    const candidates = grid?.getNearbyInto(this.combatPosition, range, this.eagleRangedCandidates) ?? allNPCs
-    for (const candidate of candidates) {
-      if (candidate === this || candidate.dead || !combatAllegiancesHostile(this, candidate)
-        || !this._isEagleTargetInBounds(candidate.combatPosition)) continue
-      const candidateDistanceSq = this.combatPosition.distanceToSquared(candidate.combatPosition)
+    // Nearest cells first: most of the crowd is then turned away on distance alone.
+    const consider = (candidate: NPC): void => {
+      if (candidate === this || candidate.dead) return
       const airborne = candidate.mount?.isAirborne === true
-      if (airborne && !airborneTarget || airborne === airborneTarget && candidateDistanceSq < distanceSq) {
-        nearest = candidate; distanceSq = candidateDistanceSq; playerTarget = false; airborneTarget = airborne
-      }
+      if (airborneTarget && !airborne) return
+      const candidateDistanceSq = this.combatPosition.distanceToSquared(candidate.combatPosition)
+      if (airborne === airborneTarget && candidateDistanceSq >= distanceSq) return
+      if (!combatAllegiancesHostile(this, candidate) || !this._isEagleTargetInBounds(candidate.combatPosition)) return
+      nearest = candidate; distanceSq = candidateDistanceSq; playerTarget = false; airborneTarget = airborne
     }
+    const found = this._precomputedTargetNpc
+    const answered = grid !== null && this._precomputedTargetReady
+      && (found === null || combatAllegiancesHostile(this, found) && this._isEagleTargetInBounds(found.combatPosition))
+    if (answered) { if (found) consider(found) }
+    else if (grid) grid.visitNearbyRings(this.combatPosition, range, consider)
+    else allNPCs.forEach(consider)
+    const npc = nearest as NPC | null
     return playerTarget ? { position: playerPosition, isDead: false, isPlayer: true }
-      : nearest ? { position: nearest.combatPosition, isDead: false, isPlayer: false, npc: nearest } : null
+      : npc ? { position: npc.combatPosition, isDead: false, isPlayer: false, npc } : null
   }
 
   private _findTarget(
@@ -2871,6 +3532,15 @@ export class NPC {
       if (this.targetsPlayer && player.targetable && !player.dead && this.combatTargetAllowed?.(player) !== false) {
         const position = this._getPlayerPosition(player, this._tmpTargetPosition), d = this.combatPosition.distanceToSquared(position)
         if (d <= distance) { distance = d; nearest = { position, isDead: false, isPlayer: true } }
+      }
+      if (this._precomputedTargetReady && hostileNpcGrid) {
+        const pre = this._precomputedTargetNpc
+        if (pre === null) return nearest
+        if (pre !== this && !pre.dead && combatAllegiancesHostile(this, pre) && this.combatTargetAllowed?.(pre) !== false) {
+          const d = this.combatPosition.distanceToSquared(pre.combatPosition)
+          if (d <= distance) { distance = d; nearest = { position: pre.combatPosition, isDead: false, isPlayer: false, npc: pre } }
+          return nearest
+        }
       }
       const candidates = hostileNpcGrid?.getNearbyInto(this.combatPosition, range, this.eagleRangedCandidates) ?? allNPCs
       for (const npc of candidates) {
@@ -2900,7 +3570,10 @@ export class NPC {
         combatAllegiancesHostile,
         allNPCs,
         target => this._pursuitTargetAllowed(target),
+        this._precomputedTargetReady ? this._precomputedTargetNpc : null,
       )
+      // What the worker found was whom to charge, not who stands nearest.
+      this._precomputedTargetReady = false
       if (chargeTarget !== null) return chargeTarget
       if (this.cavalryPassthroughTimer > 0) return null
     }
@@ -2921,7 +3594,7 @@ export class NPC {
         const npc = chaseTargetCoordinator && !this.combatTargetAllowed && !this.combatTargetPriority && this.pursuitBlockedTargets.size === 0
           ? chaseTargetCoordinator.findGroupTarget(this, hostileNpcGrid, groundOnly)
           : hostileNpcGrid.findNearest(this.combatPosition, candidate => !candidate.dead
-            && combatAllegiancesHostile(this, candidate) && this.combatTargetAllowed?.(candidate) !== false && (!groundOnly || !candidate.mount?.isFlyingMount)
+            && combatAllegiancesHostile(this, candidate) && this.combatTargetAllowed?.(candidate) !== false && (!groundOnly || !isElevatedSiegeOrFlyingTarget(candidate))
             && this._pursuitTargetAllowed(candidate) && (!this.combatTargetPriority || this.combatTargetPriority(candidate) === priority))
         if (npc && combatAllegiancesHostile(this, npc)) {
           const dSq = this.combatPosition.distanceToSquared(npc.combatPosition)
@@ -2930,7 +3603,7 @@ export class NPC {
       } else {
         for (const npc of allNPCs) {
           if (npc === this || npc.dead || !combatAllegiancesHostile(this, npc) || this.combatTargetAllowed?.(npc) === false
-            || groundOnly && npc.mount?.isFlyingMount || !this._pursuitTargetAllowed(npc)
+            || groundOnly && isElevatedSiegeOrFlyingTarget(npc) || !this._pursuitTargetAllowed(npc)
             || this.combatTargetPriority && this.combatTargetPriority(npc) !== priority) continue
           const dSq = this.combatPosition.distanceToSquared(npc.combatPosition)
           if (dSq < closestDistSq) {
@@ -2943,15 +3616,382 @@ export class NPC {
     }
     // Ground melee troops engage people on foot or ground mounts before eagle riders.
     if (this.combatTargetPriority) {
-      for (const priority of [0, 1, 2]) {
-        const target = (preferGroundTargets ? findNearest(true, priority) : null) ?? findNearest(false, priority)
-        if (target) return target
+      let bestPriority = 3
+      let bestAirRank = 2
+      let bestDistSq = Infinity
+      let bestOrder = Infinity
+      let bestTarget: { position: THREE.Vector3; isDead: boolean; isPlayer: boolean; npc?: NPC } | null = null
+
+      if (this.targetsPlayer && player.targetable && !player.dead && this.combatTargetAllowed?.(player) !== false && this._pursuitTargetAllowed(player)) {
+        const prio = this.combatTargetPriority(player)
+        if (prio === 0 || prio === 1 || prio === 2) {
+          const airRank = preferGroundTargets && player.currentMount?.isFlyingMount ? 1 : 0
+          const playerPos = this._getPlayerPosition(player, this._tmpTargetPosition)
+          if (this.playerHitFocus > 0 && prio === 0 && airRank === 0) return { position: playerPos, isDead: false, isPlayer: true }
+          bestPriority = prio
+          bestAirRank = airRank
+          bestDistSq = this.playerHitFocus > 0 ? -1 : this.combatPosition.distanceToSquared(playerPos)
+          bestTarget = { position: playerPos, isDead: false, isPlayer: true }
+        }
       }
-      return null
+
+      const considerCandidate = (candidate: NPC, order: number): void => {
+        if (candidate === this || candidate.dead || !combatAllegiancesHostile(this, candidate)
+          || this.combatTargetAllowed?.(candidate) === false) return
+        const prio = this.combatTargetPriority!(candidate)
+        if (prio === null || prio > bestPriority
+          || !this.pursuitBlockedTargets.allows(candidate, this.combatPosition, this._activeNavigationWorld)) return
+        const airRank = preferGroundTargets && isElevatedSiegeOrFlyingTarget(candidate) ? 1 : 0
+        if (prio === bestPriority && airRank > bestAirRank) return
+        const dSq = this.combatPosition.distanceToSquared(candidate.combatPosition)
+        if (prio < bestPriority || airRank < bestAirRank || dSq < bestDistSq || dSq === bestDistSq && order < bestOrder) {
+          bestPriority = prio
+          bestAirRank = airRank
+          bestDistSq = dSq
+          bestOrder = order
+          bestTarget = { position: candidate.combatPosition, isDead: false, isPlayer: false, npc: candidate }
+        }
+      }
+
+      if (hostileNpcGrid) {
+        if (this._precomputedTargetReady && this.pursuitBlockedTargets.size === 0) {
+          const pre = this._precomputedTargetNpc
+          if (pre === null) return bestTarget
+          if (pre !== this && !pre.dead && combatAllegiancesHostile(this, pre) && this.combatTargetAllowed?.(pre) !== false) {
+            considerCandidate(pre, 0)
+            return bestTarget
+          }
+        }
+        const reach = this.combatTargetPriorityReach?.()
+        if (reach) {
+          // Nearest first: no farther target can outrank a top-priority one already in hand.
+          hostileNpcGrid.visitNearbyRings(this.combatPosition, reach.topPriorityRange + PRIORITY_SEARCH_MARGIN, considerCandidate,
+            () => bestPriority === 0 && bestAirRank === 0 ? Math.sqrt(Math.max(0, bestDistSq)) + PRIORITY_SEARCH_MARGIN : Infinity)
+          if (bestPriority === 0 || !reach.ranksBeyond) return bestTarget
+        }
+        hostileNpcGrid.forEach(considerCandidate)
+      } else {
+        for (let i = 0; i < allNPCs.length; i++) considerCandidate(allNPCs[i], i)
+      }
+      return bestTarget
+    }
+    if (this._precomputedTargetReady && hostileNpcGrid && this.pursuitBlockedTargets.size === 0) {
+      const pre = this._precomputedTargetNpc
+      const preValid = pre === null
+        || (pre !== this && !pre.dead && combatAllegiancesHostile(this, pre) && this.combatTargetAllowed?.(pre) !== false)
+      if (preValid) {
+        let bestTarget: { position: THREE.Vector3; isDead: boolean; isPlayer: boolean; npc?: NPC } | null = null
+        let bestAirRank = 2
+        let bestDistSq = Infinity
+        if (this.targetsPlayer && player.targetable && !player.dead && this.combatTargetAllowed?.(player) !== false) {
+          const playerPos = this._getPlayerPosition(player, this._tmpTargetPosition)
+          const airRank = preferGroundTargets && player.currentMount?.isFlyingMount ? 1 : 0
+          if (this.playerHitFocus > 0 && airRank === 0) return { position: playerPos, isDead: false, isPlayer: true }
+          bestAirRank = airRank
+          bestDistSq = this.playerHitFocus > 0 ? -1 : this.combatPosition.distanceToSquared(playerPos)
+          bestTarget = { position: playerPos, isDead: false, isPlayer: true }
+        }
+        if (pre !== null) {
+          const airRank = preferGroundTargets && isElevatedSiegeOrFlyingTarget(pre) ? 1 : 0
+          const dSq = this.combatPosition.distanceToSquared(pre.combatPosition)
+          if (airRank < bestAirRank || (airRank === bestAirRank && dSq < bestDistSq)) {
+            bestTarget = { position: pre.combatPosition, isDead: false, isPlayer: false, npc: pre }
+          }
+        }
+        return bestTarget
+      }
     }
     return (preferGroundTargets ? findNearest(true) : null) ?? findNearest(false)
   }
 
+
+  private setOffFrustumVisualSleep(sleep: boolean): void {
+    this.mount?.setRiderVisualAwake?.(!sleep)
+    if (sleep === this.offFrustumVisualSleep) return
+    this.offFrustumVisualSleep = sleep
+    this.animator.setVisualSleep?.(sleep)
+    this.farCrowdDrawn = false
+    if (this.characterVisualGroup) this.characterVisualGroup.visible = !sleep
+  }
+
+  /** A finished corpse nobody can see is not walked for drawing; its fall always plays out first. */
+  private _sleepUnseenCorpse(cameraDistance: number, inFrustum: boolean): void {
+    const wasAsleep = this.offFrustumVisualSleep
+    this.setOffFrustumVisualSleep(!inFrustum && cameraDistance > OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE && this.deathPresentationComplete)
+    // The frozen root no longer recurses, so a corpse that went unseen before it was ever drawn is placed here.
+    if (wasAsleep && !this.offFrustumVisualSleep) this.characterVisualGroup.updateWorldMatrix(true, true)
+  }
+
+  get farCrowdVisual(): THREE.Object3D { return this.characterVisualGroup }
+
+  /** Only a living soldier on foot who is in view may be drawn from a shared pose. */
+  get farCrowdAnimation(): FarCrowdAnimation | null {
+    const animation = this.rig.animation
+    if (animation?.sharedPose === undefined || this.offFrustumVisualSleep) return null
+    animation.crowdLook ??= () => this.farCrowdLook()
+    return animation as FarCrowdAnimation
+  }
+
+  setFarCrowdDrawn(shared: boolean): void {
+    if (shared === this.farCrowdDrawn) return
+    this.farCrowdDrawn = shared
+    this.characterVisualGroup.visible = !shared && !this.offFrustumVisualSleep
+  }
+
+  private farCrowdLook(): string | null {
+    if (this.dead || this.mount || this.pendingFall.active || this.offFrustumVisualSleep || this.currentLod !== 2) return null
+    let look = farBodyLook(this.bodyMesh)
+    if (look === null) return null
+    for (const { root, batchedMeshes } of this.equipmentVisualLOD.lod2BatchEntries) {
+      if (!root.visible || root.parent?.visible === false) continue
+      for (const mesh of batchedMeshes) if (mesh.visible && mesh.parent?.visible !== false) look += `+${mesh.geometry.id}:${(mesh.material as THREE.Material).id}`
+    }
+    return look
+  }
+
+  private _precomputedTargetReady = false
+  private _precomputedTargetNpc: NPC | null = null
+  private _precomputedSightTarget: NPC | null = null
+  private _precomputedSightState = 0
+  private _precomputedVisibleRangedReady = false
+  private _precomputedVisibleRangedNpc: NPC | null = null
+  private _precomputedSepReady = false
+  private _precomputedSepX = 0
+  private _precomputedSepZ = 0
+
+  get hasMissionCombatTargetOverride(): boolean { return this.missionCombatTarget !== undefined }
+  get cachedTargetNpc(): NPC | null { return this._cachedTargetNpc }
+
+  setPrecomputedHostileTarget(
+    ready: boolean,
+    npc: NPC | null,
+    sightTarget: NPC | null = null,
+    sightState: number = 0,
+    visibleRangedReady: boolean = false,
+    visibleRangedNpc: NPC | null = null,
+    sepReady: boolean = false,
+    sepX: number = 0,
+    sepZ: number = 0,
+  ): void {
+    this._precomputedTargetReady = ready
+    this._precomputedTargetNpc = ready ? npc : null
+    this._precomputedSightTarget = sightState !== 0 ? sightTarget : null
+    this._precomputedSightState = sightState
+    this._precomputedVisibleRangedReady = visibleRangedReady
+    this._precomputedVisibleRangedNpc = visibleRangedReady ? visibleRangedNpc : null
+    this._precomputedSepReady = sepReady
+    this._precomputedSepX = sepReady ? sepX : 0
+    this._precomputedSepZ = sepReady ? sepZ : 0
+  }
+
+  private _isTargetTrajectoryClear(
+    target: NPC | Player | null,
+    targetPosition: THREE.Vector3,
+    obstacles: ObstacleData[],
+  ): boolean {
+    if (target !== null && target === this._precomputedSightTarget && this._precomputedSightState !== 0) {
+      return this._precomputedSightState === 1
+    }
+    return this._findRangedTrajectoryBlocker(targetPosition, obstacles) === null
+  }
+
+  get suppressesMissionTargetAcquisition(): boolean { return this.missionCombatTarget === null }
+  get outerSiegeTierSafeFrames(): number { return this._outerSiegeTierSafeFrames }
+
+  get canArmOuterSiegeTier(): boolean {
+    if (this.dead
+      || this.isFalling
+      || this.pendingFall.active
+      || this.mount?.isFlyingMount
+      || this.siegeTransport
+      || this.siegeEvacuation
+      || this.animator.busy
+      || (this.missionCombatTarget && typeof this.missionCombatTarget === 'object')) return false
+    const chaseEligible = this.state === AIState.CHASE
+      && !this.layeredCombatMovement
+      && (!this.hasSiegeObstacle || (this.assignedSiegeObstacle !== null
+        && this._distanceToObstacleXZ(this.assignedSiegeObstacle) > (this.hasActiveRangedWeapon ? this.maxRangedAttackDistance + 8 : 22)))
+    const escortMarchEligible = (this.tacticalOrder === 'formation' || this.tacticalOrder === 'defend' && this.formationTarget?.arrivalOrder === 'defend')
+      && Boolean(this.formationTarget && !this.formationTarget.reached)
+    const stationaryDefendEligible = this.state === AIState.IDLE
+      && this.tacticalOrder === 'defend'
+      && (!this.formationTarget || this.formationTarget.reached)
+    // A battle-formation seat is steered by its block, and a garrison archer on alert waits for a target in range.
+    const seatEligible = Boolean(this.battleFormation && !this.battleFormation.contact)
+      && this.tacticalOrder === 'formation' && (this.state === AIState.IDLE || this.state === AIState.CHASE)
+    const alertGarrisonEligible = this.state === AIState.ALERT && this.tacticalOrder === 'defend' && this.hasActiveRangedWeapon
+    return chaseEligible || escortMarchEligible || stationaryDefendEligible || seatEligible || alertGarrisonEligible
+  }
+
+  armOuterSiegeTier(frames: number): void {
+    this._outerSiegeTierSafeFrames = frames
+  }
+
+  /**
+   * Seconds to simulate this frame: null while an off-camera or far soldier saves
+   * up its next step, then the whole saved time at once. A body in frame but behind a wall (not `visible`) keeps its pace and only sleeps its visual. Returns `dt` (plus anything saved) as soon as the actor must run every frame.
+   */
+  takeOffscreenSiegeStep(dt: number, cameraDistance: number, inFrustum: boolean, visible = inFrustum): number | null {
+    const defer = !inFrustum && cameraDistance > OFFSCREEN_SIEGE_STEP_DISTANCE
+      && this._outerSiegeTierSafeFrames > 0 && !this.mount && this.onGround && this.currentHp > 0 && this.canArmOuterSiegeTier
+    this._sightReuseScale = cameraDistance > FAR_THOUGHT_DISTANCE ? FAR_SIGHT_REUSE_SCALE : 1
+    const interval = defer ? OFFSCREEN_SIEGE_STEP_INTERVAL
+      : this._farThoughtInterval(cameraDistance, inFrustum, this._savedStepSeconds + dt, visible)
+    const step = this._offscreenSiegeCadence.advance(dt, interval)
+    if (step === null) {
+      this._savedStepSeconds += dt
+      // Scan waits are counted in frames; a skipped frame still counts.
+      if (this.rampartScanFrames > 1) this.rampartScanFrames -= 1
+      if (this._rangedVisibleTargetHoldFrames > 1) this._rangedVisibleTargetHoldFrames -= 1
+      if (this._chaseRangedScanFrames > 1) this._chaseRangedScanFrames -= 1
+      this.setOffFrustumVisualSleep(!visible)
+      // His last stride already ran down whoever stood in it.
+      if (this.mount) this.mount.skipImpactThisFrame = true
+    } else this._savedStepSeconds = 0
+    return step
+  }
+
+  private get _rangedCooldown(): number {
+    return getRangedCooldown(this.rangedCombatKind ?? 'bow') / (getHeroCombatModifiers(this.combatProfileId)?.attackSpeedMultiplier ?? 1)
+  }
+
+  /**
+   * Seconds a far soldier may go between two thoughts; 0 keeps him on every frame. Releases, stairs and
+   * anything falling are never stepped, nor is a visible body that is moving or swinging, or a rider about to strike.
+   */
+  private _farThoughtInterval(cameraDistance: number, inFrustum: boolean, savedSeconds: number, visible: boolean): number {
+    if (cameraDistance <= FAR_THOUGHT_DISTANCE || inFrustum && this._lastControlledSpeed !== 0
+      || (this.mount ? !this._riderHasRoom : !this.onGround) || this.dead || this.currentHp <= 0 || this.isFalling || this.pendingFall.active
+      || this.siegeTransport || this.siegeEvacuation || this.layeredCombatMovement
+      || this.missionCombatTarget && typeof this.missionCombatTarget === 'object'
+      || this._cachedTargetNpc?.dead || this._battleTargetNpc?.dead) return 0
+    if (this.animator.busy) return visible ? 0 : this._unseenSwingInterval(savedSeconds)
+    if (this.state !== AIState.ATTACK) return farThoughtInterval(Infinity, savedSeconds)
+    if (!this.hasActiveRangedWeapon) return farThoughtInterval(this.attackTimer, savedSeconds)
+    return this.rangedCombatKind === 'bow'
+      ? farThoughtInterval(this._rangedCooldown - BOW_RELEASE_WINDUP - this.attackTimer, savedSeconds) : 0
+  }
+
+  /** The blow itself is always simulated frame by frame, and the swing ends on the frame it would have. */
+  private _unseenSwingInterval(savedSeconds: number): number {
+    if (this.state !== AIState.ATTACK) return 0
+    const quiet = this.animator.quietSwingSeconds
+    return farThoughtInterval(this.animator.swingHasLanded ? quiet : quiet - LONGEST_FRAME, savedSeconds)
+  }
+
+  /** A rider chasing an enemy he is still well short of. */
+  private get _riderHasRoom(): boolean {
+    const target = this._cachedTargetNpc, mount = this.mount
+    return this.state === AIState.CHASE && target !== null && mount !== null && !mount.dead && !mount.isFlyingMount && mount.onGround
+      && !this.mountedOrbitActive && this.combatPosition.distanceToSquared(target.combatPosition) > FAR_RIDER_CLEARANCE ** 2
+  }
+
+  /** In view and moving far off: carried along between thoughts even with enemies about. */
+  private _isFarChaser(cameraDistance: number): boolean {
+    return cameraDistance > FAR_THOUGHT_DISTANCE && this.state === AIState.CHASE && (this.mount ? this._riderHasRoom : this.onGround)
+      && !this._cachedTargetNpc?.dead
+  }
+
+  canTierOuterSiegeStep(cameraDistance: number, inFrustum: boolean): boolean {
+    return (this._outerSiegeTierSafeFrames > 0 || this._isFarChaser(cameraDistance))
+      && ((!inFrustum && cameraDistance > 48) || cameraDistance > 64)
+      && this.currentHp > 0
+      && this.canArmOuterSiegeTier
+  }
+
+  stepTieredOuterSiege(dt: number, obstacles: ObstacleData[], cameraDistance: number, inFrustum = false): void {
+    this._outerSiegeTierSafeFrames = Math.max(0, this._outerSiegeTierSafeFrames - 1)
+    if (this.mount) this.mount.setInFrustum?.(inFrustum)
+    this.setOffFrustumVisualSleep(!inFrustum && cameraDistance > OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE)
+    blockerQuerySerial++
+    if (Number.isFinite(dt) && dt > 0) this._sightClock += dt
+    this.playerHitFocus = Math.max(0, this.playerHitFocus - dt)
+    if (this.cavalryPassthroughTimer > 0) this.cavalryPassthroughTimer = Math.max(0, this.cavalryPassthroughTimer - dt)
+    if (this.state === AIState.ALERT) this.alertTimer -= dt
+    if (!this.hasActiveRangedWeapon) this.attackTimer = Math.max(0, this.attackTimer - dt)
+    if (this._rangedVisibleTargetHoldFrames > 0) this._rangedVisibleTargetHoldFrames -= 1
+    if (this._chaseRangedScanFrames > 0) this._chaseRangedScanFrames -= 1
+    const previousPosition = this._tmpPreviousPosition.copy(this.group.position)
+    this.visualMovementSpeed = 0
+    if (this.mount) this.mount.beginControlledFrame()
+    if (this._lastControlledSpeed > 0) {
+      const dir = this._tmpMoveDir.set(this._lastControlledDirX, 0, this._lastControlledDirZ)
+      const stepDist = this._lastControlledSpeed * dt
+      const endpoint = this._tmpFaceDir.copy(this.combatPosition).addScaledVector(dir, stepDist + 0.25)
+      if (!findBlockingObstacleAlongPath(this.combatPosition, endpoint, this._movementObstacleRadius(), this._movementObstacleHeight(), 0, obstacles)) {
+        this.visualMovementSpeed = this._lastControlledSpeed
+        if (this.mount) this.mount.addControlledMovement(dir, this._lastControlledSpeed, dt)
+        else this.group.position.addScaledVector(dir, stepDist)
+      }
+    }
+    this._updateMovementStamina(dt)
+    this._syncBattleShield()
+    this.animator.setLocomotion(this.visualMovementSpeed, this.isMounted, this.isSprinting)
+    this.animator.update(dt, cameraDistance, inFrustum)
+    if (this.isMounted && this.mount) {
+      this.mount.finishControlledFrame(dt, obstacles)
+      this._syncToMount()
+    } else {
+      this._updateFootPhysics(previousPosition, dt, obstacles)
+    }
+  }
+
+  private get _seatIsStill(): boolean {
+    const velocity = this.battleFormation?.velocity
+    return Boolean(velocity && velocity.x ** 2 + velocity.z ** 2 <= BATTLE_SEAT_MARCHING_SQ)
+  }
+
+  canSkipHeldStationaryFrame(cameraDistance: number, inFrustum: boolean): boolean {
+    return this._outerSiegeTierSafeFrames > 0
+      && ((!inFrustum && cameraDistance > 42) || cameraDistance > 64)
+      && !this.dead
+      && this.currentHp > 0
+      && !this.isFalling
+      && !this.pendingFall.active
+      && !this.mount?.isFlyingMount
+      && !this.siegeTransport
+      && !this.siegeEvacuation
+      && !this.animator.busy
+      && this.state === AIState.IDLE
+      && (this.tacticalOrder === 'defend' || this.tacticalOrder === 'formation' && this._seatIsStill)
+      && (!this.formationTarget || this.formationTarget.reached)
+      && !(this.missionCombatTarget && typeof this.missionCombatTarget === 'object')
+      && this._lastControlledSpeed === 0
+      && this.onGround
+      && (!this.mount || (!this.mount.dead && this.mount.onGround && this.mount.movementSpeed === 0))
+  }
+
+  stepHeldStationaryFrame(dt: number, cameraDistance: number, inFrustum = false): void {
+    this.setOffFrustumVisualSleep(!inFrustum && cameraDistance > OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE)
+    blockerQuerySerial++
+    if (Number.isFinite(dt) && dt > 0) this._sightClock += dt
+    this.playerHitFocus = Math.max(0, this.playerHitFocus - dt)
+    if (this.cavalryPassthroughTimer > 0) this.cavalryPassthroughTimer = Math.max(0, this.cavalryPassthroughTimer - dt)
+    this._updateMovementStamina(dt)
+    if (this.mount) {
+      this.mount.setCameraDistance(cameraDistance)
+      this.mount.setInFrustum?.(inFrustum)
+    }
+    this._syncBattleShield()
+    this.animator.update(dt, cameraDistance, inFrustum)
+  }
+
+  /** The shield pose a battle-formation seat, or a charge out of an opened wedge, holds. */
+  private _battleShieldPose(): BattleShieldPose | null {
+    if (!this.shield.active) return null
+    return this.battleFormation?.shieldPose ?? (this.wedgeChargeActive ? 'front' : null)
+  }
+
+  /**
+   * A battle-formation seat holds its shield (front or overhead) on every update path: the tiered
+   * siege steps skip the full update, which otherwise leaves a standing testudo's shields lowered.
+   */
+  private _syncBattleShield(): void {
+    const pose = this._battleShieldPose()
+    if (pose === null && !this.shield.shieldRaised) return
+    this.shield.shieldRaised = this.shield.active && !this.guardBroken && (this.tacticalOrder === 'defend' || this.reactiveGuard.raised || pose !== null)
+    this.animator.setShieldRaised(this.shield.shieldRaised, pose)
+  }
 
   update(
     dt: number,
@@ -2968,12 +4008,25 @@ export class NPC {
     hostileNpcGrid: SpatialGrid<NPC> | null = null,
     navigationWorld: NavigationWorld | null = null,
     chaseTargetCoordinator: ChaseTargetCoordinator | null = null,
+    inFrustum: boolean = true,
   ): void {
+    const rt = import.meta.env.DEV ? actorRuntimeProbe : null
     this._activeNavigationWorld = navigationWorld
+    if (this.mount) this.mount.setInFrustum?.(inFrustum)
+    const shouldSleepVisual = !inFrustum
+      && cameraDistance > OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE
+      && this.hp > 0
+      && (!this.mount || !this.animator.busy)
+      && !this.mount?.isFlyingMount
+    // A corpse follows its own rule in _updateExclusiveMode.
+    if (!this.dead) this.setOffFrustumVisualSleep?.(shouldSleepVisual)
+    blockerQuerySerial++
     if (Number.isFinite(dt) && dt > 0) this._sightClock += dt
     if (this.cavalryPassthroughTimer > 0) {
       this.cavalryPassthroughTimer = Math.max(0, this.cavalryPassthroughTimer - dt)
     }
+    this._endSpentCharge()
+    this._refreshElevatedFirePost(dt, navigationWorld)
     const wasOrbiting = this.mountedOrbitActive
     this.mountedOrbitActive = false
     // Crossing back out toward full weapon range should not oscillate the
@@ -2992,7 +4045,10 @@ export class NPC {
     }
     if (this.campaignEntranceId && navigationWorld?.outpostNav
       && isRampartLayer(navigationWorld.outpostNav.getNavLayer(this.combatPosition))) this.campaignBreachCompleted = true
-    if (this._updateExclusiveMode(dt, player, allNPCs, nearbyNPCs, obstacles, onHitEntity, onFireArrow, cameraDistance, _collector, hostileNpcGrid, navigationWorld)) return
+    if (rt) markRuntime(rt, _collector)
+    const exclusiveFrame = this._updateExclusiveMode(dt, player, allNPCs, nearbyNPCs, obstacles, onHitEntity, onFireArrow, cameraDistance, _collector, hostileNpcGrid, navigationWorld, inFrustum)
+    if (rt) chargeRuntime(rt, 'exclusiveMs', _collector)
+    if (exclusiveFrame) return
 
     this.playerHitFocus = Math.max(0, this.playerHitFocus - dt)
 
@@ -3018,6 +4074,7 @@ export class NPC {
 
     const previousPosition = this._tmpPreviousPosition.copy(this.group.position)
     this.visualMovementSpeed = 0
+    this._lastControlledSpeed = 0
     this.isSprinting = false
     if (this.tacticalOrder !== 'charge' || this.state !== AIState.CHASE) {
       this.chargeSprintLatched = false
@@ -3027,15 +4084,21 @@ export class NPC {
     if (this.mount) this.mount.beginControlledFrame()
     let recoveringBow = this.animator.currentAction === 'bowRelease' && this.bowArrowReleased
     const recoveringPilum = this.animator.currentAction === 'pilumThrow'
+    if (rt) markRuntime(rt, _collector)
     this.rebuildShield()
-    this.shield.shieldRaised = this.shield.active && this.tacticalOrder === 'defend'
+    const battleShieldPose = this._battleShieldPose()
+    this.guardBrokenTimer = Math.max(0, this.guardBrokenTimer - dt)
+    this.bashPushElapsed += dt
+    this.animator.setShieldPush(shieldBashPushAt(this.bashPushElapsed))
+    this.shield.shieldRaised = this.shield.active && !this.guardBroken && (this.tacticalOrder === 'defend' || this.reactiveGuard.raised || battleShieldPose !== null)
     this.shieldCollider.refreshVisibility()
     this.animator.setEquipment(this.isUsingLance, this.shield.active, this.mount?.type as MountedPoseKind | undefined, true)
-    this.animator.setShieldRaised(this.shield.shieldRaised)
+    this.animator.setShieldRaised(this.shield.shieldRaised, battleShieldPose)
     this.rig.animation?.setEquipmentState?.({ mounted: this.isMounted })
     // A drawn bow owns the arms while ranged is active (the lance is hidden). Lance-ready
     // would cancel that bowAim each frame and restart its fade; the melee switch cancels it.
     if (!this.animator.busy && this.isUsingLance && !this.hasActiveRangedWeapon) this.animator.poseLanceReady(this.isMounted)
+    if (rt) chargeRuntime(rt, 'equipmentMs', _collector)
 
     if (this.tacticalOrder === 'follow') {
       const contact = nearbyNPCs.some(other => other !== this && !other.dead && combatAllegiancesHostile(this, other) && other.combatPosition.distanceToSquared(this.combatPosition) <= 64
@@ -3054,6 +4117,7 @@ export class NPC {
       }
     }
     const playerBodyBaseOffset = !player.isMounted ? player.bodyBaseOffset ?? 0 : 0
+    if (rt) markRuntime(rt, _collector)
     const missionOrder = this.missionMovement ? this.tacticalOrder : null
     let defensiveTargetOrder: TacticalOrder | null = null
     const missionTarget = this.missionMovement ? this._findTarget(player, allNPCs, hostileNpcGrid) : null
@@ -3067,16 +4131,27 @@ export class NPC {
       && (this.hasActiveRangedWeapon ? this.combatPosition.distanceToSquared(missionTarget.position) <= missionRangedRange ** 2 : this._isTargetInDefendRange(missionTarget.position, missionTarget.isPlayer ? playerBodyBaseOffset : 0))
       && this._missionSight.isClear(this._sightClock, missionTarget.isPlayer ? player : missionTarget.npc ?? null,
         this.combatPosition, missionTarget.position, obstacles,
-        () => this._findRangedTrajectoryBlocker(missionTarget.position, obstacles) === null)
+        () => this._findRangedTrajectoryBlocker(missionTarget.position, obstacles) === null, this._sightReuseScale)
     if (missionContact) {
       this.tacticalOrder = 'defend'
       if (this.state !== AIState.ATTACK) this.state = AIState.ATTACK
     }
-    if (!missionContact && ((this.tacticalOrder === 'formation'  || this.tacticalOrder === 'defend' && this.formationTarget?.arrivalOrder === 'defend' || this.tacticalOrder === 'follow' && !this.followCombatActive) && this.formationTarget)) {
+    // A battle formation marches and holds its seats, fighting only what comes into reach.
+    const battleContact = !missionContact && this.battleFormation
+      ? this._battleFormationContact(player, allNPCs, hostileNpcGrid, playerBodyBaseOffset) : null
+    const battleOrder = battleContact ? this.tacticalOrder : null
+    if (battleContact) {
+      this.tacticalOrder = 'defend'
+      if (this.state !== AIState.ATTACK) this.state = AIState.ATTACK
+    }
+    if (!missionContact && !battleContact && ((this.tacticalOrder === 'formation'  || this.tacticalOrder === 'defend' && this.formationTarget?.arrivalOrder === 'defend' || this.tacticalOrder === 'follow' && !this.followCombatActive) && this.formationTarget)) {
+      if (rt) chargeRuntime(rt, 'targetMs', _collector)
+      if (rt) markRuntime(rt, _collector)
       this._updateFormationMovement(dt, nearbyNPCs, obstacles, skipBoidsAndObstacles, navigationWorld)
+      if (rt) chargeRuntime(rt, 'formationMs', _collector)
     } else {
       if (import.meta.env.DEV && _collector) { var _tTargetAI = performance.now() }
-      let targetInfo = missionContact ? missionTarget : this._getTarget(
+      let targetInfo = missionContact ? missionTarget : battleContact ?? this._getTarget(
         dt,
         player,
         allNPCs,
@@ -3108,45 +4183,55 @@ export class NPC {
       // Elevated defenders retain their position. Expensive alternate acquisition is
       // bounded, while a cached moving tower's aim point is refreshed every frame.
       if (this.holdsRampartFirePosition && this.hasActiveRangedWeapon) {
+        const rampartTargetObj = targetInfo ? (targetInfo.isPlayer ? player : targetInfo.npc ?? null) : null
         const shootable = targetInfo && !targetInfo.isDead
           && this._isTargetInDefendRange(targetInfo.position, targetInfo.isPlayer ? playerBodyBaseOffset : 0)
-          && this._rampartSight.isClear(this._sightClock, targetInfo.isPlayer ? player : targetInfo.npc ?? null,
+          && this._rampartSight.isClear(this._sightClock, rampartTargetObj,
             this.combatPosition, targetInfo.position, obstacles,
-            () => this._findRangedTrajectoryBlocker(targetInfo!.position, obstacles) === null)
+            () => this._isTargetTrajectoryClear(rampartTargetObj, targetInfo!.position, obstacles), this._sightReuseScale)
         if (shootable) {
           this.rampartThreat = null
           this._rangedVisibleTargetHoldFrames = NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES
         }
         else {
           if (--this.rampartScanFrames <= 0) {
-            this.rampartScanFrames = NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES
-            this.rampartThreat = null
+            if (!this._rampartScanStaggered) {
+              this._rampartScanStaggered = true
+              this.rampartScanFrames = 1 + Math.floor(this._initialStaggerPhase * NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES)
+            } else {
+              this.rampartScanFrames = NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES
+            }
             if (this._trySwitchToVisibleRangedTarget(player, allNPCs, hostileNpcGrid, obstacles)) {
+              this.rampartThreat = null
               targetInfo = this._getTarget(dt, player, allNPCs, hostileNpcGrid, chaseTargetCoordinator)
             } else {
-              // The nearest hittable enemy carrier (ties keep source order), traced nearest-first
-              // so the first acceptable one ends the scan instead of tracing every closer record.
-              const ramps = this._rampScanCandidates, distances = this._rampScanDistances, order = this._rampScanOrder
-              ramps.length = 0; distances.length = 0
-              for (const obstacle of obstacles) {
-                const damageable = obstacle.damageable
-                if (!damageable || damageable.kind !== 'siege_ramp' || damageable.destroyed
-                  || damageable.ownerFaction === this.characterFaction) continue
-                const distance = this._rangedObstacleDistance(this._getObstacleAttackPoint(obstacle, this._tmpSiegeTarget)) ** 2
-                if (distance > DETECTION_RADIUS ** 2) continue
-                ramps.push(obstacle); distances.push(distance)
+              if (this.rampartThreat?.damageable?.destroyed) this.rampartThreat = null
+              if (!this.rampartThreat) {
+                // The nearest hittable enemy carrier (ties keep source order), traced nearest-first
+                // so the first acceptable one ends the scan instead of tracing every closer record.
+                const ramps = this._rampScanCandidates, distances = this._rampScanDistances, order = this._rampScanOrder
+                ramps.length = 0; distances.length = 0
+                const siegeRamps = getCachedSiegeRampObstacles(obstacles)
+                for (let ri = 0; ri < siegeRamps.length; ri++) {
+                  const obstacle = siegeRamps[ri]
+                  const damageable = obstacle.damageable
+                  if (!damageable || damageable.destroyed || damageable.ownerFaction === this.characterFaction) continue
+                  const distance = this._rangedObstacleDistance(this._getObstacleAttackPoint(obstacle, this._tmpSiegeTarget)) ** 2
+                  if (distance > DETECTION_RADIUS ** 2) continue
+                  ramps.push(obstacle); distances.push(distance)
+                }
+                order.length = ramps.length
+                for (let i = 0; i < order.length; i++) order[i] = i
+                order.sort((a, b) => distances[a] - distances[b] || a - b)
+                for (const i of order) {
+                  const point = this._getObstacleAttackPoint(ramps[i], this._tmpSiegeTarget)
+                  const blocker = this._findRangedTrajectoryBlocker(point, obstacles)
+                  if (blocker && blocker.damageable !== ramps[i].damageable) continue
+                  this.rampartThreat = ramps[i]
+                  break
+                }
+                ramps.length = 0
               }
-              order.length = ramps.length
-              for (let i = 0; i < order.length; i++) order[i] = i
-              order.sort((a, b) => distances[a] - distances[b] || a - b)
-              for (const i of order) {
-                const point = this._getObstacleAttackPoint(ramps[i], this._tmpSiegeTarget)
-                const blocker = this._findRangedTrajectoryBlocker(point, obstacles)
-                if (blocker && blocker.damageable !== ramps[i].damageable) continue
-                this.rampartThreat = ramps[i]
-                break
-              }
-              ramps.length = 0
               targetInfo = null
             }
           } else targetInfo = null
@@ -3164,17 +4249,28 @@ export class NPC {
           }
         }
         if (!targetInfo && !recoveringBow) {
-          this.animator.cancel()
-          this.state = this.isTownRampartGarrisonActive ? AIState.IDLE : AIState.ALERT
+          const idleState = this.isTownRampartGarrisonActive ? AIState.IDLE : AIState.ALERT
+          if (this.animator.busy || this.state !== idleState) {
+            this.animator.cancel()
+            this.state = idleState
+          }
         }
       }
       if (targetInfo && this.holdsRampartPosition && !this.hasActiveRangedWeapon
         && !this._isRampartMeleeThreat(targetInfo.position, targetInfo.isPlayer ? playerBodyBaseOffset : 0)) targetInfo = null
       const meleeTarget = targetInfo?.isPlayer ? player : targetInfo?.npc ?? null
+      // Read the target's weapon: guard against a drawn bow or a swing in reach. Takes effect next frame.
+      const canGuard = this.shield.active && !this.isMounted && !this.animator.busy && !this.hasActiveRangedWeapon
+      this.reactiveGuard.update(dt, canGuard && targetInfo ? guardThreatFrom({
+        distance: this.combatPosition.distanceTo(targetInfo.position),
+        ranged: targetInfo.isPlayer ? player.isAiming : Boolean(targetInfo.npc?.hasActiveRangedWeapon),
+        aiming: targetInfo.isPlayer ? player.isAiming : Boolean(targetInfo.npc?.rangedAttacking),
+        swinging: targetInfo.isPlayer ? player.swinging : Boolean(targetInfo.npc?.meleeSwinging),
+      }) : 'none', guardChance(this.tier), canGuard)
       if (meleeTarget && this.combatTargetAllowed?.(meleeTarget) === 'defend') {
         defensiveTargetOrder = this.tacticalOrder
         this.tacticalOrder = 'defend'
-        this.shield.shieldRaised = this.shield.active
+        this.shield.shieldRaised = this.shield.active && !this.guardBroken
       }
       this._selectMerchantMeleeWeapon(meleeTarget)
       if (
@@ -3190,6 +4286,14 @@ export class NPC {
       // Correct aim height only; movement/range/target selection retain existing coordinates.
       this.rangedTargetHeightOffset = targetInfo?.isPlayer && !player.isMounted ? player.bodyBaseOffset ?? 0 : 0
       if (import.meta.env.DEV && _collector) { _collector.endPhase('targetAI', _tTargetAI!) }
+      if (rt) chargeRuntime(rt, 'targetMs', _collector)
+      if (rt) markRuntime(rt, _collector)
+      const rtBranch: ActorRuntimeStateBranch | null = !rt ? null
+        : recoveringBow || recoveringPilum ? 'stateRecoveryMs'
+          : this.state === AIState.IDLE ? 'stateIdleMs'
+            : this.state === AIState.ALERT ? 'stateAlertMs'
+              : this.state === AIState.CHASE ? 'stateChaseMs'
+                : this.state === AIState.ATTACK ? 'stateAttackMs' : null
 
       // Releasing the projectile does not end the imported release clip. Keep its
       // recovery, even if this was the last arrow or the target disappears.
@@ -3198,17 +4302,19 @@ export class NPC {
           this._updateMountedBowForwardCombat(targetInfo.position, dt, nearbyNPCs, obstacles, skipBoidsAndObstacles)
         }
       if (import.meta.env.DEV && _collector) { var _tAnimBowRec = performance.now() }
-      const events = this.animator.update(dt, cameraDistance)
+      const events = this.animator.update(dt, cameraDistance, inFrustum)
       if (import.meta.env.DEV && _collector) { _collector.endPhase('humanoidAnim', _tAnimBowRec!) }
       animationAdvanced = true
-      if (targetInfo) this._updateBowVisual(0, targetInfo.position)
-      else this.bowVisual?.update(0, undefined, false)
+      if (!this.offFrustumVisualSleep) {
+        if (targetInfo) this._updateBowVisual(0, targetInfo.position)
+        else this.bowVisual?.update(0, undefined, false)
+      }
       if (events.actionCompleted) {
         if (this.arrows === 0) this._switchToMelee()
         if (!this.mountedOrbitActive) this.state = AIState.CHASE
       }
     } else if (recoveringPilum) {
-      const events = this.animator.update(dt, cameraDistance)
+      const events = this.animator.update(dt, cameraDistance, inFrustum)
       animationAdvanced = true
       if (events.projectileRelease) {
         const origin = this._tmpRangedOrigin
@@ -3216,6 +4322,7 @@ export class NPC {
         const aimPoint = targetInfo
           ? this._getElevatedRangedAimPoint(targetInfo.position)
           : this.pendingPilumTarget
+        this.settlePose()
         origin.copy(this.bowGripPivot.getWorldPosition(origin))
         direction.copy(aimPoint).sub(origin).normalize()
         const accepted = onFireArrow(origin, direction, 'pilum')
@@ -3238,13 +4345,18 @@ export class NPC {
         this._updateChaseState(dt, player, allNPCs, nearbyNPCs, obstacles, skipBoidsAndObstacles, _collector, hostileNpcGrid, navigationWorld, targetInfo, playerBodyBaseOffset, previousMountSpeed, wasOrbiting)
         break
       case AIState.ATTACK:
-        animationAdvanced = this._updateAttackState(dt, player, nearbyNPCs, obstacles, onHitEntity, onFireArrow, skipBoidsAndObstacles, cameraDistance, _collector, hostileNpcGrid, navigationWorld, targetInfo, playerBodyBaseOffset)
+        animationAdvanced = this._updateAttackState(dt, player, nearbyNPCs, obstacles, onHitEntity, onFireArrow, skipBoidsAndObstacles, cameraDistance, _collector, hostileNpcGrid, navigationWorld, targetInfo, playerBodyBaseOffset, inFrustum)
         break
+      }
+      if (rt) {
+        if (rtBranch) chargeRuntimeState(rt, rtBranch, _collector)
+        else chargeRuntime(rt, 'stateMs', _collector)
       }
     }
 
     if (defensiveTargetOrder) this.tacticalOrder = defensiveTargetOrder
     if (missionOrder) this.tacticalOrder = missionOrder
+    if (battleOrder) this.tacticalOrder = battleOrder
     // Range/LoS/target loss can leave ATTACK before its movement branch runs.
     // Carry the bounded heading into acquisition without retaining a bow pose.
     if (wasOrbiting && this.state === AIState.CHASE && this.mount && !this._siegeTargetObstacle
@@ -3260,10 +4372,11 @@ export class NPC {
     // exactly once here for every non-combat frame (including death clips).
     if (!animationAdvanced) {
       if (import.meta.env.DEV && _collector) { var _tAnimIdle = performance.now() }
-      this.animator.update(dt, cameraDistance)
+      this.animator.update(dt, cameraDistance, inFrustum)
       if (import.meta.env.DEV && _collector) { _collector.endPhase('humanoidAnim', _tAnimIdle!) }
     }
 
+    if (rt) markRuntime(rt, _collector)
     if (this.isMounted && this.mount) {
       if (import.meta.env.DEV && _collector) { var _tMount = performance.now() }
       this.mount.finishControlledFrame(dt, obstacles, _collector)
@@ -3274,6 +4387,7 @@ export class NPC {
       this._updateFootPhysics(previousPosition, dt, obstacles)
       if (import.meta.env.DEV && _collector) { _collector.endPhase('footPhysics', _tFoot!) }
     }
+    if (rt) chargeRuntime(rt, 'physicsMs', _collector)
   }
 
   /**
@@ -3292,17 +4406,22 @@ export class NPC {
     _collector: NpcSubphaseCollector | null,
     hostileNpcGrid: SpatialGrid<NPC> | null,
     navigationWorld: NavigationWorld | null,
+    inFrustum: boolean = true,
   ): boolean {
     this.fallObstacles = obstacles
+    if (this.dead) this.corpseSupport.check(this.group.position, obstacles, this.pendingFall)
     if (this.pendingFall.active) {
+      this.setOffFrustumVisualSleep?.(false)
       this._updateRiderFall(dt, obstacles)
-      this.animator.update(dt, cameraDistance)
+      this.animator.update(dt, cameraDistance, inFrustum)
       return true
     }
     if (this.state === AIState.DEAD) {
+      this._sleepUnseenCorpse?.(cameraDistance, inFrustum)
       if (import.meta.env.DEV && _collector) { var _tDead = performance.now() }
-      const hidden = this.deathFade.update(this.group, dt)
-      if (!hidden) this.animator.update(dt, cameraDistance)
+      this.heldDrop.update(dt)
+      this.deathFade.update(this.group, dt)
+      if (this.rig.animation?.isDeathSettled?.() === false) this.animator.update(dt, cameraDistance, inFrustum)
       if (this.respawnEnabled) {
         this.respawnTimer -= dt
         if (this.respawnTimer <= 0) {
@@ -3319,7 +4438,9 @@ export class NPC {
       return true
     }
     if (this.duelUnarmed && this.duelHostile) {
-      this.updateUnarmedDuel(dt, player, obstacles, cameraDistance, onHitEntity, navigationWorld)
+      // A co-op duel aims the opponent at the nearest living partner (setMissionCombatTarget); else the player.
+      const partner = this.missionCombatTarget instanceof NPC && !this.missionCombatTarget.dead ? this.missionCombatTarget : null
+      this.updateUnarmedDuel(dt, partner ?? player, obstacles, cameraDistance, onHitEntity, navigationWorld)
       return true
     }
 
@@ -3329,8 +4450,11 @@ export class NPC {
       this.animator.setLocomotion(this.siegeTransportSpeed, false)
       this.velY = 0
       this.onGround = true
-      this.animator.update(dt, cameraDistance)
-      this.group.updateWorldMatrix(true, true)
+      this.animator.update(dt, cameraDistance, inFrustum)
+      // Ancestors and root only, like every other actor this frame. The rig itself is
+      // walked once by the scene's pre-render updateMatrixWorld; doing it here too was a
+      // second full skeleton walk per crew member per frame.
+      this.group.updateWorldMatrix(true, false)
       return true
     }
     if (this.siegeEvacuation) {
@@ -3340,11 +4464,12 @@ export class NPC {
       if (direction.length() < .45) this.siegeEvacuation = null
       else { this._faceDirection(direction.normalize()); this._moveByDirection(direction, 2, dt) }
       this._updateFootPhysics(previous, dt, obstacles)
-      this.animator.update(dt, cameraDistance)
+      this.animator.update(dt, cameraDistance, inFrustum)
       return true
     }
 
     if (this.mount?.flight && !this.mount.dead) {
+      this.setOffFrustumVisualSleep?.(false)
       this._updateEagleCombat(dt, player, allNPCs, nearbyNPCs, obstacles, onHitEntity, onFireArrow, cameraDistance, hostileNpcGrid)
       return true
     }
@@ -3360,7 +4485,6 @@ export class NPC {
     navigationWorld: NavigationWorld | null,
     targetInfo: NpcTargetInfo | null,
   ): void {
-    this.alertSprite.visible = false
     // Personal Attack holds its actual position when no hostile is available;
     // constructor patrol waypoints belong to Town/field NPCs, not the Player's party.
     const personalAttack = this.tacticalOrder === 'attack' && (this.combatOwnership === 'player-personal'
@@ -3377,7 +4501,6 @@ export class NPC {
         } else {
           this.state = AIState.ALERT
           this.alertTimer = 0.6
-          this.alertSprite.visible = true
         }
       }
     }
@@ -3390,7 +4513,6 @@ export class NPC {
     if (targetInfo) this._faceTarget(targetInfo.position)
 
     if (this.alertTimer <= 0) {
-      this.alertSprite.visible = false
       if (this.tacticalOrder === 'defend' || this.holdsRampartPosition) {
         this.state = targetInfo && this._isTargetInDefendRange(targetInfo.position, targetInfo.isPlayer ? playerBodyBaseOffset : 0) ? AIState.ATTACK : AIState.ALERT
         if (this.hasActiveRangedWeapon) this.attackTimer = 0
@@ -3416,7 +4538,6 @@ export class NPC {
     previousMountSpeed: number,
     wasOrbiting: boolean,
   ): void {
-    this.alertSprite.visible = false
     if (!this.hasActiveRangedWeapon) this.attackTimer = Math.max(0, this.attackTimer - dt)
     const eligibleCavalry = isEligibleMeleeCavalry(
       this.isMounted,
@@ -3441,7 +4562,8 @@ export class NPC {
         const speed = this.mount ? this.mount.baseSpeed : CHASE_SPEED
         const moveDir = this._tmpMoveDir.set(Math.sin(currentYaw), 0, Math.cos(currentYaw))
         const endpoint = this._tmpFaceDir.copy(this.combatPosition).addScaledVector(moveDir, speed * (dt + 0.15))
-        if (!findBlockingObstacleAlongPath(this.combatPosition, endpoint, this._movementObstacleRadius(), this._movementObstacleHeight(), 0, obstacles)) {
+        if (!this._chargeLeavesWallWalk(endpoint)
+          && !findBlockingObstacleAlongPath(this.combatPosition, endpoint, this._movementObstacleRadius(), this._movementObstacleHeight(), 0, obstacles)) {
           this._moveByDirection(
             moveDir,
             speed,
@@ -3481,19 +4603,23 @@ export class NPC {
 
     // Ranged fast path: if the current target is already shootable, attack
     // immediately and skip blocker/pathfinding work for this CHASE frame.
+    let evaluatedChaseBlocker: ObstacleData | null | undefined
     if (this.hasActiveRangedWeapon) {
       const maxRange = this.maxRangedAttackDistance
-      if (
-        distSq <= maxRange * maxRange
-        && distSq >= RANGED_ATTACK_MIN * RANGED_ATTACK_MIN
-        && this._findRangedTrajectoryBlocker(targetInfo.position, obstacles) === null
-      ) {
-        this._clearObstacleDetour()
-        this._clearNavigationPath()
-        this._clearSiegeFallback()
-        this.state = AIState.ATTACK
-        this.attackTimer = 0
-        return
+      if (distSq <= maxRange * maxRange && distSq >= RANGED_ATTACK_MIN * RANGED_ATTACK_MIN) {
+        const chaseTargetObj = targetInfo.isPlayer ? player : targetInfo.npc ?? null
+        evaluatedChaseBlocker = this._chaseBlockerReuse.getOrCompute(
+          this._sightClock, chaseTargetObj, this.combatPosition, targetInfo.position, obstacles,
+          () => this._findRangedTrajectoryBlocker(targetInfo.position, obstacles),
+        )
+        if (evaluatedChaseBlocker === null) {
+          this._clearObstacleDetour()
+          this._clearNavigationPath()
+          this._clearSiegeFallback()
+          this.state = AIState.ATTACK
+          this.attackTimer = 0
+          return
+        }
       }
     }
 
@@ -3502,6 +4628,9 @@ export class NPC {
     const npcLayer = layeredNav ? layeredNav.getNavLayer(this.combatPosition) : 'ground'
     const targetLayer = layeredNav ? layeredNav.getNavLayer(targetInfo.position) : 'ground'
     const isCrossLayer = layeredNav ? (npcLayer !== targetLayer) : false
+    const rtNav = import.meta.env.DEV ? actorRuntimeProbe : null
+    const rtNavStart = rtNav ? performance.now() : 0
+    const rtNavCovered = rtNav ? _collector?.coveredMs ?? 0 : 0
     const chaseNavigation = this._resolveChaseNavigation({
       position: this.combatPosition, goal: targetInfo.position, world: navigationWorld, outpost: layeredNav ?? null,
       currentLayer: npcLayer, targetLayer, differentLayer: isCrossLayer,
@@ -3513,15 +4642,23 @@ export class NPC {
       sectorId: this.townSiegeGateId, actorId: this.combatantId,
       skipGroundNavigation: skipBoidsAndObstacles,
     }, obstacles)
+    if (rtNav) chargeRuntimeSpan(rtNav, 'chaseNavMs', rtNavStart, rtNavCovered, _collector)
     const layeredStep = chaseNavigation.step
     let navigationRoute = chaseNavigation.route
-    this.layeredCombatMovement = Boolean(layeredStep?.confirmedLayeredStep)
+    this.layeredCombatMovement = layeredStepSuppressesCharge(Boolean(layeredStep?.confirmedLayeredStep), this._sharesWallWalk(targetInfo.position))
 
     // A normal walkable route always wins over obstacle combat.
     if (navigationRoute !== 'unreachable') {
       this._clearSiegeFallback()
     }
     const pursuitGate = this._readyPursuitGate(layeredStep, obstacles)
+    // Someone to fight right here beats breaking a structure toward a target that cannot be reached.
+    if (navigationRoute === 'unreachable' && !pursuitGate && !this.hasSiegeObstacle && !this.hasActiveRangedWeapon
+      && this._trySwitchToAdjacentReachableTarget(player, allNPCs, hostileNpcGrid, obstacles,
+        targetInfo.isPlayer ? player : targetInfo.npc ?? null)) {
+      this.state = AIState.CHASE
+      return
+    }
     let siegeObstacle = pursuitGate ?? (navigationRoute === 'unreachable'
       ? (this._getActiveSiegeObstacle(targetInfo.position, obstacles)
          ?? (layeredNav && isCrossLayer ? this._getActiveSiegeObstacle(this._tmpNavigationTarget, obstacles) : null))
@@ -3588,7 +4725,12 @@ export class NPC {
       moveDir.copy(movementTarget).sub(this.combatPosition)
     } else if (this.hasActiveRangedWeapon) {
       if (dist <= this.maxRangedAttackDistance && dist >= RANGED_ATTACK_MIN) {
-        const rangedBlocker = this._findRangedTrajectoryBlocker(targetInfo.position, obstacles)
+        const rangedBlocker = evaluatedChaseBlocker !== undefined
+          ? evaluatedChaseBlocker
+          : this._chaseBlockerReuse.getOrCompute(
+            this._sightClock, targetInfo.isPlayer ? player : targetInfo.npc ?? null, this.combatPosition, targetInfo.position, obstacles,
+            () => this._findRangedTrajectoryBlocker(targetInfo.position, obstacles),
+          )
         if (rangedBlocker === null) {
           // Enemy first: if the current human is actually shootable, never
           // spend an arrow on a wall/tree instead.
@@ -3601,14 +4743,30 @@ export class NPC {
 
         // Current human is blocked. Prefer another visible human before any
         // structure becomes a fallback target.
-        if (
-          this._trySwitchToVisibleRangedTarget(
+        let switchedToVisible = false
+        if (--this._chaseRangedScanFrames <= 0) {
+          // The worker has him in its snapshot but not yet this target: its answer is a frame away.
+          if (this._precomputedSepReady && !this._precomputedVisibleRangedReady
+            && this._chaseRangedScanWaits < NPC_RANGED_SCAN_MAX_WAITS) {
+            this._chaseRangedScanWaits++
+            this._chaseRangedScanFrames = 0
+            return
+          }
+          this._chaseRangedScanWaits = 0
+          if (!this._chaseRangedScanStaggered) {
+            this._chaseRangedScanStaggered = true
+            this._chaseRangedScanFrames = 1 + Math.floor(this._initialStaggerPhase * NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES)
+          } else {
+            this._chaseRangedScanFrames = NPC_RANGED_VISIBLE_TARGET_HOLD_FRAMES
+          }
+          switchedToVisible = this._trySwitchToVisibleRangedTarget(
             player,
             allNPCs,
             hostileNpcGrid,
             obstacles,
           )
-        ) {
+        }
+        if (switchedToVisible) {
           this.state = AIState.CHASE
           return
         }
@@ -3685,25 +4843,37 @@ export class NPC {
       }
 
       if (import.meta.env.DEV && _collector) { var _tSep = performance.now() }
-      this._tmpSep.set(0, 0, 0)
-      let sepCount = 0
-      for (const other of nearbyNPCs) {
-        if (other === this || other.dead) continue
-        // The physical body solver keeps combatants apart. Boids must not
-        // repel the chosen melee opponent before our weapon can reach them.
-        if (!this.hasActiveRangedWeapon && other === targetInfo.npc) continue
-        const d = this.group.position.distanceTo(other.position)
-        if (d < NPC_SEPARATION_RADIUS) {
-          this._tmpPush.copy(this.group.position).sub(other.position)
-          this._tmpPush.y = 0
-          this._tmpSep.add(this._tmpPush.normalize().multiplyScalar(1.5 / Math.max(0.1, d)))
-          sepCount++
+      if (this._precomputedSepReady) {
+        if (this._precomputedSepX !== 0 || this._precomputedSepZ !== 0) {
+          this._tmpSep.set(this._precomputedSepX, 0, this._precomputedSepZ)
+          const onTownRamp = Boolean(layeredStep?.confirmedLayeredStep && navigationWorld?.townNav?.rampAt(this.combatPosition))
+          applyTownRampSeparation(moveDir, this._tmpSep, onTownRamp)
         }
-      }
-      if (sepCount > 0) {
-        this._tmpSep.divideScalar(sepCount)
-        const onTownRamp = Boolean(layeredStep?.confirmedLayeredStep && navigationWorld?.townNav?.rampAt(this.combatPosition))
-        applyTownRampSeparation(moveDir, this._tmpSep, onTownRamp)
+      } else {
+        this._tmpSep.set(0, 0, 0)
+        let sepCount = 0
+        const sepRadiusSq = NPC_SEPARATION_RADIUS * NPC_SEPARATION_RADIUS
+        for (const other of nearbyNPCs) {
+          if (other === this || other.dead) continue
+          // The physical body solver keeps combatants apart. Boids must not
+          // repel the chosen melee opponent before our weapon can reach them.
+          if (!this.hasActiveRangedWeapon && other === targetInfo.npc) continue
+          const dx = this.group.position.x - other.position.x
+          const dy = this.group.position.y - other.position.y
+          const dz = this.group.position.z - other.position.z
+          const dSq = dx * dx + dy * dy + dz * dz
+          if (dSq < sepRadiusSq) {
+            const d = Math.sqrt(dSq)
+            this._tmpPush.set(dx, 0, dz)
+            this._tmpSep.add(this._tmpPush.normalize().multiplyScalar(1.5 / Math.max(0.1, d)))
+            sepCount++
+          }
+        }
+        if (sepCount > 0) {
+          this._tmpSep.divideScalar(sepCount)
+          const onTownRamp = Boolean(layeredStep?.confirmedLayeredStep && navigationWorld?.townNav?.rampAt(this.combatPosition))
+          applyTownRampSeparation(moveDir, this._tmpSep, onTownRamp)
+        }
       }
       if (import.meta.env.DEV && _collector) { _collector.endPhase('separation', _tSep!) }
 
@@ -3826,6 +4996,7 @@ export class NPC {
     navigationWorld: NavigationWorld | null,
     targetInfo: NpcTargetInfo | null,
     playerBodyBaseOffset: number,
+    inFrustum: boolean = true,
   ): boolean {
     let animationAdvanced = false
     const eligibleCharge = !this.layeredCombatMovement && isEligibleMeleeCavalry(
@@ -3858,7 +5029,11 @@ export class NPC {
       return animationAdvanced
     }
 
-    let siegeObstacle: ObstacleData | null = this.holdsRampartFirePosition ? this.rampartThreat : null
+    let siegeObstacle: ObstacleData | null = this.holdsRampartFirePosition && this.hasActiveRangedWeapon ? this.rampartThreat : null
+    const rtAtk = import.meta.env.DEV ? actorRuntimeProbe : null
+    let rtAtkStart = rtAtk ? performance.now() : 0
+    let rtAtkCovered = rtAtk ? _collector?.coveredMs ?? 0 : 0
+    const rtPreStart = rtAtkStart, rtPreCovered = rtAtkCovered
     if (!siegeObstacle && this._siegeTargetObstacle) {
       const navigationRoute = this.hasSiegeObstacle ? 'unreachable' : !skipBoidsAndObstacles
         ? this._resolveNavigationMoveTarget(
@@ -3869,7 +5044,9 @@ export class NPC {
         : 'unreachable'
       if (navigationRoute === 'unreachable') {
         siegeObstacle = this._getActiveSiegeObstacle(targetInfo.position, obstacles)
-      } else {
+      }
+      if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackSiegeNavMs', rtAtkStart, rtAtkCovered, _collector)
+      if (navigationRoute !== 'unreachable') {
         // Another unit may have opened a route while this NPC was attacking.
         // Stop hitting the obstacle and return to chase/path following.
         this._clearSiegeFallback()
@@ -3912,16 +5089,27 @@ export class NPC {
     }
 
     // A human that becomes blocked again is no longer a viable shot.
-    if (
-      !siegeObstacle
+    if (rtAtk) { rtAtkStart = performance.now(); rtAtkCovered = _collector?.coveredMs ?? 0 }
+    const attackTargetObj = targetInfo.isPlayer ? player : targetInfo.npc ?? null
+    const rangedSightBlocked = !siegeObstacle
       && this.hasActiveRangedWeapon
-      && this._findRangedTrajectoryBlocker(targetInfo.position, obstacles) !== null
-    ) {
+      && !this._attackSight.isClear(
+        this._sightClock,
+        attackTargetObj,
+        this.combatPosition,
+        targetInfo.position,
+        obstacles,
+        () => this._isTargetTrajectoryClear(attackTargetObj, targetInfo.position, obstacles),
+        this._sightReuseScale,
+      )
+    if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackSightMs', rtAtkStart, rtAtkCovered, _collector)
+    if (rangedSightBlocked) {
       this.animator.cancel()
       this.state = AIState.CHASE
       return animationAdvanced
     }
 
+    if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackPreMs', rtPreStart, rtPreCovered, _collector)
     if (import.meta.env.DEV && _collector) { var _tFaceAtk = performance.now() }
     // Keep attacking at full weapon range; start circling only inside 90%.
     // At 90–100% the mounted bow continues a forward approach while shooting.
@@ -3985,9 +5173,9 @@ export class NPC {
     if (import.meta.env.DEV && _collector) { var _tCombat = performance.now() }
     if (this.hasActiveRangedWeapon) {
       const rangedKind = this.rangedCombatKind ?? 'bow'
-      const cooldown = getRangedCooldown(rangedKind) / (getHeroCombatModifiers(this.combatProfileId)?.attackSpeedMultiplier ?? 1)
+      const cooldown = this._rangedCooldown
       const isBow = rangedKind === 'bow'
-      const windup = isBow ? 0.04 : (this.rig.animation?.getDuration('pilumThrow') ?? 0.45)
+      const windup = isBow ? BOW_RELEASE_WINDUP : (this.rig.animation?.getDuration('pilumThrow') ?? 0.45)
 
       this.attackTimer += dt
       const progress = Math.min(1, this.attackTimer / cooldown)
@@ -3997,7 +5185,7 @@ export class NPC {
         if (!this.animator.busy) {
           this.bowArrowReleased = false
           // Unless the release starts below, animator.update(dt) directly follows and evaluates the draw.
-          this.animator.poseBow(progress, Math.min(1, this.attackTimer / 0.18), releasing ? undefined : { dt, cameraDistance })
+          this.animator.poseBow(progress, Math.min(1, this.attackTimer / 0.18), releasing ? undefined : { dt, cameraDistance, inFrustum })
         }
         if (releasing && this.animator.currentAction === 'bowAim') {
           // A moving rider can fire forward, to either side, or behind.
@@ -4013,9 +5201,10 @@ export class NPC {
 
       if (import.meta.env.DEV && _collector) { _collector.endPhase('combatLogic', _tCombat!) }
       if (import.meta.env.DEV && _collector) { var _tAnimAtk = performance.now() }
-      const rangedEvents = this.animator.update(dt, cameraDistance)
+      const rangedEvents = this.animator.update(dt, cameraDistance, inFrustum)
       if (import.meta.env.DEV && _collector) { _collector.endPhase('humanoidAnim', _tAnimAtk!) }
-      if (isBow) this._updateBowVisual(progress, attackTargetPosition)
+      if (rtAtk) { rtAtkStart = performance.now(); rtAtkCovered = _collector?.coveredMs ?? 0 }
+      if (isBow && !this.offFrustumVisualSleep) this._updateBowVisual(progress, attackTargetPosition)
       animationAdvanced = true
       const shouldFire = rangedEvents.projectileRelease
       if (shouldFire) {
@@ -4023,6 +5212,7 @@ export class NPC {
         const dir = this._tmpRangedDirection
         const aimPoint = this._getElevatedRangedAimPoint(attackTargetPosition)
         if (isBow && this.bowVisual) {
+          if (this.offFrustumVisualSleep) this._updateBowVisual(progress, attackTargetPosition)
           this.bowVisual.writeLaunch(origin, dir, aimPoint)
         } else {
           origin.copy(this.bowGripPivot.getWorldPosition(origin))
@@ -4032,6 +5222,7 @@ export class NPC {
         // imperfect imported bow-pose contacts. The actual ballistic aim,
         // range and line-of-sight checks still own legitimate fire validity.
         const accepted = onFireArrow(origin, dir, isBow ? 'arrow' : 'pilum')
+        if (accepted !== false) targetInfo?.npc?.warnIncomingProjectile(origin.distanceTo(aimPoint) / this.rangedProjectileSpeed)
         this.arrows = projectileAmmoAfterLaunch(this.arrows, accepted)
         this.bowVisual?.hideArrow()
         this.attackTimer = 0
@@ -4042,6 +5233,7 @@ export class NPC {
         if (this.arrows === 0) this._switchToMelee()
         this.state = AIState.CHASE
       }
+      if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackRangedPostMs', rtAtkStart, rtAtkCovered, _collector)
     } else {
       // A target can leave physical reach during recovery. Recheck before
       // starting the next swing rather than attacking at the old data range.
@@ -4057,8 +5249,15 @@ export class NPC {
         this.hasActiveShield,
       )
       if (!this.animator.busy && this.attackTimer <= 0) {
-        this.animator.start(this._meleeAction(), meleeActionTimeScale(this._meleeAction(), WEAPONS[this.meleeWeaponId ?? ''], heroMeleeAttackSpeed(this.combatProfileId)))
-        this.attackHitProcessed = false
+        const frontRowShield = !siegeObstacle && !eligibleCharge && this._isFormationFrontShield
+        if (frontRowShield && this.formationBashNext && this._tryFormationShieldBash(player, targetInfo, onHitEntity)) {
+          this.formationBashNext = false
+        } else {
+          // A front-row shield bearer alternates: the swing after a bash, a bash after the swing.
+          this.formationBashNext = frontRowShield
+          this.animator.start(this._meleeAction(), meleeActionTimeScale(this._meleeAction(), WEAPONS[this.meleeWeaponId ?? ''], heroMeleeAttackSpeed(this.combatProfileId)))
+          this.attackHitProcessed = false
+        }
       }
 
       if (eligibleCharge && !siegeObstacle) {
@@ -4066,7 +5265,7 @@ export class NPC {
         const chargeDir = this._tmpMoveDir.set(Math.sin(currentYaw), 0, Math.cos(currentYaw))
         const speed = this.mount ? this.mount.baseSpeed : CHASE_SPEED
         const endpoint = this._tmpFaceDir.copy(this.combatPosition).addScaledVector(chargeDir, speed * (dt + 0.15))
-        if (!findBlockingObstacleAlongPath(this.combatPosition, endpoint, this._movementObstacleRadius(), this._movementObstacleHeight(), 0, obstacles)) {
+        if (!this._chargeLeavesWallWalk(endpoint) && !findBlockingObstacleAlongPath(this.combatPosition, endpoint, this._movementObstacleRadius(), this._movementObstacleHeight(), 0, obstacles)) {
           this._moveByDirection(
             chargeDir,
             speed,
@@ -4075,7 +5274,7 @@ export class NPC {
           )
           if (this.isMounted) {
             this._syncToMount(_collector)
-            this.group.updateMatrixWorld(true)
+            this.group.updateWorldMatrix(false, false)
           }
         }
       }
@@ -4084,19 +5283,22 @@ export class NPC {
       if (import.meta.env.DEV && _collector) { _collector.endPhase('combatLogic', _tCombat!) }
       if (import.meta.env.DEV && _collector) { var _tAnimMelee = performance.now() }
       const attackSpeed = heroMeleeAttackSpeed(this.combatProfileId)
-      this.weaponSweep.capture(this.getWeaponGripPosition(this.sweepGrip), this.getWeaponTipPosition())
-      const meleeEvents = this.animator.update(
-        dt * berserker.meleeAttackRateMultiplier,
-        cameraDistance,
-      )
+      // Only the steps that can still land this swing measure the blade.
+      const swingDt = dt * berserker.meleeAttackRateMultiplier
+      const sweeps = !this.attackHitProcessed && this.animator.mayHitWithin(swingDt)
+      if (sweeps) this.weaponSweep.capture(this.getWeaponGripPosition(this.sweepGrip), this.getWeaponTipPosition())
+      const meleeEvents = this.animator.update(swingDt, cameraDistance, inFrustum, sweeps)
       if (import.meta.env.DEV && _collector) { _collector.endPhase('humanoidAnim', _tAnimMelee!) }
       animationAdvanced = true
 
-      this.weaponSweep.capture(this.getWeaponGripPosition(this.sweepGrip), this.getWeaponTipPosition())
+      if (rtAtk) { rtAtkStart = performance.now(); rtAtkCovered = _collector?.coveredMs ?? 0 }
+      if (sweeps) this.weaponSweep.capture(this.getWeaponGripPosition(this.sweepGrip), this.getWeaponTipPosition())
       if ((meleeEvents.hitActiveStarted || this.animator.meleeHitActive) && !this.attackHitProcessed) {
         if (siegeObstacle) {
           if (this._isObstacleInMeleeRange(siegeObstacle, 0.4)) {
             this.attackHitProcessed = true
+            const rtDmgStart = rtAtk ? performance.now() : 0
+            const rtDmgCovered = rtAtk ? _collector?.coveredMs ?? 0 : 0
             const finalDamage = applyHeroMeleeDamage(
               Math.round(this.meleeDamage * berserker.meleeDamageMultiplier),
               this.combatProfileId,
@@ -4107,6 +5309,7 @@ export class NPC {
               weaponId: this.meleeWeaponId ?? undefined,
               emit: this.combatEventSink,
             })
+            if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackObstacleDamageMs', rtDmgStart, rtDmgCovered, _collector)
             if (result.destroyed) {
               this._clearSiegeFallback()
               this.state = AIState.CHASE
@@ -4231,6 +5434,7 @@ export class NPC {
         }
       }
 
+      if (rtAtk) chargeRuntimeSpan(rtAtk, 'attackMeleeHitMs', rtAtkStart, rtAtkCovered, _collector)
       if (meleeEvents.actionCompleted) {
         this.attackTimer = AI_ATTACK_GAP / (berserker.meleeAttackRateMultiplier * attackSpeed)
         this.pendingLanceChargeSpeed = 0
@@ -4493,9 +5697,10 @@ export class NPC {
     }
     for (const contact of mount.traceEagleAttack(this.eagleTargets, mounts, obstacles)) {
       Object.assign(this.weaponSweep.contact, contact)
-      if (contact.target === player) onHitEntity(XONGKORO.attackDamage, true)
-      else if (contact.target instanceof NPC) onHitEntity(XONGKORO.attackDamage, false, contact.target)
-      else if (contact.mount) damageMount(contact.mount, XONGKORO.attackDamage,
+      const talonDamage = Math.round(XONGKORO.attackDamage * this.personalMountedImpactMultiplier())
+      if (contact.target === player) onHitEntity(talonDamage, true)
+      else if (contact.target instanceof NPC) onHitEntity(talonDamage, false, contact.target)
+      else if (contact.mount) damageMount(contact.mount, talonDamage,
         { source: createNpcCombatActorRef(this), method: 'melee', attackSource: 'xongkoro', contact, emit: this.combatEventSink })
     }
   }
@@ -4503,6 +5708,7 @@ export class NPC {
   /** Shared by combat and peaceful travel, including a rider walking home after losing its Horse. */
   private _updateFootPhysics(previousPosition: THREE.Vector3, dt: number, obstacles: ObstacleData[]): void {
     this.group.rotation.x = 0
+    clampToPlayableWorld(this.group.position, this.playableWorldBound)
     const terrainY = getTerrainHeight(this.group.position.x, this.group.position.z)
     this.velY += -22 * dt
     this.group.position.y += this.velY * dt
@@ -4511,10 +5717,10 @@ export class NPC {
       this.velY = 0
       this.onGround = true
     } else this.onGround = false
-    const collision = resolveObstacleCollision(this.group.position, previousPosition, this.velY, this.onGround, .5, 2.3, 0, obstacles, { walkSurfaces: true })
+    const collision = resolveObstacleCollision(this.group.position, previousPosition, this.velY, this.onGround, .5, 2.3, 0, obstacles,
+      { walkSurfaces: true, worldBound: this.playableWorldBound })
     this.velY = collision.velocityY
     this.onGround = collision.onGround
-    clampToPlayableWorld(this.group.position, this.playableWorldBound)
   }
 
   private _beginEncounterReturn(): void {
@@ -4628,7 +5834,6 @@ export class NPC {
       layeredNav.clampMountedFollow(target.position, this.followSmoothedLeaderPosition, this.followSlotIndex, this.followTarget ?? this.followSmoothedLeaderPosition)
     }
     if (this.tacticalOrder === 'follow' && !this.mount?.isFlyingMount) navigationWorld?.townNav?.clampFollow(target.position, this.followSmoothedLeaderPosition, this.followSlotIndex, this.isMounted)
-    this.alertSprite.visible = false
     const moveDir = this._tmpMoveDir.copy(target.position).sub(this.combatPosition)
     moveDir.y = 0
     const distance = moveDir.length()
@@ -4644,7 +5849,10 @@ export class NPC {
       || Boolean(navigationWorld?.townNav && navigationWorld.townNav.isElevated(this.combatPosition) !== navigationWorld.townNav.isElevated(target.position))
       || navigationWorld?.townNav?.watchtower?.sameLevel(this.combatPosition, target.position) === false
 
-    if (distance <= arrivalDistance && !isDifferentLayer) {
+    // A soldier in a marching battle formation never "arrives": he keeps pace with his seat.
+    const seatVelocity = this.battleFormation?.velocity
+    const marching = Boolean(seatVelocity && seatVelocity.x ** 2 + seatVelocity.z ** 2 > BATTLE_SEAT_MARCHING_SQ)
+    if (distance <= arrivalDistance && !isDifferentLayer && !marching) {
       this._friendlyBypass.clear()
       target.reached = true
       if (target.arrivalOrder === 'defend') {
@@ -4663,6 +5871,8 @@ export class NPC {
 
     let navigationRoute: NavigationRouteKind = 'direct'
     let navigationGoal = target.position
+    /** Speed the velocity-matching step asks for (direct route of a marching seat only). */
+    let marchSpeed = 0
 
     const layeredStep = this._layeredNavigationRoute.resolve({
       position: this.combatPosition, goal: target.position, world: navigationWorld, outpost: layeredNav ?? null,
@@ -4722,7 +5932,7 @@ export class NPC {
           )
         }
       }
-    } else if (!skipBoidsAndObstacles) {
+    } else if (!skipBoidsAndObstacles && this.battleFormation?.kind !== 'wedge') {
       navigationRoute = this._resolveNavigationMoveTarget(target.position, obstacles, navigationWorld)
     }
     if (isConfirmedLayeredStep) {
@@ -4732,7 +5942,14 @@ export class NPC {
       moveDir.copy(this._tmpNavigationTarget).sub(this.combatPosition).setY(0).normalize()
       this._clearObstacleDetour()
     } else if (navigationRoute === 'direct') {
-      moveDir.copy(navigationGoal).sub(this.combatPosition).setY(0).normalize()
+      if (marching && seatVelocity) {
+        // Match the seat's motion and close the remaining gap gently (formation slot steering).
+        moveDir.set(seatVelocity.x + (target.position.x - this.combatPosition.x) * BATTLE_SEAT_GAIN, 0,
+          seatVelocity.z + (target.position.z - this.combatPosition.z) * BATTLE_SEAT_GAIN)
+        marchSpeed = moveDir.length()
+      } else {
+        moveDir.copy(navigationGoal).sub(this.combatPosition).setY(0).normalize()
+      }
       this._clearObstacleDetour()
     } else if (navigationRoute === 'pending') {
       moveDir.set(0, 0, 0)
@@ -4751,20 +5968,29 @@ export class NPC {
       this._clearObstacleDetour()
     }
 
+    // Battle-formation mates own fixed seats a pace apart: they neither steer around nor repel
+    // each other (the body solver still keeps them from overlapping), so ranks fill without jams.
+    const formationSeat = this.battleFormation?.commandId
     let bypassing = false
-    if (!skipBoidsAndObstacles && !isConfirmedLayeredStep && !isDifferentLayer && moveDir.lengthSq() > .0001) {
+    if (!skipBoidsAndObstacles && !isConfirmedLayeredStep && !isDifferentLayer && moveDir.lengthSq() > .0001
+      && formationSeat === undefined) {
       bypassing = this._steerFriendlyGroundBypass(dt, target.position, moveDir, nearbyNPCs, obstacles)
     } else this._friendlyBypass.clear()
 
     if (!skipBoidsAndObstacles && moveDir.lengthSq() > 0.0001) {
       this._tmpSep.set(0, 0, 0)
       let sepCount = 0
+      const sepRadiusSq = NPC_SEPARATION_RADIUS * NPC_SEPARATION_RADIUS
       for (const other of nearbyNPCs) {
         if (other === this || other.dead) continue
-        const separationDistance = this.combatPosition.distanceTo(other.combatPosition)
-        if (separationDistance < NPC_SEPARATION_RADIUS) {
-          this._tmpPush.copy(this.group.position).sub(other.position)
-          this._tmpPush.y = 0
+        if (formationSeat !== undefined && other.battleFormation?.commandId === formationSeat) continue
+        const dx = this.combatPosition.x - other.combatPosition.x
+        const dy = this.combatPosition.y - other.combatPosition.y
+        const dz = this.combatPosition.z - other.combatPosition.z
+        const dSq = dx * dx + dy * dy + dz * dz
+        if (dSq < sepRadiusSq) {
+          const separationDistance = Math.sqrt(dSq)
+          this._tmpPush.set(this.group.position.x - other.position.x, 0, this.group.position.z - other.position.z)
           this._tmpSep.add(this._tmpPush.normalize().multiplyScalar(1.5 / Math.max(0.1, separationDistance)))
           sepCount++
         }
@@ -4805,14 +6031,17 @@ export class NPC {
 
     // Face the travel direction while moving so directional movement does not
     // classify a distant slot behind the final formation facing as backward.
-    this._faceDirection(moveDir)
+    // A marching battle formation keeps its soldiers square to the front and turns them smoothly.
+    if (marching) this._turnToward(distance < 2 && !this.mount ? target.facing : moveDir, dt)
+    else this._faceDirection(moveDir)
     const followCatchUp = this.tacticalOrder === 'follow' && distance > FOLLOW_THRESHOLDS.runDistance
     const followSprint = this.tacticalOrder === 'follow' && distance > FOLLOW_THRESHOLDS.regroupDistance
-    const baseSpeed = this.mount
+    const limitSpeed = this.mount
       ? Math.min(this.mount.baseSpeed, target.speedLimit ?? Infinity)
       : target.speedLimit ?? FORMATION_MOVE_SPEED
+    const baseSpeed = marchSpeed > 0 ? Math.min(limitSpeed, marchSpeed) : limitSpeed
     this._moveByDirection(moveDir, followCatchUp ? baseSpeed * 1.15 : baseSpeed, dt,
-      followSprint || this.missionMovement, layeredStep?.tower
+      followSprint || this.missionMovement, marching ? Infinity : layeredStep?.tower
         ? Math.hypot(this._tmpNavigationTarget.x - this.combatPosition.x, this._tmpNavigationTarget.z - this.combatPosition.z) : distance)
     if (layeredNav && isStairLayer(npcLayer)) {
       const stair = layeredNav.getStair(layerSide(npcLayer)!)
@@ -4930,13 +6159,17 @@ export class NPC {
       this.chargeSprintLatched = false
     }
     this.isSprinting = this.chargeSprintLatched && this.stamina > 0
-    const sprintMultiplier = this.isSprinting ? SPRINT_MULTIPLIER : 1
+    const sprintMultiplier = this.isSprinting ? SPRINT_MULTIPLIER * (this.wedgeChargeActive ? WEDGE_CHARGE_SPRINT_MULTIPLIER : 1) : 1
     const desiredSpeed = baseSpeed * multiplier * berserker.moveSpeedMultiplier * sprintMultiplier * (getHeroCombatModifiers(this.combatProfileId)?.moveSpeedMultiplier ?? 1)
+      * activeWeather().moveSpeedMultiplier
     // A fast return must stop at its slot rather than stepping over it and
     // reversing forever; normal chase retains its existing unrestricted step.
     const effectiveSpeed = dt > 0 ? Math.min(desiredSpeed, maxDistance / dt) : desiredSpeed
 
     this.visualMovementSpeed = Math.max(this.visualMovementSpeed, effectiveSpeed)
+    this._lastControlledDirX = direction.x
+    this._lastControlledDirZ = direction.z
+    this._lastControlledSpeed = effectiveSpeed
     if (this.mount) {
       this.mount.addControlledMovement(direction, effectiveSpeed, dt)
     } else {
@@ -4946,7 +6179,7 @@ export class NPC {
 
   private _updateMovementStamina(dt: number): void {
     this.stamina = this.isSprinting
-      ? Math.max(0, this.stamina - STAMINA_DRAIN * dt)
+      ? Math.max(0, this.stamina - STAMINA_DRAIN * (this.wedgeChargeActive ? WEDGE_CHARGE_STAMINA_MULTIPLIER : 1) * dt)
       : Math.min(MAX_STAMINA, this.stamina + STAMINA_REGEN * dt)
   }
 
@@ -4976,10 +6209,18 @@ export class NPC {
     if (import.meta.env.DEV && collector) { collector.endPhase('mountRiderTransform', _tRiderTransform!) }
   }
 
+  /** Re-syncs rider position/orientation after mount collision separation. */
+  syncMountedPositionAfterCollision(): void {
+    if (!this.isMounted || !this.mount || this.dead || this.mount.dead || this.mount.isFlyingMount) return
+    this.mount.getRiderPelvisSeatWorld(this.group.position)
+    this.group.rotation.x = this.mount.ridePitch
+    this.group.rotation.y = this.mount.group.rotation.y
+  }
+
   /** Run after the mount animation, before render; keeps the contact on this frame's seat. */
   /** `publish = false` only when the renderer refreshes the scene immediately afterwards. */
   fitMountedSeat(publish = true): void {
-    if (!this.mount || this.dead) return
+    if (this.offFrustumVisualSleep || !this.mount || this.dead || this.mount.isVisualSleeping) return
     this.mount.corgiVisual?.fitRider(this.characterVisualGroup)
     this.mount.catVisual?.fitRider(this.characterVisualGroup, publish)
     this.mount.snowLeopardVisual?.fitRider(this.characterVisualGroup, publish)
@@ -4997,6 +6238,18 @@ export class NPC {
     if (dir.lengthSq() > 0.001) {
       this._faceDirection(dir)
     }
+  }
+
+  /** Turn toward `direction` at a bounded rate (riders turn slower than men on foot). */
+  private _turnToward(direction: THREE.Vector3, dt: number): void {
+    if (direction.x * direction.x + direction.z * direction.z < 1e-6) return
+    const current = this.mount ? this.mount.group.rotation.y : this.group.rotation.y
+    const desired = Math.atan2(direction.x, direction.z)
+    const delta = Math.atan2(Math.sin(desired - current), Math.cos(desired - current))
+    const step = (this.mount ? BATTLE_RIDER_TURN_RATE : BATTLE_FOOT_TURN_RATE) * dt
+    const yaw = current + Math.max(-step, Math.min(step, delta))
+    this.group.rotation.y = yaw
+    if (this.mount) this.mount.group.rotation.y = yaw
   }
 
   private _faceDirection(direction: THREE.Vector3): void {
@@ -5022,6 +6275,31 @@ export class NPC {
     if (!nav) return true
     return hasOutpostMeleeConnection(nav, this.combatPosition, targetPos, targetBodyBaseOffset,
       this._movementObstacleHeight(), this.fallObstacles, this._meleeTargetSupportPosition)
+  }
+
+  /** Rider and target share one continuous wall walk: no ramp, stair or tower level between them. */
+  private _sharesWallWalk(targetPos: THREE.Vector3): boolean {
+    const world = this._activeNavigationWorld
+    const town = world?.townNav
+    if (town) {
+      return town.isElevated(this.combatPosition) && town.isElevated(targetPos)
+        && !town.rampAt(this.combatPosition) && !town.rampAt(targetPos)
+        && town.watchtower?.sameLevel(this.combatPosition, targetPos) !== false
+    }
+    const outpost = world?.outpostNav
+    if (!outpost) return false
+    const layer = outpost.getNavLayer(this.combatPosition)
+    return isRampartLayer(layer) && outpost.getNavLayer(targetPos) === layer
+  }
+
+  /** A straight ride-through on a wall walk must not carry the rider off it
+   * (e.g. through a ramp opening in the inner rail); the next frame re-steers. */
+  private _chargeLeavesWallWalk(endpoint: THREE.Vector3): boolean {
+    const world = this._activeNavigationWorld
+    const town = world?.townNav
+    if (town) return town.isElevated(this.combatPosition) && !town.isElevated(endpoint)
+    const outpost = world?.outpostNav
+    return Boolean(outpost && isRampartLayer(outpost.getNavLayer(this.combatPosition)) && !isRampartLayer(outpost.getNavLayer(endpoint)))
   }
 
   private _isRampartMeleeThreat(targetPos: THREE.Vector3, targetBodyBaseOffset = 0): boolean {
@@ -5076,7 +6354,15 @@ export class NPC {
 
   private _isTargetInMeleeApproachRange(targetPos: THREE.Vector3, targetBodyBaseOffset = 0): boolean {
     return this._isTargetInMeleeRange(targetPos, Math.max(0, this._meleeBodySpacing() - this.meleeAttackRadius), targetBodyBaseOffset)
-      && Math.hypot(targetPos.x - this.combatPosition.x, targetPos.z - this.combatPosition.z) <= this._meleeApproachDistance()
+      && this._isWithinMeleeApproach(Math.hypot(targetPos.x - this.combatPosition.x, targetPos.z - this.combatPosition.z))
+  }
+
+  /** `distance <= _meleeApproachDistance()`, measuring the weapon only when its reach decides the answer. */
+  private _isWithinMeleeApproach(distance: number): boolean {
+    const bodySpacing = this._meleeBodySpacing()
+    if (distance <= Math.min(bodySpacing, this.meleeApproachLimit)) return true
+    if (distance > Math.min(Math.max(this.meleeAttackRadius, bodySpacing), this.meleeApproachLimit)) return false
+    return distance <= this._meleeApproachDistance()
   }
 
   private _isTargetInMeleeRange(targetPos: THREE.Vector3, extraReach = 0, targetBodyBaseOffset = 0): boolean {
@@ -5098,12 +6384,16 @@ export class NPC {
   private _switchToMelee(cancelAnimation = true): void {
     // Finish every committed release/swing. Switching never spends or replenishes ammo.
     if (this.animator.busy || !this.meleeWeaponId && this.arrows > 0) return
+    const rt = import.meta.env.DEV ? actorRuntimeProbe : null
+    const started = rt ? performance.now() : 0
     this.rangedActive = false
     this.pendingLanceChargeSpeed = 0
     this.swordPivot.visible = this.meleeWeaponId !== null && (this.townCategory !== 'civilian' || this.townArmed)
     this.bowPivot.visible = false
     if (cancelAnimation) this.animator.cancel()
     this._refreshActiveShield()
+    // No collector reaches this path, so wall time is the uncovered time.
+    if (rt) chargeRuntimeSpan(rt, 'switchMeleeMs', started, 0, null)
   }
 
   private _isRangedMeleeThreat(position: THREE.Vector3, targetBodyBaseOffset = 0): boolean {
@@ -5132,7 +6422,9 @@ export class NPC {
     let threatSq = target && !target.isDead && target.npc && !target.npc.dead
       && combatAllegiancesHostile(this, target.npc) && this._isRangedMeleeThreat(target.position)
       ? this.combatPosition.distanceToSquared(target.position) : Infinity
-    if (!player.dead && combatAllegiancesHostile(this, player)
+    // The same rule as player targeting: a Player without a combat owner is not a Town foe,
+    // so a commander standing among his archers never makes them draw their swords.
+    if (!player.dead && this.targetsPlayer
       && this._isRangedMeleeThreat(player.combatPosition, !player.isMounted ? player.bodyBaseOffset ?? 0 : 0)) {
       threatSq = Math.min(threatSq, this.combatPosition.distanceToSquared(player.combatPosition))
     }
@@ -5142,7 +6434,7 @@ export class NPC {
         threatSq = Math.min(threatSq, this.combatPosition.distanceToSquared(other.combatPosition))
       }
     }
-    let ranged = chooseReversibleWeaponMode(this.arrows, this.rangedActive, threatSq,
+    let ranged = !this.battleFormation?.meleeOnly && chooseReversibleWeaponMode(this.arrows, this.rangedActive, threatSq,
       target && !target.isDead ? this.combatPosition.distanceToSquared(target.position) : null,
       this.maxRangedAttackDistance) === 'ranged'
     if (ranged && !this.rangedActive && target) {
@@ -5162,11 +6454,16 @@ export class NPC {
   }
 
   respawn(destination?: { x: number; y?: number; z: number; yaw?: number }): void {
+    this.setOffFrustumVisualSleep?.(false)
+    this.corpseSupport.reset()
     this.shield.reset()
     this.weaponSweep.reset()
     this.meleeApproachLimit = Infinity
     this.meleeApproachTarget = null
     this.deathFade.reset(this.group)
+    this.heldDrop.restore()
+    // A death turn or lean only ever rotated the visual group; stand it back on the gameplay heading.
+    this.characterVisualGroup.rotation.set(0, 0, 0)
     this.formationTarget = null
     this._clearObstacleDetour()
     this._clearSiegeFallback()
@@ -5195,7 +6492,6 @@ export class NPC {
     this._alignExternalVisualToMount(false)
     this.animator.cancel()
     this._refreshActiveShield()
-    this.alertSprite.visible = false
     this._cachedTargetIsPlayer = false
     this._cachedTargetNpc = null
     this._rangedVisibleTargetHoldFrames = 0
@@ -5221,6 +6517,7 @@ export class NPC {
   restoreForTown(destination?: { x: number; y?: number; z: number; yaw?: number }): void {
     this.restoreOrdinaryTier()
     this.pendingFall.clear()
+    this.corpseSupport.reset()
     this.restoreCombatLoadout()
     this.respawn(destination)
     this._cancelEquipmentCombatState()

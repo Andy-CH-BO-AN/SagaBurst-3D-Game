@@ -14,6 +14,9 @@ export const TOWN_GATE_ASSAULT_APPROACH = 12
 export type TownGateId = 'north' | 'south' | 'east' | 'west'
 export interface TownGateSpec { id: TownGateId; x: number; z: number; yaw: number }
 /** Local +Z points outwards; leaves swing inward, away from the main passage. */
+/** Four-gate defense gate durability (3x the original 2080). Checkpoint validation and fixtures share it. */
+export const TOWN_GATE_MAX_HP = 520 * 4 * 3
+
 export const TOWN_GATES: readonly TownGateSpec[] = [
   { id: 'north', x: 0, z: TOWN_CITY.minZ, yaw: Math.PI },
   { id: 'south', x: 0, z: TOWN_CITY.maxZ, yaw: 0 },
@@ -70,7 +73,7 @@ export const TOWN_LOCAL_ROADS: readonly TownRoad[] = [
   { ax: 30, az: -58, bx: 125, bz: -58, width: 6 },
   { ax: 80, az: -58, bx: 80, bz: 42, width: 6 },
   { ax: 80, az: 56, bx: 136, bz: 56, width: 5 },
-  { ax: 80, az: 80, bx: 138, bz: 80, width: 4 },
+  { ax: 80, az: 79, bx: 138, bz: 79, width: 3 },
 ]
 /** Open ground between the cavalry road and housing; no movement boundary is added. */
 export const TOWN_DUEL_CENTER = { x: 100, z: -39 } as const
@@ -102,7 +105,7 @@ export function townSceneryExcluded(x: number, z: number, radius = 0): boolean {
 
 /** The same footprints materialize housing and place residents; faction changes depth only. */
 export function townHousing(faction: 'roman' | 'viking') {
-  return [[96, 70], [116, 70], [136, 70], [106, 88], [128, 88],
+  return [[96, 70], [116, 70], [132, 70], [106, 88], [128, 86],
     [42, -70], [64, -70], [86, -70], [108, -70], [94, -19], [117, -19], [78, 72]]
     .map(([x, z], i) => ({ id: `home-${i}`, x, z, width: 9, depth: faction === 'roman' ? 8 : 12,
       yaw: i < 5 || z < -50 ? 0 : Math.PI }))

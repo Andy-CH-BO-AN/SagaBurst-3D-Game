@@ -106,7 +106,7 @@ export function applyTownEquipmentRuntime(scene: THREE.Scene, residents: readonl
         }
 
         if (eligibleActorIds.length === 0) {
-          const status = hasCancelled ? '配置已取消。' : '配置已保存，待下次回城套用。'
+          const status = hasCancelled ? '配置已取消。' : '配置存好了，下次回城就換上。'
           townEquipmentRuntimeStatus = status
           resolvedOptions.onStatusChange?.(status)
           resolvedOptions.onPreloadComplete?.({ success: false, status, actorIds: [] })
@@ -115,7 +115,7 @@ export function applyTownEquipmentRuntime(scene: THREE.Scene, residents: readonl
 
         const pendingCount = applyTownEquipmentRuntime(scene, residents, mounts, previous, latestProfile, eligibleActorIds, resolvedOptions)
         if (pendingCount > 0) {
-          townEquipmentRuntimeStatus = '配置已保存，待下次回城套用。'
+          townEquipmentRuntimeStatus = '配置存好了，下次回城就換上。'
           resolvedOptions.onStatusChange?.(townEquipmentRuntimeStatus)
           resolvedOptions.onPreloadComplete?.({ success: false, status: townEquipmentRuntimeStatus, actorIds: eligibleActorIds })
         } else {
@@ -128,7 +128,7 @@ export function applyTownEquipmentRuntime(scene: THREE.Scene, residents: readonl
         if (resolvedOptions.isDisposed?.() || (scene as { disposed?: boolean })?.disposed) return
         const isStillActive = plans.some(plan => pendingActorPreloadTokens.get(plan.resident) === token)
         if (!isStillActive) return
-        townEquipmentRuntimeStatus = '配置保存成功，坐騎資源載入失敗，可重試套用'
+        townEquipmentRuntimeStatus = '配置存好了，但坐騎還沒到。可以再套用一次。'
         resolvedOptions.onStatusChange?.(townEquipmentRuntimeStatus)
         resolvedOptions.onPreloadComplete?.({ success: false, status: townEquipmentRuntimeStatus, actorIds, error })
       })

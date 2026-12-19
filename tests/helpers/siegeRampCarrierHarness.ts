@@ -8,6 +8,7 @@ import { SIEGE_RAMP, type MobileSiegeRampId, type SiegeRampAssignment, type Sieg
 /** Plain numeric crew member: only the fields the carrier and the evacuation policy read or write. */
 export interface CrewDouble extends SiegeRampCrewActor {
   dead: boolean
+  readonly group: { rotation: { y: number }; visible: boolean }
   hp: number
   tacticalOrder: string
   siegeEvacuation: Vector3 | null
@@ -22,7 +23,7 @@ export function createCrewDouble(combatantId: string, x: number, y: number, z: n
   const position = new Vector3(x, y, z)
   return {
     combatantId, dead: false, position, hp: 73, tacticalOrder: 'defend',
-    group: { rotation: { y: 0 } }, get combatPosition() { return position }, isMounted: false,
+    group: { rotation: { y: 0 }, visible: true }, get combatPosition() { return position }, isMounted: false,
     pendingFall: { begin(feet: Vector3) { falls.push(feet.clone()) } }, falls, obstacleAssignments,
     siegeTransport: null, siegeTransportSpeed: 0, siegeEvacuation: null, siegeBypassTarget: null,
     assignSiegeObstacle(obstacle) { obstacleAssignments.push(obstacle) },

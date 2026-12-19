@@ -200,7 +200,7 @@ export class CampaignGateController {
   readonly damageable: DamageableObstacle
   readonly collisionBox: THREE.Box3
 
-  private readonly obstacle: ObstacleData
+  readonly obstacle: ObstacleData
   private readonly obstacles: ObstacleData[]
   private readonly leftHinge: THREE.Object3D
   private readonly rightHinge: THREE.Object3D

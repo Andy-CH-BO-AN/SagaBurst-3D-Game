@@ -10,16 +10,19 @@ import { WEAPONS } from '../rpg/WeaponDatabase'
 import type { EquipmentSquadAdapter,EquipmentTownAdapter } from '../ui/EquipmentUI'
 import { personalUnitDisplayName } from '../ui/UnitDisplayName'
 import { getTownEquipmentRuntimeStatus } from './TownEquipmentRuntime'
+import { appendPersonalSkillOverview, personalSkillSummary } from './TownPersonalSkills'
 import type { PersonalSquadState } from './TownPersonalSquadController'
 
 export function squadEquipmentUI(read: () => CareerProfile, state: () => PersonalSquadState,
   change: (memberId: string, slot: PersonalEquipmentSlot, id: string | null) => string, bulk?: EquipmentBulkAdapter, management?: () => { allowed: boolean; reason: string }): EquipmentSquadAdapter {
   let message = ''
+  // Members whose skill levels are shown; kept across refreshes, and viewing is never locked.
+  const expanded = new Set<string>()
   return { render(container, refresh) {
     const profile = read(), currentState = state()
     if (!canRecruitPersonalSquad(profile)) {
       const locked = document.createElement('p'); locked.className = 'inv-item-desc inventory-wide'
-      locked.textContent = '晉升為隊長後，可到人力資源中心招募私兵。'
+      locked.textContent = '升上隊長後，就能到人資中心招募私兵。'
       container.append(locked)
       return
     }
@@ -31,24 +34,48 @@ export function squadEquipmentUI(read: () => CareerProfile, state: () => Persona
     heading.textContent += ` · 可換裝 ${canChange ? profile.personalSquad?.members.length ?? 0 : 0} 人`
     const lockNotice = access?.allowed === false ? access.reason : missionActive
       ? profile.activeMission?.kind === 'duel' && profile.activeMission.phase === 'RETURNING'
-        ? '單挑尚未結算。請先關閉面板，跟隨裁判回營完成結算後，再替小隊換裝。'
-        : '任務尚未結算。請先關閉面板，完成任務並返回小鎮結算後，再替小隊換裝。'
-      : '私兵必須全員回到人資中心（待命中）才能換裝；請先下令「Dismiss · 收隊」。'
+        ? '單挑還沒結束。跟裁判回營後，再替小隊換裝。'
+        : '任務還沒結束。回城後，再替小隊換裝。'
+      : '弟兄們還沒回營。先下令「收隊」，回來再換裝。'
     const notice = document.createElement('p'); notice.className = 'inv-item-desc inventory-wide'; notice.setAttribute('role', 'status')
-    notice.textContent = canChange ? message || '換裝只使用背包可用份數。裝備遠程會退回盾牌；裝備盾牌會退回遠程武器。' : lockNotice
+    notice.textContent = canChange ? message || '只會用背包裡現有的裝備。弓和盾不能同時帶，換一個就會退回另一個。' : lockNotice
     container.append(notice)
     appendBulkControls(container, bulk, () => canRecruitPersonalSquad(read()) && management?.().allowed !== false && state() === 'RESERVE' && !read().activeMission && !read().activeOutpostMission, lockNotice, value => { message = value; refresh() })
     if (!profile.personalSquad?.members.length) {
       const empty = document.createElement('p'); empty.className = 'inv-item-desc inventory-wide'
-      empty.textContent = '尚未招募私兵。到人力資源中心招募後，可在此管理私兵裝備。'
+      empty.textContent = '你還沒有私兵。到人資中心招人後，就能在這裡替他們換裝。'
       container.append(empty)
     }
-    for (const [index, member] of (profile.personalSquad?.members ?? []).entries()) {
-      const card = document.createElement('article'); card.className = 'inventory-card'; card.dataset.memberId = member.id
+    const members = profile.personalSquad?.members ?? []
+    for (const id of [...expanded]) if (!members.some(member => member.id === id)) expanded.delete(id)
+    if (members.length > 1) {
+      const allOpen = members.every(member => expanded.has(member.id))
+      const toggleAll = document.createElement('button'); toggleAll.type = 'button'; toggleAll.className = 'btn-equip squad-skill-all'
+      toggleAll.textContent = allOpen ? '收起全員技能等級' : '展開全員技能等級'; toggleAll.dataset.focusKey = 'personal-skills:all'
+      toggleAll.onclick = () => {
+        if (allOpen) expanded.clear(); else for (const member of members) expanded.add(member.id)
+        refresh()
+      }
+      container.append(toggleAll)
+    }
+    for (const [index, member] of members.entries()) {
+      const card = document.createElement('article'); card.className = 'inventory-card squad-card'; card.dataset.memberId = member.id; card.dataset.tier = String(member.characterTier)
       const title = document.createElement('strong'); title.textContent = personalUnitDisplayName(member, profile.faction, index); card.append(title)
+      const open = expanded.has(member.id), regionId = `personal-skills-${member.id}`
+      const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'squad-skill-toggle'
+      toggle.textContent = `${open ? '▾' : '▸'} ${personalSkillSummary(member)}`
+      toggle.setAttribute('aria-expanded', String(open)); toggle.setAttribute('aria-controls', regionId)
+      toggle.dataset.focusKey = `personal-skills:${member.id}`
+      toggle.onclick = () => { if (expanded.has(member.id)) expanded.delete(member.id); else expanded.add(member.id); refresh() }
+      card.append(toggle)
+      if (open) {
+        const region = document.createElement('div'); region.className = 'squad-skill-list'; region.id = regionId
+        region.setAttribute('role', 'region'); region.setAttribute('aria-label', `${title.textContent} 技能等級`)
+        appendPersonalSkillOverview(region, member); card.append(region)
+      }
       const equipment = member.equipment!
       for (const slot of ['melee', 'ranged', 'shield', 'mount'] as PersonalEquipmentSlot[]) {
-        const label = document.createElement('label'); label.className = 'inv-item-desc squad-equipment-slot'; label.style.display = 'block'
+        const label = document.createElement('label'); label.className = 'inv-item-desc squad-equipment-slot'
         const current = equipment[slot], item = current ? WEAPONS[current] ?? ARMORS[current] : undefined
         label.textContent = SLOT_LABELS[slot] + (current ? ` · T${item?.tier ?? careerShopProduct(current)?.tier ?? '?'}` : '') + ': '
         const select = document.createElement('select'); select.className = 'town-button'; select.setAttribute('aria-label', `${title.textContent} ${slot}`); select.dataset.focusKey = `personal:${member.id}:${slot}`
@@ -82,7 +109,7 @@ export function squadEquipmentUI(read: () => CareerProfile, state: () => Persona
 const SLOT_LABELS: Record<PersonalEquipmentSlot, string> = { melee: '近戰', ranged: '遠程', shield: '盾牌', mount: '坐騎' }
 const BULK_ACTIONS: readonly { category: BulkEquipmentCategory; label: string }[] = [
   { category: 'bow', label: '一鍵換弓' }, { category: 'sword', label: '一鍵換刀' },
-  { category: 'axe', label: '一鍵換斧' }, { category: 'spear', label: '一鍵換槍' }, { category: 'mount', label: '一鍵換馬' },
+  { category: 'axe', label: '一鍵換斧' }, { category: 'spear', label: '一鍵換槍' }, { category: 'shield', label: '一鍵換盾' }, { category: 'mount', label: '一鍵換馬' },
 ]
 export interface EquipmentBulkAdapter {
   change(category: BulkEquipmentCategory): string
@@ -93,6 +120,8 @@ function appendBulkControls(container: HTMLElement, bulk: EquipmentBulkAdapter |
   lockReason: string, onMessage: (message: string) => void): void {
   const controls = document.createElement('div'); controls.className = 'squad-bulk-controls inventory-wide'
   controls.setAttribute('aria-label', '小隊一鍵換裝')
+  const caption = document.createElement('span'); caption.className = 'squad-bulk-caption'; caption.textContent = '全隊一鍵換裝'
+  controls.append(caption)
   const initiallyAllowed = canChange()
   for (const action of BULK_ACTIONS) {
     const availability = bulk?.availability?.(action.category)
@@ -188,7 +217,7 @@ export function townEquipmentUI(bindings: TownEquipmentUIBindings): EquipmentTow
       if (squad.id === 'personal') { bindings.personal.render(panel, refresh); return }
       const notice = document.createElement('p'); notice.className = 'inv-item-desc squad-equipment-summary'
       notice.setAttribute('role', 'status'); notice.setAttribute('data-town-equipment-status', '')
-      notice.textContent = message || getTownEquipmentRuntimeStatus() || squad.reason || '全隊規劃，不降低任何成員的裝備 Tier；成功保存後套用。'
+      notice.textContent = message || getTownEquipmentRuntimeStatus() || squad.reason || '一次替全隊換裝，只會換更好的，不會降級。'
       panel.append(notice)
       const currentSquad = () => bindings.read().squads.find(current => current.id === squad.id)
       const initiallyAllowed = view.allowed && Boolean(squad.refittable) && !squad.reason
@@ -199,10 +228,10 @@ export function townEquipmentUI(bindings: TownEquipmentUIBindings): EquipmentTow
       appendBulkControls(panel, {
         change: category => bindings.bulk(squad.id, category),
         availability: category => bindings.bulkAvailability?.(squad.id, category) ?? { enabled: true },
-      }, canChange, squad.reason || '此小隊目前沒有可整補成員。', value => { message = value; refresh() })
+      }, canChange, squad.reason || '這支小隊現在沒人需要整補。', value => { message = value; refresh() })
       const members = document.createElement('div'); members.className = 'inventory-grid town-equipment-members'; panel.append(members)
       for (const member of squad.members) {
-        const card = document.createElement('article'); card.className = 'inventory-card'; card.dataset.memberId = member.id
+        const card = document.createElement('article'); card.className = 'inventory-card squad-card'; card.dataset.memberId = member.id; card.dataset.tier = String(member.tier || 1)
         const title = document.createElement('strong'); title.textContent = member.id === 'merchant' ? '武器商人 · 固定 T5 武器／T5 盾牌' : `${member.name} · ${member.tier ? `T${member.tier}` : '未配武器'}`
         card.append(title)
         if (member.fixedEquipment?.length) {
@@ -255,7 +284,7 @@ export function updateTownEquipmentVisibleStatus(status: string): boolean {
 export function bulkEquipmentMessage(result: { changed: boolean; reason?: string; summary: { equipped: number; upgraded: number; unchanged: number; insufficient: number; ineligible: number } }): string {
   const heading = result.changed ? '換裝已保存。' : result.reason === 'no-op' ? '已達最佳分配，保持原裝備。'
     : result.reason === 'no-available-item' ? '無適用庫存，保持原裝備。'
-    : result.reason === 'save-failed' ? '保存失敗，所有裝備保持不變。' : '目前無法換裝，所有裝備保持不變。'
+    : result.reason === 'save-failed' ? '沒存好，裝備都沒變。' : '現在換不了，裝備都沒變。'
   const summary = result.summary
   return `${heading}\n成功換裝：${result.changed ? summary.equipped : 0} 人 · 升級：${result.changed ? summary.upgraded : 0} 人\n保持不變：${summary.unchanged} 人 · 裝備不足：${summary.insufficient} 人 · 不適用／無法整補：${summary.ineligible} 人`
 }

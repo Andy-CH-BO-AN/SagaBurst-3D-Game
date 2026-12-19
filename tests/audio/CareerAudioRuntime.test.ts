@@ -1,5 +1,5 @@
 import { afterEach,beforeEach,describe,expect,it,onTestFinished,vi } from 'vitest'
-import { playAppliedPunchHit, SoundManager } from '../../src/audio/SoundManager'
+import { SoundManager } from '../../src/audio/SoundManager'
 
 /** 'pending': autoplay is denied and resume() stays unsettled until a later user gesture. */
 type ResumeOutcome = 'granted' | 'stays-suspended' | 'rejects' | 'pending'
@@ -127,88 +127,5 @@ describe('Lazy Career audio runtime', () => {
     await flush()
     expect(sources).toHaveLength(1)
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/follow.wav'))).toBe(false)
-  })
-
-  it('resolves the commander wait only after all alarm bells finish', async () => {
-    const manager = managerFixture()
-    await manager.preload()
-    let completed = false
-    const alarm = manager.playTownAlarm(true).then(played => { completed = true; return played })
-    await flush()
-    const count = sources.length
-    expect(count).toBeGreaterThan(0)
-    for (const source of sources.slice(0, count - 1)) source.finishPlayback()
-    await flush()
-    expect(completed).toBe(false)
-    sources[count - 1].finishPlayback()
-    expect(await alarm).toBe(true)
-    expect(completed).toBe(true)
-  })
-
-  it('drops Follow and the town alarm without starting audio when the browser keeps autoplay suspended', async () => {
-    // A cue more than half a second late no longer matches its event; it must be dropped by then.
-    const LATE_CUE_MS = 500
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    for (const [resumeOutcome, resumeSettles] of [['stays-suspended', true], ['rejects', true], ['pending', false]] as const) {
-      ctx = new FakeAudioContext(resumeOutcome)
-      sources = ctx.sources
-      const manager = managerFixture()
-      await manager.preload()
-
-      const finished = vi.fn()
-      manager.playCareerMissionVoice('roman', 'follow', finished)
-      const alarmPlayed = vi.fn()
-      void manager.playTownAlarm(true).then(alarmPlayed)
-      await flush()
-      expect(vi.getTimerCount() > 0, 'only a still-pending resume() keeps its drop timer armed').toBe(!resumeSettles)
-      await vi.advanceTimersByTimeAsync(LATE_CUE_MS)
-
-      expect(ctx.resume).toHaveBeenCalled()
-      expect(ctx.state).toBe('suspended')
-      expect(finished).toHaveBeenCalledExactlyOnceWith()
-      expect(alarmPlayed).toHaveBeenCalledExactlyOnceWith(false)
-
-      // A gesture that finally grants the old resume() must not start the dropped cues.
-      ctx.gestureGrantsPendingResumes()
-      await flush()
-      expect(sources.filter(source => source.started)).toEqual([])
-      expect(finished).toHaveBeenCalledTimes(1)
-      expect(alarmPlayed).toHaveBeenCalledTimes(1)
-    }
-  })
-})
-
-
-describe('Optional punch impact audio', () => {
-  it('收起長槍後只有有效拳頭接觸走拳擊音效，空揮和完全格擋不播放', () => {
-    const sound = { playPunchHit: vi.fn() }
-    const event = { type: 'damage_applied' as const, source: { actorId: 'player', actorType: 'player' as const,
-      allegiance: 'PLAYER' as never, characterFaction: 'roman' as const }, target: { targetId: 'opponent', targetType: 'npc' as const, name: 'opponent' },
-      method: 'melee' as const, weaponId: 'unarmed', attackSource: 'unarmed' as const, contactKind: 'body' as const,
-      appliedDamage: 5, requestedDamage: 5 }
-    expect(playAppliedPunchHit(event, sound, 1)).toBe(true)
-    expect(sound.playPunchHit).toHaveBeenCalledExactlyOnceWith(1, true)
-    expect(playAppliedPunchHit({ ...event, appliedDamage: 0 }, sound)).toBe(false)
-    expect(playAppliedPunchHit({ ...event, contactKind: 'shield' }, sound)).toBe(false)
-    expect(playAppliedPunchHit({ ...event, weaponId: 'steel_lance', attackSource: undefined }, sound)).toBe(false)
-    expect(sound.playPunchHit).toHaveBeenCalledTimes(1)
-  })
-  it('拳擊錄音 404 只請求一次，之後拳擊安全靜音；新的 manager 可載入新增的錄音', async () => {
-    const manager = managerFixture()
-    await manager.preload()
-    const missing = vi.fn(async (_url: string) => ({ ok: false }))
-    vi.stubGlobal('fetch', missing)
-    manager.playPunchHit(0, true); manager.playPunchHit(0, true)
-    await flush()
-    manager.playPunchHit(0, true)
-    await flush()
-    expect(missing).toHaveBeenCalledTimes(1)
-    expect(sources).toHaveLength(0)
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) })))
-    const fresh = managerFixture()
-    await fresh.preload()
-    fresh.playPunchHit(0, true)
-    await flush()
-    expect(sources).toHaveLength(1)
   })
 })

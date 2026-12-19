@@ -1,10 +1,13 @@
+import type { BattleShieldPose } from '../battle/BattleFormation'
 import * as THREE from 'three'
 import { UNARMED_DURATION, punchEventsBetween, punchExtension, type FistStrike, type PunchHand } from '../combat/UnarmedCombat'
 import type { CharacterRig, HumanoidAnimationState, HumanoidPunchTiming, HumanoidSeekNextUpdate, MountedPoseKind } from './CharacterVisuals'
-import { setRigRotation } from './CharacterVisuals'
+import { applyCharacterCrouchPose, setRigRotation } from './CharacterVisuals'
 import { axeCarryWeight, axeRecoveryWeight, setSwordMountedAttachment } from './SwordAttachmentContract'
 import type { EquipmentPoseState } from './CharacterEquipmentPose'
+import { HUMANOID_ANIMATION_THROTTLE_DISTANCE, OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE } from './CharacterLODPolicy'
 import type { WeaponData } from '../rpg/WeaponDatabase'
+import { HitStopClock } from '../combat/HitStop'
 
 export type CombatAction =
   | 'idle'
@@ -85,11 +88,14 @@ export class CharacterCombatAnimator {
   private ownership: 'clip' | 'procedural' = 'procedural'
   private elapsed = 0
   private actionTimeScale = 1
+  /** Impact freeze: held time is replayed right after, so the action still ends on time. */
+  private readonly hitStop = new HitStopClock()
   private canceledAxePose = 0
   private canceledAxePoseRate = 1
   private canceledAxeVisual: unknown
   private shieldGuardEnabled = false
   private shieldRaised = false
+  private shieldPose: BattleShieldPose | null = null
   private lanceEquipped = false
   private locomotion: 'idle' | 'walk' | 'run' | 'mounted' = 'idle'
   private mountKind: MountedPoseKind = 'HORSE'
@@ -100,6 +106,7 @@ export class CharacterCombatAnimator {
   private punchTiming: HumanoidPunchTiming | undefined
   private punchNext = 0
   private punchSamples: { time: number; left: THREE.Vector3; right: THREE.Vector3 }[] = []
+  private readonly equipmentPatch: Partial<EquipmentPoseState> = {}
   private readonly events: CombatAnimationEvents = {
     hitActiveStarted: false,
     projectileRelease: false,
@@ -135,7 +142,20 @@ export class CharacterCombatAnimator {
     return this.elapsed >= (timing?.activeStart ?? p.windup) && this.elapsed <= (timing?.activeEnd ?? p.windup + p.active)
   }
   get currentOwnership(): 'clip' | 'procedural' { return this.ownership }
+  /** Far off with no weapon action playing: the pose only changes when the animation is sampled. */
+  get isFarAndIdle(): boolean {
+    return this.action === 'idle' && this.cameraDistance > OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE && !this.hasCanceledAxePose
+  }
+  /** Far enough for throttled clip sampling where non-sampled frames keep a rigid visual subtree. */
+  get isFarRigidCarryEligible(): boolean {
+    return this.cameraDistance > HUMANOID_ANIMATION_THROTTLE_DISTANCE
+      && !this.hasCanceledAxePose
+      && (this.action === 'idle' || this.ownership === 'clip')
+  }
   get busy(): boolean { return this.action !== 'idle' && this.action !== 'bowAim' }
+
+  /** Freezes this character's animation clock on impact; see HitStopClock. */
+  holdForImpact(seconds: number): void { this.hitStop.freeze(seconds) }
   private readonly ownsAxeContact: boolean
   private readonly axeHandMatrix = new THREE.Matrix4()
   private readonly axeHandFrame = { center: new THREE.Vector3(), rotation: new THREE.Quaternion() }
@@ -173,9 +193,50 @@ export class CharacterCombatAnimator {
     this.rig.animation?.setEquipmentState?.({ shield: enabled })
   }
 
-  setShieldRaised(raised: boolean): void {
+  private visualSleep = false
+  private cachedEquipmentValid = false
+  private cachedEquipmentLance = false
+  private cachedEquipmentShield = false
+  private cachedEquipmentMountKind: MountedPoseKind = 'HORSE'
+  private cachedEquipmentAlive = true
+  private cachedEquipmentActualSword = false
+  private cachedEquipmentGripSections: unknown = undefined
+  private cachedShieldRaised: boolean | null = null
+  private cachedShieldPose: BattleShieldPose | null = null
+  private cachedLocomotionClip: HumanoidAnimationState | null = null
+  private cachedLocomotionTimeScale = 0
+  private cachedLocomotionMoving: boolean | null = null
+  private cachedLocomotionMounted: boolean | null = null
+  private cachedLocomotionFlightLean = -1
+
+  setVisualSleep(sleep: boolean): void {
+    if (this.visualSleep === sleep) return
+    if (!sleep) this.settlePose()
+    this.visualSleep = sleep
+    this.rig.animation?.setUnseen?.(sleep)
+    if (!sleep) {
+      this.cachedEquipmentValid = false
+      this.cachedShieldRaised = null
+      this.cachedLocomotionClip = null
+    }
+  }
+
+  /** 0..1 shield bash: the raised shield arm extends forward; the body stays upright. */
+  setShieldPush(amount: number): void {
+    if (this.shieldPush === amount) return
+    this.shieldPush = amount
+    this.rig.animation?.setEquipmentState?.({ shieldPush: amount })
+  }
+  private shieldPush = 0
+
+  /** `pose` holds a battle-formation shield (front or overhead) through attacks too. */
+  setShieldRaised(raised: boolean, pose: BattleShieldPose | null = null): void {
     this.shieldRaised = raised
-    this.rig.animation?.setEquipmentState?.({ shieldRaised: raised })
+    this.shieldPose = raised ? pose : null
+    if (this.cachedShieldRaised === raised && this.cachedShieldPose === this.shieldPose) return
+    this.cachedShieldRaised = raised
+    this.cachedShieldPose = this.shieldPose
+    this.rig.animation?.setEquipmentState?.({ shieldRaised: raised, shieldPose: this.shieldPose ?? undefined })
   }
 
   private get hasEquippedSword(): boolean {
@@ -187,7 +248,19 @@ export class CharacterCombatAnimator {
     this.lanceEquipped = lance
     this.setShieldGuard(shield)
     if (!alive || !this.hasCanceledAxePose) this.clearCanceledAxePose()
-    this.rig.animation?.setEquipmentState?.({ lance, shield, mountKind, alive, actualSword: this.hasEquippedSword, swordGripSections: this.hasEquippedSword ? this.meleePivot.userData.weaponGripSections : undefined })
+    const actualSword = this.hasEquippedSword
+    const gripSections = actualSword ? this.meleePivot.userData.weaponGripSections : undefined
+    if (this.cachedEquipmentValid && this.cachedEquipmentLance === lance && this.cachedEquipmentShield === shield
+      && this.cachedEquipmentMountKind === mountKind && this.cachedEquipmentAlive === alive
+      && this.cachedEquipmentActualSword === actualSword && this.cachedEquipmentGripSections === gripSections) return
+    this.cachedEquipmentValid = true
+    this.cachedEquipmentLance = lance
+    this.cachedEquipmentShield = shield
+    this.cachedEquipmentMountKind = mountKind
+    this.cachedEquipmentAlive = alive
+    this.cachedEquipmentActualSword = actualSword
+    this.cachedEquipmentGripSections = gripSections
+    this.rig.animation?.setEquipmentState?.({ lance, shield, mountKind, alive, actualSword, swordGripSections: gripSections })
   }
 
   private get usesTwoHandedAxeCarry(): boolean {
@@ -218,7 +291,9 @@ export class CharacterCombatAnimator {
     const poseAction = this.hasCanceledAxePose ? 'axeAttack2H' : this.action
     const poseElapsed = this.hasCanceledAxePose ? this.canceledAxePose : this.poseTime(this.elapsed)
     const continuous = this.hasCanceledAxePose || this.usesContinuousAxeCarry
-    setSwordMountedAttachment(this.meleePivot, mounted, mounted ? axeCarryWeight(poseAction, poseElapsed) : 0, this.usesTwoHandedAxeCarry, poseAction, axeCarryWeight(poseAction, poseElapsed), continuous, axeRecoveryWeight(poseAction, poseElapsed, continuous))
+    if (!this.visualSleep || continuous || this.hasCanceledAxePose) {
+      setSwordMountedAttachment(this.meleePivot, mounted, mounted ? axeCarryWeight(poseAction, poseElapsed) : 0, this.usesTwoHandedAxeCarry, poseAction, axeCarryWeight(poseAction, poseElapsed), continuous, axeRecoveryWeight(poseAction, poseElapsed, continuous))
+    }
     const state = mounted ? 'mounted' : speed <= 0.1 ? 'idle' : sprinting ? 'run' : 'walk'
     const timeScale = state === 'walk'
       ? Math.min(2, Math.max(0.1, speed / 2))
@@ -227,14 +302,26 @@ export class CharacterCombatAnimator {
         : 1
     this.locomotion = state
     this.locomotionTimeScale = timeScale
-    this.rig.animation?.setEquipmentState?.({ mounted, moving: speed > 0.1, flightLean: mounted && this.mountKind === 'xongkoro' && sprinting ? 1 : 0 })
+    const moving = speed > 0.1
+    const flightLean = mounted && this.mountKind === 'xongkoro' && sprinting ? 1 : 0
+    if (this.cachedLocomotionMounted !== mounted || this.cachedLocomotionMoving !== moving || this.cachedLocomotionFlightLean !== flightLean) {
+      this.cachedLocomotionMounted = mounted
+      this.cachedLocomotionMoving = moving
+      this.cachedLocomotionFlightLean = flightLean
+      this.rig.animation?.setEquipmentState?.({ mounted, moving, flightLean })
+    }
     if (this.busy && this.action !== 'bowRelease' && this.action !== 'lanceThrust' && this.action !== 'mountedLance') return
     if (this.action === 'bowAim' || this.action === 'bowRelease') {
+      this.cachedLocomotionClip = null
       this.rig.animation?.setBowLocomotion?.(state === 'mounted' ? 'idle' : state, timeScale)
       return
     }
+    const clip = this.locomotionClip
+    if (this.visualSleep && this.cachedLocomotionClip === clip && Math.abs(this.cachedLocomotionTimeScale - timeScale) < 0.02) return
+    this.cachedLocomotionClip = clip
+    this.cachedLocomotionTimeScale = timeScale
     const fadeSeconds = options?.fadeSeconds ?? 0.14
-    this.rig.animation?.play(this.locomotionClip, { fadeSeconds, loop: true, timeScale })
+    this.rig.animation?.play(clip, { fadeSeconds, loop: true, timeScale })
   }
 
   sampleInitialPose(): void {
@@ -243,6 +330,7 @@ export class CharacterCombatAnimator {
 
   start(action: Exclude<CombatAction, 'idle' | 'bowAim'>, timeScale = 1): boolean {
     if (this.busy || (this.shieldGuardEnabled && (action === 'bowRelease' || action === 'greatswordSlash' || action === 'axeAttack2H'))) return false
+    this.hitStop.clear()
     this.clearCanceledAxePose()
     this.action = action
     this.actionTimeScale = timeScale
@@ -274,6 +362,7 @@ export class CharacterCombatAnimator {
   }
 
   cancel(): void {
+    this.hitStop.clear()
     const poseElapsed = this.poseTime(this.elapsed)
     if (!this.hasCanceledAxePose && this.usesContinuousAxeCarry && this.meleePivot.userData.authoredAxeSocket
       && this.meleePivot.userData.axeVisual && poseElapsed >= .42 && poseElapsed < .48 && this.actionTimeScale > 0) {
@@ -296,13 +385,83 @@ export class CharacterCombatAnimator {
     this.poseIdle()
   }
 
-  update(dt: number, cameraDistance = 0): CombatAnimationEvents {
+  private beginActionPose(mounted: boolean, poseAction: CombatAction, poseElapsed: number, continuous: boolean): void {
+    setSwordMountedAttachment(this.meleePivot, mounted, mounted ? axeCarryWeight(poseAction, poseElapsed) : 0, this.usesTwoHandedAxeCarry, poseAction, axeCarryWeight(poseAction, poseElapsed), continuous, axeRecoveryWeight(poseAction, poseElapsed, continuous))
+    if (this.rig.mittenHands) {
+      this.equipmentPatch.rightGrip = this.lanceEquipped || this.action === 'pilumThrow' || holdsVisibleMesh(this.meleePivot)
+      this.equipmentPatch.leftGrip = holdsVisibleMesh(this.bowPivot)
+    }
+    this.equipmentPatch.punchClip = this.isPunchClip
+    this.equipmentPatch.action = poseAction
+    this.equipmentPatch.elapsed = poseElapsed
+    this.equipmentPatch.continuousAxeAction = continuous
+    this.equipmentPatch.lance = this.lanceEquipped
+    this.equipmentPatch.actualSword = this.hasEquippedSword
+    this.equipmentPatch.swordGripSections = this.hasEquippedSword ? this.meleePivot.userData.weaponGripSections : undefined
+    this.equipmentPatch.carryWeapon = this.meleePivot.visible && this.meleePivot.userData.swordAttachmentOwned ? this.meleePivot.userData.axeVisual ? 'axe' : 'sword' : undefined
+    this.rig.animation?.setEquipmentState?.(this.equipmentPatch)
+  }
+
+  /** Sockets that follow the evaluated pose are placed after it. */
+  private endActionPose(mounted: boolean, poseAction: CombatAction, poseElapsed: number, continuous: boolean): void {
+    if (this.ownsAxeContact && this.meleePivot.userData.axeVisual) return
+    if (!this.meleePivot.userData.authoredAxeSocket && !this.meleePivot.userData.authoredAxe1Socket && !this.meleePivot.userData.forwardAxeCarryRoot) return
+    setSwordMountedAttachment(this.meleePivot, mounted,
+      mounted ? axeCarryWeight(poseAction, poseElapsed) : 0, this.usesTwoHandedAxeCarry, poseAction, axeCarryWeight(poseAction, poseElapsed), continuous, axeRecoveryWeight(poseAction, poseElapsed, continuous))
+  }
+
+  /** Brings an unseen swing's bones and weapon up to its clock, before anything measures them. */
+  settlePose(): void {
+    if (!this.rig.animation?.owesPose) return
+    if (!this.isMeleeAction) { this.rig.animation.settleOwedPose?.(); return }
+    const elapsed = this.poseTime(this.elapsed), continuous = this.usesContinuousAxeCarry
+    this.beginActionPose(false, this.action, elapsed, continuous)
+    this.rig.animation.settleOwedPose?.()
+    this.endActionPose(false, this.action, elapsed, continuous)
+  }
+
+  /** Whether a step of at most `dt` can touch the part of the swing that lands a hit. */
+  mayHitWithin(dt: number): boolean {
+    if (!this.isMeleeAction) return false
+    const { opens, closes } = this.hitWindow
+    return this.elapsed + dt * this.actionTimeScale >= opens - 1e-6 && this.elapsed <= closes
+  }
+
+  private get hitWindow(): { opens: number; closes: number } {
+    const profile = COMBAT_ANIMATION_PROFILES[this.action as Exclude<CombatAction, 'idle' | 'bowAim'>], timing = this.meleeTiming
+    const start = timing?.activeStart ?? profile.windup, end = timing?.activeEnd ?? profile.windup + profile.active
+    const contact = this.meleeContactTime
+    return { opens: Math.min(start, contact), closes: Math.max(end, contact) }
+  }
+
+  /** Seconds the current swing runs on before it may hit, or after that before it ends; 0 when every frame counts. */
+  get quietSwingSeconds(): number {
+    const timing = this.meleeTiming
+    if (!this.isMeleeAction || this.ownership !== 'clip' || this.isPunchClip || !timing || !(this.actionTimeScale > 0) || this.hitStop.frozen || this.hitStop.pendingDebt > 0) return 0
+    const { opens, closes } = this.hitWindow
+    const until = this.elapsed < opens ? opens : this.elapsed > closes ? timing.duration : this.elapsed
+    return Math.max(0, until - this.elapsed) / this.actionTimeScale
+  }
+
+  get swingHasLanded(): boolean { return this.isMeleeAction && this.elapsed > this.hitWindow.closes }
+
+  private get meleeContactTime(): number {
+    const profile = COMBAT_ANIMATION_PROFILES[this.action]
+    const isLance = this.action === 'lanceThrust' || this.action === 'mountedLance'
+    return this.meleeTiming?.hit ?? (this.action === 'axeAttack1H' || this.action === 'axeAttack2H'
+      ? AXE_HIT_TIMES[this.action]
+      : Math.round((profile.windup + profile.active * (isLance ? 0.9 : 0.8)) * 1e9) / 1e9)
+  }
+
+  /** `weaponRead`: the caller measures the weapon or fists on this step, so an unseen swing must be posed. */
+  update(dt: number, cameraDistance = 0, inFrustum = true, weaponRead = true): CombatAnimationEvents {
     this.events.hitActiveStarted = false
     this.events.projectileRelease = false
     this.events.actionCompleted = false
     this.events.fists.length = 0
 
     if (!Number.isFinite(dt) || dt < 0) return this.events
+    dt = this.hitStop.advance(dt)
     this.cameraDistance = cameraDistance
     const actionDt = dt * this.actionTimeScale
     const mounted = this.locomotion === 'mounted'
@@ -312,20 +471,18 @@ export class CharacterCombatAnimator {
     const poseAction = canceledPose ? 'axeAttack2H' : this.action
     const poseElapsed = canceledPose ? this.canceledAxePose : this.poseTime(this.elapsed + actionDt)
     const continuous = canceledPose || this.usesContinuousAxeCarry
-    setSwordMountedAttachment(this.meleePivot, mounted, mounted ? axeCarryWeight(poseAction, poseElapsed) : 0, this.usesTwoHandedAxeCarry, poseAction, axeCarryWeight(poseAction, poseElapsed), continuous, axeRecoveryWeight(poseAction, poseElapsed, continuous))
-    if (this.rig.mittenHands) this.rig.animation?.setEquipmentState?.({
-      rightGrip: this.lanceEquipped || this.action === 'pilumThrow' || holdsVisibleMesh(this.meleePivot),
-      leftGrip: holdsVisibleMesh(this.bowPivot),
-    })
-    this.rig.animation?.setEquipmentState?.({ punchClip: this.isPunchClip, action: poseAction, elapsed: poseElapsed, continuousAxeAction: continuous, lance: this.lanceEquipped, actualSword: this.hasEquippedSword, swordGripSections: this.hasEquippedSword ? this.meleePivot.userData.weaponGripSections : undefined, carryWeapon: this.meleePivot.visible && this.meleePivot.userData.swordAttachmentOwned ? this.meleePivot.userData.axeVisual ? 'axe' : 'sword' : undefined })
+    const offFrustumSleep = !inFrustum && cameraDistance > OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE && !this.isMeleeAction && !canceledPose
+    // The swing still runs on its own clock; only its bones wait.
+    const owed = !weaponRead && this.visualSleep && this.isMeleeAction && this.ownership === 'clip' && !this.isPunchClip
+      && !mounted && !canceledPose && this.rig.animation?.owePose?.(dt) === true
+    if (!offFrustumSleep && !owed) this.beginActionPose(mounted, poseAction, poseElapsed, continuous)
     // Melee sockets drive physical collision, so their pose must follow the
-    // action clock every frame, including fast T4 attacks. Idle/ranged may throttle.
+    // action clock on every frame that reads them, including fast T4 attacks. Idle/ranged may throttle.
     if (this.isPunchClip) this.advancePunchClip(dt, actionDt)
-    else this.rig.animation?.update(dt, this.isMeleeAction || canceledPose ? 0 : cameraDistance)
+    else if (!owed) this.rig.animation?.update(dt, this.isMeleeAction || canceledPose ? 0 : cameraDistance, this.isMeleeAction || canceledPose ? true : inFrustum)
     // Animated sockets and forward axe carry follow the evaluated pose and
     // LOD proxy, before this tick's hit/contact evaluation.
-    if (!(this.ownsAxeContact && this.meleePivot.userData.axeVisual) && (this.meleePivot.userData.authoredAxeSocket || this.meleePivot.userData.authoredAxe1Socket || this.meleePivot.userData.forwardAxeCarryRoot)) setSwordMountedAttachment(this.meleePivot, mounted,
-      mounted ? axeCarryWeight(poseAction, poseElapsed) : 0, this.usesTwoHandedAxeCarry, poseAction, axeCarryWeight(poseAction, poseElapsed), continuous, axeRecoveryWeight(poseAction, poseElapsed, continuous))
+    if (!offFrustumSleep && !owed) this.endActionPose(mounted, poseAction, poseElapsed, continuous)
     if (canceledPose && this.canceledAxePose >= .48) {
       this.clearCanceledAxePose()
       setSwordMountedAttachment(this.meleePivot, mounted, mounted ? 1 : 0, this.usesTwoHandedAxeCarry)
@@ -366,16 +523,17 @@ export class CharacterCombatAnimator {
       if (this.ownership === 'procedural') {
         if (this.action === 'bowRelease') this.poseBowRelease(clamp01(this.elapsed / total))
         else this.posePilumFrame(clamp01(this.elapsed / total))
+        this.rig.animation?.markSkeletonDirty?.()
       }
     } else {
-      const isLance = this.action === 'lanceThrust' || this.action === 'mountedLance'
-      const contactTime = this.meleeTiming?.hit ?? (this.action === 'axeAttack1H' || this.action === 'axeAttack2H'
-        ? AXE_HIT_TIMES[this.action]
-        : Math.round((profile.windup + profile.active * (isLance ? 0.9 : 0.8)) * 1e9) / 1e9)
+      const contactTime = this.meleeContactTime
       if (previous < contactTime && this.elapsed >= contactTime) {
         this.events.hitActiveStarted = true
       }
-      if (this.ownership === 'procedural' && this.action !== 'punchCombo' && this.action !== 'punchRight') this.poseMelee(this.action, this.elapsed, profile)
+      if (this.ownership === 'procedural' && this.action !== 'punchCombo' && this.action !== 'punchRight') {
+        this.poseMelee(this.action, this.elapsed, profile)
+        this.rig.animation?.markSkeletonDirty?.()
+      }
     }
 
     if (this.elapsed >= total - 1e-9) {
@@ -386,6 +544,7 @@ export class CharacterCombatAnimator {
       this.actionTimeScale = 1
       setSwordMountedAttachment(this.meleePivot, this.locomotion === 'mounted', this.locomotion === 'mounted' ? 1 : 0, this.usesTwoHandedAxeCarry, this.action, axeCarryWeight(this.action, this.poseTime(this.elapsed)))
       this.events.actionCompleted = true
+      this.hitStop.clear()
       this.punchTiming = undefined
       this.rig.animation?.setEquipmentState?.({ punchClip: false })
       if (returnToLocomotion) {
@@ -522,6 +681,7 @@ export class CharacterCombatAnimator {
     setRigRotation(right.elbow, 0.15 + 0.15 * aim + 0.5 * draw, 0, 0.12 * draw)
     setRigRotation(right.wrist, -0.1 * draw, 0.08 * draw, 0)
     if (!this.rig.handGripFrames?.left) this.bowPivot.rotation.set(0, 0, -0.1)
+    this.rig.animation?.markSkeletonDirty?.()
   }
 
   poseMountedLanceReady(): void {
@@ -552,6 +712,7 @@ export class CharacterCombatAnimator {
     }
     this.meleePivot.rotation.set(0, 0, 0)
     this.meleePivot.position.set(0, -0.08, 0)
+    this.rig.animation?.markSkeletonDirty?.()
   }
 
   posePilum(progress: number): void {
@@ -572,6 +733,7 @@ export class CharacterCombatAnimator {
     setRigRotation(left.shoulder, -0.25 * t, 0, 0.12)
     setRigRotation(left.elbow, -0.15, 0, 0)
     this.bowPivot.rotation.set(THREE.MathUtils.lerp(-Math.PI / 2, -0.35, t), 0, 0)
+    this.rig.animation?.markSkeletonDirty?.()
   }
 
   private poseBowRelease(progress: number): void {
@@ -728,10 +890,28 @@ export class CharacterCombatAnimator {
 
   /** Raises the shield hand to the torso and extends it along character-forward (-Z). */
   private applyShieldGuard(): void {
-    if (!this.shieldGuardEnabled || !this.shieldRaised || this.busy) return
+    if (!this.shieldGuardEnabled || !this.shieldRaised || this.busy && !this.shieldPose) return
     const { left } = this.rig
-    setRigRotation(left.shoulder, 1.05, -0.05, 0.1)
-    setRigRotation(left.elbow, 0.45, 0, -0.04)
+    if (this.shieldPose === 'overhead') {
+      // Testudo / circle rear ranks: the shield arm lifts the board flat above the head.
+      setRigRotation(left.shoulder, 2.7, -0.05, 0.25)
+      setRigRotation(left.elbow, 0.35, 0, -0.04)
+      setRigRotation(left.wrist, -1.2, 0, 0.04)
+      return
+    }
+    if (this.shieldPose === 'frontHigh') {
+      // Defending second rank: arm raised forward-up at 45° to widen shield coverage.
+      setRigRotation(left.shoulder, 1.88, -0.05, 0.18)
+      setRigRotation(left.elbow, 0.40, 0, -0.04)
+      setRigRotation(left.wrist, -0.64, 0, 0.04)
+      return
+    }
+    if (this.shieldPose === 'crouchFront' && this.locomotion === 'idle') {
+      applyCharacterCrouchPose(this.rig)
+    }
+    // A shield bash straightens the elbow and lifts the arm level: the board is shoved forward.
+    setRigRotation(left.shoulder, 1.05 + 0.35 * this.shieldPush, -0.05, 0.1)
+    setRigRotation(left.elbow, 0.45 * (1 - this.shieldPush), 0, -0.04)
     setRigRotation(left.wrist, -0.08, 0, 0.04)
   }
 }

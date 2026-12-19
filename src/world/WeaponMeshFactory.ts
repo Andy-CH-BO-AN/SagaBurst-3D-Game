@@ -3,8 +3,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { CharacterFaction } from './CharacterVisuals'
 import { proceduralMaterial } from './ProceduralMaterials'
 import { DEFAULT_BOW_GRIP_PROFILE } from './BowAttachmentContract'
-import { equipmentDetail, equipmentShadowUntil } from './EquipmentVisualLODController'
+import { equipmentDetail, equipmentLod2Proxy, equipmentShadowUntil } from './EquipmentVisualLODController'
 import { shareEquipmentGeometry } from './EquipmentGeometryRegistry'
+import { addAuthoredLod2Proxies } from './AuthoredEquipmentLod2'
 import { LANCE_RADIUS } from './EquipmentAttachmentContract'
 import { WEAPONS } from '../rpg/WeaponDatabase'
 import { createPaladinEquipment } from './PaladinEquipment'
@@ -47,17 +48,7 @@ function profiledBladeGeometry(length: number, widths: number[], thickness: numb
   return geometry
 }
 
-/** Only builder-owned, rigid siblings with identical material/render state belong here. */
-function mergeRigidGeometryParts(parts: THREE.Mesh[], material: THREE.Material, name: string): THREE.Mesh {
-  const first = parts[0]
-  if (!first || parts.some(part => part.material !== material
-    || part.parent !== first.parent || part.children.length > 0
-    || part instanceof THREE.SkinnedMesh || Object.keys(part.geometry.morphAttributes).length > 0
-    || part.castShadow !== first.castShadow || part.receiveShadow !== first.receiveShadow
-    || part.visible !== first.visible || part.layers.mask !== first.layers.mask
-    || part.renderOrder !== first.renderOrder || part.frustumCulled !== first.frustumCulled)) {
-    throw new Error('Rigid equipment parts must share material, parent and render state')
-  }
+function mergePartGeometries(parts: readonly THREE.Mesh[]): THREE.BufferGeometry {
   const geometries = parts.map(part => {
     part.updateMatrix()
     const geometry = part.geometry.clone().applyMatrix4(part.matrix)
@@ -74,7 +65,21 @@ function mergeRigidGeometryParts(parts: THREE.Mesh[], material: THREE.Material, 
   if (!geometry) throw new Error('Incompatible rigid equipment geometry attributes')
   geometry.computeBoundingBox()
   geometry.computeBoundingSphere()
-  const merged = new THREE.Mesh(geometry, material)
+  return geometry
+}
+
+/** Only builder-owned, rigid siblings with identical material/render state belong here. */
+function mergeRigidGeometryParts(parts: THREE.Mesh[], material: THREE.Material, name: string): THREE.Mesh {
+  const first = parts[0]
+  if (!first || parts.some(part => part.material !== material
+    || part.parent !== first.parent || part.children.length > 0
+    || part instanceof THREE.SkinnedMesh || Object.keys(part.geometry.morphAttributes).length > 0
+    || part.castShadow !== first.castShadow || part.receiveShadow !== first.receiveShadow
+    || part.visible !== first.visible || part.layers.mask !== first.layers.mask
+    || part.renderOrder !== first.renderOrder || part.frustumCulled !== first.frustumCulled)) {
+    throw new Error('Rigid equipment parts must share material, parent and render state')
+  }
+  const merged = new THREE.Mesh(mergePartGeometries(parts), material)
   merged.name = name
   merged.castShadow = first.castShadow
   merged.receiveShadow = first.receiveShadow
@@ -88,8 +93,16 @@ function mergeRigidGeometryParts(parts: THREE.Mesh[], material: THREE.Material, 
   return merged
 }
 
+/** Non-destructive single-material proxy for NPC LOD2 (> 30m); keeps LOD0/1 parts intact. */
+function createLod2MergedProxy(parts: THREE.Mesh[], material: THREE.Material, name: string): THREE.Mesh {
+  const merged = new THREE.Mesh(mergePartGeometries(parts), material)
+  merged.name = name
+  merged.receiveShadow = true
+  return equipmentLod2Proxy(equipmentShadowUntil(merged, -1))
+}
+
 function addWrappedGrip(pivot: THREE.Group, length: number, radius: number, y: number, leather: THREE.Material, metal: THREE.Material): THREE.Mesh[] {
-  const handle = equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 0.94, length, 12), leather), -1)
+  const handle = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 0.94, length, 12), leather), -1), 1)
   handle.position.y = y
   pivot.add(handle)
   const wraps: THREE.Mesh[] = []
@@ -160,6 +173,118 @@ export interface NpcRangedMeshParts {
 // Shared immutable grip resources; cloned shield instances own only transforms.
 let paladinGripGeometry: THREE.CapsuleGeometry | undefined
 let paladinGripMountGeometry: THREE.BoxGeometry | undefined
+const lod2ProxyGeometryCache = new Map<string, THREE.BufferGeometry>()
+let highTierWoodMat: THREE.Material | undefined
+let highTierSteelMat: THREE.Material | undefined
+let highTierBronzeMat: THREE.Material | undefined
+let highTierBlueMat: THREE.Material | undefined
+
+function sharedHighTierProxyGeometry(key: string, build: () => THREE.BufferGeometry): THREE.BufferGeometry {
+  let geo = lod2ProxyGeometryCache.get(key)
+  if (!geo) {
+    geo = build()
+    geo.name = `lod2-proxy-${key}`
+    geo.computeBoundingBox()
+    geo.computeBoundingSphere()
+    lod2ProxyGeometryCache.set(key, geo)
+  }
+  return geo
+}
+
+function createSharedLod2ProxyMesh(key: string, build: () => THREE.BufferGeometry, material: THREE.Material): THREE.Mesh {
+  const mesh = new THREE.Mesh(sharedHighTierProxyGeometry(key, build), material)
+  mesh.name = `${key}-lod2-proxy`
+  mesh.receiveShadow = true
+  return equipmentLod2Proxy(equipmentShadowUntil(mesh, -1))
+}
+
+function highTierMaterials(): { wood: THREE.Material; steel: THREE.Material; bronze: THREE.Material; blue: THREE.Material } {
+  return {
+    wood: highTierWoodMat ??= proceduralMaterial({ kind: 'wood', color: 0x5c4033, roughness: 0.78 }),
+    steel: highTierSteelMat ??= proceduralMaterial({ kind: 'iron', color: 0xbec4c8, roughness: 0.34, metalness: 0.85 }),
+    bronze: highTierBronzeMat ??= proceduralMaterial({ kind: 'bronze', color: 0xa47b42, roughness: 0.42, metalness: 0.72 }),
+    blue: highTierBlueMat ??= proceduralMaterial({ kind: 'wood', color: 0x2b4d6d, roughness: 0.75 }),
+  }
+}
+
+const NON_PROCEDURAL_MELEE_IDS = new Set([
+  'spear_t4',
+  'spear_t5',
+  'byzantine_standard_lance_t5',
+  'sword_t5',
+  'axe_t5',
+  'paladin_mace_t4',
+  'paladin_sword_t4',
+])
+
+const HIGH_TIER_SHIELD_IDS = new Set([
+  'paladin_shield_t4',
+  'commander_shield_t5',
+  'roman_officer_shield_t4',
+  'viking_berserker_shield_t5',
+  'byzantine_eagle_shield_t5',
+  'centurion_aquila_shield_t4',
+  'viking_dragonward_shield_t4',
+])
+
+const PROCEDURAL_MELEE_USER_DATA_KEYS = [
+  'gripCenterLocal',
+  'meleeWeaponId',
+  'meleeAnimationKind',
+  'supportPointLocal',
+  'forwardAxisLocal',
+  'tipLocal',
+] as const
+
+interface CachedEquipmentTemplate {
+  template: THREE.Group
+  pivotUserData: Record<string, unknown>
+  tipLocal?: THREE.Vector3
+}
+
+const npcMeleeTemplateCache = new Map<string, CachedEquipmentTemplate>()
+const proceduralShieldTemplateCache = new Map<string, CachedEquipmentTemplate>()
+
+function cloneUserDataValue(value: unknown): unknown {
+  return Array.isArray(value) ? value.slice() : value
+}
+
+function cloneUserDataRecord(source: Record<string, unknown>): Record<string, unknown> {
+  const copy: Record<string, unknown> = {}
+  for (const key of Object.keys(source)) {
+    copy[key] = cloneUserDataValue(source[key])
+  }
+  return copy
+}
+
+function cloneEquipmentNode(source: THREE.Object3D): THREE.Object3D {
+  const target = source instanceof THREE.Mesh
+    ? new THREE.Mesh(source.geometry, source.material)
+    : new THREE.Group()
+  target.name = source.name
+  target.position.copy(source.position)
+  target.quaternion.copy(source.quaternion)
+  target.scale.copy(source.scale)
+  target.visible = source.visible
+  target.castShadow = source.castShadow
+  target.receiveShadow = source.receiveShadow
+  target.renderOrder = source.renderOrder
+  target.frustumCulled = source.frustumCulled
+  target.layers.mask = source.layers.mask
+  for (const key of Object.keys(source.userData)) {
+    target.userData[key] = cloneUserDataValue(source.userData[key])
+  }
+  for (const child of source.children) {
+    target.add(cloneEquipmentNode(child))
+  }
+  return target
+}
+
+function appendClonedEquipmentChildren(template: THREE.Group, pivot: THREE.Group): void {
+  for (const child of template.children) {
+    pivot.add(cloneEquipmentNode(child))
+  }
+}
 
 const bannerWorld = new THREE.Quaternion()
 const bannerDown = new THREE.Vector3()
@@ -187,15 +312,17 @@ function hangBannerByGravity(roll: THREE.Group, model: THREE.Object3D): void {
 }
 
 /** Gameplay frames exist at once; the real model joins this holder when loaded, unless the pivot was rebuilt meanwhile.
- * A failure leaves the holder empty, never another model. Actors only reach this once the item is usable. */
-function attachByzantineEquipment(id: ByzantineEquipmentId, pivot: THREE.Group, onModel?: (holder: THREE.Group, model: THREE.Group) => void): void {
-  const holder = new THREE.Group()
+ * A failure leaves the holder empty, never another model. Actors only reach this once the item is usable.
+ * Returns the model when it was already loaded and placed synchronously. */
+function attachByzantineEquipment(id: ByzantineEquipmentId, pivot: THREE.Group, onModel?: (holder: THREE.Group, model: THREE.Group) => void): THREE.Group | undefined {
+  const holder = equipmentDetail(new THREE.Group(), 1)
   holder.name = `${id}-holder`
   pivot.add(holder)
   const place = (model: THREE.Group) => { holder.add(model); onModel?.(holder, model) }
   const loaded = createByzantineEquipment(id)
-  if (loaded) { place(loaded); return }
+  if (loaded) { place(loaded); return loaded }
   requestByzantineEquipment(id).then(model => { if (holder.parent) place(model) }, () => {})
+  return undefined
 }
 
 /** Public builders share byte-identical rigid geometry across actors (EquipmentGeometryRegistry). */
@@ -220,7 +347,15 @@ export class WeaponMeshFactory {
       pivot.userData.supportPointLocal = [0, .33, 0]
       pivot.userData.forwardAxisLocal = [0, 1, 0]
       pivot.userData.tipLocal = [0, 2.6, 0]
-      pivot.add(weaponId === 'spear_t5' ? createT5Melee(weaponId) : createT4Polearm())
+      pivot.add(equipmentDetail(weaponId === 'spear_t5' ? createT5Melee(weaponId) : createT4Polearm(), 1))
+      const mats = highTierMaterials()
+      pivot.add(createSharedLod2ProxyMesh('high-tier-spear', () => {
+        const shaft = new THREE.CylinderGeometry(LANCE_RADIUS, LANCE_RADIUS, 2.6, 5)
+        shaft.translate(0, 0.85, 0)
+        const head = new THREE.ConeGeometry(0.055, 0.45, 4)
+        head.translate(0, 2.35, 0)
+        return mergeGeometries([shaft, head], false)!
+      }, weaponId === 'spear_t5' ? mats.steel : mats.wood))
       return { tipLocal: new THREE.Vector3(0, 2.6, 0) }
     }
 
@@ -231,11 +366,25 @@ export class WeaponMeshFactory {
       pivot.userData.forwardAxisLocal = [0, 1, 0]
       pivot.userData.tipLocal = [0, 2.8, 0]
       attachByzantineEquipment(weaponId, pivot, hangBannerByGravity)
+      const mats = highTierMaterials()
+      pivot.add(createSharedLod2ProxyMesh('byzantine-lance', () => {
+        const shaft = new THREE.CylinderGeometry(LANCE_RADIUS, LANCE_RADIUS, 3.1, 5)
+        shaft.translate(0, 1.05, 0)
+        const head = new THREE.ConeGeometry(0.06, 0.5, 4)
+        head.translate(0, 2.55, 0)
+        return mergeGeometries([shaft, head], false)!
+      }, mats.steel))
       return { tipLocal: new THREE.Vector3(0, 2.8, 0) }
     }
 
     if (weaponId === 'sword_t5') {
-      pivot.add(createT5Melee(weaponId))
+      pivot.add(equipmentDetail(createT5Melee(weaponId), 1))
+      const mats = highTierMaterials()
+      pivot.add(createSharedLod2ProxyMesh('high-tier-sword', () => {
+        const g = new THREE.BoxGeometry(0.09, 1.25, 0.03)
+        g.translate(0, 0.65, 0)
+        return g
+      }, mats.steel))
       return { tipLocal: new THREE.Vector3(0, 1.3275, 0) }
     }
     if (weaponId === 'axe_t5' || weaponId === 'paladin_mace_t4') {
@@ -245,16 +394,30 @@ export class WeaponMeshFactory {
       visual.name = 'dane-axe-visual'
       visual.position.y = .15
       visual.rotation.x = .45
-      const model = weaponId === 'paladin_mace_t4' ? createPaladinEquipment(weaponId) : createT5Melee(weaponId)
+      const model = equipmentDetail(weaponId === 'paladin_mace_t4' ? createPaladinEquipment(weaponId) : createT5Melee(weaponId), 1)
       model.position.y = -.15
       visual.add(model)
+      const mats = highTierMaterials()
+      visual.add(createSharedLod2ProxyMesh(weaponId, () => {
+        const haft = new THREE.CylinderGeometry(0.025, 0.028, weaponId === 'paladin_mace_t4' ? 0.9 : 1.4, 5)
+        haft.translate(0, weaponId === 'paladin_mace_t4' ? 0.38 : 0.55, 0)
+        const head = new THREE.BoxGeometry(weaponId === 'paladin_mace_t4' ? 0.14 : 0.28, 0.24, 0.05)
+        head.translate(weaponId === 'paladin_mace_t4' ? 0 : 0.12, weaponId === 'paladin_mace_t4' ? 0.78 : 1.15, 0)
+        return mergeGeometries([haft, head], false)!
+      }, mats.steel))
       pivot.add(visual)
       // Preserve each weapon's existing gameplay reach marker independently of its new mesh.
       return { tipLocal: new THREE.Vector3(0, weaponId === 'paladin_mace_t4' ? .99375 : 1.51, 0) }
     }
 
     if (weaponId === 'paladin_sword_t4') {
-      pivot.add(createPaladinEquipment(weaponId))
+      pivot.add(equipmentDetail(createPaladinEquipment(weaponId), 1))
+      const mats = highTierMaterials()
+      pivot.add(createSharedLod2ProxyMesh('high-tier-sword', () => {
+        const g = new THREE.BoxGeometry(0.09, 1.25, 0.03)
+        g.translate(0, 0.65, 0)
+        return g
+      }, mats.steel))
       return { tipLocal: new THREE.Vector3(0, 1.3275, 0) }
     }
 
@@ -272,7 +435,7 @@ export class WeaponMeshFactory {
       const headMat = proceduralMaterial({ kind: 'iron', color: tier === 1 ? 0x756052 : tier === 3 ? 0xd6d8dc : 0xaaaaaa, roughness: tier === 1 ? 0.86 : 0.3, metalness: tier === 1 ? 0.45 : 0.85 })
 
       // The lance is held near the back. The pole goes from y = -0.5 to y = 2.0
-      const pole = equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(LANCE_RADIUS, LANCE_RADIUS, 2.5, 12), poleMat), 1)
+      const pole = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(LANCE_RADIUS, LANCE_RADIUS, 2.5, 12), poleMat), 1), 1)
       pole.position.y = 0.75 // Center of pole (2.5/2 = 1.25, minus offset to hold it lower)
       pivot.add(pole)
 
@@ -280,10 +443,11 @@ export class WeaponMeshFactory {
       const headGeometry = tier === 2 ? new THREE.ConeGeometry(0.06, 0.6, 8)
         : profiledBladeGeometry(0.6, tier === 1 ? [0.045, 0.074, 0.055, 0.028, 0] : [0.06, 0.15, 0.115, 0.055, 0], 0.035)
       if (tier !== 2) headGeometry.translate(0, -0.3, 0)
-      const head = equipmentShadowUntil(new THREE.Mesh(headGeometry, headMat), 1)
+      const head = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(headGeometry, headMat), 1), 1)
       head.position.y = 2.3 // 0.75 + 1.25 + 0.3
       head.castShadow = true
       pivot.add(head)
+      pivot.add(createLod2MergedProxy([pole, head], poleMat, 'lance-lod2-proxy'))
       if (tier !== 2) {
         const trim = proceduralMaterial({ kind: tier === 1 ? 'leather' : 'bronze', color: tier === 1 ? 0x403126 : 0xc49a50, roughness: tier === 1 ? 0.95 : 0.3 })
         const details: THREE.Mesh[] = []
@@ -310,18 +474,18 @@ export class WeaponMeshFactory {
       })
 
       // The 1.44 m haft starts below the axe head; the hand stays 0.15 m above its butt.
-      const haft = equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.03, 1.44, 8), wood), 1)
+      const haft = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.03, 1.44, 8), wood), 1), 1)
       haft.position.y = 0.72
       haft.castShadow = true
       haft.name = 'dane-axe-haft'
       pivot.add(haft)
 
-      const grip = equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.22, 8), leather), 1)
+      const grip = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.22, 8), leather), 1), 1)
       grip.position.y = 0.15
       grip.name = 'dane-axe-grip'
       pivot.add(grip)
 
-      const socket = equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.047, 0.24, 8), iron), 1)
+      const socket = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.047, 0.24, 8), iron), 1), 1)
       socket.position.y = 1.30
       socket.castShadow = true
       socket.name = 'dane-axe-socket'
@@ -339,13 +503,14 @@ export class WeaponMeshFactory {
       outline.lineTo(0.18, 1.13)
       outline.lineTo(0.025, 1.18)
       outline.closePath()
-      const blade = equipmentShadowUntil(new THREE.Mesh(new THREE.ExtrudeGeometry(outline, { depth: 0.032, bevelEnabled: false }), iron), 1)
+      const blade = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.ExtrudeGeometry(outline, { depth: 0.032, bevelEnabled: false }), iron), 1), 1)
       blade.position.z = -0.016
       // Change only the cutting head width; haft, grip and mounted clearance stay fixed.
       blade.scale.x = tier === 1 ? 0.78 : tier === 3 ? 1.14 : 1
       blade.castShadow = true
       blade.name = 'dane-axe-single-bearded-blade'
       pivot.add(blade)
+      pivot.add(createLod2MergedProxy([haft, socket, blade], iron, 'axe-lod2-proxy'))
 
       if (tier === 3) {
         const gold = proceduralMaterial({ kind: 'bronze', color: 0xc49a50, roughness: 0.3 })
@@ -410,7 +575,7 @@ export class WeaponMeshFactory {
 
       const widths = tier === 1 ? [0.087, 0.075, 0.069, 0.035, 0.004]
         : tier === 3 ? [0.125, 0.118, 0.099, 0.056, 0.004] : [0.105, 0.102, 0.086, 0.052, 0.004]
-      const blade = equipmentShadowUntil(new THREE.Mesh(profiledBladeGeometry(1.18, widths, 0.038), steel), 1)
+      const blade = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(profiledBladeGeometry(1.18, widths, 0.038), steel), 1), 1)
       blade.position.y = 0.33
       blade.name = 'steel-sword-profiled-blade'
       blade.castShadow = true
@@ -426,7 +591,9 @@ export class WeaponMeshFactory {
         const inlay = diamondInlay(0, y, z, 0.048, 0.095, darkSteel)
         pivot.add(inlay); inlays.push(inlay)
       }
-      pivot.add(equipmentShadowUntil(mergeRigidGeometryParts([...wraps, pommel, guard, ...inlays], darkSteel, 'sword-grip-metal'), 1))
+      const gripMetal = equipmentDetail(equipmentShadowUntil(mergeRigidGeometryParts([...wraps, pommel, guard, ...inlays], darkSteel, 'sword-grip-metal'), 1), 1)
+      pivot.add(gripMetal)
+      pivot.add(createLod2MergedProxy([blade, gripMetal], steel, 'sword-lod2-proxy'))
       pivot.add(equipmentShadowUntil(equipmentDetail(mergeRigidGeometryParts([fullerFront, fullerBack], fullerMaterial, 'sword-fullers'), 0), -1))
 
       tipLocal.set(0, 1.51, 0)
@@ -493,30 +660,39 @@ export class WeaponMeshFactory {
       }
     }
     const geometry = new THREE.BufferGeometry()
-    for (let ring = 0; ring < rings.length - 1; ring++) {
+    const appendRing = (ring: number, materialIndex: number) => {
       const start = indices.length
       for (let j = 0; j < sides; j++) {
         const a = ring * (sides + 1) + j, b = a + sides + 1
         indices.push(a, a + 1, b, b, a + 1, b + 1)
       }
-      const materialIndex = ring === 40 ? 1 : 0
       const previous = geometry.groups[geometry.groups.length - 1]
-      // NPC bows: contiguous wood rings share one draw range. Preserve index
-      // order and the leather boundary; Player/pickup builders keep their path.
       if (consolidateMaterialGroups && previous?.materialIndex === materialIndex) {
         previous.count += indices.length - start
       } else {
         geometry.addGroup(start, indices.length - start, materialIndex)
       }
     }
+    if (consolidateMaterialGroups) {
+      // Emit wood limbs contiguously before the leather grip so NPC bows use 2 groups instead of 3.
+      for (let ring = 0; ring < rings.length - 1; ring++) if (ring !== 40) appendRing(ring, 0)
+      appendRing(40, 1)
+    } else {
+      for (let ring = 0; ring < rings.length - 1; ring++) appendRing(ring, ring === 40 ? 1 : 0)
+    }
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
     geometry.setIndex(indices)
     geometry.computeVertexNormals()
     // A bow stave is narrower than one battle shadow texel (~8 cm) beyond LOD0.
-    const stave = equipmentShadowUntil(new THREE.Mesh(geometry, [wood, leather]), 0)
+    const stave = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(geometry, [wood, leather]), 0), 1)
     stave.name = 'bow-stave-and-grip'
     bowModel.add(stave)
+    const lod2Geo = geometry.clone()
+    lod2Geo.clearGroups()
+    const staveLod2 = equipmentLod2Proxy(equipmentShadowUntil(new THREE.Mesh(lod2Geo, wood), -1))
+    staveLod2.name = 'bow-stave-lod2-proxy'
+    bowModel.add(staveLod2)
     for (const side of [-1, 1]) {
       const cap = new THREE.Mesh(new THREE.SphereGeometry(profile.gripRadius * 0.38, 10, 8), wood)
       cap.position.set(0, side * halfSpan, -0.035)
@@ -623,7 +799,7 @@ export class WeaponMeshFactory {
     pivot.add(guard)
     const widths = tier === 1 ? [0.065, 0.083, 0.074, 0.046, 0.004]
       : tier === 3 ? [0.095, 0.135, 0.12, 0.07, 0.004] : [bladeWidth * 0.72, bladeWidth, bladeWidth * 0.92, bladeWidth * 0.58, 0.004]
-    const blade = equipmentShadowUntil(new THREE.Mesh(profiledBladeGeometry(bladeLength, widths, 0.034), bladeMat), 1)
+    const blade = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(profiledBladeGeometry(bladeLength, widths, 0.034), bladeMat), 1), 1)
     blade.position.y = 0.2
     blade.name = 'roman-gladius-profiled-blade'
     pivot.add(blade)
@@ -632,14 +808,34 @@ export class WeaponMeshFactory {
       const inlay = diamondInlay(0, y, z, 0.05, 0.09, pommelMat)
       pivot.add(inlay); inlays.push(inlay)
     }
-    pivot.add(equipmentShadowUntil(mergeRigidGeometryParts([pommel, ...wraps, guard, ...inlays], pommelMat, 'gladius-grip-metal'), 1))
+    const gripMetal = equipmentDetail(equipmentShadowUntil(mergeRigidGeometryParts([pommel, ...wraps, guard, ...inlays], pommelMat, 'gladius-grip-metal'), 1), 1)
+    pivot.add(gripMetal)
+    pivot.add(createLod2MergedProxy([blade, gripMetal], bladeMat, 'gladius-lod2-proxy'))
     return new THREE.Vector3(0, 0.2 + bladeLength, 0)
   }
 
   static buildNpcMelee(characterFaction: CharacterFaction, tier: number, isLance: boolean, pivot: THREE.Group, weaponId?: string): THREE.Vector3 {
-    const result = this.buildNpcMeleeUnshared(characterFaction, tier, isLance, pivot, weaponId)
-    shareEquipmentGeometry(pivot)
-    return result
+    if (weaponId && NON_PROCEDURAL_MELEE_IDS.has(weaponId)) {
+      const result = this.buildNpcMeleeUnshared(characterFaction, tier, isLance, pivot, weaponId)
+      shareEquipmentGeometry(pivot)
+      return result
+    }
+    const cacheKey = `${characterFaction}|${tier}|${isLance ? 1 : 0}|${weaponId ?? ''}`
+    let entry = npcMeleeTemplateCache.get(cacheKey)
+    if (!entry) {
+      const template = new THREE.Group()
+      const tipLocal = this.buildNpcMeleeUnshared(characterFaction, tier, isLance, template, weaponId)
+      shareEquipmentGeometry(template)
+      entry = { template, tipLocal, pivotUserData: cloneUserDataRecord(template.userData) }
+      npcMeleeTemplateCache.set(cacheKey, entry)
+    }
+    for (const key of PROCEDURAL_MELEE_USER_DATA_KEYS) delete pivot.userData[key]
+    for (const key of Object.keys(entry.pivotUserData)) {
+      pivot.userData[key] = cloneUserDataValue(entry.pivotUserData[key])
+    }
+    pivot.rotation.set(0, 0, 0)
+    appendClonedEquipmentChildren(entry.template, pivot)
+    return entry.tipLocal!.clone()
   }
 
   private static buildNpcMeleeUnshared(characterFaction: CharacterFaction, tier: number, isLance: boolean, pivot: THREE.Group, weaponId?: string): THREE.Vector3 {
@@ -648,17 +844,17 @@ export class WeaponMeshFactory {
     if (weaponId) {
       if (weaponId.startsWith('gladius_') || weaponId === 'centurion_blade') {
         const gladiusTier = weaponId === 'gladius_rusty' ? 1 : weaponId === 'gladius_standard' ? 2 : 3
-        return this.buildRomanGladius(gladiusTier, pivot)
+        return this.buildRomanGladiusUnshared(gladiusTier, pivot)
       }
-      return this.buildMelee(weaponId, pivot).tipLocal
+      return this.buildMeleeUnshared(weaponId, pivot).tipLocal
     }
-    if (isLance) return this.buildMelee(tier === 1 ? 'hunting_spear' : tier === 3 ? 'heavy_lance' : 'steel_lance', pivot).tipLocal
+    if (isLance) return this.buildMeleeUnshared(tier === 1 ? 'hunting_spear' : tier === 3 ? 'heavy_lance' : 'steel_lance', pivot).tipLocal
 
     if (characterFaction === 'viking') {
       const wId = tier === 1 ? 'rusty_dagger' : tier === 2 ? 'steel_sword' : 'runic_greatsword'
-      return this.buildMelee(wId, pivot).tipLocal
+      return this.buildMeleeUnshared(wId, pivot).tipLocal
     }
-    return this.buildRomanGladius(tier, pivot)
+    return this.buildRomanGladiusUnshared(tier, pivot)
   }
 
   /**
@@ -677,7 +873,7 @@ export class WeaponMeshFactory {
       const ironMat = proceduralMaterial({ kind: 'iron', color: tier === 1 ? 0x80664e : tier === 3 ? 0xd4d4cb : 0x777d7f, roughness: tier === 1 ? 0.88 : 0.36, metalness: tier === 1 ? 0.45 : 0.82 })
       const goldMat = proceduralMaterial({ kind: 'bronze', color: 0xa98248, roughness: 0.4, metalness: 0.74 })
 
-      const shaft = equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.021, 1.2, 10), woodMat), 1)
+      const shaft = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.021, 1.2, 10), woodMat), 1), 1)
       shaft.position.y = 0.6
       pivot.add(shaft)
 
@@ -686,19 +882,21 @@ export class WeaponMeshFactory {
       pivot.add(socket)
 
       if (tier === 1) {
-        const head = equipmentShadowUntil(new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.15, 4), ironMat), 1)
+        const head = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.15, 4), ironMat), 1), 1)
         head.position.y = 1.275
         pivot.add(head)
+        pivot.add(createLod2MergedProxy([shaft, head], woodMat, 'pilum-lod2-proxy'))
       } else if (tier === 2) {
-        const neck = equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.013, 0.4, 8), ironMat), 1)
+        const neck = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.013, 0.4, 8), ironMat), 1), 1)
         neck.position.y = 1.4
         pivot.add(neck)
 
-        const head = equipmentShadowUntil(new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.13, 4), ironMat), 1)
+        const head = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.13, 4), ironMat), 1), 1)
         head.position.y = 1.65
         pivot.add(head)
+        pivot.add(createLod2MergedProxy([shaft, neck, head], woodMat, 'pilum-lod2-proxy'))
       } else {
-        const neck = equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.014, 0.5, 8), ironMat), 1)
+        const neck = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.014, 0.5, 8), ironMat), 1), 1)
         neck.position.y = 1.45
         pivot.add(neck)
 
@@ -710,9 +908,10 @@ export class WeaponMeshFactory {
         }
         pivot.add(equipmentShadowUntil(equipmentDetail(mergeRigidGeometryParts(bands, goldMat, 'pilum-gold-bands'), 0), -1))
 
-        const head = equipmentShadowUntil(new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.15, 4), ironMat), 1)
+        const head = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.15, 4), ironMat), 1), 1)
         head.position.y = 1.775
         pivot.add(head)
+        pivot.add(createLod2MergedProxy([shaft, neck, head], woodMat, 'pilum-lod2-proxy'))
       }
 
       return {}
@@ -720,27 +919,28 @@ export class WeaponMeshFactory {
       // Viking Bow
       const bowMat = new THREE.MeshLambertMaterial({ color: 0x5c3a21, flatShading: true })
 
-      const upperCurve = equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.025, 0.5, 6), bowMat), 1)
+      const upperCurve = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.025, 0.5, 6), bowMat), 1), 1)
       upperCurve.position.set(0, 0.25, 0)
       upperCurve.rotation.z = -0.1
       pivot.add(upperCurve)
 
-      const lowerCurve = equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.015, 0.5, 6), bowMat), 1)
+      const lowerCurve = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.015, 0.5, 6), bowMat), 1), 1)
       lowerCurve.position.set(0, -0.25, 0)
       lowerCurve.rotation.z = 0.1
       pivot.add(lowerCurve)
+      pivot.add(createLod2MergedProxy([upperCurve, lowerCurve], bowMat, 'viking-bow-lod2-proxy'))
 
       const stringMat = new THREE.MeshLambertMaterial({ color: 0xdddddd, flatShading: true })
-      const stringTop = equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.5, 4), stringMat), -1)
-      const stringBottom = equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.5, 4), stringMat), -1)
+      const stringTop = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.5, 4), stringMat), -1), 1)
+      const stringBottom = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.5, 4), stringMat), -1), 1)
       pivot.add(stringTop, stringBottom)
 
       const nockedArrow = new THREE.Group()
       equipmentShadowUntil(nockedArrow, -1)
-      const shaft = equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.8, 6), bowMat), -1)
+      const shaft = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.8, 6), bowMat), -1), 1)
       shaft.rotation.x = Math.PI / 2
       nockedArrow.add(shaft)
-      const arrowHead = equipmentShadowUntil(new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.1, 6), new THREE.MeshLambertMaterial({ color: 0xaaaaaa })), -1)
+      const arrowHead = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.1, 6), new THREE.MeshLambertMaterial({ color: 0xaaaaaa })), -1), 1)
       arrowHead.rotation.x = -Math.PI / 2
       arrowHead.position.z = -0.45
       nockedArrow.add(arrowHead)
@@ -753,8 +953,23 @@ export class WeaponMeshFactory {
    * 建構盾牌的 3D mesh group，附加到指定 pivot
    */
   static buildShield(shieldId: string, pivot: THREE.Group): void {
-    this.buildShieldUnshared(shieldId, pivot)
-    shareEquipmentGeometry(pivot)
+    if (HIGH_TIER_SHIELD_IDS.has(shieldId)) {
+      this.buildShieldUnshared(shieldId, pivot)
+      shareEquipmentGeometry(pivot)
+      return
+    }
+    let entry = proceduralShieldTemplateCache.get(shieldId)
+    if (!entry) {
+      const template = new THREE.Group()
+      this.buildShieldUnshared(shieldId, template)
+      shareEquipmentGeometry(template)
+      entry = { template, pivotUserData: cloneUserDataRecord(template.userData) }
+      proceduralShieldTemplateCache.set(shieldId, entry)
+    }
+    for (const key of Object.keys(entry.pivotUserData)) {
+      pivot.userData[key] = cloneUserDataValue(entry.pivotUserData[key])
+    }
+    appendClonedEquipmentChildren(entry.template, pivot)
   }
 
   private static buildShieldUnshared(shieldId: string, pivot: THREE.Group): void {
@@ -769,8 +984,33 @@ export class WeaponMeshFactory {
     const eagleShield = shieldId === 'byzantine_eagle_shield_t5' || shieldId === 'centurion_aquila_shield_t4' || shieldId === 'viking_dragonward_shield_t4'
     if (shieldId === 'paladin_shield_t4' || shieldId === 'commander_shield_t5' || factionShield || eagleShield) {
       const commander = shieldId === 'commander_shield_t5'
-      if (eagleShield) attachByzantineEquipment(shieldId, pivot)
-      else pivot.add(factionShield ? createFactionShield(shieldId) : commander ? createT5Shield() : createPaladinEquipment('paladin_shield_t4'))
+      let model: THREE.Group | undefined
+      if (eagleShield) model = attachByzantineEquipment(shieldId, pivot)
+      else {
+        model = factionShield ? createFactionShield(shieldId) : commander ? createT5Shield() : createPaladinEquipment('paladin_shield_t4')
+        pivot.add(equipmentDetail(model, 1))
+      }
+      // Far view (> 30 m): the GLB's own reduced triangles with its own textures. The generic
+      // silhouette stays only as a fallback (on-demand model still loading, or no authored LOD2).
+      if (!model || addAuthoredLod2Proxies(model, pivot) === 0) {
+        const mats = highTierMaterials()
+        const isRound = shieldId === 'viking_berserker_shield_t5' || shieldId === 'viking_dragonward_shield_t4' || shieldId === 'byzantine_eagle_shield_t5'
+        const proxy = createSharedLod2ProxyMesh(
+          isRound ? 'high-tier-round-shield' : 'high-tier-scutum-shield',
+          () => isRound
+            ? new THREE.CylinderGeometry(0.41, 0.41, 0.052, 8)
+            : bendShieldGeometry(new THREE.BoxGeometry(0.56, 0.94, 0.05, 2, 2, 1), 0.56, 0.11),
+          shieldId === 'commander_shield_t5' || shieldId === 'paladin_shield_t4' ? mats.steel
+            : shieldId === 'byzantine_eagle_shield_t5' || shieldId === 'viking_dragonward_shield_t4' ? mats.blue : mats.bronze,
+        )
+        if (isRound) {
+          proxy.rotation.x = Math.PI / 2
+          proxy.position.z = 0.16
+        } else {
+          proxy.position.z = 0.14
+        }
+        pivot.add(proxy)
+      }
       // Laurelguard's front is +Z, but its central rear is near Z=0 rather than
       // Paladin's +.13. Keep the original GLB axes and move only its rear grip.
       const gripZ = commander ? -.085 : .085
@@ -807,17 +1047,22 @@ export class WeaponMeshFactory {
       const width = 0.58, height = 0.98, depth = 0.055, curve = 0.13, boardZ = 0.02
       const frontZ = boardZ + depth / 2
       const boardMat = proceduralMaterial({ kind: tier === 1 ? 'wood' : 'leather', color: tier === 1 ? 0x75604a : tier === 3 ? 0x491b25 : 0x7f211d, roughness: tier === 1 ? 0.96 : 0.78, repeat: [4, 5] })
-      const board = equipmentShadowUntil(new THREE.Mesh(bendShieldGeometry(new THREE.BoxGeometry(width, height, depth, 12, 14, 1), width, curve), boardMat), 1)
+      const board = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(bendShieldGeometry(new THREE.BoxGeometry(width, height, depth, 12, 14, 1), width, curve), boardMat), 1), 1)
       board.position.z = boardZ
       board.name = 'curved-scutum-board'
       board.castShadow = true
       board.receiveShadow = true
       pivot.add(board)
-      const rim = equipmentShadowUntil(curvedRectangleRim(width, height, curve, frontZ, tier === 3 ? 0.03 : 0.022, tier === 3 ? bronze : tier === 2 ? iron : leather), 0)
+      const boardLod2 = equipmentLod2Proxy(equipmentShadowUntil(new THREE.Mesh(bendShieldGeometry(new THREE.BoxGeometry(width, height, depth, 2, 2, 1), width, curve), boardMat), -1))
+      boardLod2.position.z = boardZ
+      boardLod2.name = 'scutum-lod2-proxy'
+      boardLod2.receiveShadow = true
+      pivot.add(boardLod2)
+      const rim = equipmentDetail(equipmentShadowUntil(curvedRectangleRim(width, height, curve, frontZ, tier === 3 ? 0.03 : 0.022, tier === 3 ? bronze : tier === 2 ? iron : leather), 0), 1)
       rim.name = 'scutum-rim'
       pivot.add(rim)
 
-      const boss = equipmentShadowUntil(new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 10), tier === 3 ? bronze : iron), -1)
+      const boss = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 10), tier === 3 ? bronze : iron), -1), 1)
       boss.position.set(0, 0, frontZ + curve + 0.025)
       boss.scale.z = 0.58
       boss.name = 'shield-boss'
@@ -854,12 +1099,19 @@ export class WeaponMeshFactory {
     } else {
       const wood = proceduralMaterial({ kind: 'wood', color: 0x75604a, roughness: 0.96, repeat: [5, 3] })
       const paint = proceduralMaterial({ kind: 'wood', color: tier === 3 ? 0x294d64 : 0x435443, roughness: 0.82, repeat: [5, 3] })
-      const board = equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.41, 0.052, 32), tier >= 2 ? paint : wood), 1)
+      const boardMat = tier >= 2 ? paint : wood
+      const board = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.41, 0.052, 32), boardMat), 1), 1)
       board.rotation.x = Math.PI / 2
       board.position.z = 0.15
       board.name = 'round-shield-board'
       board.castShadow = true
       pivot.add(board)
+      const boardLod2 = equipmentLod2Proxy(equipmentShadowUntil(new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.41, 0.052, 8), boardMat), -1))
+      boardLod2.rotation.x = Math.PI / 2
+      boardLod2.position.z = 0.15
+      boardLod2.name = 'round-shield-lod2-proxy'
+      boardLod2.receiveShadow = true
+      pivot.add(boardLod2)
       const leatherDetails: THREE.Mesh[] = []
       for (let seam = -3; seam <= 3; seam++) {
         const line = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.72 - Math.abs(seam) * 0.055, 0.008), leather)
@@ -871,7 +1123,7 @@ export class WeaponMeshFactory {
       const rim = new THREE.Mesh(new THREE.TorusGeometry(0.41, tier === 3 ? 0.03 : 0.023, 10, 32), tier === 3 ? bronze : tier === 2 ? iron : leather)
       rim.position.z = 0.18
       pivot.add(equipmentShadowUntil(equipmentDetail(rim, 1), 0))
-      const boss = equipmentShadowUntil(new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 10), tier === 3 ? bronze : iron), -1)
+      const boss = equipmentDetail(equipmentShadowUntil(new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 10), tier === 3 ? bronze : iron), -1), 1)
       boss.position.set(0, 0, 0.205)
       boss.scale.z = 0.58
       boss.name = 'shield-boss'
@@ -903,7 +1155,7 @@ export class WeaponMeshFactory {
           pivot.add(rivet)
           bossDetails.push(rivet)
         }
-        pivot.add(equipmentShadowUntil(mergeRigidGeometryParts(bossDetails, bronze, 'shield-boss'), -1))
+        pivot.add(equipmentDetail(equipmentShadowUntil(mergeRigidGeometryParts(bossDetails, bronze, 'shield-boss'), -1), 1))
       }
     }
   }

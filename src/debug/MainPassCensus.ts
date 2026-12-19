@@ -114,7 +114,11 @@ export function collectMainPassCensus(game: MainPassCensusScene): MainPassCensus
     const quadruped = mount.catVisual ?? mount.snowLeopardVisual
     quadruped?.lod.levels.forEach((level, i) => tag(level.object, `Quadruped LOD${i}`, quadruped.root.id))
   }
-  for (const arrow of game.arrows) tag(arrow.mesh, `Projectile/${arrow.mesh.name}`)
+  // Live projectiles and LOD1/LOD2 rigid equipment are instanced per scene.
+  for (const child of scene.children) {
+    if (child.userData.projectileInstanceRoot) tag(child, 'Projectile/instanced')
+    else if (child.userData.lod2EquipmentBatchRoot) tag(child, 'Equipment/instanced')
+  }
   for (const pickup of game.pickups) tag(pickup.group, 'Pickups')
 
   const rows = new Map<string, CensusAccumulator>()
@@ -156,6 +160,7 @@ export function collectMainPassCensus(game: MainPassCensusScene): MainPassCensus
     record(categoryPasses, `${pass}/${broadCategory(label.category)}`)
   }
   try {
+    (scene.userData.syncLod2EquipmentBatcher as ((cam: THREE.Camera) => void) | undefined)?.(camera)
     renderer.info.autoReset = true
     renderer.render(scene, camera)
     const serialize = (map: Map<string, CensusAccumulator>): MainPassCensusRow[] => [...map].map(([category, row]) => ({ category,

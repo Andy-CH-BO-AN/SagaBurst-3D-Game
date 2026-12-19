@@ -1,5 +1,5 @@
 import { createEmptyRomanArmyConfig, createEmptyVikingArmyConfig, PLAYER_MELEE_WEAPON_IDS, type BattleConfig, type UnitTierCounts } from '../battle/BattleConfig'
-import type { UnitPresetId } from '../battle/UnitPresetCatalog'
+import { getUnitPreset, type UnitPresetId } from '../battle/UnitPresetCatalog'
 import { townCommandSquadRoster, townMilitaryEquipment } from '../town/TownRules'
 import type { CareerProfile } from './CareerProfile'
 
@@ -26,7 +26,13 @@ export function createCareerCaptainTutorialConfig(profile: CareerProfile): Battl
   const requested = profile.equipment?.melee ?? profile.starterWeaponId
   const melee = PLAYER_MELEE_WEAPON_IDS.find(id => id === requested) ?? (profile.faction === 'roman' ? 'gladius_rusty' : 'viking_axe_t1')
   return { viking, roman, playerFaction: profile.faction, mode: 'formation', commandGrouping: 'squad',
-    squadAssignments: [...counts].map(([presetId, count]) => ({ presetId, tier: 2, squadId: 1, count })),
+    // Split infantry (squad 1) and cavalry (squad 2) so squad 1 is pure infantry and can form testudo & circle.
+    squadAssignments: [...counts].map(([presetId, count]) => ({
+      presetId,
+      tier: 2,
+      squadId: getUnitPreset(presetId).tierLoadouts[2].mountId ? 2 : 1,
+      count,
+    })),
     rules: { respawnEnabled: false, includeCamps: false },
     playerLoadout: { meleeWeaponId: melee, rangedWeaponId: 'wooden_shortbow', shieldId: null, startMounted: false },
   }

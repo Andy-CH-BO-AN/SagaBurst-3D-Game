@@ -36,6 +36,23 @@ export function copyMergedSeatSupport(first: THREE.SkinnedMesh, second: THREE.Sk
   merged.userData[SUPPORT] = points.map(({ ids, weights }) => ({ ids: ids.map(id => id + offset), weights: [...weights] }))
 }
 
+/** Carries bearing points onto `mergeGeometries(meshes)`: each subsequent mesh's vertices
+ * shift by the cumulative vertex count of preceding meshes. First mesh with points wins. */
+export function copyMultiMergedSeatSupport(meshes: readonly THREE.SkinnedMesh[], merged: THREE.SkinnedMesh): void {
+  let offset = 0
+  for (let i = 0; i < meshes.length; i++) {
+    const mesh = meshes[i]
+    const points = mesh.userData[SUPPORT] as SupportPoint[] | undefined
+    if (points) {
+      merged.userData[SUPPORT] = offset === 0
+        ? points
+        : points.map(({ ids, weights }) => ({ ids: ids.map(id => id + offset), weights: [...weights] }))
+      return
+    }
+    offset += mesh.geometry.attributes.position.count
+  }
+}
+
 function readPoint(mesh: THREE.SkinnedMesh, point: SupportPoint, target: THREE.Vector3, vertex: THREE.Vector3, toWorld: THREE.Matrix4 = mesh.matrixWorld): THREE.Vector3 {
   target.set(0, 0, 0)
   for (let i = 0; i < 3; i++) target.addScaledVector(mesh.getVertexPosition(point.ids[i], vertex), point.weights[i])
@@ -56,6 +73,36 @@ function influencingBones(mesh: THREE.SkinnedMesh, points: readonly SupportPoint
   return [...bones]
 }
 
+/** Topological parent-before-child chain from `stopAncestor` (exclusive) down to each bone. */
+function buildBoneUpdateChain(bones: readonly THREE.Bone[], stopAncestor: THREE.Object3D | null): THREE.Object3D[] {
+  const seen = new Set<THREE.Object3D>()
+  const chain: THREE.Object3D[] = []
+  const path: THREE.Object3D[] = []
+  for (let i = 0; i < bones.length; i++) {
+    path.length = 0
+    for (let node: THREE.Object3D | null = bones[i]; node && node !== stopAncestor; node = node.parent) {
+      if (seen.has(node)) break
+      path.push(node)
+    }
+    for (let j = path.length - 1; j >= 0; j--) {
+      const node = path[j]
+      seen.add(node)
+      chain.push(node)
+    }
+  }
+  return chain
+}
+
+function refreshBoneChain(chain: readonly THREE.Object3D[]): void {
+  for (let i = 0; i < chain.length; i++) {
+    const node = chain[i]
+    if (node.matrixAutoUpdate) node.updateMatrix()
+    const parent = node.parent
+    if (parent) node.matrixWorld.multiplyMatrices(parent.matrixWorld, node.matrix)
+    else node.matrixWorld.copy(node.matrix)
+  }
+}
+
 /** Selected riders' actual bearing surfaces, evaluated after both animations.
  * Only six posed vertices per surface per frame; no per-frame mesh raycast.
  * Vertex skinning reads bone matrixWorld directly (never Skeleton.boneMatrices). */
@@ -67,9 +114,9 @@ export class SkinnedSeatContact {
   private readonly vertex = new THREE.Vector3()
   private readonly riderToWorld = new THREE.Matrix4()
   private readonly saddleToWorld = new THREE.Matrix4()
-  /** Bones under the six sampled vertices; attached-bind meshes only refresh these. */
-  private readonly surfaceBones = new Map<THREE.SkinnedMesh, THREE.Bone[]>()
-  private saddleBones: THREE.Bone[] | null = null
+  /** Cached topological ancestor-to-bone chains for attached-bind meshes. */
+  private readonly surfaceChains = new Map<THREE.SkinnedMesh, THREE.Object3D[]>()
+  private saddleChain: THREE.Object3D[] | null = null
   /** Last measured mount-local lift, re-applied while neither pose is re-sampled. */
   private correction: number | null = null
 
@@ -104,23 +151,33 @@ export class SkinnedSeatContact {
       for (let node: THREE.Object3D | null = mesh; node && node !== this.rider; node = node.parent) if (!node.visible) return false
       return true
     })
-    if (!surface) return
+    if (!surface || !this.mount.visible) return
     let riderToWorld = surface.mesh.matrixWorld, saddleToWorld = this.saddle.matrixWorld
     if (surface.mesh.bindMode === THREE.AttachedBindMode && this.saddle.bindMode === THREE.AttachedBindMode) {
       // Attached skins: matrixWorld · bindMatrixInverse = I, so a sampled point is the
-      // bones' weighted skinning alone. Refresh only the bones under the six vertices
-      // (and the two frames used below) instead of both whole hierarchies.
+      // bones' weighted skinning alone. Refresh only the unique ancestor-to-bone chain
+      // once in topological order instead of per-bone updateWorldMatrix(true, false).
+      // Re-invert the live bindMatrixInverse each frame because renderer.render()
+      // overwrites it with the previous frame's inverse mesh matrixWorld.
       this.rider.parent?.updateWorldMatrix(true, false)
       this.mount.updateWorldMatrix(true, false)
-      let bones = this.surfaceBones.get(surface.mesh)
-      if (!bones) this.surfaceBones.set(surface.mesh, bones = influencingBones(surface.mesh, surface.points))
-      for (const bone of bones) bone.updateWorldMatrix(true, false)
-      for (const bone of this.saddleBones ??= influencingBones(this.saddle, this.seatPoints)) bone.updateWorldMatrix(true, false)
+      let riderChain = this.surfaceChains.get(surface.mesh)
+      if (!riderChain) {
+        riderChain = buildBoneUpdateChain(influencingBones(surface.mesh, surface.points), this.rider.parent)
+        this.surfaceChains.set(surface.mesh, riderChain)
+      }
+      if (!this.saddleChain) {
+        this.saddleChain = buildBoneUpdateChain(influencingBones(this.saddle, this.seatPoints), this.mount)
+      }
+      refreshBoneChain(riderChain)
+      refreshBoneChain(this.saddleChain)
       riderToWorld = this.riderToWorld.copy(surface.mesh.bindMatrixInverse).invert()
       saddleToWorld = this.saddleToWorld.copy(this.saddle.bindMatrixInverse).invert()
     } else {
       this.rider.updateWorldMatrix(true, false); this.rider.updateMatrixWorld(true)
       this.mount.updateWorldMatrix(true, false); this.mount.updateMatrixWorld(true)
+      surface.mesh.updateWorldMatrix(true, false)
+      this.saddle.updateWorldMatrix(true, false)
     }
     let correction = -Infinity
     for (let i = 0; i < this.seatPoints.length; i++) {
@@ -135,7 +192,7 @@ export class SkinnedSeatContact {
 
   /** Cheap far-distance path: reuse the last lift on the current mount/rider transforms. */
   reapply(): boolean {
-    if (this.correction === null || !this.rider.parent) return false
+    if (this.correction === null || !this.rider.parent || !this.mount.visible) return false
     this.mount.updateWorldMatrix(true, false)
     this.rider.parent.updateWorldMatrix(true, false)
     this.applyCorrection(this.correction)

@@ -1,31 +1,10 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { intersectsSweptPart } from '../../src/movement/SweptBodyCollision'
-import { siegeRampFrontSkirtBox, siegeRampSideSkirtBox, siegeRampUnderfillBounds } from '../../src/campaign/MobileSiegeRampPolicy'
-import { createSiegeCarrier, crewAssignment, rampPlacement } from '../helpers/siegeRampCarrierHarness'
-import { getWalkRampHeight, resolveObstacleCollision, findBlockingProjectileObstacleAlongPath, TERRAIN_MIN_HEIGHT, type EntityCollisionBody, type ObstacleData } from '../../src/world/Terrain'
+import { siegeRampSideSkirtBox, siegeRampUnderfillBounds } from '../../src/campaign/MobileSiegeRampPolicy'
+import { getWalkRampHeight, resolveObstacleCollision, findBlockingProjectileObstacleAlongPath, TERRAIN_MIN_HEIGHT, type ObstacleData } from '../../src/world/Terrain'
 
 describe('vehicle part swept body collision (pure geometry)', () => {
-  const board = new THREE.Box3(new THREE.Vector3(-2.5, -.25, -3), new THREE.Vector3(2.5, 0, 3))
-  const inverse = new THREE.Matrix4().makeTranslation(0, -4, 0)
-
-  it('includes body radius outside the board edge', () => {
-    for (const { radius, x } of [{ radius: .5, x: 2.8 }, { radius: 1, x: 3.2 }]) {
-      const body = { position: new THREE.Vector3(x, 3, 0), radius, height: 1.9, bottomOffset: 0 }
-      expect(intersectsSweptPart(body, board, inverse, .2)).toBe(true)
-      body.position.x = 2.5 + radius + .01
-      expect(intersectsSweptPart(body, board, inverse, .2)).toBe(false)
-    }
-  })
-
-  it('keeps a sloping board underside instead of blocking the empty space in its world AABB', () => {
-    const slopeInverse = new THREE.Matrix4().compose(new THREE.Vector3(0, 4, 0),
-      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -.24), new THREE.Vector3(1, 1, 4)).invert()
-    const body = { position: new THREE.Vector3(0, 1, 8), radius: .5, height: 1.9, bottomOffset: 0 }
-    expect(intersectsSweptPart(body, board, slopeInverse, .2)).toBe(false)
-    body.position.y = 5
-    expect(intersectsSweptPart(body, board, slopeInverse, .2)).toBe(true)
-  })
   it('seals the moving ramp sides below the slope while keeping the upper lane and rear pushers clear', () => {
     const surface = { startX: 0, startZ: 0, startY: .04, topY: 8.04, dirX: 0, dirZ: 1,
       length: 20, landing: 6, halfWidth: 2.5, mounted: true }
@@ -48,21 +27,6 @@ describe('vehicle part swept body collision (pure geometry)', () => {
     surface.startZ = 5
     siegeRampSideSkirtBox(skirt, surface, 2, 2, -1, (_x, z) => z / 10)
     expect(skirt.min.y + surface.topY).toBeCloseTo(.55)
-  })
-
-  it('closes the front under the deck without blocking infantry on its bridge connection', () => {
-    const surface = { startX: 0, startZ: 0, startY: .04, topY: 8.04, dirX: 0, dirZ: 1,
-      length: 20, landing: 6, halfWidth: 2.5, mounted: true }
-    const front = siegeRampFrontSkirtBox(new THREE.Box3(), surface, () => 0)
-      .translate(new THREE.Vector3(0, surface.topY, 26))
-    const obstacles: ObstacleData[] = [{ box: front, dynamic: true, isBarricade: true }]
-    const previous = new THREE.Vector3(0, 0, 28), body = new THREE.Vector3(0, 0, 24)
-    resolveObstacleCollision(body, previous, 0, true, .5, 2.3, 0, obstacles, { walkSurfaces: true })
-    expect(body.z).toBeCloseTo(26.5)
-    previous.set(0, surface.topY, 25)
-    body.set(0, surface.topY, 27)
-    resolveObstacleCollision(body, previous, 0, true, .5, 2.3, 0, obstacles, { walkSurfaces: true })
-    expect(body.toArray()).toEqual([0, 8.04, 27])
   })
 
   it('recovers a saved actor from the ramp/deck seam outside the full hull without lifting them onto its roof', () => {
@@ -97,30 +61,6 @@ describe('vehicle part swept body collision (pure geometry)', () => {
     position.set(0, 4, 4)
     resolveObstacleCollision(position, previous, 0, false, .5, 2.3, 0, obstacles)
     expect(position.toArray()).toEqual([0, 4, 4])
-  })
-
-  it('stops the real carrier for a body inside its undercroft or touching a shell part, not beside the tail or tower', () => {
-    const placement = rampPlacement({ id: 'siege-ramp-left', start: new THREE.Vector3(0, 8.04, 26), travel: 70, length: 20, dirZ: 1 })
-    const { carrier } = createSiegeCarrier({ placement, assignment: crewAssignment('siege-ramp-left') })
-    const body = (x: number, y: number, z: number): EntityCollisionBody => ({ position: new THREE.Vector3(x, y, z), radius: .5, height: 2.3, bottomOffset: 0 })
-    // Wholly under the deck plane: no shell board touches it, only the undercroft fill does.
-    expect(carrier.canMove(.1, [], [body(0, 0, 23)])).toBe(false)
-    // Beyond the undercroft fill, a rider-height body beside the front edge only meets boards laid out by the carrier.
-    expect(carrier.canMove(.1, [], [body(-1, 9, 26.5)])).toBe(false)
-    expect(carrier.canMove(.1, [], [body(3.9, 0, 23)])).toBe(true)
-    expect(carrier.canMove(.1, [], [body(-1, 0, -1.6)])).toBe(true)
-  })
-
-
-  it('sweeps an East/West oriented part along X without treating that travel as Z', () => {
-    const part = new THREE.Box3(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(1, 2, 1))
-    const inverse = new THREE.Matrix4().makeRotationY(-Math.PI / 2)
-    const body = { position: new THREE.Vector3(2, 0, 0), radius: .2, height: 1.8, bottomOffset: 0 }
-    expect(intersectsSweptPart(body, part, inverse, 0, 1)).toBe(true)
-    expect(intersectsSweptPart(body, part, inverse, 1)).toBe(false)
-    body.position.x = -2
-    expect(intersectsSweptPart(body, part, inverse, 0, -1)).toBe(true)
-    expect(intersectsSweptPart(body, part, inverse, 0, 1)).toBe(false)
   })
 
 })

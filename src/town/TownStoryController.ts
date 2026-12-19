@@ -1,3 +1,4 @@
+import { ARENA_SPAR_INVITATION,arenaSparInvitationFacts } from '../career/ArenaTrialCopy'
 import type { Vector3 } from 'three'
 import type { CareerProfile } from '../career/CareerProfile'
 import { arenaTrialTeamSizes } from '../career/CareerArenaTrials'
@@ -5,7 +6,7 @@ import { MissionGuide } from '../career/MissionGuide'
 import { markCareerStoryEagleIntroSeen } from '../career/CareerStoryEvents'
 import { cloneCareerProfile } from '../career/CareerProfile'
 import { selectStoryGuidance, storyDialogueOpen, type StoryGuidance, type StoryGuidanceKey } from '../career/CareerStoryGuidance'
-import { TownTutorialHUD } from './TownUI'
+import { TownTutorialHUD, type TutorialHudMeta } from './TownUI'
 
 export interface TownStoryHost {
   profile(): CareerProfile
@@ -76,8 +77,34 @@ export class TownStoryController {
       this.openingUnsaved = !h.commit(next)
       this.retryAfter = this.openingUnsaved ? now + SAVE_RETRY_MS : 0
     }
-    this.hud.render(`${guidance.title}\n${guidance.detail}`, now < this.noticeUntil ? this.notice : '', '', false)
+    const meta = this.guidanceMeta(guidance)
+    this.hud.render(`${guidance.title}\n${guidance.detail}`, now < this.noticeUntil ? this.notice : '', '', false, meta)
     this.guide.updateTutorial(h.playerPosition(), h.cameraYaw(), target, guidance.npcName, true)
+  }
+
+  private guidanceMeta(guidance: StoryGuidance): TutorialHudMeta {
+    if (guidance.key === 'story:commander-circuit-race') {
+      return {
+        eyebrow: '生涯事件', icon: 'horse', tone: 'story',
+        flow: [{ label: guidance.npcName }, { key: 'E', label: '接受繞城賽馬' }],
+      }
+    }
+    if (guidance.key === 'story:veteran-squad-spar') {
+      return {
+        eyebrow: '生涯事件', icon: 'sword', tone: 'story',
+        flow: [{ label: guidance.npcName }, { key: 'E', label: '接受小隊切磋' }],
+      }
+    }
+    if (guidance.key === 'eagle') {
+      return {
+        eyebrow: '巨鷹解鎖', icon: 'eagle', tone: 'story',
+        flow: [{ label: guidance.npcName }, { key: 'E', label: '開啟商店' }],
+      }
+    }
+    return {
+      eyebrow: '軍階晉升', icon: 'promote', tone: 'story',
+      flow: [{ label: guidance.npcName }, { key: 'E', label: '開啟任命' }],
+    }
   }
 
   private hide(): void {
@@ -115,8 +142,13 @@ export class TownStoryController {
     if (serviceId === 'commander') {
       if (title) title.textContent = h.profile().faction === 'roman' ? '羅馬指揮官' : '維京指揮官'
       const ready = h.raceHorseReady()
-      if (body) body.textContent = '「聽說你買了戰馬。光有馬不夠，我想看看你騎得怎樣。\n\n沿著城牆繞一圈：隊長會帶你到北門，倒數後起跑，我騎馬與你同場。我會衝刺，你也可以按 Shift 加速。首場邀請賽有特別獎勵：勝利 +500 軍功，就算輸了也有 +29。」'
-        + (ready ? '' : '\n\n（請先按 Tab → 坐騎，召喚並騎乘你的戰馬，再來找我。）')
+      if (body) body.textContent = h.profile().faction === 'roman'
+        ? '「聽說你買了戰馬。光有馬不夠，我想看看你騎得怎樣。\n\n繞著城牆跑一圈，我也會上場。別讓我在終點等太久。」'
+        : '「買了馬？很好。現在證明你不是只會坐在上面。\n\n繞城牆一圈，我也跑。輸給我不丟人，輸太多就丟人了。」'
+      const facts = document.createElement('p'); facts.className = 'town-summary'
+      facts.textContent = '隊長帶你到北門起跑，Shift 加速。首場獎勵：贏了 +500 軍功，輸了也有 +29。'
+        + (ready ? '' : '\n先按 Tab → 坐騎，騎上你的戰馬再來。')
+      panel.append(facts)
       const accept = this.button(panel, '接受繞城賽馬', () => {
         if (this.busy) return
         this.busy = true; accept.disabled = true
@@ -129,7 +161,7 @@ export class TownStoryController {
     }
     if (title) title.textContent = '士官長'
     const teams = arenaTrialTeamSizes(1)
-    if (body) body.textContent = `「剛才打得不錯。幾個老兵說，你們新兵光會打仗還不夠，得學會一起打。去競技場，讓他們看看你們怎麼配合。」\n\n小隊切磋（T1 新兵試煉）：我方含你 ${teams.friendly} 人對 ${teams.enemy} 名 T2 士兵，全員步戰；你倒下後可以觀戰，我方全員倒下才算敗北。首場邀請賽有特別獎勵：勝利 +1,000 軍功，就算輸了也有 +100。`
+    if (body) body.textContent = `「${ARENA_SPAR_INVITATION[h.profile().faction]}」\n\n${arenaSparInvitationFacts(teams.friendly, teams.enemy)}`
     const accept = this.button(panel, '接受小隊切磋', () => {
       if (this.busy) return
       this.busy = true; accept.disabled = true

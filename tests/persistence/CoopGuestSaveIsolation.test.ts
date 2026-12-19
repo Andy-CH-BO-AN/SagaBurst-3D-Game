@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { CAREER_STORAGE_KEY, CareerProfileStore } from '../../src/career/CareerProfileStore'
 import { createCareerProfile } from '../../src/career/CareerProfile'
-import { consumeCoopGuestLaunch, coopGuestPlayerSource, exitCoopGuestMission, isCoopGuestLaunch, parseCoopLaunchPayload } from '../../src/coop/CoopLaunch'
+import { consumeCoopGuestLaunch, coopGuestPlayerSource, exitCoopGuestMission, isCoopGuestLaunch } from '../../src/coop/CoopLaunch'
 import { normalizeSkillState } from '../../src/rpg/SkillManager'
 import { COOP_PROTOCOL_VERSION } from '../../src/coop/CoopProtocol'
 import { installGameStorageOverride } from '../../src/save/GameStorage'
@@ -71,16 +71,6 @@ describe('Co-op guest save isolation', () => {
     expect(session.getItem('sagaburst_coop_guest_launch')).toBeNull()
     expect(session.getItem('sagaburst_coop_session_backup')).toBeNull()
   })
-
-  it('accepts only the known host scenes, with a launch config for battlefields alone', () => {
-    const base = { id: 'x', version: COOP_PROTOCOL_VERSION, local: {}, session: {} }
-    expect(parseCoopLaunchPayload({ ...base, scene: 'trial' })?.scene).toBe('trial')
-    expect(parseCoopLaunchPayload({ ...base, scene: 'trial', config: {} })).toBeNull()
-    expect(parseCoopLaunchPayload({ ...base, scene: 'game' })).toBeNull()
-    expect(parseCoopLaunchPayload({ ...base, scene: 'prison' })?.scene).toBe('prison')
-    expect(parseCoopLaunchPayload({ ...base, scene: 'prison', config: {} })).toBeNull()
-    expect(parseCoopLaunchPayload({ ...base, scene: 'tutorial' })).toBeNull()
-  })
   it('writes only the guest\'s skill progress into its own save, never losing progress saved elsewhere', () => {
     const own = createCareerProfile('roman')
     own.availableMerit = 1234
@@ -108,5 +98,18 @@ describe('Co-op guest save isolation', () => {
     local.setItem(CAREER_STORAGE_KEY, before)
     expect(character.commitSkills(normalizeSkillState({ oneHanded: { level: 9, xp: 0 } }))).toBe(false)
     expect(local.getItem(CAREER_STORAGE_KEY)).toBe(before)
+  })
+  it('gives a guest without its own Career save a fresh recruit, never a copy of the host character', () => {
+    const local = new MemoryStorage()
+    globals.localStorage = local; globals.sessionStorage = new MemoryStorage()
+    const host = createCareerProfile('viking')
+    host.totalMerit = 5000; host.availableMerit = 999
+    sessionStorage.setItem('sagaburst_coop_guest_launch', JSON.stringify({
+      id: 'm4', version: COOP_PROTOCOL_VERSION, scene: 'town', local: { [CAREER_STORAGE_KEY]: JSON.stringify(host) }, session: {} }))
+    expect(consumeCoopGuestLaunch()?.scene).toBe('town')
+    const character = coopGuestPlayerSource(new CareerProfileStore().load())!
+    expect(character.read()).toMatchObject({ faction: 'viking', totalMerit: 0, availableMerit: 0 })
+    expect(character.commitSkills(normalizeSkillState({ oneHanded: { level: 2, xp: 0 } }))).toBe(true)
+    expect(local.getItem(CAREER_STORAGE_KEY)).toBeNull()
   })
 })

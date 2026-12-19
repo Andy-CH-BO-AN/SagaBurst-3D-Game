@@ -95,17 +95,21 @@ export class ArmyCommandUI {
     this.root = document.createElement('div')
     this.root.id = 'army-command-hud'
     this.root.dataset.faction = faction
+    this.root.dataset.layout = 'town'
+    this.targetsLeft = document.createElement('div')
+    this.targetsLeft.className = 'army-command-targets army-command-targets-left'
     if (townHud) {
-      this.root.dataset.layout = 'town'
-      this.targetsLeft = document.createElement('div')
-      this.targetsLeft.className = 'army-command-targets army-command-targets-left'
       const updateTop = () => {
         const bottom = townHud.getBoundingClientRect().bottom
+        // 左上資訊面板被隱藏（四門守城戰改用置中比分板）時，指令列上移至頂端，不留空白。
         if (bottom > 0) this.root.style.setProperty('--town-command-top', `${bottom + 18}px`)
+        else if (townHud.isConnected && townHud.style.display === 'none') this.root.style.setProperty('--town-command-top', '18px')
       }
       updateTop()
       this.townHudObserver = new ResizeObserver(updateTop)
       this.townHudObserver.observe(townHud)
+    } else {
+      this.root.style.setProperty('--town-command-top', '18px')
     }
     this.targets = document.createElement('div')
     this.targets.className = 'army-command-targets'
@@ -115,8 +119,7 @@ export class ArmyCommandUI {
     this.feedback.className = 'army-command-feedback'
     this.wheelHint = document.createElement('div')
     this.wheelHint.className = 'army-command-wheel-hint'
-    if (this.targetsLeft) this.root.append(this.targetsLeft, this.targets, this.commands, this.feedback)
-    else this.root.append(this.targets, this.commands, this.feedback)
+    this.root.append(this.targetsLeft, this.targets, this.commands, this.feedback)
     document.getElementById('hud')?.appendChild(this.root)
   }
 
@@ -140,10 +143,13 @@ export class ArmyCommandUI {
     groupingMode: CommandGroupingMode = 'preset',
     personalCommands = false,
     campaignFollowEnabled = false,
+    /** Greys out [2] 衝鋒 with this reason (a wedge charges on its own from Attack). */
+    chargeUnavailableReason: string | null = null,
   ): void {
+    this.root.dataset.mode = (submenuOpen || wheelMode === 'command') ? 'active' : 'compact'
     this.wheelHint.textContent = wheelMode === 'command'
-      ? `滾輪：選擇命令　[Q] ${submenuOpen ? '上一頁' : '返回武器切換'}`
-      : `滾輪：切換武器／盾牌${selectedWeaponName ? `（${selectedWeaponName}）` : ''}　[Q] ${submenuOpen ? '上一頁' : '滾輪選擇命令'}`
+      ? `滾輪選令 · [Q] ${submenuOpen ? '返回' : '切回武器'}`
+      : `[Q] ${submenuOpen ? '返回' : '指揮'}${selectedWeaponName ? ` · ${selectedWeaponName}` : ''}`
     this.targets.classList.toggle('hidden', submenuOpen)
     this.targetsLeft?.classList.toggle('hidden', submenuOpen)
     this.commands.classList.toggle('visible', submenuOpen)
@@ -201,9 +207,9 @@ export class ArmyCommandUI {
       ['4', '列陣', 'formation'],
     ]
     if (personalCommands) {
-      actions.push(['5', 'Follow me · 跟隨', 'follow'], ['6', 'Dismiss · 收隊', 'dismiss'])
+      actions.push(['5', '跟隨', 'follow'], ['6', '收隊', 'dismiss'])
     } else if (campaignFollowEnabled) {
-      actions.push(['5', 'Follow me · 跟隨', 'follow'])
+      actions.push(['5', '跟隨', 'follow'])
     }
     actions.forEach(([key, label, order], index) => {
       const row = document.createElement('div')
@@ -212,9 +218,12 @@ export class ArmyCommandUI {
       const commandLabel = document.createElement('span')
       commandLabel.className = 'army-command-label'
       commandLabel.textContent = `[${key}]`
+      const disabledReason = order === 'charge' ? chargeUnavailableReason : null
+      row.classList.toggle('disabled', disabledReason !== null)
+      if (disabledReason !== null) row.style.opacity = '0.45'
       const state = document.createElement('span')
       state.className = `army-command-order ${order}`
-      state.textContent = label
+      state.textContent = disabledReason !== null ? `${label}（${disabledReason}）` : label
       row.append(commandLabel, state)
       this.commands.appendChild(row)
     })
@@ -226,7 +235,59 @@ export class ArmyCommandUI {
     this.commands.appendChild(this.wheelHint)
   }
 
-  renderPlacement(target: ArmyCommandTarget): void {
+  /**
+   * Formation page:
+   * - Melee infantry: 1 集合, 2 龜甲陣, 3 圓陣, 4 解除陣型.
+   * - Other units (cavalry / unavailable): 1 集合, 2 兵陣 (or greyed out with reason), 3 解除陣型.
+   */
+  renderFormationMenu(target: ArmyCommandTarget,
+    options: { infantry?: boolean; battle: { enabled: boolean; label: string; reason?: string }; dissolve: boolean },
+    highlightedIndex = 0): void {
+    this.root.dataset.mode = 'active'
+    this.targets.classList.add('hidden')
+    this.targetsLeft?.classList.add('hidden')
+    this.commands.classList.add('visible')
+    this.commands.replaceChildren()
+    const title = document.createElement('div')
+    title.className = 'army-command-panel-title'
+    title.textContent = `${armyCommandTargetLabel(target, this.officialSquadLabel).replace('命令', '')} — 列陣`
+    this.commands.appendChild(title)
+    const rows: Array<[string, string, boolean, string | undefined]> = options.infantry
+      ? [
+          ['1', '集合', true, undefined],
+          ['2', '龜甲陣', true, undefined],
+          ['3', '圓陣', true, undefined],
+          ['4', '解除陣型', options.dissolve, options.dissolve ? undefined : '目前沒有兵陣'],
+        ]
+      : [
+          ['1', '集合', true, undefined],
+          ['2', options.battle.label, options.battle.enabled, options.battle.reason],
+          ['3', '解除陣型', options.dissolve, options.dissolve ? undefined : '目前沒有兵陣'],
+        ]
+    rows.forEach(([key, label, enabled, reason], index) => {
+      const row = document.createElement('div')
+      row.className = 'army-command-entry army-command-action formation'
+      row.classList.toggle('highlighted', index === highlightedIndex)
+      row.classList.toggle('disabled', !enabled)
+      if (!enabled) row.style.opacity = '0.45'
+      const commandLabel = document.createElement('span')
+      commandLabel.className = 'army-command-label'
+      commandLabel.textContent = `[${key}]`
+      const state = document.createElement('span')
+      state.className = 'army-command-order formation'
+      state.textContent = reason ? `${label}（${reason}）` : label
+      row.append(commandLabel, state)
+      this.commands.appendChild(row)
+    })
+    const back = document.createElement('div')
+    back.className = 'army-command-back-hint'
+    back.textContent = '[Q] / [`] 上一頁'
+    this.commands.appendChild(back)
+    this.commands.appendChild(this.wheelHint)
+  }
+
+  renderPlacement(target: ArmyCommandTarget, kind: 'gather' | 'battle' | 'circle' = 'gather'): void {
+    this.root.dataset.mode = 'active'
     this.targets.classList.add('hidden')
     this.targetsLeft?.classList.add('hidden')
     this.commands.classList.add('visible')
@@ -234,7 +295,8 @@ export class ArmyCommandUI {
 
     const title = document.createElement('div')
     title.className = 'army-command-panel-title'
-    title.textContent = `${armyCommandTargetLabel(target, this.officialSquadLabel).replace('命令', '')} — 列陣位置`
+    const kindLabel = kind === 'circle' ? '圓陣' : kind === 'battle' ? '兵陣' : '集合'
+    title.textContent = `${armyCommandTargetLabel(target, this.officialSquadLabel).replace('命令', '')} — ${kindLabel}位置`
     this.commands.appendChild(title)
 
     for (const label of ['中央準星：選擇位置', '[E] / [左鍵] / [中鍵] 確認']) {
@@ -306,6 +368,8 @@ export class ArmyCommandUI {
       row.append(label, order)
       container.appendChild(row)
     }
-    container.querySelector('.highlighted')?.scrollIntoView({ block: 'nearest' })
+    if (highlightedTarget !== null && container.scrollHeight > container.clientHeight) {
+      container.querySelector('.highlighted')?.scrollIntoView({ block: 'nearest' })
+    }
   }
 }

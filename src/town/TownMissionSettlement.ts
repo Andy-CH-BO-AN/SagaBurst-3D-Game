@@ -93,11 +93,15 @@ export class TownMissionSettlement {
   ) {}
 
   finish(outcome: CareerMissionOutcome): MissionFinish {
-    const profile = cloneCareerProfile(this.profiles.read())
-    if (profile.activeMission?.kind === 'commander-four-gate-defense' && !profile.activeMission.result) {
-      const latest = this.missions.defense.snapshotActiveMission?.()
-      if (latest?.id === profile.activeMission.id) profile.activeMission = latest
-    }
+    const read = this.profiles.read()
+    const current = read.activeMission
+    // The live defense snapshot replaces this mission before commit. Clone the rest
+    // of the profile without first copying the full attacker and defender records.
+    const latest = current?.kind === 'commander-four-gate-defense' && !current.result
+      ? this.missions.defense.snapshotActiveMission?.() : undefined
+    const replacement = latest?.id === current?.id ? latest : undefined
+    const profile = cloneCareerProfile(replacement ? { ...read, activeMission: undefined } : read)
+    if (replacement) profile.activeMission = replacement
     const active = profile.activeMission
     if (!active || active.result) return { status: 'ignored' }
     const source = active.kind === 'duel' ? this.missions.duel : this.missions.defense.active ? this.missions.defense : this.missions.field
@@ -110,7 +114,7 @@ export class TownMissionSettlement {
       if (active.personalSquad) this.personalResult = { missionId: active.id, outcome, stats: structuredClone(stats),
         ...((active.kind === 'commander-four-gate-defense') ? { defense: { civilianSurvived: this.missions.defense.civilianSurvived, civilianDeaths: this.missions.defense.civilianDeaths } } : {}) }
     }
-    const claim = claimCareerMission(profile, active.id, outcome, stats.player, stats.meritPlayer)
+    const claim = claimCareerMission(profile, active.id, outcome, stats.player, stats.meritPlayer, stats.personalSkillXp)
     if ((active.kind === 'commander-four-gate-defense') && claim.profile.activeMission?.result) {
       claim.profile.activeMission.result.defense = this.personalResult?.missionId === active.id ? this.personalResult.defense : {
         civilianSurvived: this.missions.defense.civilianSurvived,

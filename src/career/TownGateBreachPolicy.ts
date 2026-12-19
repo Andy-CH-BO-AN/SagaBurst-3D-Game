@@ -1,7 +1,6 @@
 import type { CampaignGateState } from '../campaign/CampaignGate'
 import type { TownGateId } from '../town/TownLayout'
 import { TOWN_GATES } from '../town/TownLayout'
-import { townSiegeRampId } from './TownFourGateSiegePolicy'
 import type { TownSiegeRampId } from '../campaign/MobileSiegeRampPolicy'
 
 export interface TownGateBreachState {
@@ -30,8 +29,8 @@ export class TownGateBreachPolicy {
     state.wallEventHandled = true
     state.releasedWallActorIds = [...this.dispatch({ gateId, kind: 'wall' })]
   }
-  ramp(gateId: TownGateId, side: -1 | 1, docked: boolean): void {
-    const state = this.gates.get(gateId)!, id = townSiegeRampId(gateId, side)
+  ramp(gateId: TownGateId, id: TownSiegeRampId, docked: boolean): void {
+    const state = this.gates.get(gateId)!
     state.dockedRampIds = state.dockedRampIds.filter(rampId => rampId !== id)
     if (docked) state.dockedRampIds.push(id)
     if (docked) this.releaseWall(gateId)

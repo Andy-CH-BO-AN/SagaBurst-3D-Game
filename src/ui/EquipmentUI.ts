@@ -5,12 +5,13 @@ import type { HorseAppearanceVariant } from '../world/HorseAssetRegistry'
  * Renders owned items, quantity badges (x2, x3), Tier badges (灰/藍/金), damage stats, and handles EQUIP buttons.
  */
 import { MAX_SKILL_LEVEL, SKILL_IDS, armorBreakPenetration, resolveMeleeSkillId, skillPercentEffect, type SkillId, type SkillManager } from '../rpg/SkillManager'
-import { SHIELD_CONFIG } from '../combat/ShieldImpact'
 import type { InventoryManager } from '../rpg/InventoryManager'
 import { equipmentSections, EQUIPMENT_CATEGORIES, type EquipmentCategory } from '../rpg/EquipmentCatalog'
-import { getTierBadge, getTierColor } from '../rpg/WeaponDatabase'
+import { getTierBadge } from '../rpg/WeaponDatabase'
 import { mountComparisonText, type MountComparison } from '../rpg/MountComparison'
 import { compareEquipment, equipmentDetails, equipmentTraits, type ComparableEquipment } from '../rpg/EquipmentComparison'
+import { tierSealHtml } from './TierSeal'
+import './quartermaster.css'
 
 export interface EquipmentMountItem {
   id: string
@@ -55,18 +56,17 @@ interface SkillRowSpec {
 
 const damageEffect = (skill: SkillId) => (skillManager: SkillManager): string => `傷害 ×${skillManager.getMultiplier(skill).toFixed(2)}`
 const percent = (value: number): string => `${Math.round(value * 100)}%`
-const blockXp = SHIELD_CONFIG.xpPerBlockedImpact
 
 /** Every skill row uses the same layout: name, Lv.x/50, XP progress with its current effect, and a bar. */
 export const SKILL_ROWS: Readonly<Record<SkillId, SkillRowSpec>> = {
-  unarmed: { name: '🥊 徒手格鬥', hint: '每級 +1 HP；每點有效 HP 傷害獲得 2 XP，Lv.50 傷害 ×5', effect: damageEffect('unarmed') },
-  oneHanded: { name: '⚔️ 單手武器 One-Handed', hint: '每級 +1 HP；單手持握造成的每點有效 HP 傷害獲得 1 XP，Lv.50 傷害 ×3', effect: damageEffect('oneHanded') },
-  twoHanded: { name: '🪓 雙手武器 Two-Handed', hint: '每級 +1 HP；雙手持握造成的每點有效 HP 傷害獲得 1 XP，Lv.50 傷害 ×3', effect: damageEffect('twoHanded') },
-  ranged: { name: '🏹 遠程 Ranged', hint: '每級 +1 HP；投射物造成的每點有效 HP 傷害獲得 1 XP，Lv.50 傷害 ×3', effect: damageEffect('ranged') },
-  mountedImpact: { name: '🐎 騎馬衝撞 Mounted Impact', hint: '每級 +1 HP；坐騎衝撞造成的每點有效 HP 傷害獲得 1 XP，Lv.50 傷害 ×3', effect: damageEffect('mountedImpact') },
-  blocking: { name: '🛡️ 格擋 Blocking', hint: `每級 +1 HP；用盾擋下敵方攻擊，每點衝擊獲得 ${blockXp} XP；只降低破盾當次的溢出傷害，每級 1%，最高 50%`,
-    effect: (_, level) => `破盾溢傷 −${percent(skillPercentEffect(level))}` },
-  armorBreak: { name: '🔨 破甲 Armor Break', hint: `每級 +1 HP；攻擊被敵方盾牌或坐騎重甲擋下時，每點被擋衝擊獲得 ${blockXp} XP；被格擋的傷害每級 1% 直接穿透，最高 50%`,
+  unarmed: { name: '🥊 徒手格鬥', hint: '用拳頭打出的傷害會累積經驗。每升一級 +1 生命，練滿傷害 ×5', effect: damageEffect('unarmed') },
+  oneHanded: { name: '⚔️ 單手武器 One-Handed', hint: '單手揮砍打出的傷害會累積經驗。每升一級 +1 生命，練滿傷害 ×3', effect: damageEffect('oneHanded') },
+  twoHanded: { name: '🪓 雙手武器 Two-Handed', hint: '雙手揮砍打出的傷害會累積經驗。每升一級 +1 生命，練滿傷害 ×3', effect: damageEffect('twoHanded') },
+  ranged: { name: '🏹 遠程 Ranged', hint: '弓箭與標槍命中會累積經驗。每升一級 +1 生命，練滿傷害 ×3', effect: damageEffect('ranged') },
+  mountedImpact: { name: '🐎 騎馬衝撞 Mounted Impact', hint: '騎馬撞倒敵人會累積經驗。每升一級 +1 生命，練滿傷害 ×3', effect: damageEffect('mountedImpact') },
+  blocking: { name: '🛡️ 格擋 Blocking', hint: '用盾擋下攻擊會累積經驗。每升一級 +1 生命，盾被打破那一下少受傷（練滿 −50%）',
+    effect: (_, level) => `破盾時少受 ${percent(skillPercentEffect(level))}` },
+  armorBreak: { name: '🔨 破甲 Armor Break', hint: '攻擊被盾或重甲擋下也會累積經驗。每升一級 +1 生命，砍在盾上有更多傷害穿透（練滿 50%）',
     effect: (_, level) => `格擋穿透 ${percent(armorBreakPenetration(level))}` },
 }
 
@@ -219,7 +219,6 @@ export class EquipmentUI {
       for (const item of section.items) {
         const quantity = item.quantity
         const isEquipped = inventoryManager.isEquipped(item.id)
-        const tierColor  = getTierColor(item.tier)
         const tierBadge  = getTierBadge(item.tier)
 
         const current = item.type === 'shield' ? inventoryManager.equippedShield : item.type === 'ranged' ? inventoryManager.selectedRanged : inventoryManager.equippedMelee
@@ -231,20 +230,23 @@ export class EquipmentUI {
           ...(item.type === 'melee' ? [`技能加成後傷害 ${Math.round(item.damageMax * skillManager.getMultiplier(resolveMeleeSkillId(item, Boolean(inventoryManager.shieldEnabled && inventoryManager.equippedShield))))}`] : [])].join(' ｜ ')
 
         const availability = inventoryManager.itemAvailability(item.id)
-        const qtyBadge = quantity > 1 ? `<span style="background: rgba(232, 201, 106, 0.25); border: 1px solid #e8c96a; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 700; color: #fff;">x${quantity}</span>` : ''
+        const qtyBadge = quantity > 1 ? `<span class="inv-item-qty">×${quantity}</span>` : ''
 
         const card = document.createElement('div')
         card.className = `inventory-card ${isEquipped ? 'equipped' : ''}`
+        card.dataset.tier = String(item.tier)
         card.innerHTML = `
           <div class="inv-item-header">
-            <span class="inv-item-name" style="color: ${tierColor};">${item.name} ${qtyBadge}</span>
-            <span class="inv-item-tier" style="color: ${tierColor};">${tierBadge}</span>
+            ${tierSealHtml(item.tier)}
+            <span class="inv-item-name">${item.name}</span>
+            ${qtyBadge}
+            <span class="inv-item-tier">${tierBadge}</span>
           </div>
           <div class="inv-item-stats">${traitText}</div>
           ${compareText ? `<div class="inv-item-compare compare-${comparison.relation}">${compareText}</div>` : ''}
           <div class="inv-item-desc">${availability}</div>
           <details class="inv-item-details" data-details-key="item:${item.id}"><summary>詳細屬性</summary><div class="inv-item-desc">${detailText}</div><div class="inv-item-desc">${item.description}</div></details>
-          <button class="btn-equip ${isEquipped ? 'is-active' : ''}" data-focus-key="equip:${item.id}">${isEquipped ? item.type === 'shield' ? '卸下盾牌' : '已裝備' : '【裝備】'}</button>
+          <button class="btn-equip ${isEquipped ? 'is-active' : ''}" data-focus-key="equip:${item.id}">${isEquipped ? item.type === 'shield' ? '卸下盾牌' : '✓ 已裝備' : '裝備'}</button>
         `
 
         const btn = card.querySelector('.btn-equip')!
@@ -280,14 +282,15 @@ export class EquipmentUI {
         }
         const card = document.createElement('div')
         card.className = `inventory-card ${mount.active ? 'equipped' : ''}`
+        card.dataset.tier = String(mount.tier)
         card.innerHTML = `
-          <div class="inv-item-header"><span class="inv-item-name">${mount.name} T${mount.tier}</span></div>
+          <div class="inv-item-header">${tierSealHtml(mount.tier)}<span class="inv-item-name">${mount.name}</span></div>
           <div class="inv-item-stats">${mount.active ? '騎乘中' : mount.allocated ? '已分配給 Player' : mount.available ? '可騎乘' : mount.unavailableReason ?? '本次無法使用'}</div>
           ${mount.traits?.length ? `<div class="inv-item-stats">${mount.traits.join(' · ')}</div>` : ''}
           ${mount.comparison ? `<div class="inv-item-compare compare-${mount.comparison.relation}">${mountComparisonText(mount.comparison)}</div>` : ''}
           <div class="inv-item-desc">${mount.quantityText ?? ''}</div>
           ${mount.detail ? `<details class="inv-item-details" data-details-key="mount:${mount.id}"><summary>詳細屬性</summary><div class="inv-item-desc">${mount.detail}</div></details>` : ''}
-          <button class="btn-equip ${mount.active ? 'is-active' : ''}" data-focus-key="mount:${mount.id}" ${mount.available ? '' : 'disabled'}>${mount.active ? '【收起】' : '【騎乘】'}</button>
+          <button class="btn-equip ${mount.active ? 'is-active' : ''}" data-focus-key="mount:${mount.id}" ${mount.available ? '' : 'disabled'}>${mount.active ? '收起' : '騎乘'}</button>
         `
         const button = card.querySelector('button')!
         button.addEventListener('click', () => {
@@ -332,7 +335,7 @@ export class EquipmentUI {
     })
     const townTab = this.tabs.find(tab => tab.id === 'equipment-tab-town')
     if (townTab) {
-      const access = town?.access() ?? { allowed: false, reason: '升任統帥（Commander）後，才可管理友方城鎮的全城裝備。' }
+      const access = town?.access() ?? { allowed: false, reason: '升任指揮官後，才能替全城守軍換裝。' }
       townTab.disabled = !access.allowed
       townTab.title = access.allowed ? '' : access.reason
       if (!access.allowed && townTab.getAttribute('aria-selected') === 'true') this.selectTab(2)
@@ -351,7 +354,7 @@ export class EquipmentUI {
     } else {
       const notice = document.createElement('p')
       notice.className = 'inv-item-desc inventory-wide'
-      notice.textContent = '可在生涯模式的城鎮管理小隊。升任隊長（Captain）後，可到人資中心（HR Center）雇用隊員。'
+      notice.textContent = '在生涯模式的城鎮裡管理小隊。升上隊長後，就能到人資中心招人。'
       this.squadListEl.append(notice)
     }
   }

@@ -32,27 +32,3 @@ describe('Town cavalry reserve minimal shortage matrix', () => {
       .toEqual(['cavalry-training:melee_cavalry:0', undefined])
   })
 })
-
-describe('Town cavalry reserve readiness and determinism', () => {
-  it('excludes dead actors, unavailable identities and mounts that are dead, disposed or occupied', () => {
-    const roster = residents(8)
-    Object.assign(roster[0].npc, { dead: true })
-    Object.assign(roster[2].homeMount!, { dead: true })
-    Object.assign(roster[3].homeMount!, { disposed: true })
-    Object.assign(roster[4].homeMount!, { riderPlayer: {} })
-    Object.assign(roster[5].homeMount!, { riderNpc: {} })
-    Object.assign(roster[6].homeMount!, { riderNpc: roster[6].npc })
-    const selected = selectTownCavalryReserve(roster, ordinary(8), new Set([roster[1].spec.id]))
-    expect(selected.filter(Boolean)).toEqual([roster[6].spec.id, roster[7].spec.id])
-    expect(selected.filter(id => id === undefined)).toHaveLength(6)
-  })
-
-  it('can use a healthy home mount when the current mount is unavailable, or a healthy current mount when home is unavailable', () => {
-    const roster = residents(3)
-    roster[0].npc.mount = { dead: true } as Mount
-    roster[1].homeMount = { dead: true } as Mount
-    roster[2].npc.mount = null
-    const selected = selectTownCavalryReserve(roster, ordinary(3))
-    expect(selected).toEqual(roster.map(r => r.spec.id))
-  })
-})

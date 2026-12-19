@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { isActorBone } from './ActorSkeleton'
 
 const keepEulerStale = (): void => {}
 
@@ -15,6 +16,7 @@ const keepEulerStale = (): void => {}
  */
 export function stopBoneEulerSync(root: THREE.Object3D): void {
   root.traverse(object => {
-    if ((object as THREE.Bone).isBone) object.quaternion._onChange(keepEulerStale)
+    // Compact bones never had the sync, and the override would cost each of them memory.
+    if ((object as THREE.Bone).isBone && !isActorBone(object)) object.quaternion._onChange(keepEulerStale)
   })
 }

@@ -1,4 +1,5 @@
 import { getOrdinarySoldierHp, resolveOrdinarySoldierTier, type OrdinarySoldierTier, type SoldierFaction } from '../combat/OrdinarySoldierProfile'
+import { ParryTimer } from '../combat/ReactiveGuard'
 import { Faction } from '../combat/CombatFaction'
 import { applyEquipmentAttachment } from '../world/EquipmentAttachmentContract'
 import { VIKING_PLAYER_SPAWN } from '../battle/BattleSpawner'
@@ -19,13 +20,14 @@ import { DeathFadeController } from '../world/DeathFade'
 
 import type { PlayerInput } from './PlayerInput'
 import type { StaminaBar } from '../ui/StaminaBar'
+import { SHIELD_BASH_KEY, SHIELD_BASH_STAMINA, ShieldBashState } from '../combat/ShieldBash'
 import type { HpBar } from '../ui/HpBar'
 import type { QuiverUI } from '../ui/QuiverUI'
 import type { SoundManager } from '../audio/SoundManager'
 import type { InventoryManager } from '../rpg/InventoryManager'
 import { WEAPONS, type WeaponData } from '../rpg/WeaponDatabase'
-import { getScenePlayableWorldBound, clampToPlayableWorld, getTerrainHeight, ObstacleData } from '../world/Terrain'
-import { PLAYER_FOOT_OFFSET, standingPlayerY, stepPlayerFootBody } from './PlayerFootBody'
+import { getScenePlayableWorldBound, getTerrainHeight, ObstacleData } from '../world/Terrain'
+import { PLAYER_FOOT_OFFSET, standingPlayerY, stepPlayerFootBody, recoverPlayerFootBody } from './PlayerFootBody'
 import { resolveRangedAim } from './RangedAimGate'
 import { WeaponMeshFactory } from '../world/WeaponMeshFactory'
 import { Mount } from '../world/Mount'
@@ -64,15 +66,24 @@ import {
   STAMINA_DRAIN,
   STAMINA_REGEN,
   STAMINA_SPRINT_MIN,
+  INFANTRY_MOVE_SPEED,
 } from '../movement/MovementBalance'
+import { slopeSpeedMultiplier } from '../movement/SlopeSpeed'
+import { activeWeather } from '../world/Weather'
+import { ShieldVitalHud } from '../ui/VitalHud'
 
 export { positionArrowCenterFromNock, sampleBowBodyLocal } from '../world/CharacterBowVisual'
 
 // ── Tuning constants ──
-const MOVE_SPEED        = 8    // units/s walk
+/** On-foot walk speed shared with NPC infantry (units/s). */
+const MOVE_SPEED        = INFANTRY_MOVE_SPEED
 const JUMP_VELOCITY     = 9    // units/s upward
 const PLAYER_HALF_HEIGHT = PLAYER_FOOT_OFFSET
 const PLAYER_VISUAL_GROUND_OFFSET = -0.15
+/** Feet within this of the terrain count as on open ground for slope pace. */
+const SLOPE_GROUND_TOLERANCE = 0.4
+/** Look this far ahead along the step to measure the grade. */
+const SLOPE_SAMPLE_DISTANCE = 1.5
 
 export const DEFAULT_PLAYER_MAX_HP = COMBAT_BALANCE.hp.playerDefault
 const MELEE_ATTACK_BUFFER_WINDOW = 0.15 // 150ms input buffer window for early attack clicks
@@ -123,10 +134,11 @@ export class Player {
   private readonly sweepGrip = new THREE.Vector3()
   readonly bodyBaseOffset = -PLAYER_HALF_HEIGHT
   bodyHitNodes: THREE.Object3D[] = []
+  headHitNode?: THREE.Object3D
   blockingLevel = 1
   armorBreakLevel = 1
   onShieldBlock?: (impact: number) => void
-  private shieldHud: HTMLElement | null = typeof document === 'undefined' ? null : document.getElementById('shield-hud')
+  private readonly shieldHud = new ShieldVitalHud()
   private currentShieldId: string | null = null
 
   private velY = 0
@@ -153,6 +165,32 @@ export class Player {
   }
   setFlightRiderAim(yaw: number | null): void { this.flightRiderAimYaw = yaw }
   setDamageHud(hud: Pick<HpBar, 'setFill'>): void { this.damageHud = hud }
+
+  /** Another simulation owns this body: its HP, falls and death only change through `adopt…`. */
+  simulatedElsewhere = false
+  get flightAim(): { steering: Readonly<EagleAimHeading> | null; riderYaw: number | null } {
+    return { steering: this.flightSteering, riderYaw: this.flightRiderAimYaw }
+  }
+  get guardBrokenSeconds(): number { return this.guardBrokenTimer }
+  get parryStunSeconds(): number { return this.parryStunTimer }
+
+  /** The owning simulation's HP: a loss shows the ordinary recoil, zero plays the ordinary death. */
+  adoptHp(hp: number, maxHp: number, hpBar: Pick<HpBar, 'setFill'>): void {
+    if (this.isDead) return
+    this.maxHp = maxHp
+    if (hp < this.currentHp - .05 || hp <= 0) this.loseHp(this.currentHp - Math.max(0, hp), hpBar)
+    else this.currentHp = Math.min(maxHp, hp)
+    hpBar.setFill(this.hpRatio)
+  }
+
+  adoptFall(fall: FallingRiderSnapshot | null): void {
+    if (fall?.active) this.fallingRider.restore(fall)
+    else if (this.fallingRider.active) {
+      this.fallingRider.clear()
+      this.fallContext = undefined
+      this.velY = 0
+    }
+  }
 
   public maxHp: number = DEFAULT_PLAYER_MAX_HP
   private currentHp: number = DEFAULT_PLAYER_MAX_HP
@@ -219,6 +257,8 @@ export class Player {
 
   get position(): THREE.Vector3 { return this.group.position }
   get staminaRatio(): number    { return this.stamina / MAX_STAMINA }
+  /** On-foot or flight sprint currently applied this frame. */
+  get isSprintActive(): boolean { return this.isSprinting }
   get hpRatio(): number         { return Math.max(0, this.currentHp / this.maxHp) }
 
   get combatPosition(): THREE.Vector3 {
@@ -399,6 +439,7 @@ export class Player {
     this.characterVisualGroup.rotation.y = 0
     this.rig = parts.rig
     this.bodyHitNodes = [this.rig.left.elbow, this.rig.left.wrist, this.rig.right.elbow, this.rig.right.wrist, this.rig.leftLeg.ankle, this.rig.rightLeg.ankle]
+    this.headHitNode = this.rig.head
     this.externalPelvisHeight = 0
     if (HumanoidAssetRegistry.ready && this.rig.pelvis) {
       this.characterVisualGroup.updateWorldMatrix(true, true)
@@ -507,6 +548,36 @@ export class Player {
     }
   }
 
+  /** Shield raise timing for the perfect parry; battle-local. */
+  readonly parryTimer = new ParryTimer()
+  /** V: on-foot shield bash timing; the scene resolves the landed shove. Battle-local. */
+  readonly shieldBash = new ShieldBashState()
+  /** True once per shield bash, on the frame the shield lands. */
+  consumeShieldBashImpact(): boolean { return this.shieldBash.consumeImpact() }
+  /** Seconds an enemy shield bash keeps the player's shield down. Battle-local. */
+  private guardBrokenTimer = 0
+  get shieldRaised(): boolean { return this.shield.shieldRaised }
+  /** An enemy shield bash knocked the guard aside: shield down and no attack until it recovers. */
+  applyGuardBreak(seconds: number): void {
+    if (this.isDead) return
+    this.applyParryStun(seconds)
+    this.guardBrokenTimer = Math.max(this.guardBrokenTimer, seconds)
+    this.shield.shieldRaised = false
+  }
+  private _canShieldBash(): boolean {
+    return !this.isDead && !this.isMounted && this.hasShield && !this.aiming && !this.animator.busy && this.guardBrokenTimer <= 0
+      && this.parryStunTimer <= 0 && !this.spectatorOnly
+  }
+  private parryStunTimer = 0
+  /** The shield went up just before this melee block. */
+  get perfectParryWindowOpen(): boolean { return this.parryTimer.windowOpen }
+  /** A perfect parry broke the player's swing: cancel it and lock attacks briefly. */
+  applyParryStun(seconds: number): void {
+    if (this.dead) return
+    if (this.isSwinging) this._cancelEquipmentAction()
+    this.parryStunTimer = Math.max(this.parryStunTimer, seconds)
+  }
+
   private _cancelEquipmentAction(): void {
     this.pendingFistStrikes.length = 0
     this.animator?.cancel()
@@ -533,6 +604,8 @@ export class Player {
     if (
       wantsBowAim ||
       this.aiming ||
+      this.parryStunTimer > 0 ||
+      this.shieldBash.busy ||
       this.animator.busy || (!equippedMelee && this.shield.shieldRaised)
     ) {
       return false
@@ -692,10 +765,17 @@ export class Player {
   }
 
   private applyHpDamage(amount: number, hpBar: Pick<HpBar, 'setFill'>): boolean {
-    if (this.isDead || this.spectatorOnly) return false
+    if (this.isDead || this.spectatorOnly || this.simulatedElsewhere) return false
+    this.loseHp(amount, hpBar)
+    return true
+  }
+
+  private loseHp(amount: number, hpBar: Pick<HpBar, 'setFill'>): void {
     this.damageHud = hpBar
     this.currentHp = Math.max(0, this.currentHp - amount)
     hpBar.setFill(this.hpRatio)
+    // Same additive upper-body recoil NPCs use: it never cancels the player's swing, draw or block.
+    if (this.currentHp > 0 && amount > 0) this.rig.animation?.playHitReaction?.()
 
     if (this.currentHp <= 0) {
       this.isDead = true
@@ -708,7 +788,6 @@ export class Player {
       this.rig.animation?.play('death', { fadeSeconds: 0.12, loop: false })
       if (this.onPlayerDeath) this.onPlayerDeath()
     }
-    return true
   }
 
   isHitFrame(equippedMelee?: WeaponData): boolean {
@@ -718,6 +797,12 @@ export class Player {
     }
     return this.hitEventPending || this.animator.meleeHitActive
   }
+
+  /** Upper torso bone: a projectile stuck in the body rides it, including the death fall. */
+  get torsoAnchor(): THREE.Object3D | undefined { return this.rig.upperChest ?? this.rig.spine ?? this.rig.pelvis }
+
+  /** Presentation hit-stop on this body's animation clock; total action time is unchanged. */
+  holdForImpact(seconds: number): void { this.animator?.holdForImpact(seconds) }
 
   markHitProcessed(): void {
     this.attackHitProcessed = true
@@ -831,10 +916,14 @@ export class Player {
     return { velocityY: this.velY, grounded: this.onGround, apexY: this.footGroundFall.apex }
   }
 
-  /** Resumes a saved on-foot fall after resetForScene(); only the ordinary ground-fall state, never a mounted or aerial fall. */
-  restoreFootFall(saved: { velocityY: number; grounded: boolean; apexY: number | null }): void {
-    this.velY = Number.isFinite(saved.velocityY) ? saved.velocityY : 0
-    this.onGround = saved.grounded
+  /** Restores a saved foot pose and its ordinary ground-fall state after resetForScene(). */
+  restoreFootFall(saved: { velocityY: number; grounded: boolean; apexY: number | null }, obstacles: ObstacleData[]): void {
+    const collision = recoverPlayerFootBody(this.group.position, {
+      velocityY: Number.isFinite(saved.velocityY) ? saved.velocityY : 0,
+      onGround: saved.grounded,
+    }, obstacles, this.playableWorldBound)
+    this.velY = collision.velocityY
+    this.onGround = collision.onGround
     this.footGroundFall.restore(saved.apexY)
   }
 
@@ -866,7 +955,7 @@ export class Player {
 
   update(
     dt: number,
-    input: Pick<PlayerInput, 'keys' | 'isLeftMouseDown' | 'isRightMouseDown' | 'consumeLeftClick' | 'consumeLeftClickRelease'>,
+    input: Pick<PlayerInput, 'keys' | 'isLeftMouseDown' | 'isRightMouseDown' | 'consumeLeftClick' | 'consumeLeftClickRelease'> & Partial<Pick<PlayerInput, 'consumeKeyPress'>>,
     cameraYaw: number,
     cameraAimPoint: THREE.Vector3,
     obstacles: ObstacleData[],
@@ -887,6 +976,7 @@ export class Player {
       this.shield.shieldRaised = false
       this.shieldCollider.refreshVisibility()
     }
+    if (this.isDead || this.isMounted || !combatEnabled || !this.hasShield) this.shieldBash.cancel()
     if (this.spectatorOnly && !this.fallingRider.active) return
 
     if (this.fallingRider.active) {
@@ -913,15 +1003,11 @@ export class Player {
       return
     }
 
-    if (this.shieldHud) {
-      this.shieldHud.hidden = this.isDead || this.shield.shieldImpactMax === 0
-      const text = this.shield.shieldBroken ? 'Shield Broken' : `Shield: ${this.shield.shieldImpactRemaining} / ${this.shield.shieldImpactMax} · 按住右鍵舉盾`
-      if (this.shieldHud.textContent !== text) this.shieldHud.textContent = text
-    }
+    this.shieldHud.update(this.shield, this.isDead)
 
     if (this.isDead) {
       const hidden = this.deathFade.update(this.group, dt)
-      if (!hidden) this.animator?.update(dt)
+      if (!hidden || this.rig.animation?.isDeathSettled?.() === false) this.animator?.update(dt)
       return
     }
     this.hitEventPending = false
@@ -950,12 +1036,30 @@ export class Player {
     const equippedShield = inventoryManager?.shieldEnabled === false ? null : inventoryManager?.equippedShield ?? null
     this.rebuildShield(equippedShield ? equippedShield.id : null)
     this.shield.shieldRaised = this.shield.active && rightMouseDown
+    if (combatEnabled && input.consumeKeyPress?.(SHIELD_BASH_KEY) && this.shieldBash.tryStart(this.stamina, this._canShieldBash())) {
+      this.stamina = Math.max(0, this.stamina - SHIELD_BASH_STAMINA)
+      this.isSprinting = false
+    }
+    this.shieldBash.update(dt)
+    const bashShield = this.shieldBash.shieldOverride
+    this.guardBrokenTimer = Math.max(0, this.guardBrokenTimer - dt)
+    if (this.guardBrokenTimer > 0) {
+      // Knocked aside: holding the guard key does not bring the shield back, nor earn a parry when it returns.
+      this.shield.shieldRaised = false
+      this.parryTimer.suppress()
+    } else if (bashShield !== null) {
+      // The shove drives the shield forward, then leaves it low: neither is a raise that earns a parry.
+      this.shield.shieldRaised = this.shield.active && bashShield
+      this.parryTimer.suppress()
+    } else this.parryTimer.update(dt, this.shield.shieldRaised)
+    this.parryStunTimer = Math.max(0, this.parryStunTimer - dt)
     this.shieldCollider.refreshVisibility()
 
     const maxChargeTime = equippedRanged ? equippedRanged.speedOrCharge : MAX_BOW_CHARGE_TIME
     const isPilum = equippedRanged?.animationKind === 'pilum'
     this.animator.setEquipment(equippedMelee?.combatKind === 'lance', this.hasShield, this.currentMount?.type as MountedPoseKind | undefined)
     this.animator.setShieldRaised(this.shield.shieldRaised)
+    this.animator.setShieldPush(this.shieldBash.push)
     if (this.shield.shieldRaised && (this.animator.currentAction === 'punchCombo' || this.animator.currentAction === 'punchRight')) this._cancelEquipmentAction()
     quiverUI.setShieldBlocked?.(false)
     const wantAim = rightMouseDown && Boolean(equippedRanged) && !equippedShield
@@ -1083,6 +1187,7 @@ export class Player {
       : MOVE_SPEED * berserker.moveSpeedMultiplier
     const effectiveSpeed = isMoving
       ? baseSpeed * speedMultiplier * (this.isSprinting ? SPRINT_MULTIPLIER : 1) * (getT4HeroCombatModifiers(this.heroAssetId ? HERO_COMBAT_PROFILE_BY_ASSET[this.heroAssetId] : null)?.moveSpeedMultiplier ?? 1)
+        * activeWeather().moveSpeedMultiplier * (flyingMount ? 1 : this._terrainSlopeMultiplier(moveDir))
       : 0
     if (this.aiming) {
       if (!isPilum) {
@@ -1228,9 +1333,6 @@ export class Player {
         this.group.rotation.y = this._characterYaw(cameraYaw + Math.PI)
       }
 
-      // Keep movement inside the rendered terrain with the scene world boundary.
-      clampToPlayableWorld(this.group.position, this.playableWorldBound)
-
       // Jump
       if (input.keys['Space'] && this.onGround) {
         this.velY = JUMP_VELOCITY
@@ -1239,12 +1341,10 @@ export class Player {
 
       // Gravity, heightmap ground, then obstacle sides and walk-surface tops.
       const playerCollision = stepPlayerFootBody(this.group.position, previousPlayerPosition,
-        { velocityY: this.velY, onGround: this.onGround }, dt, obstacles)
+        { velocityY: this.velY, onGround: this.onGround }, dt, obstacles, getTerrainHeight, this.playableWorldBound)
       this.velY = playerCollision.velocityY
       this.onGround = playerCollision.onGround
 
-      // Re-apply after collision resolution in case the push-out moved us past the edge.
-      clampToPlayableWorld(this.group.position, this.playableWorldBound)
       if (this.groundFallPolicy) {
         const height = this.footGroundFall.observe(this.group.position.y - PLAYER_HALF_HEIGHT, this.onGround)
         if (height !== null) this._applyGroundFall(groundFallDamage(this.maxHp, height, this.groundFallPolicy))
@@ -1326,7 +1426,8 @@ export class Player {
     const dmgMax   = equippedRanged?.damageMax ?? 42
 
     const chargeRatio = chargeTime / maxChargeTime
-    const speed  = THREE.MathUtils.lerp(speedMin, speedMax, chargeRatio)
+    // Flight range grows with speed squared: √ keeps the weather's range share exact.
+    const speed  = THREE.MathUtils.lerp(speedMin, speedMax, chargeRatio) * Math.sqrt(activeWeather().rangedRangeMultiplier)
     const baseDamage = THREE.MathUtils.lerp(dmgMin, dmgMax, chargeRatio)
     const damage = applyHeroOutgoingDamage(
       Math.round(baseDamage * archeryMultiplier * getRangedDamageMultiplier(getRangedCombatKind(this.pendingRangedWeapon) ?? 'bow')),
@@ -1349,6 +1450,17 @@ export class Player {
     }
   }
 
+  /** Up- and downhill pace over open terrain; walls, ramps and floors stay flat-speed. */
+  private _terrainSlopeMultiplier(moveDir: THREE.Vector3): number {
+    const mount = this.isMounted ? this.currentMount : null
+    const position = mount ? mount.group.position : this.group.position
+    const feetY = mount ? position.y : position.y - PLAYER_HALF_HEIGHT
+    const ground = getTerrainHeight(position.x, position.z)
+    if (Math.abs(feetY - ground) > SLOPE_GROUND_TOLERANCE) return 1
+    const ahead = getTerrainHeight(position.x + moveDir.x * SLOPE_SAMPLE_DISTANCE, position.z + moveDir.z * SLOPE_SAMPLE_DISTANCE)
+    return slopeSpeedMultiplier((ahead - ground) / SLOPE_SAMPLE_DISTANCE)
+  }
+
   private _firePilum(cameraAimPoint: THREE.Vector3, archeryMultiplier: number, equippedRanged: WeaponData): void {
     if (this.arrows <= 0) return
     const ammoBeforeLaunch = this.arrows
@@ -1360,7 +1472,7 @@ export class Player {
       const accepted = this.onFireArrow({
         origin: origin.clone(),
         direction: direction.clone(),
-        speed: equippedRanged.arrowSpeedMax ?? 48,
+        speed: (equippedRanged.arrowSpeedMax ?? 48) * Math.sqrt(activeWeather().rangedRangeMultiplier),
         damage: applyHeroOutgoingDamage(Math.round(equippedRanged.damageMax * archeryMultiplier * getRangedDamageMultiplier(rangedKind)), this.heroAssetId ? HERO_COMBAT_PROFILE_BY_ASSET[this.heroAssetId] : null),
         visualKind: 'pilum',
       })

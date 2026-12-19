@@ -28,7 +28,7 @@ export function townEagleRoster(layout?: TownEagleGarrisonLayout): TownActorSpec
     const pad = layout?.pads.find(p => p.id === pair.homePadId)
       ?? TOWN_GARRISON_EAGLE_SITES[index]
     return { id: pair.riderId, role: 'archer_infantry', unitKind: 'archer', duty: 'eagle_garrison',
-      tier: 3, mounted: false, training: false, assaultObjective: true, index,
+      tier: 4, mounted: false, training: false, assaultObjective: true, index,
       x: pad.x + Math.cos(pad.yaw) * 4, z: pad.z - Math.sin(pad.yaw) * 4, yaw: pad.yaw,
       eagle: { ...pair, home: { x: pad.x, z: pad.z, yaw: pad.yaw } },
     }

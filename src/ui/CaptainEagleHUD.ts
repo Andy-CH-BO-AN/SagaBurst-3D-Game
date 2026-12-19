@@ -1,4 +1,5 @@
 import type { BattleStatsSnapshot } from '../combat/BattleStatsTracker'
+import { playStinger } from '../audio/UiSounds'
 import type { BridgeBattleDeployment, CareerMissionOutcome } from '../career/CareerMissionState'
 import type { ArmyHudCounts } from '../battle/ArmyCommandHudRoster'
 import { renderBattleStats } from './BattleStatsView'
@@ -10,7 +11,7 @@ export class CaptainEagleHUD {
 
   constructor(private readonly variant: 'eagle' | 'bridgehead' | 'feline' = 'eagle', private readonly feline: { title: string; force: string } = { title: 'COMMANDER VI · 六貓騎兵團', force: '正式六貓騎兵' }) {
     this.root.id = variant === 'bridgehead' ? 'bridgehead-battle-hud' : variant === 'feline' ? 'feline-cavalry-hud' : 'captain-eagle-hud'
-    if (variant !== 'bridgehead') this.root.style.cssText = 'position:fixed;top:18px;left:50%;transform:translateX(-50%);padding:10px 20px;background:rgba(14,12,10,.85);border:1px solid #8e7b65;color:#e5d8c3;z-index:100;pointer-events:none;text-align:center'
+    if (variant !== 'bridgehead') this.root.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);padding:5px 12px;background:rgba(14,12,10,.84);border:1px solid rgba(142,123,101,.75);border-radius:6px;color:#e5d8c3;font:600 12px/1.3 system-ui,sans-serif;z-index:100;pointer-events:none;text-align:center;white-space:nowrap'
     document.body.append(this.root)
   }
 
@@ -37,13 +38,14 @@ export class CaptainEagleHUD {
   }
 
   showResult(outcome: CareerMissionOutcome, merit: number, stats: BattleStatsSnapshot, onReturn: () => void, captureGuardCount?: number): void {
+    playStinger(outcome === 'victory' && captureGuardCount === undefined ? 'victory' : 'defeat')
     const title = captureGuardCount !== undefined ? PRISON_CAPTURE_TITLE : outcome === 'victory' ? 'VICTORY · 勝利' : 'DEFEAT · 失敗'
-    const message = `Career 軍功 +${merit}（已保存）${captureGuardCount !== undefined ? `<br>${PRISON_CAPTURE_DESCRIPTION}<br>${prisonCaptureObjective(captureGuardCount)}` : ''}`
+    const message = `軍功 +${merit}${captureGuardCount !== undefined ? `<br>${PRISON_CAPTURE_DESCRIPTION}<br>${prisonCaptureObjective(captureGuardCount)}` : ''}`
     this.showModal(title, message, captureGuardCount !== undefined ? PRISON_CAPTURE_ACTION : '返回小鎮', onReturn, stats)
   }
 
   showSaveRetry(onRetry: () => void): void {
-    this.showModal('結算尚未保存', '請重試保存軍功後返回小鎮。', '重試保存軍功', onRetry)
+    this.showModal('戰果還沒存好', '再存一次軍功，就能回城。', '重試保存軍功', onRetry)
   }
 
   private showModal(title: string, message: string, action: string, onAction: () => void, stats?: BattleStatsSnapshot): void {

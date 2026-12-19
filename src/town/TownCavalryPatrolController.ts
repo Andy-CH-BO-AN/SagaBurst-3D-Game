@@ -74,6 +74,8 @@ export class TownCavalryPatrolController {
   private siegeOwned = false
   private retirementMobilized = false
 
+  get isSiegeOwned(): boolean { return this.siegeOwned }
+
   /** Siege owns recall travel and casualties, even for actors currently fighting or refitting. */
   recallForSiege(): void {
     this.siegeOwned = true
@@ -182,7 +184,7 @@ export class TownCavalryPatrolController {
     const squads = this.squads.filter(squad => this.validSquad(squad))
     if (squads.length && squads.every(squad => this.squadUnavailableReason(squad) === 'returning')) return '巡邏隊正在返回兵營，請稍後再接受任務。'
     if (squads.some(squad => this.squadUnavailableReason(squad) === 'owned')) return '巡邏隊已由其他任務接管，請待任務結束。'
-    return '巡邏隊正式編制尚未就緒，請稍後再接受任務。'
+    return '巡邏隊還在整隊，稍後再來接任務。'
   }
 
   /** Atomic post-save handover. No member is released if the accepted roster is no longer available. */

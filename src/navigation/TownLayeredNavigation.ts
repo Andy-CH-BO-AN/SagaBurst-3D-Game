@@ -6,7 +6,7 @@ import { AvailableBreachEntrances, type BreachEntrance } from './AvailableBreach
 import { TOWN_CITY, TOWN_GATES, TOWN_GATE_ASSAULT_APPROACH, townGatePoint, type TownGateId } from '../town/TownLayout'
 import { getTerrainHeight, getWalkRampHeight, type ObstacleData } from '../world/Terrain'
 import { GATEHOUSE_SHELL, gatehouseLocal, gatehousePoint, gatehouseSection, TOWN_GATEHOUSE, type TownGatehouse } from '../town/TownGatehouse'
-import { townRampartHeight, type TownRamp, type TownRampartLayout } from '../town/TownRamparts'
+import { TOWN_RAMPART, townRampartHeight, type TownRamp, type TownRampartLayout } from '../town/TownRamparts'
 
 import type { CampaignGateController } from '../campaign/CampaignGate'
 
@@ -15,6 +15,15 @@ const GATEHOUSE_PASSAGE = GATEHOUSE_SHELL.inner - 1.2
 const GALLERY_EXIT = TOWN_GATEHOUSE.deckRear - 1.6
 const SURFACE_CELL = 4
 const NO_GATEHOUSES: readonly TownGatehouse[] = []
+const RAMPART_HALF_WIDTH = TOWN_RAMPART.width / 2
+const RAMPART_FOLLOW_LANES_FOOT = [-0.9, 0.9, -2.7, 2.7] as const
+const RAMPART_FOLLOW_LANES_MOUNTED = [-1.8, 1.8] as const
+
+interface TownMountedMuster {
+  interior: { minX: number; maxX: number; minZ: number; maxZ: number }
+  exit: THREE.Vector3
+  actors: ReadonlySet<string>
+}
 
 /** Directional slope lanes keep ascending and descending Town ramp streams separated. */
 export function townRampLane(actorId: string | undefined, mounted: boolean, ascending: boolean, halfWidth: number): number {
@@ -52,7 +61,7 @@ function surfaceBounds(s: { startX: number; startZ: number; dirX: number; dirZ: 
   const zs = [s.startZ + lz, s.startZ - lz, s.startZ + az + lz, s.startZ + az - lz]
   return { minX: Math.min(...xs) - 1e-6, maxX: Math.max(...xs) + 1e-6, minZ: Math.min(...zs) - 1e-6, maxZ: Math.max(...zs) + 1e-6 }
 }
-function buildSurfaceIndex(decks: TownRampartLayout['decks'], ramps: readonly TownRamp[], houses: readonly TownGatehouse[], counts: string) {
+function buildSurfaceIndex(decks: TownRampartLayout['decks'], ramps: readonly TownRamp[], houses: readonly TownGatehouse[]) {
   // gatehouseSection rejects beyond towerOuter + 5 on either axis before any surface test.
   const reach = TOWN_GATEHOUSE.towerOuter + 5
   const items: Array<{ kind: 'decks' | 'ramps' | 'houses'; index: number; bounds: SurfaceBounds }> = [
@@ -73,7 +82,21 @@ function buildSurfaceIndex(decks: TownRampartLayout['decks'], ramps: readonly To
       }
     }
   }
-  return { decks, ramps, houses, counts, minX, minZ, cols, rows, cells }
+  return { decks, ramps, houses, deckCount: decks.length, rampCount: ramps.length, houseCount: houses.length, minX, minZ, cols, rows, cells }
+}
+
+/** Two-point answer memo, tied to the surface index it was computed against. */
+interface SurfaceMemo<T> { index: unknown; next: 0 | 1; x0: number; y0: number; z0: number; v0: T; x1: number; y1: number; z1: number; v1: T }
+function createSurfaceMemo<T>(empty: T): SurfaceMemo<T> {
+  return { index: null, next: 0, x0: NaN, y0: NaN, z0: NaN, v0: empty, x1: NaN, y1: NaN, z1: NaN, v1: empty }
+}
+function forgetSurfaceMemo<T>(memo: SurfaceMemo<T>, index: unknown): void {
+  memo.index = index; memo.next = 0
+  memo.x0 = memo.y0 = memo.z0 = memo.x1 = memo.y1 = memo.z1 = NaN
+}
+function rememberSurfaceMemo<T>(memo: SurfaceMemo<T>, p: { x: number; y: number; z: number }, value: T): void {
+  if (memo.next === 0) { memo.x0 = p.x; memo.y0 = p.y; memo.z0 = p.z; memo.v0 = value; memo.next = 1 }
+  else { memo.x1 = p.x; memo.y1 = p.y; memo.z1 = p.z; memo.v1 = value; memo.next = 0 }
 }
 
 export interface TownNavigationStep {
@@ -96,6 +119,29 @@ export class TownLayeredNavigation {
   /** Empty and inactive in every existing Town mode. */
   readonly siegeEntrances = new AvailableBreachEntrances()
   siegeActive = false
+  private mountedMuster?: TownMountedMuster
+
+  setMountedMuster(interior: TownMountedMuster['interior'], exit: THREE.Vector3, actors: readonly string[]): void {
+    this.mountedMuster = { interior, exit, actors: new Set(actors) }
+  }
+
+  private resolveMountedMusterExit(current: THREE.Vector3, goal: THREE.Vector3, out: THREE.Vector3,
+    actorId: string): TownNavigationStep | null {
+    const muster = this.mountedMuster
+    if (!muster?.actors.has(actorId)) return null
+    const { interior, exit } = muster
+    const indoors = ({ x, z }: THREE.Vector3) => x >= interior.minX && x <= interior.maxX
+      && z >= interior.minZ && z <= interior.maxZ
+    const onExitLane = ({ x, z }: THREE.Vector3) => z > interior.maxZ && z < exit.z && Math.abs(x - exit.x) <= 2
+    if (indoors(goal) || onExitLane(goal) || current.z >= exit.z - .75) return null
+    if (!indoors(current) && !onExitLane(current)) return null
+    const inAisle = Math.abs(current.x - exit.x) <= .9
+    // Leave a side bay across its row before following the open aisle through the door.
+    // The existing ground follower and body collision still own both moves.
+    if (inAisle) out.copy(exit)
+    else out.set(exit.x, current.y, current.z)
+    return { ground: true }
+  }
   private readonly gateApproaches = new Map<TownGateId, TownGateApproach>()
   /** Live physical gate state; registration never opens or damages a gate. */
   setSiegeGates(gates: ReadonlyMap<TownGateId, TownGateApproach['gate']>): void {
@@ -134,6 +180,16 @@ export class TownLayeredNavigation {
   setWatchtower(layout: CommandWatchtowerLayout): void { this.watchtower = new TownWatchtowerNavigation(layout) }
   constructor(readonly layout: TownRampartLayout, private readonly connected: (a: THREE.Vector3, b: THREE.Vector3) => boolean = () => false) {}
   rampAt(p: THREE.Vector3): TownRamp | undefined {
+    const memo = this.rampMemo
+    if (memo.index === this.currentSurfaceIndex()) {
+      if (memo.x0 === p.x && memo.y0 === p.y && memo.z0 === p.z) return memo.v0
+      if (memo.x1 === p.x && memo.y1 === p.y && memo.z1 === p.z) return memo.v1
+    } else forgetSurfaceMemo(memo, this.currentSurfaceIndex())
+    const value = this.findRampAt(p)
+    rememberSurfaceMemo(memo, p, value)
+    return value
+  }
+  private findRampAt(p: THREE.Vector3): TownRamp | undefined {
     const ramps = this.layout.ramps
     for (const index of this.surfaceCandidates(p).ramps) {
       const y = getWalkRampHeight(ramps[index].surface, p.x, p.z)
@@ -142,6 +198,20 @@ export class TownLayeredNavigation {
     return undefined
   }
   isElevated(p: THREE.Vector3): boolean {
+    const memo = this.elevatedMemo
+    if (memo.index === this.currentSurfaceIndex()) {
+      if (memo.x0 === p.x && memo.y0 === p.y && memo.z0 === p.z) return memo.v0
+      if (memo.x1 === p.x && memo.y1 === p.y && memo.z1 === p.z) return memo.v1
+    } else forgetSurfaceMemo(memo, this.currentSurfaceIndex())
+    const value = this.findElevated(p)
+    rememberSurfaceMemo(memo, p, value)
+    return value
+  }
+  /** One chase step asks about the same actor and goal points several times; the layout
+   * surfaces are static, so the last two answers are reused until the surface index is rebuilt. */
+  private readonly elevatedMemo = createSurfaceMemo(false)
+  private readonly rampMemo = createSurfaceMemo<TownRamp | undefined>(undefined)
+  private findElevated(p: THREE.Vector3): boolean {
     if (this.gatehouseAt(p)) return true
     // townRampartHeight: the first deck (layout order) whose surface covers x/z.
     const decks = this.layout.decks
@@ -155,50 +225,88 @@ export class TownLayeredNavigation {
    * layout indices whose complete footprint may cover it, in layout order, so every
    * first-match query returns exactly what a full ordered scan returns. Rebuilt when a
    * layout array is replaced or resized (ramps are registered after construction). */
-  private surfaceIndex?: { decks: unknown; ramps: unknown; houses: unknown; counts: string; minX: number; minZ: number; cols: number; rows: number
-    cells: Array<{ decks: number[]; ramps: number[]; houses: number[] } | undefined> }
+  private surfaceIndex?: ReturnType<typeof buildSurfaceIndex>
+  private currentSurfaceIndex(): ReturnType<typeof buildSurfaceIndex> {
+    const { decks, ramps } = this.layout, houses = this.layout.gatehouses ?? NO_GATEHOUSES
+    const index = this.surfaceIndex
+    if (index && index.decks === decks && index.ramps === ramps && index.houses === houses
+      && index.deckCount === decks.length && index.rampCount === ramps.length && index.houseCount === houses.length) return index
+    return this.surfaceIndex = buildSurfaceIndex(decks, ramps, houses)
+  }
   private static readonly NO_SURFACES = { decks: [] as number[], ramps: [] as number[], houses: [] as number[] }
   private surfaceCandidates(p: { x: number; z: number }): { decks: readonly number[]; ramps: readonly number[]; houses: readonly number[] } {
-    const { decks, ramps } = this.layout, houses = this.layout.gatehouses ?? NO_GATEHOUSES
-    const counts = `${decks.length}:${ramps.length}:${houses.length}`
-    let index = this.surfaceIndex
-    if (!index || index.decks !== decks || index.ramps !== ramps || index.houses !== houses || index.counts !== counts) {
-      index = this.surfaceIndex = buildSurfaceIndex(decks, ramps, houses, counts)
-    }
+    const index = this.currentSurfaceIndex()
     const col = Math.floor((p.x - index.minX) / SURFACE_CELL), row = Math.floor((p.z - index.minZ) / SURFACE_CELL)
     if (!(col >= 0 && col < index.cols && row >= 0 && row < index.rows)) return TownLayeredNavigation.NO_SURFACES
     return index.cells[row * index.cols + col] ?? TownLayeredNavigation.NO_SURFACES
   }
-  private projection(p: THREE.Vector3): { distance: number; point: THREE.Vector3 } {
-    let best = Infinity, distance = 0, offset = 0, point = p.clone()
+  private projection(p: THREE.Vector3, ringLateral = 0): { distance: number; point: THREE.Vector3; lateral: number; perimeter: number } {
+    let best = Infinity, distance = 0, offset = 0, point = p.clone(), lateral = 0
     for (let i = 0; i < 4; i++) {
-      const a = this.layout.corners[i], b = this.layout.corners[(i + 1) % 4], length = this.layout.lengths[i]
-      const t = THREE.MathUtils.clamp(((p.x - a.x) * (b.x - a.x) + (p.z - a.z) * (b.z - a.z)) / length ** 2, 0, 1)
-      const q = a.clone().lerp(b, t), d = (q.x - p.x) ** 2 + (q.z - p.z) ** 2
-      if (d < best) { best = d; distance = offset + t * length; point = q }
+      const a = this.layout.corners[i], b = this.layout.corners[(i + 1) % 4], baseLength = this.layout.lengths[i]
+      const dirX = (b.x - a.x) / baseLength, dirZ = (b.z - a.z) / baseLength
+      const inX = -dirZ, inZ = dirX
+      const length = Math.max(1e-3, baseLength - 2 * ringLateral)
+      const ax = a.x + (dirX + inX) * ringLateral, az = a.z + (dirZ + inZ) * ringLateral
+      const bx = b.x + (-dirX + inX) * ringLateral, bz = b.z + (-dirZ + inZ) * ringLateral
+      const t = THREE.MathUtils.clamp(((p.x - ax) * dirX + (p.z - az) * dirZ) / length, 0, 1)
+      const qx = THREE.MathUtils.lerp(ax, bx, t), qz = THREE.MathUtils.lerp(az, bz, t)
+      const d = (qx - p.x) ** 2 + (qz - p.z) ** 2
+      if (d < best) {
+        best = d; distance = offset + t * length; point.set(qx, THREE.MathUtils.lerp(a.y, b.y, t), qz)
+        lateral = (p.x - qx) * inX + (p.z - qz) * inZ
+      }
       offset += length
     }
     point.y = townRampartHeight(this.layout, point.x, point.z) ?? point.y
-    return { distance, point }
+    return { distance, point, lateral, perimeter: offset }
   }
-  private pointAt(distance: number): THREE.Vector3 {
-    let d = (distance % this.layout.perimeter + this.layout.perimeter) % this.layout.perimeter
+  private pointAt(distance: number, ringLateral = 0): THREE.Vector3 {
+    const perimeter = Math.max(1e-3, this.layout.perimeter - 8 * ringLateral)
+    let d = (distance % perimeter + perimeter) % perimeter
     for (let i = 0; i < 4; i++) {
-      if (d <= this.layout.lengths[i]) {
-        const p = this.layout.corners[i].clone().lerp(this.layout.corners[(i + 1) % 4], d / this.layout.lengths[i])
+      const a = this.layout.corners[i], b = this.layout.corners[(i + 1) % 4], baseLength = this.layout.lengths[i]
+      const length = Math.max(1e-3, baseLength - 2 * ringLateral)
+      if (d <= length) {
+        const dirX = (b.x - a.x) / baseLength, dirZ = (b.z - a.z) / baseLength
+        const inX = -dirZ, inZ = dirX
+        const t = d / length
+        const ax = a.x + (dirX + inX) * ringLateral, az = a.z + (dirZ + inZ) * ringLateral
+        const bx = b.x + (-dirX + inX) * ringLateral, bz = b.z + (-dirZ + inZ) * ringLateral
+        const p = new THREE.Vector3(THREE.MathUtils.lerp(ax, bx, t), THREE.MathUtils.lerp(a.y, b.y, t), THREE.MathUtils.lerp(az, bz, t))
         p.y = townRampartHeight(this.layout, p.x, p.z) ?? p.y; return p
       }
-      d -= this.layout.lengths[i]
+      d -= length
     }
     return this.layout.corners[0].clone()
   }
-  private alongRing(current: THREE.Vector3, goal: THREE.Vector3, out: THREE.Vector3): void {
-    const a = this.projection(current), b = this.projection(goal), perimeter = this.layout.perimeter
+  private sameWallCorridor(current: THREE.Vector3, goal: THREE.Vector3, mounted: boolean): boolean {
+    const limit = RAMPART_HALF_WIDTH - (mounted ? 1.3 : 0.65)
+    for (let i = 0; i < 4; i++) {
+      const a = this.layout.corners[i], b = this.layout.corners[(i + 1) % 4], length = this.layout.lengths[i]
+      const dirX = (b.x - a.x) / length, dirZ = (b.z - a.z) / length
+      const inX = -dirZ, inZ = dirX
+      const inside = (p: THREE.Vector3) => {
+        const dx = p.x - a.x, dz = p.z - a.z
+        const along = dx * dirX + dz * dirZ
+        return along >= -limit && along <= length + limit && Math.abs(dx * inX + dz * inZ) <= limit
+      }
+      if (inside(current) && inside(goal)) return true
+    }
+    return false
+  }
+  private alongRing(current: THREE.Vector3, goal: THREE.Vector3, out: THREE.Vector3, mounted = false): void {
+    if (this.sameWallCorridor(current, goal, mounted)) { out.copy(goal); return }
+    const centerA = this.projection(current), centerB = this.projection(goal)
+    // Leave a side landing bridge back onto the main rampart deck before turning along the ring.
+    if (Math.abs(centerA.lateral) > RAMPART_HALF_WIDTH) { out.copy(centerA.point); return }
+    const maxLane = mounted ? 3.0 : 3.6
+    const lane = THREE.MathUtils.clamp(centerA.lateral, -maxLane, maxLane)
+    const a = this.projection(current, lane), b = this.projection(goal, lane), perimeter = a.perimeter
     const delta = ((b.distance - a.distance + perimeter * 1.5) % perimeter) - perimeter / 2
-    if (Math.abs(delta) < 3) { out.copy(goal); return }
-    // First align with the centre aisle before turning a corner.
-    if (Math.hypot(a.point.x - current.x, a.point.z - current.z) > 1) { out.copy(a.point); return }
-    out.copy(this.pointAt(a.distance + Math.sign(delta) * Math.min(3, Math.abs(delta))))
+    const directThreshold = Math.abs(centerB.lateral) <= RAMPART_HALF_WIDTH ? 3 : 1.8
+    if (Math.abs(delta) < directThreshold) { out.copy(goal); return }
+    out.copy(this.pointAt(a.distance + Math.sign(delta) * Math.min(3, Math.abs(delta)), lane))
   }
   private gatehouseAt(p: THREE.Vector3): TownGatehouse | null {
     const houses = this.layout.gatehouses
@@ -212,9 +320,9 @@ export class TownLayeredNavigation {
     const local = gatehouseLocal(house.gate, p)
     return gatehousePoint(house.gate, THREE.MathUtils.clamp(local.x, -GATEHOUSE_PASSAGE, GATEHOUSE_PASSAGE), z, house.floorY)
   }
-  private alongElevated(current: THREE.Vector3, goal: THREE.Vector3, out: THREE.Vector3): TownNavigationStep {
+  private alongElevated(current: THREE.Vector3, goal: THREE.Vector3, out: THREE.Vector3, mounted = false): TownNavigationStep {
     const from = this.gatehouseAt(current), to = this.gatehouseAt(goal)
-    if (!from && !to) { this.alongRing(current, goal, out); return { ground: false } }
+    if (!from && !to) { this.alongRing(current, goal, out, mounted); return { ground: false } }
     const near = (a: THREE.Vector3, b: THREE.Vector3) => Math.hypot(a.x - b.x, a.z - b.z) <= .3
     if (from && from === to) {
       // One open level: gallery corridor, tower rooms and the joining strip.
@@ -229,7 +337,7 @@ export class TownLayeredNavigation {
       // Once in the open span behind the gallery, keep heading in; the ring would pull back to its entry point.
       const inSpan = Math.abs(local.x) <= GATEHOUSE_PASSAGE + .3 && local.z >= GALLERY_EXIT - .3 && local.z <= TOWN_GATEHOUSE.deckRear + .3
       if (inSpan || near(current, entry)) out.copy(Math.abs(gatehouseLocal(to.gate, goal).x) > GATEHOUSE_PASSAGE ? this.galleryThreshold(to, goal, TOWN_GATEHOUSE.galleryCenter) : goal)
-      else this.alongRing(current, entry, out)
+      else this.alongRing(current, entry, out, mounted)
     }
     // NPC Follow/Formation caps movement at precise tower waypoints.
     return { ground: false, tower: true }
@@ -259,7 +367,13 @@ export class TownLayeredNavigation {
   clampFollow(out: THREE.Vector3, leader: THREE.Vector3, slot: number, mounted: boolean): void {
     const spacing = (slot + 1) * (mounted ? 3.5 : 1.7)
     if (this.watchtower?.clampFollow(out, leader) || this.clampGatehouseFollow(out, leader, spacing)) return
-    if (this.isElevated(leader)) { out.copy(this.pointAt(this.projection(leader).distance - spacing)); return }
+    if (this.isElevated(leader)) {
+      const lanes = mounted ? RAMPART_FOLLOW_LANES_MOUNTED : RAMPART_FOLLOW_LANES_FOOT
+      const lateral = lanes[slot % lanes.length]
+      const rowSpacing = (Math.floor(slot / lanes.length) + 1) * (mounted ? 3.5 : 1.7)
+      out.copy(this.pointAt(this.projection(leader, lateral).distance - rowSpacing, lateral))
+      return
+    }
     const ramp = this.rampAt(leader)
     if (!ramp) return
     const s = ramp.surface, along = (leader.x - s.startX) * s.dirX + (leader.z - s.startZ) * s.dirZ - spacing
@@ -292,6 +406,8 @@ export class TownLayeredNavigation {
   }
   /** null means ordinary ground travel; ground=true preserves wall/gate topology. */
   resolveMoveTarget(current: THREE.Vector3, goal: THREE.Vector3, out: THREE.Vector3, entranceId?: string | null, mounted = false, sectorId?: TownGateId | null, actorId?: string): TownNavigationStep | null {
+    const musterExit = mounted && actorId ? this.resolveMountedMusterExit(current, goal, out, actorId) : null
+    if (musterExit) return musterExit
     const transfer = this.interiorSiegeExit(current, goal, mounted, entranceId, sectorId)
     if (transfer) {
       const step = this.resolveMoveTarget(current, transfer.exit, out, transfer.id, mounted, sectorId, actorId)
@@ -314,15 +430,24 @@ export class TownLayeredNavigation {
     // friendly avoidance. Recapturing nearby ground movers here traps them in
     // the 0.3m entrance tolerance forever, even when their goal is on ground.
     if (!onDeck && !toDeck && !onRamp && !toRamp) return null
-    if (onDeck && toDeck && !onRamp) return this.alongElevated(current, goal, out)
+    if (onDeck && toDeck && !onRamp) return this.alongElevated(current, goal, out, mounted)
     const ascending = toDeck || Boolean(toRamp)
     const carrier = entranceId ? this.siegeEntrances.entries.get(entranceId) : undefined
     const interiorTransfer = ascending && !onRamp && Boolean(carrier?.surface && goal.distanceToSquared(carrier.exit) < .01)
-    const available = this.layout.ramps.filter(r => this.nativeRampUsable(r, mounted) && (!interiorTransfer || this.connected(current, r.entrance)))
-    const ramp = onRamp ?? toRamp ?? available.reduce<TownRamp | undefined>((best, r) => {
+    let ramp = onRamp ?? toRamp
+    if (!ramp) {
       const p = ascending ? current : goal
-      return !best || p.distanceToSquared(r.entrance) < p.distanceToSquared(best.entrance) ? r : best
-    }, undefined)
+      let bestDistSq = Infinity
+      for (let i = 0; i < this.layout.ramps.length; i++) {
+        const candidate = this.layout.ramps[i]
+        if (!this.nativeRampUsable(candidate, mounted) || (interiorTransfer && !this.connected(current, candidate.entrance))) continue
+        const distSq = p.distanceToSquared(candidate.entrance)
+        if (distSq < bestDistSq) {
+          bestDistSq = distSq
+          ramp = candidate
+        }
+      }
+    }
     if (!ramp || !this.nativeRampUsable(ramp, mounted)) { out.copy(current); return { ground: true, blocked: true } }
     const s = ramp.surface
     const lane = townRampLane(actorId, mounted, ascending, s.halfWidth)
@@ -354,7 +479,7 @@ export class TownLayeredNavigation {
     if (onDeck) {
       const link = this.layout.decks.find(d => d.id === `landing:${ramp.gateId}`)!
       if (getWalkRampHeight(link.surface, current.x, current.z) !== null) out.copy(ramp.landing)
-      else return this.alongElevated(current, ramp.connection, out)
+      else return this.alongElevated(current, ramp.connection, out, mounted)
       return { ground: false }
     }
     const along = (current.x - s.startX) * s.dirX + (current.z - s.startZ) * s.dirZ
@@ -368,10 +493,15 @@ export class TownLayeredNavigation {
     return Boolean(this.siegeActive && entry && hasClearedGateBreach(entry, current, mounted))
   }
   private onSiegeSurface(entry: BreachEntrance, p: THREE.Vector3): boolean {
-    return [entry.surface, entry.bridgeSurface].some(s => {
-      const height = s && getWalkRampHeight(s, p.x, p.z)
-      return height !== undefined && height !== null && Math.abs(p.y - height) < 1.1
-    })
+    if (entry.surface) {
+      const height = getWalkRampHeight(entry.surface, p.x, p.z)
+      if (height !== null && Math.abs(p.y - height) < 1.1) return true
+    }
+    if (entry.bridgeSurface) {
+      const height = getWalkRampHeight(entry.bridgeSurface, p.x, p.z)
+      if (height !== null && Math.abs(p.y - height) < 1.1) return true
+    }
+    return false
   }
   private siegeEntranceUsable(entry: BreachEntrance, mounted: boolean, sectorId?: TownGateId | null): boolean {
     return entry.walkable && (!mounted || entry.mounted
@@ -406,7 +536,7 @@ export class TownLayeredNavigation {
         }
       }
       if (!carrier) return null
-      if (current.distanceTo(carrier.exit) > .8) return this.alongElevated(current, carrier.exit, out)
+      if (current.distanceTo(carrier.exit) > .8) return this.alongElevated(current, carrier.exit, out, mounted)
       else out.copy(carrier.position)
       return { ground: false }
     }
@@ -414,11 +544,7 @@ export class TownLayeredNavigation {
     let aboard: BreachEntrance | undefined
     for (const entry of this.siegeEntrances.entries.values()) {
       if (!eligible(entry)) continue
-      for (const surface of [entry.surface, entry.bridgeSurface]) {
-        const height = surface && getWalkRampHeight(surface, current.x, current.z)
-        if (height !== undefined && height !== null && Math.abs(current.y - height) < 1.1) { aboard = entry; break }
-      }
-      if (aboard) break
+      if (this.onSiegeSurface(entry, current)) { aboard = entry; break }
     }
     // A preferred assault entrance does not own unrelated exterior pursuit.
     if (!aboard && outside && descending && !goalCarrier) return null

@@ -84,11 +84,66 @@ function emptyFrame(): NpcSubphaseFrame {
  */
 export class NpcSubphaseCollector {
   private _window: NpcSubphaseFrame = emptyFrame()
+  /** Reused publish buffer so a full-frame drain does not allocate. */
+  private readonly _published: NpcSubphaseFrame = emptyFrame()
   private _framesInWindow = 0
+  /**
+   * Monotonic sum of every phase except the `mountUpdate` wrapper (its mount
+   * children are already counted). Town profiler subtracts deltas of this from
+   * wall spans so time already in a named actor subphase is not counted twice.
+   */
+  coveredMs = 0
 
   /** Call at the end of a phase to record elapsed ms since t0. */
   endPhase(phase: NpcSubphasePhase, t0: number): void {
-    this._window[phase] += performance.now() - t0
+    const elapsed = performance.now() - t0
+    this._window[phase] += elapsed
+    if (phase !== 'mountUpdate') this.coveredMs += elapsed
+  }
+
+  /**
+   * Town profiler: copy this frame's phase totals and reset them.
+   * The returned object is reused on the next call; read it synchronously.
+   * Does not touch the 8-frame cohort counter used by advanceFrame().
+   */
+  publishAndReset(): NpcSubphaseFrame {
+    const published = this._published
+    const source = this._window
+    published.gridQuery = source.gridQuery
+    published.targetAI = source.targetAI
+    published.separation = source.separation
+    published.obstacleAvoid = source.obstacleAvoid
+    published.moveFace = source.moveFace
+    published.combatLogic = source.combatLogic
+    published.humanoidAnim = source.humanoidAnim
+    published.mountUpdate = source.mountUpdate
+    published.mountPhysics = source.mountPhysics
+    published.mountObstacleCollision = source.mountObstacleCollision
+    published.mountHorseAnimation = source.mountHorseAnimation
+    published.mountRiderEquipment = source.mountRiderEquipment
+    published.mountSaddleTransform = source.mountSaddleTransform
+    published.mountRiderTransform = source.mountRiderTransform
+    published.footPhysics = source.footPhysics
+    published.deadUpdate = source.deadUpdate
+    published.sampleCount = source.sampleCount
+    source.gridQuery = 0
+    source.targetAI = 0
+    source.separation = 0
+    source.obstacleAvoid = 0
+    source.moveFace = 0
+    source.combatLogic = 0
+    source.humanoidAnim = 0
+    source.mountUpdate = 0
+    source.mountPhysics = 0
+    source.mountObstacleCollision = 0
+    source.mountHorseAnimation = 0
+    source.mountRiderEquipment = 0
+    source.mountSaddleTransform = 0
+    source.mountRiderTransform = 0
+    source.footPhysics = 0
+    source.deadUpdate = 0
+    source.sampleCount = 0
+    return published
   }
 
   /** Call once per sampled NPC to track sample count. */

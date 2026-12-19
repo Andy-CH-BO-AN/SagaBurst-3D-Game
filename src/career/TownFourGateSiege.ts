@@ -10,13 +10,19 @@ import { TOWN_CITY,TOWN_GATES,type TownGateId } from '../town/TownLayout'
 import type { TownDockPassages } from '../town/TownDockPassages'
 import type { TownRampartLayout } from '../town/TownRamparts'
 import type { TownSiegeAirspace } from '../town/TownSiegeAirspace'
-import { AIType,type NPC } from '../world/NPC'
+import { AIType,type CombatTargetPriorityReach,type NPC } from '../world/NPC'
 import type { SpatialGrid } from '../world/SpatialGrid'
 import { getTerrainHeight,type EntityCollisionBody,type ObstacleData } from '../world/Terrain'
 import { restoreCommandActor,snapshotCommandActor } from './CareerCommandActorCheckpoint'
 import { parseTownFourGateSiegeCheckpoint,type TownFourGateSiegeCheckpoint,type TownSiegeActorCheckpoint } from './TownFourGateSiegeCheckpoint'
-import { allocateTownSiegeCrews,isTownSiegeDockConnected,planTownSiegeRamps,townSiegeFrame,townSiegeSectorReceiptsMatch,withinTownSiegeSector,type TownSiegeApproach,type TownSiegeCrewSlot,type TownSiegeEscortClearance,type TownSiegeRampAssignment,type TownSiegeRampPlacement } from './TownFourGateSiegePolicy'
+import { allocateTownSiegeCrews,isTownSiegeDockConnected,TOWN_FOUR_GATE_SIEGE_LANES,type TownSiegeLaneSpec,planTownSiegeRamps,townSiegeFrame,townSiegeSectorReceiptsMatch,withinTownSiegeSector,type TownSiegeApproach,type TownSiegeCrewSlot,type TownSiegeEscortClearance,type TownSiegeRampAssignment,type TownSiegeRampPlacement } from './TownFourGateSiegePolicy'
 import { TownGateBreachPolicy,type TownGateBreachEvent } from './TownGateBreachPolicy'
+
+/** A gate attacker answers ground contact this close before its gate task. */
+const LOCAL_INTERCEPT_RANGE = 64
+const CLOSED_GATE_REACH: CombatTargetPriorityReach = { topPriorityRange: LOCAL_INTERCEPT_RANGE, ranksBeyond: false }
+const BREACHED_GATE_REACH: CombatTargetPriorityReach = { topPriorityRange: LOCAL_INTERCEPT_RANGE, ranksBeyond: true }
+interface TargetPlace { x: number; y: number; z: number; outside: boolean; elevated: boolean; ground: boolean; sector: TownGateId }
 
 export interface TownSiegeSectorRoster {
   gateId: TownGateId
@@ -25,7 +31,8 @@ export interface TownSiegeSectorRoster {
   /** Optional PR8 attack roster; Crew are included automatically and may also be listed here. */
   attackerActorIds?: readonly string[]
 }
-export type TownSiegeAttackerRole = 'siege-infantry' | 'gate-cavalry' | 'ranged' | 'air'
+/** `gate-infantry` storms its own gate only: it hacks at the closed gate and never takes a docked ramp. */
+export type TownSiegeAttackerRole = 'siege-infantry' | 'gate-infantry' | 'gate-cavalry' | 'ranged' | 'air'
 export type TownSiegeGate = Pick<CampaignGateController, 'state' | 'siegeObstacle' | 'open' | 'close' | 'destroy' | 'onStateChange'>
   & { readonly damageable: { readonly currentHp: number; takeDamage(amount: number): unknown } }
 /** The opt-in siege TownWorld parts this adapter reads and mutates. */
@@ -53,11 +60,15 @@ export interface TownFourGateSiegeOptions {
   attackerRole?(npc: NPC): TownSiegeAttackerRole
   /** Also constrains layered-navigation fallback, not just the preferred route. */
   allowMountedRamps?: boolean
+  /** Which vehicles stand where; the original layout puts one either side of every gate. */
+  lanes?: readonly TownSiegeLaneSpec[]
   /** Commander V starts the complete convoy at the map edge; PR7 callers retain the near-wall approach. */
   approach?: TownSiegeApproach
   escortClearance?: TownSiegeEscortClearance
   /** A mission-owned temporary formation retains movement/target ownership. */
   externalMovementOwns?(npc: NPC): boolean
+  /** Runs before a sector's breach orders: the caller breaks up blocks whose soldiers must now answer it. */
+  beforeBreach?(event: TownGateBreachEvent): void
   /** Commander V may restore old equipment-derived roles; receipts remain in their original same-gate lists. */
   registerHit(ramp: MobileSiegeRamp<TownSiegeRampId>): void
   unregisterHit(ramp: MobileSiegeRamp<TownSiegeRampId>): void
@@ -76,6 +87,7 @@ export class TownFourGateSiege {
   private readonly pending = new Set<string>()
   private readonly departedActors = new Map<string, TownSiegeActorCheckpoint>()
   private readonly routeEligibility = new Map<string, boolean>()
+  private readonly targetPlaces = new WeakMap<object, TargetPlace>()
   private readonly playerCommands = new Set<string>()
   private readonly convoy = new SiegeConvoy<TownSiegeRampId>()
   private readonly neighbors: NPC[] = []
@@ -93,10 +105,6 @@ export class TownFourGateSiege {
 
   constructor(private readonly options: TownFourGateSiegeOptions, checkpoint?: unknown) {
     if (!options.world.siegeDockPassages || !options.navigation.townNav) throw new Error('Four-gate siege requires an opt-in TownWorld and Town navigation')
-    if (checkpoint !== undefined) {
-      this.saved = parseTownFourGateSiegeCheckpoint(checkpoint)
-      if (!this.saved) throw new Error('Invalid Town four-gate checkpoint')
-    }
     for (const sector of options.sectors) {
       if (this.sectorById.has(sector.gateId) || !TOWN_GATES.some(g => g.id === sector.gateId)) throw new Error('Duplicate/invalid siege sector')
       this.sectorById.set(sector.gateId, sector)
@@ -106,19 +114,26 @@ export class TownFourGateSiege {
       }
       for (const id of sector.attackerActorIds ?? []) this.attackerIds.add(id)
     }
+    if (checkpoint !== undefined) {
+      // Expanded four-gate sectors exceed the legacy 1024 default (640 attackers + 400 defenders = 1040);
+      // bound the checkpoint to the configured sectors plus the 80 ramp crew slots.
+      this.saved = parseTownFourGateSiegeCheckpoint(checkpoint, Math.max(1024, this.actorSectors.size + this.lanes.length * 10), this.lanes)
+      if (!this.saved) throw new Error('Invalid Town four-gate checkpoint')
+    }
     this.policy = new TownGateBreachPolicy(event => this.dispatch(event), this.saved?.gates)
     for (const id of this.saved?.playerCommandedActorIds ?? []) this.playerCommands.add(id)
   }
+  private get lanes(): readonly TownSiegeLaneSpec[] { return this.options.lanes ?? TOWN_FOUR_GATE_SIEGE_LANES }
   get entrances() { return this.options.navigation.townNav!.siegeEntrances }
   get ready(): boolean { return this.prepared && !this.disposed && this.pending.size === 0 }
   get savedActors() { return this.saved?.actors }
   setGrid(grid: SpatialGrid<NPC>): void { this.options.grid = grid }
 
-  /** Plans and validates all eight before creating a vehicle or cutting any rail. */
+  /** Plans and validates every vehicle before creating a vehicle or cutting any rail. */
   prepare(slots: TownSiegeCrewSlot[]): void {
     if (this.prepared || this.disposed) throw new Error('Town siege already prepared/disposed')
     const { world, navigation } = this.options, passages = world.siegeDockPassages!
-    const assignments = allocateTownSiegeCrews(slots)
+    const assignments = allocateTownSiegeCrews(slots, this.lanes)
     this.faction = slots[0].spec.characterFaction
     if (slots.some(s => s.spec.characterFaction !== this.faction) || this.saved && this.saved.faction !== this.faction) throw new Error('Town siege faction mismatch')
     for (const gate of this.saved?.gates ?? []) {
@@ -126,7 +141,7 @@ export class TownFourGateSiege {
       if (!townSiegeSectorReceiptsMatch(sector, gate)) throw new Error('Checkpoint released actor is outside its sector')
     }
     const approach = this.options.approach
-    const placements = planTownSiegeRamps(world.fortifications.rampartLayout, world.obstacles, obstacle => passages.isRailObstacle(obstacle), approach, this.options.escortClearance)
+    const placements = planTownSiegeRamps(world.fortifications.rampartLayout, world.obstacles, obstacle => passages.isRailObstacle(obstacle), approach, this.options.escortClearance, this.lanes)
     for (const assignment of assignments) {
       const saved = this.saved?.ramps.find(r => r.assignment.id === assignment.id)
       if (this.saved && (!saved || !this.sameCrew(assignment, saved.assignment))) throw new Error('Checkpoint crew differs from mission roster')
@@ -189,7 +204,7 @@ export class TownFourGateSiege {
     finally { this.restoring = false }
   }
   private sameCrew(a: TownSiegeRampAssignment, b: TownSiegeRampAssignment): boolean {
-    return a.id === b.id && a.gateId === b.gateId && a.side === b.side
+    return a.id === b.id && a.gateId === b.gateId && a.side === b.side && a.lane === b.lane
       && a.pusherIds.every(id => b.pusherIds.includes(id)) && a.assaultIds.every(id => b.assaultIds.includes(id))
   }
 
@@ -224,13 +239,13 @@ export class TownFourGateSiege {
     this.departedActors.set(npc.combatantId, { ...snapshotCommandActor(npc, undefined, 'exited'),
       entranceId: npc.campaignEntranceId, breachCompleted: npc.campaignBreachCompleted })
     this.actorsById.delete(npc.combatantId)
-    npc.campaignEntranceId = null; npc.townSiegeGateId = null; npc.combatTargetPriority = undefined
+    npc.campaignEntranceId = null; npc.townSiegeGateId = null; this.clearTargetPriority(npc)
   }
   /** Caller must forward every explicit player command, including Defend. */
   notifyPlayerOrder(npc: NPC): void {
     if (!this.actorsById.has(npc.combatantId)) return
     this.playerCommands.add(npc.combatantId); this.convoy.release(npc)
-    npc.combatTargetPriority = undefined
+    this.clearTargetPriority(npc)
     this.crewRamps.get(npc.combatantId)?.releaseCrew(npc)
     npc.campaignEntranceId = null; npc.assignSiegeObstacle(null)
   }
@@ -240,9 +255,9 @@ export class TownFourGateSiege {
     this.playerCommands.delete(npc.combatantId)
     this.routeEligibility.delete(npc.combatantId)
   }
-  resumeExternalMovement(npc: NPC): void {
+  resumeExternalMovement(npc: NPC, preferred?: TownSiegeRampId): void {
     this.routeEligibility.delete(npc.combatantId)
-    this.route(npc)
+    this.route(npc, preferred)
   }
   private accepts(npc: NPC): boolean {
     return !npc.dead && !this.departedActors.has(npc.combatantId) && npc.combatOwnership !== 'player-personal' && !this.playerCommands.has(npc.combatantId)
@@ -251,6 +266,7 @@ export class TownFourGateSiege {
   private dispatch(event: TownGateBreachEvent): string[] {
     const sector = this.sectorById.get(event.gateId)
     if (!sector || this.restoring) return []
+    this.options.beforeBreach?.(event)
     const issued: string[] = []
     for (const id of event.kind === 'wall' ? sector.wallActorIds : sector.cavalryActorIds) {
       const npc = this.actorsById.get(id)
@@ -297,7 +313,7 @@ export class TownFourGateSiege {
       this.entrances.set({ id: assignment.id, gateId: assignment.gateId, type: 'siege-ramp', position: ramp.position.clone(), approach,
         exit: ramp.placement.deckConnection.clone(), walkable: true, mounted: this.options.allowMountedRamps !== false, faction: null, connectionId: assignment.id,
         surface: s, bridgeSurface: ramp.bridgeSurface, side: assignment.side })
-      if (!this.restoring) this.policy.ramp(assignment.gateId, assignment.side, true)
+      if (!this.restoring) this.policy.ramp(assignment.gateId, assignment.id, true)
     } else if (state === 'ABANDONED') {
       passages.setOpen(assignment.id, false); this.entrances.remove(assignment.id)
       this.options.navigation.sync(this.options.world.obstacles)
@@ -307,7 +323,7 @@ export class TownFourGateSiege {
       this.options.world.siegeAirspace?.remove(ramp.obstacles)
       if (this.hitRegistered.delete(assignment.id)) this.options.unregisterHit(ramp)
       if (!this.restoring) {
-        this.policy.ramp(assignment.gateId, assignment.side, false)
+        this.policy.ramp(assignment.gateId, assignment.id, false)
         if (this.gateRampsDisabled(assignment.gateId)) this.policy.releaseWall(assignment.gateId)
         for (const npc of this.options.actors()) fallFromDestroyedRamp(npc, ramp)
       }
@@ -317,36 +333,62 @@ export class TownFourGateSiege {
       this.route(npc, state === 'DOCKED' ? assignment.id : undefined)
     }
   }
-  /** Local ground interception is an exception to the gate task, not a new march owner. */
-  private cavalryTargetPriority(npc: NPC, target: NPC | import('../player/Player').Player): number | null {
-    const nav = this.options.navigation, town = nav.townNav!, p = target.combatPosition
-    const gateId = this.actorSectors.get(npc.combatantId)!
-    if ('mount' in target && target.mount?.isFlyingMount
-      || 'currentMount' in target && target.currentMount?.isFlyingMount) return null
+  private clearTargetPriority(npc: NPC): void {
+    npc.combatTargetPriority = undefined
+    npc.combatTargetPriorityReach = undefined
+  }
+  /** Where a body stands, shared by every attacker ranking it; recomputed only once it has moved. */
+  private placeOf(body: NPC | import('../player/Player').Player, p: THREE.Vector3): TargetPlace {
+    let place = this.targetPlaces.get(body)
+    if (place && place.x === p.x && place.y === p.y && place.z === p.z) return place
+    if (!place) this.targetPlaces.set(body, place = { x: 0, y: 0, z: 0, outside: false, elevated: false, ground: false, sector: TOWN_GATES[0].id })
+    place.x = p.x; place.y = p.y; place.z = p.z
+    place.outside = p.x <= TOWN_CITY.minX || p.x >= TOWN_CITY.maxX || p.z <= TOWN_CITY.minZ || p.z >= TOWN_CITY.maxZ
+    place.elevated = this.options.navigation.townNav!.isElevated(p)
+    place.ground = Math.abs(p.y - getTerrainHeight(p.x, p.z)) < 1.1
     // Closest authored gate defines the local sector, independent of unit IDs.
-    let sector = TOWN_GATES[0], distance = Infinity
+    let distance = Infinity
     for (const gate of TOWN_GATES) {
       const d = (p.x - gate.x) ** 2 + (p.z - gate.z) ** 2
-      if (d < distance) { sector = gate; distance = d }
+      if (d < distance) { place.sector = gate.id; distance = d }
     }
-    const local = sector.id === gateId
-    const ground = Math.abs(p.y - getTerrainHeight(p.x, p.z)) < 1.1
-    const outside = p.x <= TOWN_CITY.minX || p.x >= TOWN_CITY.maxX || p.z <= TOWN_CITY.minZ || p.z >= TOWN_CITY.maxZ
-    const breached = this.options.world.gates.get(gateId)!.state !== 'closed'
+    return place
+  }
+  /** Mirrors cavalryTargetPriority: from the ground every rank 0 is a close ground contact, and until
+   * the gate falls nothing farther ranks at all. On the wall, rank 0 has no distance limit. */
+  private cavalryPriorityReach(npc: NPC): CombatTargetPriorityReach | null {
+    if (this.placeOf(npc, npc.combatPosition).elevated) return null
+    return this.options.world.gates.get(this.actorSectors.get(npc.combatantId)!)!.state === 'closed' ? CLOSED_GATE_REACH : BREACHED_GATE_REACH
+  }
+  /** Local ground interception is an exception to the gate task, not a new march owner. */
+  private cavalryTargetPriority(npc: NPC, target: NPC | import('../player/Player').Player): number | null {
+    if ('mount' in target && target.mount?.isFlyingMount
+      || 'currentMount' in target && target.currentMount?.isFlyingMount) return null
+    const nav = this.options.navigation, p = target.combatPosition, from = npc.combatPosition
+    const gateId = this.actorSectors.get(npc.combatantId)!
+    const breached = this.options.world.gates.get(gateId)!.state !== 'closed', elevated = this.placeOf(npc, from).elevated
+    const distSq = from.distanceToSquared(p)
+    if (!breached && !elevated && distSq > LOCAL_INTERCEPT_RANGE ** 2) return null
+    const place = this.placeOf(target, p), { outside, ground } = place
+    if (!breached && !outside && !elevated) return null
+    const local = place.sector === gateId
     // Target priority does not use ground components to reject an actor on a
     // tower/wall. Layered navigation owns the actual reachable descent/ascent.
-    if (local && ground && npc.combatPosition.distanceToSquared(p) <= 64 ** 2
+    if (local && ground && distSq <= LOCAL_INTERCEPT_RANGE ** 2
       && (outside || breached)) return 0
     // Ground contact may cross the nearest-gate boundary, but never leave a
     // fixed 24m overlap of the assigned sector. Keep both bodies local and use
     // the existing ground connectivity only for this ground-to-ground exception.
-    if (!local && outside && ground && npc.combatPosition.distanceToSquared(p) <= 20 ** 2
+    if (!local && outside && ground && distSq <= 20 ** 2
       && Math.abs(npc.combatPosition.y - getTerrainHeight(npc.combatPosition.x, npc.combatPosition.z)) < 1.1
       && withinTownSiegeSector(npc.combatPosition, gateId, 24) && withinTownSiegeSector(p, gateId, 24)
       && nav.areConnected(npc.combatPosition, p)) return 0
     // A cavalryman already fighting on the wall may finish the local engagement.
-    if (local && town.isElevated(npc.combatPosition) && town.isElevated(p)) return 0
+    if (local && elevated && place.elevated) return 0
     if (!breached) return null
+    // Through the broken gate, not up a vehicle: from the ground, a defender on the wall or a tower
+    // is last choice, after every defender left on the ground anywhere.
+    if (place.elevated && !elevated) return 3
     if (local) return 1
     // Other sectors compete only after all valid local targets are gone.
     return 2
@@ -354,7 +396,11 @@ export class TownFourGateSiege {
   private route(npc: NPC, preferred?: TownSiegeRampId): void {
     if (!this.attackerIds.has(npc.combatantId) || npc.siegeTransport || !this.accepts(npc)) return
     const role = this.options.attackerRole?.(npc)
-    if (role === 'gate-cavalry') npc.combatTargetPriority = target => this.cavalryTargetPriority(npc, target)
+    // Gate attackers keep to their own gate: no chasing the wall walk before the gate falls.
+    if (role === 'gate-cavalry' || role === 'gate-infantry') {
+      npc.combatTargetPriority = target => this.cavalryTargetPriority(npc, target)
+      npc.combatTargetPriorityReach = () => this.cavalryPriorityReach(npc)
+    }
     if (npc.campaignBreachCompleted) return
     // Air keeps its flight owner; archers keep normal ranged targeting and LOS.
     // Neither is assigned a melee obstacle or a charge when a ramp docks.
@@ -376,7 +422,7 @@ export class TownFourGateSiege {
     // Same-gate routes only. PR8 may explicitly opt into a verified cross-sector policy later.
     const entry = this.entrances.select(routePosition, npc.isMounted, npc.characterFaction,
       point => nav.townNav!.isElevated(routePosition) || nav.areConnected(routePosition, point), preferredId,
-      candidate => candidate.gateId === gateId && (role !== 'gate-cavalry' || candidate.type === 'gate'))
+      candidate => candidate.gateId === gateId && (role !== 'gate-cavalry' && role !== 'gate-infantry' || candidate.type === 'gate'))
     const previous = npc.campaignEntranceId
     npc.campaignEntranceId = entry?.id ?? null
     if (entry) {
@@ -405,15 +451,14 @@ export class TownFourGateSiege {
     }
     // A deployment/formation hold may end without a topology revision. Admit
     // newly released AI actors once, while retaining explicit player receipts.
-    for (const npc of this.actorsById.values()) if (this.attackerIds.has(npc.combatantId)) {
+    for (const npc of this.actorsById.values()) {
+      if (!this.attackerIds.has(npc.combatantId)) continue
       const eligible = !npc.siegeTransport && this.accepts(npc)
       if (eligible && !this.routeEligibility.get(npc.combatantId)) this.route(npc)
       this.routeEligibility.set(npc.combatantId, eligible)
-    }
-    for (const npc of this.options.actors()) {
-      if (!this.attackerIds.has(npc.combatantId) || npc.mount?.isFlyingMount || this.options.attackerRole?.(npc) === 'air'
-        || npc.hasTacticalCombatPriority || npc.siegeTransport || !this.accepts(npc)) {
-        this.convoy.release(npc); continue
+      if (!eligible || npc.mount?.isFlyingMount || this.options.attackerRole?.(npc) === 'air' || npc.hasTacticalCombatPriority) {
+        this.convoy.release(npc)
+        continue
       }
       this.convoy.update(npc, this.rampList)
     }
@@ -439,7 +484,7 @@ export class TownFourGateSiege {
       this.options.world.siegeAirspace?.remove(ramp.obstacles)
     }
     this.entrances.clear(); this.options.navigation.townNav!.siegeActive = false
-    for (const npc of this.actorsById.values()) { npc.campaignEntranceId = null; npc.townSiegeGateId = null; npc.siegeBypassTarget = null; npc.combatTargetPriority = undefined }
+    for (const npc of this.actorsById.values()) { npc.campaignEntranceId = null; npc.townSiegeGateId = null; npc.siegeBypassTarget = null; this.clearTargetPriority(npc) }
     this.ramps.clear(); this.rampList.length = 0; this.crewRamps.clear(); this.pending.clear(); this.attackerIds.clear(); this.routeEligibility.clear(); this.actorsById.clear(); this.departedActors.clear()
   }
 }

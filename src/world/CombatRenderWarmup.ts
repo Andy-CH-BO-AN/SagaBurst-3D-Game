@@ -4,6 +4,7 @@ import { prewarmProjectileVisuals, createProjectileWarmupGroup } from './ArrowPr
 import { CharacterBowVisual } from './CharacterBowVisual'
 import { createVikingHornAccessory } from './HumanoidAssetRegistry'
 import { WeaponMeshFactory } from './WeaponMeshFactory'
+import { uploadMaterialTextures } from '../rendering/MaterialTextureUpload'
 
 export class CombatRenderWarmup {
   private static warmed = false
@@ -78,14 +79,25 @@ export class CombatRenderWarmup {
         // Ignored if T5 bow asset is not preloaded in current environment
       }
 
-      // Representative melee weapons & shields
+      // Representative melee weapons, ranged pilums, & shields across tiers 1..3
       const weaponGroup = new THREE.Group()
-      WeaponMeshFactory.buildNpcMelee('roman', 2, false, weaponGroup)
-      WeaponMeshFactory.buildNpcMelee('viking', 2, false, weaponGroup)
-      WeaponMeshFactory.buildNpcMelee('roman', 4, true, weaponGroup, 'spear_t5')
-      WeaponMeshFactory.buildNpcMelee('viking', 4, true, weaponGroup, 'spear_t5')
-      WeaponMeshFactory.buildShield('shield_round_iron', weaponGroup)
-      WeaponMeshFactory.buildShield('shield_scutum_iron', weaponGroup)
+      const addWarmupItem = (build: (target: THREE.Group) => void) => {
+        const holder = new THREE.Group()
+        build(holder)
+        weaponGroup.add(holder)
+      }
+      for (const tier of [1, 2, 3]) {
+        addWarmupItem(target => WeaponMeshFactory.buildNpcMelee('roman', tier, false, target))
+        addWarmupItem(target => WeaponMeshFactory.buildNpcMelee('viking', tier, false, target))
+        addWarmupItem(target => WeaponMeshFactory.buildNpcMelee('roman', tier, true, target))
+        addWarmupItem(target => WeaponMeshFactory.buildNpcMelee('viking', tier, true, target))
+        addWarmupItem(target => WeaponMeshFactory.buildNpcMelee('viking', tier, false, target, `viking_axe_t${tier}`))
+        addWarmupItem(target => WeaponMeshFactory.buildNpcRanged('roman', tier, target))
+        addWarmupItem(target => WeaponMeshFactory.buildShield(`scutum_t${tier}`, target))
+        addWarmupItem(target => WeaponMeshFactory.buildShield(`round_shield_t${tier}`, target))
+      }
+      addWarmupItem(target => WeaponMeshFactory.buildNpcMelee('roman', 4, true, target, 'spear_t5'))
+      addWarmupItem(target => WeaponMeshFactory.buildNpcMelee('viking', 4, true, target, 'spear_t5'))
       warmupScene.add(weaponGroup)
 
       // Viking Horn accessory
@@ -129,6 +141,13 @@ export class CombatRenderWarmup {
           // Ignore compile errors on empty or headless scenes
         }
       }
+
+      // Step D: The 16x16 pass frustum-culls most clones and never draws hidden LOD
+      // levels. Upload their maps now instead of on the frame an actor enters LOD0.
+      const uploaded = new Set<THREE.Texture>()
+      uploadMaterialTextures(renderer, warmupScene, uploaded)
+      HumanoidAssetRegistry.forEachLoadedTemplateScene(levelScene => uploadMaterialTextures(renderer, levelScene, uploaded))
+      if (gameScene) uploadMaterialTextures(renderer, gameScene, uploaded)
 
       // 4. Mark warmed ONLY upon successful completion of compile + render pass
       this.warmed = true

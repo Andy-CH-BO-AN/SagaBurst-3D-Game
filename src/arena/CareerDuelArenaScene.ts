@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { playStinger } from '../audio/UiSounds'
 import { ArenaPanel, CareerArenaSession, type ArenaSettlement } from './CareerArenaSession'
 import { createDuelArena, type DuelArenaEnvironment } from './DuelArena'
 import { DUEL_ARENA_LABELS, type DuelArenaId } from './DuelArenaCatalog'
@@ -12,8 +13,9 @@ import { CareerProfileStore } from '../career/CareerProfileStore'
 import { CareerMountController } from '../career/CareerMountController'
 import { HERO_CLASS_NAMES } from '../career/CareerHeroClasses'
 import { resolveCareerHeroAsset, resolveCareerOrdinaryTier, resolveCareerPlayerMaxHp } from '../career/CareerPlayerProfile'
+import { TOWN_ENTRY_KEY } from '../town/CareerTownEntry'
 import type { ActiveCareerMission, CareerMissionOutcome } from '../career/CareerMissionState'
-import { RECRUIT_MISSION_MERIT_RULES } from '../career/CareerMissionMeritPolicy'
+import { meritLine, missionVerdict, playerPerformanceLine, UNARMED_FOUL_LINE } from '../career/MissionResultCopy'
 import { HERO_COMBAT_PROFILE_BY_ASSET } from '../battle/HeroCombatProfile'
 import { UNIT_PRESETS, type UnitLoadout, type UnitPresetId } from '../battle/UnitPresetCatalog'
 import { ThirdPersonCamera } from '../camera/ThirdPersonCamera'
@@ -36,17 +38,21 @@ import { SkillManager, syncPlayerSkillCombatLevels } from '../rpg/SkillManager'
 import { defaultRangerMeleeWeaponId, T4_RANGER_BOW_RANGED_ID, WEAPONS } from '../rpg/WeaponDatabase'
 import { TownEquipment } from '../town/TownEquipment'
 import { ArenaEquipmentMenu } from './ArenaEquipmentMenu'
+import { ArenaCombatPresentation } from './ArenaCombatPresentation'
 import { townCommanderHeroAsset } from '../town/TownCommander'
 import { townCaptainProfile, type TownActorSpec } from '../town/TownRules'
 import { CareerDuelHUD } from '../ui/CareerDuelHUD'
 import { CombatTargetHud } from '../ui/CombatTargetHud'
 import { DamageNumbers } from '../ui/DamageNumbers'
+import { resolveShieldBash, SHIELD_BASH_DAMAGE } from '../combat/ShieldBash'
+import { playShieldBashFeedback } from '../combat/ShieldBashFeedback'
 import { HpBar } from '../ui/HpBar'
 import { QuiverUI } from '../ui/QuiverUI'
 import { StaminaBar } from '../ui/StaminaBar'
 import { WeaponWheelUI } from '../ui/WeaponWheelUI'
 import { ArrowProjectile } from '../world/ArrowProjectile'
-import { BlackCatVisual } from '../world/BlackCatVisual'
+import { ProjectileInstanceBatch } from '../world/ProjectileInstanceBatch'
+import { BlackCatVisual, FELINE_MOUNT_VARIANTS } from '../world/BlackCatVisual'
 import { CorgiVisual } from '../world/CorgiVisual'
 import { HERO_ASSETS } from '../world/HeroAssetCatalog'
 import { HorseAssetRegistry } from '../world/HorseAssetRegistry'
@@ -60,9 +66,8 @@ import { SnowLeopardVisual } from '../world/SnowLeopardVisual'
 import { resolveEntityCollision, type ObstacleData } from '../world/Terrain'
 import { bindWindowResize, createSceneRenderer, GAMEPLAY_SCENE_MAX_PIXEL_RATIO } from '../rendering/SceneRenderer'
 import { coopSession } from '../coop/CoopLink'
-import { announceCoopScene, coopGuestCharacterAssets, coopGuestPlayerSource, isCoopGuestLaunch, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
-import { felineVariantFromMountId } from '../world/Mount'
-import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeer, type CoopGamePort } from '../coop/CoopMission'
+import { announceCoopScene, coopGuestCharacterAssets, coopGuestPlayerSource, isCoopGuestLaunch, leaveCoopGuestRoom, showCoopGuestEnd, type CoopPlayerSource } from '../coop/CoopLaunch'
+import { CoopGuestMission, CoopHostMission, separateLocalPlayerFromPeers, type CoopGamePort } from '../coop/CoopMission'
 
 const PLAYER_HALF_HEIGHT = 0.95
 
@@ -115,6 +120,16 @@ export function arenaDuelPartyPlan(active: Pick<ActiveCareerMission, 'duelPreset
  * host only owns the arena, the bodies and the physical damage routing between the player
  * and the one opponent. Settlement uses the ordinary Career claim/clear transactions.
  */
+/** The co-op partner nearest to `from`, or null. */
+function nearestPartner(partners: readonly NPC[], from: THREE.Vector3): NPC | null {
+  let best: NPC | null = null, bestDistance = Infinity
+  for (const partner of partners) {
+    const distance = partner.combatPosition.distanceToSquared(from)
+    if (distance < bestDistance) { best = partner; bestDistance = distance }
+  }
+  return best
+}
+
 export class CareerDuelArenaScene {
   private readonly scene = new THREE.Scene()
   private readonly camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 900)
@@ -138,6 +153,8 @@ export class CareerDuelArenaScene {
   private orbit!: ThirdPersonCamera
   private inventory!: TownEquipment
   private equipment?: ArenaEquipmentMenu
+  /** Hit feel and feedback (particles, numbers, hit marker, sounds, music) fed from the duel's event stream. */
+  private presentation?: ArenaCombatPresentation
   private careerMounts!: CareerMountController
   private duel!: CareerDuelController
   private party!: ArenaDuelParty
@@ -159,6 +176,8 @@ export class CareerDuelArenaScene {
   private raf = 0
   private last = 0
   private disposed = false
+  private pauseMenuOpen = false
+  private pointerWasLocked = false
   private readonly aimPoint = new THREE.Vector3()
   /**
    * Profile commits, skill saves, the once-only claim and the Town return. A decided result whose
@@ -221,16 +240,15 @@ export class CareerDuelArenaScene {
     // Co-op guest: its own character (from its own save) fights on the host's side.
     this.coopPlayerSource = isCoopGuestLaunch() ? coopGuestPlayerSource(this.profile) : null
     const coopCharacter = coopGuestCharacterAssets()
-    const coopFeline = felineVariantFromMountId(coopCharacter?.mountId)
     const heroAssets = new Set([resolveCareerHeroAsset(this.profile), coopCharacter?.hero, townCaptainProfile(faction).visualAssetId, 'maki-archer-t4' as const,
       townCommanderHeroAsset(faction), hero?.visualAssetId].filter((id): id is NonNullable<typeof id> => Boolean(id)))
     const [, equipment] = await Promise.all([
       Promise.all([HumanoidAssetRegistry.preload(), HorseAssetRegistry.preload(this.renderer), preloadPaladinEquipment(), preloadHighTierEquipment(),
-        preloadMakiRangerBow(), BlackCatVisual.preloadVariants(new Set(['black-cat', ...(coopFeline ? [coopFeline] : [])])), CorgiVisual.preload(), SnowLeopardVisual.preload(),
+        preloadMakiRangerBow(), BlackCatVisual.preloadVariants(FELINE_MOUNT_VARIANTS), CorgiVisual.preload(), SnowLeopardVisual.preload(),
         ...[...heroAssets].map(id => HumanoidAssetRegistry.preloadAsset(HERO_ASSETS[id].descriptor))]),
       prepareByzantineEquipment([selected.meleeWeaponId, selected.shieldId, this.profile.equipment?.melee, this.profile.equipment?.shield, ...(coopCharacter?.equipmentIds ?? [])]),
     ])
-    if (equipment !== 'ready') throw new Error('單挑裝備資源載入失敗')
+    if (equipment !== 'ready') throw new Error('對手的裝備沒準備好')
     if (this.disposed) return
     this.container.appendChild(this.renderer.domElement)
     // The arena installs ground, bounds and fall rules before any actor reads them.
@@ -263,8 +281,15 @@ export class CareerDuelArenaScene {
       () => this.player, () => this.profile, next => this.commit(next),
       (scene, mountId, x, z) => this.trackMount(new Mount(scene, mountTypeFromId(mountId), x, z)),
       request => this.createClassBody(request),
-      { area: new THREE.Vector3(0, 0, 0), player: spawn, opponent: this.arena.spawns.opponent, referee: venueReferee })
-    if (!active.result && !this.duel.startActiveMission()) throw new Error('單挑對手部署失敗')
+      { area: new THREE.Vector3(0, 0, 0), player: spawn, opponent: this.arena.spawns.opponent, referee: venueReferee }, false)
+    if (!active.result && !this.duel.startActiveMission()) throw new Error('對手沒能上場')
+    this.presentation = new ArenaCombatPresentation({
+      scene: this.scene, camera: this.camera, damageNumbers: this.damageNumbers, sound: this.sound,
+      player: () => this.player, cameraYaw: () => this.orbit.cameraYaw, addTrauma: amount => this.orbit.addTrauma(amount),
+      playing: () => !this.panel && !this.pauseMenuOpen,
+      footingGround: this.arenaId === 'roman-colosseum' ? 'sand' : 'wood',
+    })
+    this.duel.events.subscribe(this.presentation.handle)
     // The Ranger's cat exists only for a mounted T4 archer duel; otherwise it never appears.
     const catInUse = this.duel.allMounts.includes(this.party.blackCat)
     this.party.blackCat.group.visible = catInUse
@@ -347,15 +372,30 @@ export class CareerDuelArenaScene {
       this.sound.unlockAudio()
       if (!location.search.includes('nolock') && !this.panel && !this.equipment?.visible) this.input.requestPointerLock(this.renderer.domElement)
     }, { signal })
+    document.addEventListener('pointerlockchange', () => {
+      const locked = document.pointerLockElement === this.renderer.domElement
+      const released = this.pointerWasLocked && !locked
+      this.pointerWasLocked = locked
+      if (released && !location.search.includes('nolock')) this.openPauseMenu()
+    }, { signal })
+    window.addEventListener('keydown', e => {
+      if (this.disposed || !this.coopGuest && (this.pendingSettlement || this.profile.activeMission?.result)) return
+      if (this.pauseMenuOpen) {
+        if (!e.repeat && e.code === 'KeyS') { e.preventDefault(); this.saveMissionManually(); return }
+        if (!e.repeat && e.code === 'Escape') { e.preventDefault(); this.closePauseMenu(); return }
+      } else if (!e.repeat && e.code === 'Escape' && !this.equipment?.visible && !this.panel) {
+        e.preventDefault()
+        this.openPauseMenu()
+      }
+    }, { signal })
     bindWindowResize(this.camera, this.renderer, signal)
-    window.addEventListener('pagehide', () => this.persistNow(), { signal })
   }
 
   start(): void {
     this.last = performance.now()
     if (!this.coopGuest && coopSession().isHost) {
       this.coopHost = new CoopHostMission(this.coopPort(false))
-      this.duel.coopPartnerAlive = () => Boolean(this.coopPartner)
+      this.duel.coopPartnerAlive = () => this.coopPartners.length > 0
       announceCoopScene('arena')
     }
     if (this.profile.activeMission?.result && !this.coopGuest) this.openResult(this.profile.activeMission.result)
@@ -364,7 +404,8 @@ export class CareerDuelArenaScene {
       this.raf = requestAnimationFrame(frame)
       const dt = Math.min(0.05, Math.max(0, (time - this.last) / 1000))
       this.last = time
-      this.update(dt)
+      // Final-blow slow motion stays offline: co-op peers share real time.
+      this.update(this.coopHost || this.coopGuest ? dt : this.presentation?.feedback.simulationDt(dt) ?? dt)
       this.renderer.render(this.scene, this.camera)
     }
     this.raf = requestAnimationFrame(frame)
@@ -374,11 +415,12 @@ export class CareerDuelArenaScene {
   update(dt: number): void {
     if (this.disposed) return
     if (this.coopGuest) { this.updateCoopGuest(dt); return }
-    if (this.equipment?.visible) { this.input.clear(); return }
+    if (this.equipment?.visible || this.pauseMenuOpen) { this.input.clear(); return }
     if (this.pendingSettlement) {
       // Only presentation moves while the decided result waits for its save.
       this.arena.update(dt)
       this.damageNumbers.update(dt, this.camera)
+      this.presentation?.update(dt)
       return
     }
     this.elapsed += dt
@@ -396,7 +438,7 @@ export class CareerDuelArenaScene {
     // The ground boundary holds living, supported bodies only; falls always complete.
     if (!this.player.dead && this.player.isGrounded) {
       const mount = this.player.currentMount
-      if (mount) { if (this.arena.constrainGroundedBody(mount.group.position)) this.player.syncMountTransform() }
+      if (mount) { if (this.arena.constrainGroundedBody(mount.group.position, true)) this.player.syncMountTransform() }
       else this.arena.constrainGroundedBody(this.player.group.position)
     }
     this.updatePlayerSupport()
@@ -406,7 +448,7 @@ export class CareerDuelArenaScene {
       this.melee()
       this.resolveBodies()
     }
-    separateLocalPlayerFromPeer(this.player, this.coopHost?.guestProxy, this.arena.obstacles)
+    separateLocalPlayerFromPeers(this.player, this.coopHost?.guestProxies ?? [], this.arena.obstacles)
     this.updateShots(dt)
     this.careerMounts.update(dt)
     this.player.fitMountedSeat()
@@ -417,6 +459,7 @@ export class CareerDuelArenaScene {
       this.settleFrame(this.duel.evaluate())
     }
     this.damageNumbers.update(dt, this.camera)
+    this.presentation?.update(dt)
     const phase = this.duel?.active && !this.panel ? this.duel.phase : null
     this.duelHud.update(phase, this.duel.countdownRemaining, this.duel.combatRemaining, this.duel.combatElapsedSeconds)
     this.weaponWheelUI.update(this.inventory, !this.panel && !this.player.dead)
@@ -447,11 +490,12 @@ export class CareerDuelArenaScene {
       const distance = actor.group.position.distanceTo(this.camera.position)
       if (actor.dead) { actor.update(dt, this.player, [], [], this.arena.obstacles, this.hp, () => {}, () => false, false, distance); continue }
       const combatant = actor === this.duel.opponent && this.duel.combatEnabled
-      // Co-op 2v1: the opponent fights whichever living player is nearer.
-      const partner = combatant ? this.coopPartner : null
+      // Co-op (up to 4v1): the opponent fights whichever living player is nearest.
+      const partners = combatant ? this.coopPartners : []
+      const partner = nearestPartner(partners, actor.combatPosition)
       const onPartner = Boolean(partner && (this.player.dead
         || partner.combatPosition.distanceToSquared(actor.combatPosition) < this.player.combatPosition.distanceToSquared(actor.combatPosition)))
-      if (combatant) actor.setMissionCombatTarget(onPartner ? partner : undefined)
+      if (combatant) actor.setMissionCombatTarget(onPartner ? partner! : undefined)
       // Raised stands/dais are reached by their stairs; the route holds its flight until the far end.
       const chase = combatant && !this.player.dead && !onPartner
       if (!chase && actor === this.duel.opponent) this.chaseRoute.reset()
@@ -471,11 +515,12 @@ export class CareerDuelArenaScene {
       }
       if (this.chaseWaypoint && actor === this.duel.opponent) { this.chaseWaypoint = null; actor.setTacticalOrder('attack') }
       if (combatant) {
-        actor.update(dt, this.player, partner ? [...this.duel.actors, partner] : this.duel.actors, [], this.arena.obstacles, this.hp,
-          // The opponent can only reach the players (host or co-op partner) or their mounts.
+        actor.update(dt, this.player, partners.length ? [...this.duel.actors, ...partners] : this.duel.actors, [], this.arena.obstacles, this.hp,
+          // The opponent can only reach the players (host or co-op partners) or their mounts.
           (damage, isPlayer, target, targetMount) => {
+            const struck = partners.find(p => target === p || targetMount === p.mount)
             if (isPlayer) this.damagePlayerFrom(actor, damage, 'melee')
-            else if (partner && (target === partner || targetMount === partner.mount)) this.damagePartnerFrom(actor, damage, 'melee')
+            else if (struck) this.damagePartnerFrom(actor, damage, 'melee', undefined, struck)
             else if (targetMount) this.hitMount(targetMount, damage, 'melee', actor)
           },
           (origin, direction, kind) => this.fire(origin, direction, actor.rangedProjectileSpeed, actor.rangedDamage, kind, actor),
@@ -502,23 +547,21 @@ export class CareerDuelArenaScene {
     }
   }
 
-  /** Host: the guest's living proxy fighting on this side of a 2v1 duel. */
-  private get coopPartner(): NPC | null {
-    const proxy = this.coopHost?.guestProxy
-    return proxy && !proxy.dead ? proxy : null
+  /** Host: the guests' living proxies fighting on this side of the duel. */
+  private get coopPartners(): NPC[] {
+    return this.coopHost?.guestProxies.filter(proxy => !proxy.dead) ?? []
   }
 
-  private damagePartnerFrom(source: NPC, amount: number, method: CombatDamageMethod, contact?: CombatContact): void {
-    const partner = this.coopPartner
+  private damagePartnerFrom(source: NPC, amount: number, method: CombatDamageMethod, contact: CombatContact | undefined, partner: NPC): void {
     contact ??= source.unarmedContact
-    if (!partner || !this.duel.canDamagePlayer(source) || amount <= 0) return
+    if (partner.dead || !this.duel.canDamagePlayer(source) || amount <= 0) return
     const result = damageNpc(partner, amount, {
       contact: contact ?? (method === 'melee' ? source.weaponSweep?.contact : undefined), hostileToTarget: true,
       source: createNpcCombatActorRef(source), method,
       weaponId: (method === 'projectile' ? source.rangedWeaponId : (contact?.attackSource === 'unarmed' ? 'unarmed' : source.meleeWeaponId)) ?? undefined,
       emit: event => this.emit(event, source.currentLod),
     })
-    if (result.appliedDamage > 0 && method !== 'projectile') this.sound.playSwordHit(partner.currentLod, false)
+    if (result.appliedDamage > 0 && method !== 'projectile') this.sound.playSwordHit(partner.currentLod, false, partner.combatPosition)
   }
 
   private coopPort(guest: boolean): CoopGamePort {
@@ -577,7 +620,7 @@ export class CareerDuelArenaScene {
 
   /** Guest frame: own movement and attacks; the host owns the opponent, the timer and the result. */
   private updateCoopGuest(dt: number): void {
-    if (this.equipment?.visible) { this.input.clear(); return }
+    if (this.equipment?.visible || this.pauseMenuOpen) { this.input.clear(); return }
     this.elapsed += dt
     this.orbit.update(this.input, dt, this.arena.obstacles)
     if (!this.player.dead) {
@@ -588,11 +631,12 @@ export class CareerDuelArenaScene {
       this.stamina, this.quiver, this.sound, this.inventory, this.skills.getRangedMultiplier(), true)
     if (!this.player.dead && this.player.isGrounded) {
       const mount = this.player.currentMount
-      if (mount) { if (this.arena.constrainGroundedBody(mount.group.position)) this.player.syncMountTransform() }
+      if (mount) { if (this.arena.constrainGroundedBody(mount.group.position, true)) this.player.syncMountTransform() }
       else this.arena.constrainGroundedBody(this.player.group.position)
     }
     this.coopGuest!.updateWorld(dt)
-    separateLocalPlayerFromPeer(this.player, this.coopGuest!.hostAvatar, this.arena.obstacles)
+    // The host's opponent is solid too: the guest only moves itself out of it, the host moves the opponent.
+    separateLocalPlayerFromPeers(this.player, [...this.coopGuest!.peerBodies, ...this.coopGuest!.targets], this.arena.obstacles)
     this.melee()
     this.updateShots(dt)
     this.updateCoopArrows(dt)
@@ -600,6 +644,7 @@ export class CareerDuelArenaScene {
     this.player.fitMountedSeat()
     this.arena.update(dt)
     this.damageNumbers.update(dt, this.camera)
+    this.presentation?.update(dt)
     this.weaponWheelUI.update(this.inventory, !this.player.dead)
     this.hp.setFill(this.player.hpRatio)
     this.session.tickSkillFlush(this.elapsed, dt)
@@ -608,6 +653,16 @@ export class CareerDuelArenaScene {
   private melee(): void {
     const opponent = this.coopGuest ? this.coopGuest.targets.find(npc => !npc.dead) ?? null : this.duel.opponent
     if (this.player.dead || !opponent) { this.player.consumeFistStrikes(); return }
+    if (this.player.consumeShieldBashImpact()) resolveShieldBash(this.player.combatPosition, this.player.facingYaw, [opponent], {
+      // A co-op guest's opponent is the host's: the guest's shove only sends its damage.
+      canBreakGuard: !this.coopGuest,
+      hit: target => {
+        const before = target.hp
+        this.hitOpponent(target, SHIELD_BASH_DAMAGE, 'melee', { kind: 'body', time: 0, target })
+        return target.hp < before
+      },
+      feedback: (target, outcome) => playShieldBashFeedback(this.sound, this.damageNumbers, target.combatPosition, outcome),
+    })
     const targets = opponent.dead ? [] : [opponent]
     const mounts = opponent.mount && !opponent.mount.dead ? [opponent.mount] : []
     const activeMelee = this.inventory.activeMelee
@@ -641,10 +696,10 @@ export class CareerDuelArenaScene {
 
   private emit(event: CombatEvent, lod = 0): void {
     this.coopHost?.recordCombatEvent(event)
-    // The co-op partner follows the player's unarmed-duel rule, not the "commanded helper" one;
-    // its damage still never counts toward the player's own stats or merit.
-    const partner = this.coopPartner
-    this.duel.recordCombatEvent(partner && event.source.actorId === partner.combatantId
+    // Co-op partners follow the player's unarmed-duel rule, not the "commanded helper" one;
+    // their damage still never counts toward the player's own stats or merit.
+    const fromPartner = this.coopPartners.some(partner => event.source.actorId === partner.combatantId)
+    this.duel.recordCombatEvent(fromPartner
       ? { ...event, source: { ...event.source, actorType: 'player' } } : event)
     playAppliedPunchHit(event, this.sound, lod, event.source.actorType === 'player')
     const weapon = event.type === 'damage_applied' && event.weaponId ? WEAPONS[event.weaponId] : this.inventory.activeMelee
@@ -669,9 +724,9 @@ export class CareerDuelArenaScene {
       applyMountImpactKnockback(this.player.currentMount, target, { obstacles: this.arena.obstacles, worldBound: 108 })
     }
     if (result.appliedDamage > 0) this.damageNumbers.spawn(result.appliedDamage, target.combatPosition.clone().add(new THREE.Vector3(0, 1, 0)))
-    if (method === 'projectile') this.sound.playProjectileImpact(target.currentLod, true)
-    else if (method === 'mount-impact') this.sound.playHorseImpact(target.currentLod, true)
-    else if (contact?.attackSource !== 'unarmed') this.sound.playSwordHit(target.currentLod, true)
+    if (method === 'projectile') this.sound.playProjectileImpact(target.currentLod, true, target.combatPosition)
+    else if (method === 'mount-impact') this.sound.playHorseImpact(target.currentLod, true, target.combatPosition)
+    else if (contact?.attackSource !== 'unarmed') this.sound.playSwordHit(target.currentLod, true, target.combatPosition)
     this.targetHud.show(result.targetName, result.hpRatio)
   }
 
@@ -716,7 +771,7 @@ export class CareerDuelArenaScene {
     visualKind?: 'arrow' | 'pilum'): boolean {
     if (!source && this.player.dead) return this.projectileAdmission.reject()
     return this.projectileAdmission.launch(this.shots.length, 0, false, () => {
-      this.shots.push({ arrow: new ArrowProjectile(this.scene, origin, direction, speed, damage, source ? Faction.TOWN : Faction.PLAYER, !source, visualKind ?? kind), player: !source, source, age: 0 })
+      this.shots.push({ arrow: ArrowProjectile.acquire(this.scene, origin, direction, speed, damage, source ? Faction.TOWN : Faction.PLAYER, !source, visualKind ?? kind), player: !source, source, age: 0 })
       this.coopHost?.onProjectile(origin, direction, speed, visualKind ?? kind, source ? Faction.ENEMY : Faction.PLAYER)
       if (!source) this.coopGuest?.onProjectile(origin, direction, speed, visualKind ?? kind)
       this.sound.playBowRelease(source ? source.currentLod : 0, !source, source ? origin.distanceTo(this.player.combatPosition) : 0)
@@ -735,7 +790,7 @@ export class CareerDuelArenaScene {
       const to = step.to
       const targets: (Player | NPC | Mount)[] = shot.player
         ? [...(opponent ? [opponent] : []), ...(opponent?.mount ? [opponent.mount] : [])]
-        : [this.player, ...(this.player.currentMount ? [this.player.currentMount] : []), ...(this.coopPartner ? [this.coopPartner] : [])]
+        : [this.player, ...(this.player.currentMount ? [this.player.currentMount] : []), ...this.coopPartners]
       const hit = this.shotContacts.find(from, to, {
         world: { kind: 'town', practiceTargets: [], traceSiege: () => null },
         obstacles: this.arena.obstacles,
@@ -745,9 +800,11 @@ export class CareerDuelArenaScene {
       if (hit) {
         if (hit.kind === 'actor') {
           const { target, contact } = hit
-          if (contact.kind === 'mount' && contact.mount && contact.mount !== this.coopPartner?.mount) this.hitMount(contact.mount, shot.arrow.damage, 'projectile', shot.source, contact)
+          this.presentation?.feedback.embedProjectile(shot.arrow, target, contact, hit.point)
+          const partner = target instanceof NPC && this.coopPartners.includes(target) ? target : null
+          if (contact.kind === 'mount' && contact.mount && !this.coopPartners.some(p => p.mount === contact.mount)) this.hitMount(contact.mount, shot.arrow.damage, 'projectile', shot.source, contact)
           else if (target instanceof Player && shot.source) this.damagePlayerFrom(shot.source, shot.arrow.damage, 'projectile', contact)
-          else if (target instanceof NPC && shot.source && target === this.coopPartner) this.damagePartnerFrom(shot.source, shot.arrow.damage, 'projectile', contact)
+          else if (partner && shot.source) this.damagePartnerFrom(shot.source, shot.arrow.damage, 'projectile', contact, partner)
           else if (target instanceof NPC && shot.player) this.hitOpponent(target, shot.arrow.damage, 'projectile', contact)
         }
         shot.arrow.destroy()
@@ -767,10 +824,58 @@ export class CareerDuelArenaScene {
     }
   }
 
-  private persistNow(): void {
-    if (this.disposed || !this.duel) return
+  private persistNow(): boolean {
+    if (this.disposed || !this.duel) return false
     this.session.flushSkills()
-    if (this.duel.active && !this.profile.activeMission?.result) this.duel.persistRuntimeProgress(true)
+    if (this.duel.active && !this.profile.activeMission?.result) return this.duel.persistRuntimeProgress(true, true)
+    return true
+  }
+
+  private openPauseMenu(message?: string): void {
+    if (this.disposed || !this.coopGuest && (this.pendingSettlement || this.profile.activeMission?.result) || this.equipment?.visible) return
+    if (this.panel && !this.pauseMenuOpen) return
+    this.pauseMenuOpen = true
+    this.input.clear()
+    this.player.clearTownAction()
+    if (document.pointerLockElement) document.exitPointerLock?.()
+    if (this.coopGuest) {
+      // The duel is the host's: a guest neither saves nor reloads it, it leaves the room.
+      this.session.panel.show('合作模式 · 暫停', message ?? '你正在主機的競技場裡，勝負與存檔由主機處理。')
+      this.session.panel.button('繼續', () => this.closePauseMenu())
+      this.session.panel.button('離開房間', () => { this.closePauseMenu(); void leaveCoopGuestRoom() })
+      return
+    }
+    const body = message ?? '按 S 存檔。不存就離開，下次會從任務開頭重來。'
+    this.session.panel.show('生涯模式 · 暫停', body)
+    this.session.panel.button('繼續遊戲', () => this.closePauseMenu())
+    this.session.panel.button('存檔 (S)', () => this.saveMissionManually())
+    this.session.panel.button('返回主選單（不存檔）', () => this.returnToMainMenuWithoutSave())
+  }
+
+  private closePauseMenu(): void {
+    if (!this.pauseMenuOpen) return
+    this.pauseMenuOpen = false
+    this.session.panel.close()
+    this.input.clear()
+    this.last = performance.now()
+    if (!location.search.includes('nolock') && !this.player.dead && !this.pendingSettlement) {
+      this.input.requestPointerLock(this.renderer.domElement)
+    }
+  }
+
+  private saveMissionManually(): void {
+    if (!this.pauseMenuOpen || this.coopGuest || this.pendingSettlement || this.profile.activeMission?.result) return
+    const saved = this.persistNow()
+    this.openPauseMenu(saved ? '存好了。' : '存檔失敗。檢查一下瀏覽器空間，再按 S 試一次。')
+  }
+
+  private returnToMainMenuWithoutSave(): void {
+    if (this.disposed) return
+    this.pauseMenuOpen = false
+    this.session.panel.close()
+    this.dispose()
+    sessionStorage.removeItem(TOWN_ENTRY_KEY)
+    window.location.href = window.location.pathname
   }
 
   /** Per-frame settlement: a decided outcome is claimed once; a failed save waits for the player's retry. */
@@ -791,13 +896,14 @@ export class CareerDuelArenaScene {
     this.session.markSettled()
     const active = this.profile.activeMission!
     const complete = result.outcome === 'victory'
+    playStinger(complete ? 'victory' : 'defeat')
     const merit = result.merit
-    const illegal = active.duelFailureReason === 'illegal_attack' ? '\n\n失敗原因：空手對決中使用了拳擊以外的攻擊' : ''
+    const illegal = active.duelFailureReason === 'illegal_attack' ? `\n\n${UNARMED_FOUL_LINE}` : ''
     const label = active.duelClassId ? ` · ${HERO_CLASS_NAMES[active.duelClassId].zh}` : ''
     this.session.panel.show(complete ? '單挑勝利' : '單挑失敗',
       `${DUEL_ARENA_LABELS[this.arenaId]} · ${active.duelMode === 'unarmed' ? '空手' : UNIT_PRESETS[active.duelPresetId!].nameZh} T${active.duelTier}${label}\n\n`
-      + `戰鬥表現（你）\n擊殺敵人：${result.stats.kills}\n造成傷害：${Math.round(result.stats.damageDealt)}\n是否存活：${result.stats.survived ? '存活' : '陣亡'}\n\n`
-      + `軍功獎勵（每 ${RECRUIT_MISSION_MERIT_RULES.damagePerPoint} 點有效傷害 = 1 軍功）\n傷害軍功：${merit.damage}\n擊殺軍功：${merit.kills}\n任務貢獻：${merit.contribution}\n本次總軍功：${merit.total}${illegal}${complete ? '' : '\n\n未能達成任務目標。'}`)
+      + `${missionVerdict(this.profile.faction, 'duel', complete)}\n\n你的表現\n${playerPerformanceLine(result.stats)}\n\n`
+      + `${meritLine(merit, result.stats.damageDealt > 0)}${illegal}`)
     this.session.addReturnButton()
   }
 
@@ -808,9 +914,9 @@ export class CareerDuelArenaScene {
 
   dispose(): void {
     if (this.disposed) return
-    // A co-op guest saves only its own skill progress; the duel itself is the host's.
+    this.pauseMenuOpen = false
+    // A co-op guest saves only its own skill progress; the host mission waits for settlement or ESC -> S.
     if (this.coopGuest) this.session.flushSkills()
-    else this.persistNow()
     // A return to Town announces the Town; only the end of co-op itself sends 'end'.
     this.coopHost?.dispose(false); this.coopHost = undefined
     this.coopGuest?.dispose(); this.coopGuest = undefined
@@ -832,7 +938,11 @@ export class CareerDuelArenaScene {
     this.careerMounts?.dispose()
     for (const resident of this.party?.residents ?? []) resident.npc.dispose()
     for (const mount of this.ownedMounts) if (!mount.disposed) { mount.releaseRider(); mount.dispose() }
+    this.presentation?.dispose(); this.presentation = undefined
     this.player?.dispose()
+    for (const shot of this.shots) shot.arrow.destroy()
+    this.shots.length = 0
+    ProjectileInstanceBatch.dispose(this.scene)
     this.arena?.dispose()
     this.renderer.dispose()
     this.renderer.domElement.remove()

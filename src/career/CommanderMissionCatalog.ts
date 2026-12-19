@@ -1,11 +1,9 @@
-import { TOWN_AUTONOMOUS_GUARD_IDS } from '../town/TownNativeGuardIdentity'
 import { BRIDGEHEAD_ENEMIES, BRIDGEHEAD_FRIENDLIES, BRIDGEHEAD_FRIENDLY_SQUADS, BRIDGEHEAD_SQUAD_SIZE, bridgeheadEnemySquadsPerRole } from '../battle/BridgeheadRosterConfig'
-import { commanderGateDefenseSlots } from './CommanderTownRoster'
-import { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_GARRISON_PER_GATE, commanderFourGateGarrisonSlots, commanderFourGateMissionSquads, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS, commanderFourGateDefenseActorIds } from './CommanderFourGateDefenseRoster'
+import { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FULL_SIEGE_ID, isCommanderFullSiegeMission, commanderFourGateEnemyCount, FULL_SIEGE_RESERVE_ARCHERS, FULL_SIEGE_SQUAD_SIZE, COMMANDER_FOUR_GATE_DEFENSE_ENEMIES, COMMANDER_FOUR_GATE_HEAVY_CAVALRY, commanderFourGateMissionSquads, COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS, commanderFourGateDefenseActorIds, fourGateAutonomousActorIds } from './CommanderFourGateDefenseRoster'
 import { COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS, createCommanderFourGateDefenseState } from './CommanderFourGateDefenseState'
 import { COMMANDER_IRON_LEGION_ID, COMMANDER_IRON_LEGION_KIND, ironLegionEnemyActorIds, ironLegionVanguardActorId } from './HeavyCavalryMissions'
 export { COMMANDER_IRON_LEGION_ID, COMMANDER_IRON_LEGION_KIND } from './HeavyCavalryMissions'
-export { COMMANDER_FOUR_GATE_DEFENSE_ID } from './CommanderFourGateDefenseRoster'
+export { COMMANDER_FOUR_GATE_DEFENSE_ID, COMMANDER_FULL_SIEGE_ID } from './CommanderFourGateDefenseRoster'
 import { planNorthBankInfantryDeployment, planSouthBankCavalryStaging } from '../world/RiverCrossingBattlefield'
 import { careerCommanderLoadout } from './CareerCommanderEquipment'
 import type { NpcSpawnSpec } from '../battle/BattleSpawner'
@@ -80,7 +78,7 @@ export const COMMANDER_LAST_STAND_ENEMIES = 100
 export const COMMANDER_FORMER_COMMANDER_SLOT = 'former-commander'
 
 export interface CommanderMissionDefinition {
-  id: typeof COMMANDER_SKY_RAID_ID | typeof COMMANDER_DECAPITATION_ID | typeof COMMANDER_LAST_STAND_ID | typeof COMMANDER_BRIDGEHEAD_ID | typeof COMMANDER_FOUR_GATE_DEFENSE_ID | typeof COMMANDER_FELINE_CAVALRY_ID | typeof COMMANDER_IRON_LEGION_ID
+  id: typeof COMMANDER_SKY_RAID_ID | typeof COMMANDER_DECAPITATION_ID | typeof COMMANDER_LAST_STAND_ID | typeof COMMANDER_BRIDGEHEAD_ID | typeof COMMANDER_FOUR_GATE_DEFENSE_ID | typeof COMMANDER_FULL_SIEGE_ID | typeof COMMANDER_FELINE_CAVALRY_ID | typeof COMMANDER_IRON_LEGION_ID
   kind: Extract<CareerMissionKind, 'commander-sky-raid' | 'commander-decapitation' | 'commander-outpost-last-stand' | 'commander-bridgehead-battle' | 'commander-four-gate-defense' | 'commander-six-feline-cavalry' | 'commander-iron-legion'>
   name: string
   briefing: string
@@ -119,9 +117,12 @@ export const COMMANDER_MISSION_CATALOG: readonly CommanderMissionDefinition[] = 
     `目標：用 60 秒部署 4 隊共 ${COMMANDER_LAST_STAND_FRIENDLIES} 名步兵守住前哨，全殲同時進攻的 ${COMMANDER_LAST_STAND_ENEMIES} 名敵方騎兵。`, 121, COMMANDER_LAST_STAND_ENEMIES),
   entry(COMMANDER_BRIDGEHEAD_ID, 'commander-bridgehead-battle', 'Commander IV · Bridgehead Battle · 橋頭決戰',
     `目標：用 ${BRIDGEHEAD_PREPARATION_SECONDS} 秒在北岸部署 ${BRIDGEHEAD_FRIENDLY_SQUADS} 隊（每隊 ${BRIDGEHEAD_SQUAD_SIZE} 人，共 ${BRIDGEHEAD_FRIENDLIES} 名步兵），守住石橋，擊退渡河進攻的 ${BRIDGEHEAD_ENEMIES} 名敵方騎兵。利用橋面狹窄限制騎兵衝鋒。`, BRIDGEHEAD_FRIENDLIES, BRIDGEHEAD_ENEMIES),
-  entry(COMMANDER_FOUR_GATE_DEFENSE_ID, 'commander-four-gate-defense', 'Commander V · Four-Gate Town Defense · 四門總攻守城戰',
-    `目標：守住所屬城鎮。${COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS} 秒準備後，${COMMANDER_FOUR_GATE_DEFENSE_ENEMIES} 名敵軍與八台攻城坡道車會從四門同時進攻。守住 ${COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS / 60} 分鐘（且守方仍有人存活）或提前全殲敵軍即獲勝。你指揮 8 支城防部隊，每門另有 ${COMMANDER_FOUR_GATE_GARRISON_PER_GATE.archer + COMMANDER_FOUR_GATE_GARRISON_PER_GATE.infantry} 名 T3 任務守軍，並可帶最多 30 名私兵。`,
-    commanderGateDefenseSlots().flatMap(squad => squad.actorIds).length + TOWN_AUTONOMOUS_GUARD_IDS.length + 1 + commanderFourGateGarrisonSlots('count').length, COMMANDER_FOUR_GATE_DEFENSE_ENEMIES),
+  entry(COMMANDER_FOUR_GATE_DEFENSE_ID, 'commander-four-gate-defense', 'Commander V · Town Siege · 守城決戰',
+    `目標：守住你的城鎮。敵軍主力 ${COMMANDER_FOUR_GATE_DEFENSE_ENEMIES} 人從南門強攻，推著 4 台攻城車並以 4 個龜甲陣壓境，弓兵在後方掩護，${COMMANDER_FOUR_GATE_HEAVY_CAVALRY} 名重騎兵在城外待命；你有 ${COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS} 秒準備。撐過 ${COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS / 60} 分鐘，或提前殲滅敵軍即獲勝。全城守軍已集結至南門防線迎戰：城牆上的龜甲陣守住攻城車接牆處，城樓與城牆有弓兵，拒馬後由龜甲陣堵住城門，門後弧形排開遠程部隊；城鎮中心的重裝步兵與武裝平民會死守大門。你可以用 [0] 指揮城鎮中心後方的機動騎兵，用 [9] 帶領最多 30 名私兵。`,
+    commanderFourGateMissionSquads('count').reduce((total, squad) => total + squad.actorIds.length, 1 + fourGateAutonomousActorIds('count').length), COMMANDER_FOUR_GATE_DEFENSE_ENEMIES),
+  entry(COMMANDER_FULL_SIEGE_ID, 'commander-four-gate-defense', 'Commander V · Full Siege · 四門全開守城',
+    `目標：守住你的城鎮。敵軍 ${commanderFourGateEnemyCount(COMMANDER_FULL_SIEGE_ID)} 人兵分四路，同時強攻四座城門：每一路都推著 4 台攻城車並以 4 個龜甲陣壓境，弓兵在後方掩護，${COMMANDER_FOUR_GATE_HEAVY_CAVALRY} 名重騎兵在城外待命；你有 ${COMMANDER_FOUR_GATE_DEFENSE_PREPARATION_SECONDS} 秒準備。撐過 ${COMMANDER_FOUR_GATE_DEFENSE_SURVIVAL_SECONDS / 60} 分鐘，或提前殲滅敵軍即獲勝。四座城門各由兩隊守軍、每隊 ${FULL_SIEGE_SQUAD_SIZE} 人把守：一隊登上城牆迎擊攻城車，一隊在門後築起拒馬與弓陣。[1][2] 守北門、[3][4] 守南門、[5][6] 守東門、[7][8] 守西門。城內另有 ${FULL_SIEGE_RESERVE_ARCHERS} 名預備弓兵，城鎮中心由 100 人的龜甲陣死守大門。你可以用 [0] 指揮城鎮中心後方的 ${FULL_SIEGE_SQUAD_SIZE} 名機動騎兵，用 [9] 帶領最多 30 名私兵。`,
+    commanderFourGateMissionSquads(COMMANDER_FULL_SIEGE_ID).reduce((total, squad) => total + squad.actorIds.length, 1 + fourGateAutonomousActorIds(COMMANDER_FULL_SIEGE_ID).length), commanderFourGateEnemyCount(COMMANDER_FULL_SIEGE_ID)),
   entry(COMMANDER_FELINE_CAVALRY_ID, 'commander-six-feline-cavalry', 'Commander VI · Six Feline Cavalry · 六貓騎兵團',
     `目標：率領 ${FELINE_GROUP_TEXT}，迎戰 ${FELINE_ENEMY_TOTAL} 名戰馬騎兵（T4 ${felineTierTotal(FELINE_ENEMY_GROUPS, 4)}、T5 ${felineTierTotal(FELINE_ENEMY_GROUPS, 5)}）。${CHARGE_TRIGGER_TEXT}`, FELINE_FRIENDLY_TOTAL, FELINE_ENEMY_TOTAL),
   entry(COMMANDER_IRON_LEGION_ID, COMMANDER_IRON_LEGION_KIND, 'Commander VII · Iron Legion · 鐵甲軍團決戰',
@@ -203,11 +204,14 @@ export function createCommanderMission(profile: CareerProfile, templateId: strin
   id = createCareerMissionId(templateId)): ActiveCareerMission | null {
   const definition = getCommanderMissionDefinition(templateId)
   if (!definition || !getCommanderMissionAvailability(profile, templateId).unlocked) return null
+  // The full siege's layout follows from its mission id, so its id always carries the template prefix.
+  if (templateId === COMMANDER_FULL_SIEGE_ID && !isCommanderFullSiegeMission(id)) id = `${COMMANDER_FULL_SIEGE_ID}-${id}`
 
   let friendlyActorIds: string[]
   let targetActorIds: string[]
   let squads: OfficialCommandSquad[]
-  if (templateId === COMMANDER_FOUR_GATE_DEFENSE_ID) {
+  const fourGate = templateId === COMMANDER_FOUR_GATE_DEFENSE_ID || templateId === COMMANDER_FULL_SIEGE_ID
+  if (fourGate) {
     squads = commanderFourGateMissionSquads(id)
     friendlyActorIds = squads.flatMap(squad => squad.actorIds)
     targetActorIds = commanderFourGateDefenseActorIds(id)
@@ -233,13 +237,13 @@ export function createCommanderMission(profile: CareerProfile, templateId: strin
     squads = commandSquads(friendlyActorIds, [30, 30, 30, 30])
   }
   return {
-    id, templateId, kind: definition.kind, targetCampId: -1, phase: templateId === COMMANDER_FOUR_GATE_DEFENSE_ID ? 'DEPLOYING' : 'PREPARING',
+    id, templateId, kind: definition.kind, targetCampId: -1, phase: fourGate ? 'DEPLOYING' : 'PREPARING',
     targetActorIds, friendlyActorIds, acceptedAt: Date.now(),
     commanderMission: { version: 1, kind: definition.kind, deploymentComplete: false,
       ...(templateId === COMMANDER_FELINE_CAVALRY_ID ? { felineVanguardActorId: felineVanguardActorId(id), felineChargeTriggered: false } : {}),
       ...(templateId === COMMANDER_IRON_LEGION_ID ? { felineVanguardActorId: ironLegionVanguardActorId(id), felineChargeTriggered: false } : {}) },
-    ...(templateId === COMMANDER_FOUR_GATE_DEFENSE_ID ? {
-      fourGateDefense: createCommanderFourGateDefenseState(),
+    ...(fourGate ? {
+      fourGateDefense: createCommanderFourGateDefenseState(id),
       civilianActorIds: townRosterIdentity().filter(actor => isCivilian(actor.role)).map(actor => actor.id),
     } : {}),
     ...(templateId === COMMANDER_BRIDGEHEAD_ID ? {

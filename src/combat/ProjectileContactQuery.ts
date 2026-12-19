@@ -1,7 +1,7 @@
 import { Ray, Sphere, Vector3 } from 'three'
 import { projectileTerrainContactTime } from './ProjectileBallistics'
-import { traceCombatSegment, type CombatContact, type PhysicalCombatTarget } from './ShieldBlocking'
-import { findBlockingProjectileObstacleAlongPath, projectileObstacleEntryFraction, type ObstacleData } from '../world/Terrain'
+import { isHeadshotContact, traceCombatSegment, type CombatContact, type PhysicalCombatTarget } from './ShieldBlocking'
+import { findBlockingProjectileObstacleAlongPath, projectileObstacleEntryFraction, queryProjectilePathObstacles, type ObstacleData } from '../world/Terrain'
 import type { DamageableObstacle } from '../world/DamageableObstacle'
 
 export interface ProjectileSiegeContact {
@@ -21,8 +21,17 @@ export interface ProjectileTargetGroups<T> { readonly groups: readonly (readonly
 /** Every hittable primitive (body, limbs, shield, seat) lies within this distance of its target origin;
  * mount colliders add their own combat radius. */
 const TARGET_REACH = 4
+/** On foot an outstretched arm with its shield stays this close to the body's vertical axis. */
+const FOOT_REACH = 2.2
 
-type IndexedTarget = PhysicalCombatTarget & { combatRadius?: number }
+type IndexedTarget = PhysicalCombatTarget & {
+  combatRadius?: number
+  /** Dead bodies are never candidates: retained corpses stay on the field but out of every query. */
+  readonly dead?: boolean
+  _ptiOwner?: unknown
+  _ptiStamp?: number
+  _ptiOrdinal?: number
+}
 const targetReach = (target: IndexedTarget): number => TARGET_REACH + (target.mountCollider ? target.combatRadius ?? 0 : 0)
 
 const CELL_SIZE = 8
@@ -34,7 +43,9 @@ const MAX_QUERY_CELLS = 64
  * the original group order, so the exact phase and its tie-breaking are unchanged.
  *
  * Contract: positions are sampled at the first query after `reset`/`invalidate`. The owner calls
- * `invalidate` whenever a target may have moved since (any applied hit), and `reset` each frame.
+ * `updateTarget` for each target a hit may have moved (or `invalidate` when it cannot say which),
+ * and `reset` each frame. A cell move keeps every target's original group ordinal, so candidate
+ * order and tie-breaking are identical to a full rebuild.
  */
 export class ProjectileTargetIndex<T extends IndexedTarget> {
   private groups: readonly (readonly T[])[] = []
@@ -43,6 +54,10 @@ export class ProjectileTargetIndex<T extends IndexedTarget> {
   private readonly cells = new Map<number, number[]>()
   private readonly usedCells: number[][] = []
   private readonly unplaced: number[] = []
+  private rebuildStamp = 0
+  /** Cell key per ordinal, or -1 when the target is outside the grid (kept in `unplaced`). */
+  private cellKeys: number[] = []
+  private hasDuplicates = false
   private readonly candidates: number[] = []
   private readonly selected: T[] = []
   private readonly selectedGroups: readonly (readonly T[])[] = [this.selected]
@@ -51,6 +66,38 @@ export class ProjectileTargetIndex<T extends IndexedTarget> {
 
   reset(groups: readonly (readonly T[])[]): void { this.groups = groups; this.dirty = true }
   invalidate(): void { this.dirty = true }
+
+  /** Re-samples one target's cell after a hit may have moved it. Unknown targets fall back to a rebuild. */
+  updateTarget(target: T): void {
+    if (this.dirty) return
+    // A target the hit killed stays at its sampled cell; every query already rejects the dead,
+    // and the next reset drops it without forcing a rebuild for each kill.
+    if (target.dead) return
+    // One object listed in several groups owns several cells; only a rebuild can move all of them.
+    if (this.hasDuplicates) { this.dirty = true; return }
+    const ordinal = target._ptiOwner === this && target._ptiStamp === this.rebuildStamp ? target._ptiOrdinal : undefined
+    if (ordinal === undefined) { this.dirty = true; return }
+    const key = this.keyOf(target)
+    this.maxReach = Math.max(this.maxReach, targetReach(target))
+    if (!Number.isFinite(this.maxReach)) this.maxReach = Infinity
+    const previous = this.cellKeys[ordinal]
+    if (key === previous) return
+    if (previous === -1) removeOrdinal(this.unplaced, ordinal)
+    else removeOrdinal(this.cells.get(previous)!, ordinal)
+    this.cellKeys[ordinal] = key
+    if (key === -1) { this.unplaced.push(ordinal); return }
+    let cell = this.cells.get(key)
+    if (!cell) { cell = []; this.cells.set(key, cell) }
+    if (cell.length === 0) this.usedCells.push(cell)
+    cell.push(ordinal)
+  }
+
+  private keyOf(target: T): number {
+    const { x, z } = target.group.position
+    const cx = Math.floor(x / CELL_SIZE), cz = Math.floor(z / CELL_SIZE)
+    if (!Number.isFinite(cx + cz) || Math.abs(cx) >= CELL_SPAN / 2 || Math.abs(cz) >= CELL_SPAN / 2) return -1
+    return cellKey(cx, cz)
+  }
 
   /** Candidates for one swept segment, as one ordered group (scratch, valid until the next query). */
   candidateGroups(from: Vector3, to: Vector3): readonly (readonly T[])[] {
@@ -82,15 +129,25 @@ export class ProjectileTargetIndex<T extends IndexedTarget> {
     this.selected.length = 0
     const ordered = this.ordered
     ordered.length = 0
+    this.rebuildStamp = this.rebuildStamp >= 0x7fffffff ? 1 : this.rebuildStamp + 1
+    const stamp = this.rebuildStamp
+    this.hasDuplicates = false
+    this.cellKeys.length = 0
     let maxReach = TARGET_REACH
     for (const group of this.groups) for (const target of group) {
+      if (target.dead) continue
       const ordinal = ordered.length
       ordered.push(target)
+      if (target._ptiOwner === this && target._ptiStamp === stamp) this.hasDuplicates = true
+      else {
+        target._ptiOwner = this
+        target._ptiStamp = stamp
+        target._ptiOrdinal = ordinal
+      }
       maxReach = Math.max(maxReach, targetReach(target))
-      const { x, z } = target.group.position
-      const cx = Math.floor(x / CELL_SIZE), cz = Math.floor(z / CELL_SIZE)
-      if (!Number.isFinite(cx + cz) || Math.abs(cx) >= CELL_SPAN / 2 || Math.abs(cz) >= CELL_SPAN / 2) { this.unplaced.push(ordinal); continue }
-      const key = cellKey(cx, cz)
+      const key = this.keyOf(target)
+      this.cellKeys.push(key)
+      if (key === -1) { this.unplaced.push(ordinal); continue }
       let cell = this.cells.get(key)
       if (!cell) { cell = []; this.cells.set(key, cell) }
       if (cell.length === 0) this.usedCells.push(cell)
@@ -102,6 +159,10 @@ export class ProjectileTargetIndex<T extends IndexedTarget> {
 }
 const cellKey = (x: number, z: number): number => (x + CELL_SPAN / 2) * CELL_SPAN + (z + CELL_SPAN / 2)
 const ascending = (a: number, b: number): number => a - b
+function removeOrdinal(list: number[], ordinal: number): void {
+  const index = list.indexOf(ordinal)
+  if (index >= 0) list.splice(index, 1)
+}
 
 function segmentPointDistanceSq(from: Vector3, to: Vector3, point: Vector3): number {
   const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z
@@ -110,6 +171,15 @@ function segmentPointDistanceSq(from: Vector3, to: Vector3, point: Vector3): num
   const t = lengthSq > 0 ? Math.min(1, Math.max(0, (px * dx + py * dy + pz * dz) / lengthSq)) : 0
   const ex = px - dx * t, ey = py - dy * t, ez = pz - dz * t
   return ex * ex + ey * ey + ez * ez
+}
+
+/** Squared distance between the segment and the vertical line through `point`. */
+function segmentAxisDistanceSq(from: Vector3, to: Vector3, point: Vector3): number {
+  const dx = to.x - from.x, dz = to.z - from.z, px = point.x - from.x, pz = point.z - from.z
+  const lengthSq = dx * dx + dz * dz
+  const t = lengthSq > 0 ? Math.min(1, Math.max(0, (px * dx + pz * dz) / lengthSq)) : 0
+  const ex = px - dx * t, ez = pz - dz * t
+  return ex * ex + ez * ez
 }
 
 export type ProjectileContact<T> =
@@ -155,9 +225,22 @@ export class ProjectileContactQuery {
         if (hit && this.obstacleContact.fraction * length < nearest) {
           nearest = this.obstacleContact.fraction * length; obstacle = hit; kind = 'obstacle'
         }
-      } else for (const entry of input.obstacles) {
-        const time = projectileObstacleEntryFraction(entry, from, to)
-        if (time !== null && time < nearest) { nearest = time; obstacle = entry; kind = 'obstacle' }
+      } else {
+        // Same exact reject the Town finder uses, applied before the slab test; source order and the
+        // strict `<` keep first-in-source tie-breaking. Registered sources narrow to their grid cells.
+        const minX = Math.min(from.x, to.x) - 1e-6, maxX = Math.max(from.x, to.x) + 1e-6
+        const minY = Math.min(from.y, to.y) - 1e-6, maxY = Math.max(from.y, to.y) + 1e-6
+        const minZ = Math.min(from.z, to.z) - 1e-6, maxZ = Math.max(from.z, to.z) + 1e-6
+        const candidates = Number.isFinite(minX + maxX + minY + maxY + minZ + maxZ)
+          ? queryProjectilePathObstacles(input.obstacles, minX, minZ, maxX, maxZ) ?? input.obstacles : input.obstacles
+        for (const entry of candidates) {
+          if (entry.projectilePassable) continue
+          const bounds = entry.projectileBounds ?? (entry.projectileWorldToLocal ? null : entry.box)
+          if (bounds && (maxX < bounds.min.x || minX > bounds.max.x || maxY < bounds.min.y
+            || minY > bounds.max.y || maxZ < bounds.min.z || minZ > bounds.max.z)) continue
+          const time = projectileObstacleEntryFraction(entry, from, to)
+          if (time !== null && time < nearest) { nearest = time; obstacle = entry; kind = 'obstacle' }
+        }
       }
     }
     if (world.kind === 'town') {
@@ -178,7 +261,9 @@ export class ProjectileContactQuery {
       : 'groups' in targets ? targets.groups : [targets]
     for (const group of groups) for (const target of group) {
       const reach = targetReach(target)
-      if (segmentPointDistanceSq(from, to, target.group.position) > reach * reach || !input.acceptsTarget(target)) continue
+      if (segmentPointDistanceSq(from, to, target.group.position) > reach * reach) continue
+      if (!target.mountCollider && !target.isMounted && segmentAxisDistanceSq(from, to, target.group.position) > FOOT_REACH * FOOT_REACH) continue
+      if (!input.acceptsTarget(target)) continue
       if (traceCombatSegment(target, from, to, this.candidate) && this.candidate.time * scale < nearest) {
         nearest = this.candidate.time * scale; actor = target; kind = 'actor'
         Object.assign(this.best, this.candidate)
@@ -191,7 +276,11 @@ export class ProjectileContactQuery {
       : kind === 'obstacle' && town ? this.obstacleContact.point.clone()
       : town && length === 0 ? from.clone()
       : new Vector3().lerpVectors(from, to, town ? nearest / length : nearest)
-    if (kind === 'actor') return { kind, target: actor!, contact: { ...this.best }, point }
+    if (kind === 'actor') {
+      const contact: CombatContact = { ...this.best }
+      if (contact.kind === 'body' && isHeadshotContact(actor!, point.y)) contact.headshot = true
+      return { kind, target: actor!, contact, point }
+    }
     if (kind === 'obstacle') return { kind, obstacle: obstacle!, point }
     if (kind === 'siege') return { kind, target: siege!.target, point }
     return { kind, point }

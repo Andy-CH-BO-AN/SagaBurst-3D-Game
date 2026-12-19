@@ -2,6 +2,8 @@ import { Box3, Vector3 } from 'three'
 import type { NavigationWorld } from '../navigation/NavigationWorld'
 import { TOWN_NAVIGATION_BOUNDS, TOWN_PLAYABLE_WORLD_BOUND } from '../town/TownBounds'
 import { TOWN_CITY } from '../town/TownLayout'
+import { TOWN_EAGLE_ALERT_RADIUS } from '../town/TownEagleGarrison'
+import type { TownActorSpec } from '../town/TownRules'
 import { eagleLandingFootprint, isEagleLandingClear } from '../world/EagleLanding'
 import type { ObstacleData } from '../world/Terrain'
 import type { PersonalActorPosition } from './CareerPersonalSquadMission'
@@ -15,6 +17,17 @@ export interface DecapitationDeployment {
   official: PersonalActorPosition[]
   personal: PersonalActorPosition[]
   eaglePads: EaglePad[]
+}
+
+/** Exposure at deployment, before combat release. A native garrison rider must
+ * board at its home pad first, so it threatens its alert radius there; its
+ * airborne bow range (500m for T4) reaches the whole northern edge and would
+ * leave no legal opening position.
+ */
+export function decapitationOpeningThreat(spec: Pick<TownActorSpec, 'eagle'>,
+  actor: { combatPosition: { x: number; z: number }; maxRangedAttackDistance: number }): DeploymentThreat {
+  if (!spec.eagle) return { x: actor.combatPosition.x, z: actor.combatPosition.z, range: actor.maxRangedAttackDistance }
+  return { x: spec.eagle.home.x, z: spec.eagle.home.z, range: Math.max(actor.maxRangedAttackDistance, TOWN_EAGLE_ALERT_RADIUS) }
 }
 
 /** A saved position is authoritative even if Loading was interrupted before completion. */

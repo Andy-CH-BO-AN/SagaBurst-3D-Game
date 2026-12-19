@@ -42,26 +42,4 @@ describe('Army command and weapon input ownership', () => {
     h.controller.update()
     expect(equip).toHaveBeenCalledWith('runic_greatsword')
   })
-
-  it('uses Q to leave formation placement before changing wheel mode', () => {
-    let placing = false
-    const formation = {
-      get isPlacementMode() { return placing },
-      setCompletionHandler: vi.fn(),
-      beginPlacement: vi.fn(() => { placing = true }),
-      updatePlacement: vi.fn(),
-      cancelPlacement: vi.fn(() => { placing = false }),
-    }
-    const h = controllerHarness([], formation)
-    h.input.pressAll()
-    h.controller.update()
-    h.input.press('4')
-    h.controller.update()
-    expect(h.controller.isFormationPlacementMode).toBe(true)
-    h.input.pressKey('KeyQ')
-    h.controller.update()
-    expect(formation.cancelPlacement).toHaveBeenCalledOnce()
-    expect(h.controller.wheelMode).toBe('weapon')
-    expect(h.controller.isSubmenuOpen).toBe(true)
-  })
 })

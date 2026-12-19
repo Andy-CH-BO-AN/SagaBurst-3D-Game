@@ -1,7 +1,7 @@
 import { LiveActorRegistry } from './LiveActorRegistry'
 import * as THREE from 'three'
-import { getScenePlayableWorldBound, clampToPlayableWorld, getObstacleAvoidanceDirection, getTerrainHeight, ObstacleData } from './Terrain'
-import { collideMountBody, MOUNT_MOVEMENT_RADIUS, settleMountOnTerrain } from './MountGroundBody'
+import { getScenePlayableWorldBound, clampToPlayableWorld, getObstacleAvoidanceDirection, getTerrainHeight, type ObstacleCollisionResult, ObstacleData } from './Terrain'
+import { finishMountGroundMotion, MOUNT_MOVEMENT_RADIUS, settleMountOnTerrain } from './MountGroundBody'
 import type { Faction, NPC } from './NPC'
 import {
   HorseAssetRegistry,
@@ -26,13 +26,16 @@ import { CompoundLocalBoxCollider } from '../combat/CompoundLocalBoxCollider'
 import { createNpcCombatActorRef, createPlayerCombatActorRef, type CombatActorRef } from '../combat/CombatAttribution'
 import type { Player } from '../player/Player'
 import { XongkoroVisual } from './XongkoroVisual'
-import { EagleFlightController, type EagleFlightIntent } from '../movement/EagleFlightController'
+import { deployBattleEagle, EagleFlightController, type EagleFlightIntent } from '../movement/EagleFlightController'
 import { XONGKORO } from '../movement/XongkoroConfig'
 import { FallingRider } from '../movement/FallingRider'
+import { CorpseSupportWatch } from '../movement/CorpseSupport'
 import { EagleAttack } from '../combat/EagleAttack'
 import type { CombatContact, PhysicalCombatTarget } from '../combat/ShieldBlocking'
 import type { CombatDamageContext } from '../combat/CombatAttribution'
-import { skipHiddenCorpseMatrices } from './DeathFade'
+import { corpsesRetained, freezeSettledSkeletons, skipHiddenCorpseMatrices, skipMatrixWorldWhenHidden } from './DeathFade'
+import { OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE } from './CharacterLODPolicy'
+import { allegianceRimAttitude, type AllegianceRimAttitude } from '../rendering/AllegianceRimLight'
 
 let mountAimGeometry: THREE.BoxGeometry | undefined
 let mountAimMaterial: THREE.MeshBasicMaterial | undefined
@@ -123,6 +126,17 @@ function speedWithRider(type: MountType, current: number, riderHeroAssetId: stri
   return type in MOUNT_RIDER_SPEED_EXCEPTIONS ? mountGroundSpeed(type as GroundMountKind, riderHeroAssetId) : current
 }
 
+/** Longer than any mount death clip; clamped clips simply hold their last frame. */
+const CORPSE_SETTLE_SECONDS = 10
+
+function hideMountCorpse(mount: Pick<Mount, 'group' | 'eagleVisual'>): void {
+  mount.group.visible = false
+  // Three.js traverses invisible children for scene matrix updates too.
+  // The Mount remains in its owner's roster for settlement/checkpoints;
+  // only the completed, hidden visual subtree sleeps outside the scene.
+  mount.eagleVisual?.root.removeFromParent()
+}
+
 export class Mount {
   readonly group: THREE.Group
   readonly type: MountType
@@ -135,9 +149,14 @@ export class Mount {
   readonly eagleAttack: EagleAttack | null = null
   knockdownContext: CombatDamageContext | undefined
   private readonly eagleCorpseFall = new FallingRider({ radius: XONGKORO.bodyRadius, height: XONGKORO.bodyHeight })
+  /** A ground corpse whose support (a siege ramp, a walkway) was removed under it. */
+  private readonly groundCorpseFall = new FallingRider({ radius: MOUNT_MOVEMENT_RADIUS, height: 1 })
+  private readonly corpseSupport = new CorpseSupportWatch()
   private readonly eagleAttackSockets: THREE.Object3D[] = []
   private collisionObstacles: readonly ObstacleData[] = []
   get isFlyingMount(): boolean { return this.type === MountType.XONGKORO }
+  /** Horses (plain or barded) have their own recorded pain and death cries. */
+  get isHorse(): boolean { return this.type === MountType.HORSE || this.type === MountType.ARMORED_HORSE }
   get combatRadius(): number { return mountCombatRadius(this.type) }
   get isAirborne(): boolean { return this.isFlyingMount && this.flight?.phase !== 'grounded' }
 
@@ -168,7 +187,10 @@ export class Mount {
   public previousPosition = new THREE.Vector3()
   public movementSpeed = 0
   public isSprinting = false
-  public skipImpactThisFrame = false
+  private combatImpactSuppressed = false
+  private obstacleRecoveryThisFrame = false
+  get skipImpactThisFrame(): boolean { return this.combatImpactSuppressed || this.obstacleRecoveryThisFrame }
+  set skipImpactThisFrame(value: boolean) { this.combatImpactSuppressed = value }
   public velY = 0
   public onGround = false
   public deathTimer = 3
@@ -184,6 +206,13 @@ export class Mount {
   private wanderTimer = 0
   private wanderTarget = new THREE.Vector3()
   private cameraDistance = 0
+  private inFrustum = true
+  private visualHidden = false
+  private offFrustumVisualSleep = false
+  private riderPreventsVisualSleep = false
+  private readonly cachedSaddleLocal = new THREE.Vector3()
+  private saddleLocalDirty = true
+  private readonly _tmpInvMountWorld = new THREE.Matrix4()
   private pendingJumpLanding = false
   private readonly horseLanding = new HorseLandingAnimation()
 
@@ -204,7 +233,7 @@ export class Mount {
     this.group = new THREE.Group()
     Mount.live.add(this)
     this.group.name = `mount_${type}`
-    skipHiddenCorpseMatrices(this.group, () => this.deathPresentationComplete)
+    skipHiddenCorpseMatrices(this.group, () => this.deathPresentationComplete || this.offFrustumVisualSleep)
     const stats = mountStats(type)
     this.baseSpeed = stats.kind === 'flying' ? stats.cruiseSpeed : stats.baseSpeed
     this.maxHp = this.currentHp = stats.maxHp
@@ -212,6 +241,7 @@ export class Mount {
     if (type === MountType.XONGKORO) {
       this.horseVisual = null
       this.eagleVisual = new XongkoroVisual()
+      this.eagleVisual.bindAllegianceRim(() => this.eagleRimAttitude())
       this.group.add(this.eagleVisual.root)
       this.flight = new EagleFlightController()
       this.eagleAttack = new EagleAttack()
@@ -256,6 +286,12 @@ export class Mount {
     const startY = y ?? getTerrainHeight(x, z)
     this.group.position.set(x, startY, z)
     this.previousPosition.copy(this.group.position)
+    this.cachedSaddleLocal.set(0, this.rideHeightOffset, 0)
+    if (this.groundVisualRoot) {
+      skipHiddenCorpseMatrices(this.groundVisualRoot, () => this.offFrustumVisualSleep)
+    }
+    // A settled corpse no longer animates, so its skeleton is computed once and then left alone.
+    freezeSettledSkeletons(this.group, () => this.deathPresentationComplete)
 
     this.aimCollider = new THREE.Mesh(mountAimGeometry ??= new THREE.BoxGeometry(1.1, 1.65, 2.4),
       mountAimMaterial ??= new THREE.MeshBasicMaterial())
@@ -352,10 +388,20 @@ export class Mount {
 
   getSaddleSeatWorld(target = new THREE.Vector3()): THREE.Vector3 {
     if (this.eagleVisual) return this.getRiderStandingSeatWorld(target)
-    if (this.proceduralVisual) return this.proceduralVisual.saddleSeat.getWorldPosition(target)
-    if (this.horseVisual) {
-      return this.horseVisual.saddleSeat.getWorldPosition(target)
+    const saddleSeat = this.catVisual?.saddleSeat ?? this.snowLeopardVisual?.saddleSeat ?? this.horseVisual?.saddleSeat
+    if (saddleSeat) {
+      if (!this.saddleLocalDirty || this.offFrustumVisualSleep) {
+        this.group.updateWorldMatrix(false, false)
+        return target.copy(this.cachedSaddleLocal).applyMatrix4(this.group.matrixWorld)
+      }
+      saddleSeat.getWorldPosition(target)
+      this.group.updateWorldMatrix(false, false)
+      this._tmpInvMountWorld.copy(this.group.matrixWorld).invert()
+      this.cachedSaddleLocal.copy(target).applyMatrix4(this._tmpInvMountWorld)
+      this.saddleLocalDirty = false
+      return target
     }
+    if (this.proceduralVisual) return this.proceduralVisual.saddleSeat.getWorldPosition(target)
     return target.copy(this.group.position).addScaledVector(THREE.Object3D.DEFAULT_UP, this.rideHeightOffset)
   }
 
@@ -372,9 +418,48 @@ export class Mount {
     return target
   }
 
+  private get groundVisualRoot(): THREE.Group | null {
+    return this.horseVisual?.root ?? this.catVisual?.root ?? this.snowLeopardVisual?.root ?? null
+  }
+
+  get isVisualSleeping(): boolean {
+    return this.offFrustumVisualSleep
+  }
+
+  setRiderVisualAwake(awake: boolean): void {
+    if (awake === this.riderPreventsVisualSleep) return
+    this.riderPreventsVisualSleep = awake
+    this.syncGroundVisualSleep()
+  }
+
+  private syncGroundVisualSleep(): void {
+    const visualRoot = this.groundVisualRoot
+    if (!visualRoot) return
+    const sleep = !this.dead
+      && (this.riderNpc !== null || this.state !== MountState.CONTROLLED)
+      && !this.riderPreventsVisualSleep
+      && !this.inFrustum
+      && this.cameraDistance > OFF_FRUSTUM_VISUAL_SLEEP_DISTANCE
+    if (sleep === this.offFrustumVisualSleep) return
+    this.offFrustumVisualSleep = sleep
+    skipMatrixWorldWhenHidden(visualRoot)
+    visualRoot.visible = !this.visualHidden && !sleep
+    if (!sleep) {
+      this.saddleLocalDirty = true
+      this.catVisual?.markSeatDirty()
+      this.snowLeopardVisual?.markSeatDirty()
+    }
+  }
+
+  setInFrustum(inFrustum: boolean): void {
+    this.inFrustum = inFrustum
+    this.syncGroundVisualSleep()
+  }
+
   setCameraDistance(distance: number): void {
     this.cameraDistance = Number.isFinite(distance) ? Math.max(0, distance) : 0
     this.eagleVisual?.setCameraDistance(this.cameraDistance)
+    this.syncGroundVisualSleep()
   }
 
   getRiderStandingSeatWorld(target = new THREE.Vector3()): THREE.Vector3 {
@@ -403,6 +488,16 @@ export class Mount {
   }
 
   setFlightIntent(intent: EagleFlightIntent): void { this.flight?.setIntent(intent) }
+
+  /** Join a battle already cruising. Grounded deployment can never leave a spot that is not a landing pad. */
+  beginDeployedFlight(): void {
+    if (!this.flight || this.dead) return
+    const yaw = this.group.rotation.y
+    deployBattleEagle(this.group.position, yaw, this.flight)
+    this.group.rotation.set(0, yaw, 0)
+    this.previousPosition.copy(this.group.position)
+    this.onGround = false
+  }
   startEagleAttack(): boolean {
     return !this.dead && Boolean(this.eagleAttack?.start(this.eagleAttackSockets))
   }
@@ -442,16 +537,17 @@ export class Mount {
   }
 
   setVisualHidden(hidden: boolean): void {
+    this.visualHidden = hidden
     if (this.eagleVisual) this.eagleVisual.root.visible = !hidden
-    if (this.proceduralVisual) this.proceduralVisual.root.visible = !hidden
+    if (this.proceduralVisual) this.proceduralVisual.root.visible = !hidden && !this.offFrustumVisualSleep
     if (this.horseVisual) {
-      this.horseVisual.root.visible = !hidden
+      this.horseVisual.root.visible = !hidden && !this.offFrustumVisualSleep
     }
   }
 
   isVisualHidden(): boolean {
     if (this.eagleVisual) return !this.eagleVisual.root.visible
-    return this.proceduralVisual ? !this.proceduralVisual.root.visible : this.horseVisual ? !this.horseVisual.root.visible : false
+    return this.visualHidden
   }
 
   dispose(): void {
@@ -465,11 +561,12 @@ export class Mount {
     this.eagleVisual?.dispose()
     this.eagleAttack?.cancel()
     this.eagleCorpseFall.clear()
+    this.groundCorpseFall.clear()
     this.group.removeFromParent()
   }
 
   /** The existing dead update, rather than visibility or a new retirement timer, owns completion. */
-  get deathPresentationComplete(): boolean { return this.dead && this.deathTimer <= 0 && !this.eagleCorpseFall.active }
+  get deathPresentationComplete(): boolean { return this.dead && this.deathTimer <= 0 && !this.eagleCorpseFall.active && !this.groundCorpseFall.active }
 
   /**
    * DEV-only diagnostic hook to replace mount visual materials with simple diagnostic materials.
@@ -490,6 +587,12 @@ export class Mount {
     })
   }
 
+  /** A giant eagle shows its NPC rider's side; riderless, the Player's own and dead eagles stay plain. */
+  private eagleRimAttitude(): AllegianceRimAttitude {
+    if (this.dead || !this.riderNpc) return 'neutral'
+    return allegianceRimAttitude(this.riderNpc)
+  }
+
   setNpcRider(npc: NPC, faction: Faction): void {
     this.baseSpeed = speedWithRider(this.type, this.baseSpeed, null)
     if (this.dead) return
@@ -505,6 +608,7 @@ export class Mount {
     this.riderPlayer = player
     this.combatOwner = createPlayerCombatActorRef(player)
     this.state = MountState.CONTROLLED
+    this.syncGroundVisualSleep?.()
     this.alignGroundFlightHeading()
   }
 
@@ -519,14 +623,24 @@ export class Mount {
     this.riderNpc = null
     this.riderFaction = null
     this.riderPlayer = null
+    this.riderPreventsVisualSleep = false
     if (!this.dead) this.state = MountState.IDLE
+    this.syncGroundVisualSleep()
     this.eagleAttack?.cancel()
+  }
+
+  /** A body built ahead of its spawn and never yet updated takes the point it would have been built at. */
+  relocateUnspawned(x: number, z: number, y?: number): void {
+    this.group.position.set(x, y ?? getTerrainHeight(x, z), z)
+    this.previousPosition.copy(this.group.position)
+    this._pickWanderTarget()
   }
 
   /** `y` keeps a mount on a raised floor (e.g. inside a hall); omitted, it stands on the terrain. */
   restoreForTown(x: number, z: number, yaw: number, y?: number): void {
     this.riderNpc = null
     this.riderFaction = null
+    this.riderPreventsVisualSleep = false
     this.currentHp = this.maxHp
     this.armor.reset()
     this.state = MountState.IDLE
@@ -555,6 +669,8 @@ export class Mount {
     this.horseVisual?.setLocomotion(0)
     this.proceduralVisual?.setLocomotion(0)
     this.eagleCorpseFall.clear()
+    this.groundCorpseFall.clear()
+    this.corpseSupport.reset()
     this.knockdownContext = undefined
     this.eagleAttack?.cancel()
     this.flight?.restore({ phase: 'grounded', yaw, pitch: 0, bank: 0, speed: 0, velocity: { x: 0, y: 0, z: 0 } })
@@ -580,11 +696,14 @@ export class Mount {
       this.riderFaction = null
       this.horseVisual?.playDeath()
       this.proceduralVisual?.playOnce('death')
+      this.syncGroundVisualSleep?.()
+      this.saddleLocalDirty = true
       this.eagleAttack?.cancel()
       for (const cb of this.onDeathCallbacks) cb(this)
     } else {
       this.horseVisual?.playOnce('hit')
       this.proceduralVisual?.playOnce('hit')
+      this.saddleLocalDirty = true
     }
     return true
   }
@@ -626,6 +745,7 @@ export class Mount {
   }
 
   beginControlledFrame(): void {
+    this.obstacleRecoveryThisFrame = false
     this.previousPosition.copy(this.group.position)
     this.movementSpeed = 0
   }
@@ -637,6 +757,15 @@ export class Mount {
     }
     if (this.dead || direction.lengthSq() === 0) return
     this.group.position.addScaledVector(direction, speed * dt)
+  }
+
+  /** Recovery is a placement. It does not create an impact sweep or locomotion. */
+  applyObstacleRecovery(collision: ObstacleCollisionResult): void {
+    this.velY = collision.velocityY
+    this.onGround = collision.onGround
+    this.previousPosition.copy(this.group.position)
+    this.movementSpeed = 0
+    this.obstacleRecoveryThisFrame = true
   }
 
   finishControlledFrame(
@@ -662,19 +791,19 @@ export class Mount {
       return
     }
     if (import.meta.env.DEV && collector) { var _tPhysics = performance.now() }
+    clampToPlayableWorld(this.group.position, this.playableWorldBound)
     const settled = settleMountOnTerrain(this.group.position, this.velY, dt)
     this.velY = settled.velocityY
     this.onGround = settled.onGround
     if (import.meta.env.DEV && collector) { collector.endPhase('mountPhysics', _tPhysics!) }
 
     if (import.meta.env.DEV && collector) { var _tObstacle = performance.now() }
-    const collision = collideMountBody(this.group.position, this.previousPosition, { velocityY: this.velY, onGround: this.onGround }, obstacles)
+    const collision = finishMountGroundMotion(this.group.position, this.previousPosition, settled, dt, obstacles, this.playableWorldBound)
     this.velY = collision.velocityY
     this.onGround = collision.onGround
+    this.movementSpeed = collision.movementSpeed
+    if (collision.recovered) this.obstacleRecoveryThisFrame = true
     if (import.meta.env.DEV && collector) { collector.endPhase('mountObstacleCollision', _tObstacle!) }
-
-    clampToPlayableWorld(this.group.position, this.playableWorldBound)
-    this.movementSpeed = this.previousPosition.distanceTo(this.group.position) / Math.max(dt, 0.0001)
     if (this.proceduralVisual) {
       // Terrain following can briefly leave the ground on slopes without a jump.
       if (this.pendingJumpLanding && this.onGround) {
@@ -691,14 +820,16 @@ export class Mount {
       if (this.onGround) this.pendingJumpLanding = false
       if (import.meta.env.DEV && collector) { var _tHorseAnimation = performance.now() }
       this.horseVisual.setLocomotion(this.movementSpeed)
-      this.horseVisual.update(dt, this.cameraDistance)
+      if (this.horseVisual.update(dt, this.cameraDistance, this.inFrustum)) this.saddleLocalDirty = true
       if (import.meta.env.DEV && collector) { collector.endPhase('mountHorseAnimation', _tHorseAnimation!) }
     }
   }
 
   private updateProceduralVisual(dt: number): void {
     const quadruped = this.catVisual ?? this.snowLeopardVisual
-    if (quadruped) quadruped.update(dt, this.cameraDistance)
+    if (quadruped) {
+      if (quadruped.update(dt, this.cameraDistance, this.inFrustum)) this.saddleLocalDirty = true
+    }
     else this.corgiVisual?.update(dt)
   }
 
@@ -725,8 +856,14 @@ export class Mount {
     if (this.disposed) return
     this.collisionObstacles = obstacles
     if (this.state === MountState.DEAD) {
+      this.corpseSupport.check(this.group.position, obstacles, this.flight ? this.eagleCorpseFall : this.groundCorpseFall)
+      if (this.groundCorpseFall.active) this.groundCorpseFall.update(this.group.position, dt, obstacles, this.playableWorldBound)
+      if (this.deathPresentationComplete) {
+        // A settled corpse is frozen in its last pose; it only vanishes once the scene stops retaining corpses.
+        if (this.group.visible && !corpsesRetained()) hideMountCorpse(this)
+        return
+      }
       if (this.eagleVisual) {
-        if (this.deathPresentationComplete) return
         this.eagleVisual.update(dt, { flying: false, sprinting: false, attackWeight: 0, dead: true })
         if (this.eagleCorpseFall.active) {
           if (this.eagleCorpseFall.update(this.group.position, dt, obstacles, this.playableWorldBound) !== null && this.flight) {
@@ -743,11 +880,15 @@ export class Mount {
       else this.group.rotation.z = THREE.MathUtils.lerp(this.group.rotation.z, Math.PI / 2, dt * 8)
       this.deathTimer -= dt
       if (this.deathTimer <= 0) {
-        this.group.visible = false
-        // Three.js traverses invisible children for scene matrix updates too.
-        // The Mount remains in its owner's roster for settlement/checkpoints;
-        // only the completed, hidden visual subtree sleeps outside the scene.
-        this.eagleVisual?.root.removeFromParent()
+        if (!corpsesRetained()) hideMountCorpse(this)
+        else {
+          // Finish the clamped death clip so the retained corpse freezes fully fallen, whatever cadence it ran at.
+          if (this.horseVisual) this.horseVisual.update(CORPSE_SETTLE_SECONDS, 0, true)
+          else if (this.catVisual ?? this.snowLeopardVisual) (this.catVisual ?? this.snowLeopardVisual)!.update(CORPSE_SETTLE_SECONDS, 0, true)
+          else if (this.corgiVisual) this.corgiVisual.update(CORPSE_SETTLE_SECONDS)
+          else if (!this.eagleVisual) this.group.rotation.z = Math.PI / 2
+          this.saddleLocalDirty = true
+        }
       }
       return
     }

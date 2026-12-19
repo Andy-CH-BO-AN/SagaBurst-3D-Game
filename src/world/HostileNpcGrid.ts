@@ -1,4 +1,4 @@
-import { Faction } from '../combat/CombatFaction'
+import { combatAttitudeTowardPlayer, Faction } from '../combat/CombatFaction'
 import type { SpatialEntity, SpatialGrid } from './SpatialGrid'
 
 export interface FactionGridEntry extends SpatialEntity {
@@ -7,9 +7,9 @@ export interface FactionGridEntry extends SpatialEntity {
   hostileToPlayer?: boolean
 }
 
-/** Actors the Player fights: enemies, bandits and Town residents turned hostile; allies and peaceful Town stay excluded. */
+/** Actors the Player fights: enemies, bandits, Town residents turned hostile and duel opponents; allies and peaceful Town stay excluded. */
 export function isPlayerHostileNpc(npc: Pick<FactionGridEntry, 'faction' | 'hostileToPlayer'>): boolean {
-  return npc.faction === Faction.ENEMY || npc.faction === Faction.BANDIT || (npc.faction === Faction.TOWN && npc.hostileToPlayer === true)
+  return combatAttitudeTowardPlayer(npc.faction, npc.hostileToPlayer === true) === 'hostile'
 }
 
 /**
@@ -44,5 +44,6 @@ export function selectHostileNpcGrid<T extends FactionGridEntry>(
   playerHostileGrid: SpatialGrid<T>,
   factionGrids: Readonly<Record<Faction, SpatialGrid<T>>>,
 ): SpatialGrid<T> {
+  // combat-faction: broad-phase only; every candidate is still filtered by combatAllegiancesHostile.
   return actorFaction === Faction.PLAYER ? playerHostileGrid : factionGrids[Faction.PLAYER]
 }

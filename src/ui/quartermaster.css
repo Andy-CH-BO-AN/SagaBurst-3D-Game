@@ -1,0 +1,264 @@
+/* ── Quartermaster's Ledger: town service panels (shops, HR) and the Tab bag ──
+ * Builds on the career HUD tokens (career-hud.css). One loud element only: the wax tier seal.
+ * Everything else is iron, brass hairlines and vellum text so the seals carry the hierarchy. */
+:root {
+  --qm-iron: #15181b;
+  --qm-iron-raised: #1c2024;
+  --qm-iron-deep: #0d0f11;
+  --qm-hairline: rgba(255, 255, 255, 0.07);
+  --qm-brass: var(--sb-brass, #d9b56c);
+  --qm-brass-dim: rgba(217, 181, 108, 0.3);
+  --qm-vellum: var(--sb-parchment, #f5ecd8);
+  --qm-ash: var(--sb-ash, #b8ab95);
+  --qm-seal: #8f2f21;
+  --qm-seal-hi: #b2422d;
+  --qm-patina: var(--sb-patina, #78d49c);
+  --qm-font-display: var(--sb-font-display, 'Songti TC', 'Noto Serif TC', Georgia, serif);
+  --qm-font-ui: var(--sb-font-ui, system-ui, sans-serif);
+  --qm-font-num: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+}
+[data-tier="1"] { --tier: #a0a0a0; }
+[data-tier="2"] { --tier: #3498db; }
+[data-tier="3"] { --tier: #f1c40f; }
+[data-tier="4"] { --tier: #b27aff; }
+[data-tier="5"] { --tier: #ff823d; }
+
+/* Wax tier seal: an uneven disc pressed in the tier colour. */
+.tier-seal {
+  flex: none;
+  display: inline-grid; place-items: center;
+  width: 30px; height: 30px;
+  border-radius: 47% 53% 50% 50% / 53% 47% 52% 48%;
+  background: radial-gradient(circle at 34% 28%, color-mix(in srgb, var(--tier, #a0a0a0) 55%, #fff) 0, var(--tier, #a0a0a0) 42%, color-mix(in srgb, var(--tier, #a0a0a0) 50%, #000) 100%);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45), inset 0 -2px 3px rgba(0, 0, 0, 0.35), inset 0 0 0 3px color-mix(in srgb, var(--tier, #a0a0a0) 70%, #000), 0 3px 8px rgba(0, 0, 0, 0.55);
+  color: rgba(20, 12, 4, 0.85);
+  font: 700 11px/1 var(--qm-font-display);
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
+  user-select: none;
+}
+
+/* ── Town panel shell ── */
+.town-panel {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: min(760px, calc(100vw - 48px)); max-height: 86vh; overflow: auto; box-sizing: border-box; z-index: 1000;
+  padding: 28px 32px 26px;
+  color: var(--qm-vellum);
+  background: linear-gradient(180deg, var(--qm-iron-raised) 0, var(--qm-iron) 180px);
+  border: 1px solid var(--qm-brass-dim);
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 5px var(--qm-iron), inset 0 0 0 6px rgba(217, 181, 108, 0.12), 0 30px 90px rgba(0, 0, 0, 0.75);
+  font: 15px/1.65 var(--qm-font-ui);
+  scrollbar-width: thin; scrollbar-color: var(--qm-brass-dim) transparent;
+}
+.town-eyebrow { display: block; font: 600 10.5px/1.5 var(--qm-font-ui); letter-spacing: 0.28em; color: var(--qm-brass); opacity: 0.8; }
+.town-panel h2 {
+  margin: 4px 0 14px; padding-bottom: 12px; padding-right: 120px;
+  font: 700 27px/1.25 var(--qm-font-display); letter-spacing: 0.06em; color: var(--qm-vellum);
+  border-bottom: 1px solid var(--qm-brass-dim);
+}
+.town-panel p { margin: 12px 0; white-space: pre-line; }
+/* The NPC's line reads as speech, set apart from the ledger below it. */
+.town-panel > h2 + p:not(:empty) { margin: 0 0 16px; padding: 2px 0 2px 14px; border-left: 2px solid var(--qm-brass-dim); color: #ddd2ba; }
+.town-panel > h2 + p:empty { display: none; }
+
+/* ── Buttons ── */
+.town-button {
+  margin: 8px 8px 0 0; padding: 8px 15px;
+  color: var(--qm-vellum); background: #262a2e;
+  border: 1px solid rgba(217, 181, 108, 0.28); border-radius: 3px;
+  font: 600 14px/1.3 var(--qm-font-ui); cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s;
+}
+.town-button:hover:not(:disabled) { background: #30353a; border-color: var(--qm-brass); }
+.town-button:focus-visible, .town-purchase-select:focus-visible { outline: 2px solid var(--qm-brass); outline-offset: 2px; }
+.town-button:disabled { opacity: 0.45; cursor: default; }
+.town-button-primary { color: #fff1e4; background: linear-gradient(180deg, var(--qm-seal-hi), var(--qm-seal)); border-color: rgba(255, 170, 140, 0.35); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16); }
+.town-button-primary:hover:not(:disabled) { background: linear-gradient(180deg, #c24d36, #9c3424); border-color: #f0b08f; }
+.town-button-primary:disabled { opacity: 1; color: var(--qm-ash); background: #24272a; border-color: var(--qm-hairline); box-shadow: none; }
+.town-close { position: absolute; top: 22px; right: 26px; margin: 0; padding: 5px 11px; font-size: 12px; font-weight: 500; color: var(--qm-ash); background: transparent; border-color: var(--qm-hairline); }
+.town-close:hover:not(:disabled) { color: var(--qm-vellum); background: #ffffff08; }
+@media (prefers-reduced-motion: reduce) { .town-button { transition: none; } }
+
+/* ── Purse / summary strip ── */
+.town-summary {
+  margin: 12px 0; padding: 10px 14px;
+  background: var(--qm-iron-deep); border: 1px solid var(--qm-hairline); border-left: 3px solid var(--qm-brass);
+  color: var(--qm-ash); font-size: 13px; font-variant-numeric: tabular-nums;
+}
+
+/* ── Ledger tabs: an underline marks the open page ── */
+.town-shop-tabs, .town-mission-tabs { display: flex; gap: 2px; margin-top: 14px; border-bottom: 1px solid var(--qm-hairline); }
+.town-mission-tabs { margin: 12px 0 18px; position: sticky; top: -28px; z-index: 1; background: var(--qm-iron); padding-top: 8px; }
+.town-shop-tabs .town-button, .town-mission-tabs .town-button {
+  flex: 1; margin: 0 0 -1px; padding: 10px 6px; background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+  color: var(--qm-ash); font-size: 14px; letter-spacing: 0.06em;
+}
+.town-shop-tabs .town-button:hover:not(:disabled), .town-mission-tabs .town-button:hover:not(:disabled) { background: #ffffff06; color: var(--qm-vellum); border-color: transparent; border-bottom-color: var(--qm-brass-dim); }
+.town-shop-tabs .town-button:disabled, .town-shop-tabs [aria-pressed="true"],
+.town-mission-tabs [aria-pressed="true"], .town-mission-tabs [aria-selected="true"] { opacity: 1; color: var(--qm-brass); border-bottom-color: var(--qm-brass); background: transparent; }
+.town-shop-categories { margin-top: 10px; border-bottom: 0; gap: 6px; }
+.town-shop-categories[hidden] { display: none; }
+.town-shop-categories .town-button { flex: 0 1 auto; margin: 0; padding: 5px 14px; border: 1px solid var(--qm-hairline); border-radius: 999px; font-size: 13px; letter-spacing: 0.02em; }
+.town-shop-categories [aria-pressed="true"] { color: #1b140a; background: var(--qm-brass); border-color: var(--qm-brass); }
+.town-shop-categories .town-button:hover:not(:disabled) { border-bottom-color: var(--qm-brass-dim); }
+
+/* ── Product cards ── */
+.town-products { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 10px; margin-top: 16px; }
+.town-products > h3 {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; margin: 14px 0 0;
+  font: 600 12px/1.4 var(--qm-font-ui); letter-spacing: 0.22em; color: var(--qm-ash);
+}
+.town-products > h3::after { content: ''; flex: 1; height: 1px; background: var(--qm-hairline); }
+.town-purchase-products > h3::before { content: none; }
+.town-products > p { grid-column: 1 / -1; color: var(--qm-ash); }
+.town-product {
+  position: relative; display: flex; flex-direction: column; align-items: stretch;
+  padding: 14px 14px 12px; background: var(--qm-iron-raised);
+  border: 1px solid var(--qm-hairline); border-top: 2px solid color-mix(in srgb, var(--tier, #a0a0a0) 65%, transparent); border-radius: 3px;
+}
+.town-product > .tier-seal { position: absolute; top: 10px; right: 10px; }
+.town-product > strong { padding-right: 40px; font-size: 15px; line-height: 1.35; color: var(--qm-vellum); }
+.town-product small { margin-top: 6px; color: var(--qm-ash); font-size: 12.5px; line-height: 1.6; }
+.town-product > .town-button { margin: 10px 0 0; }
+.town-product > .town-mission-hook { margin: 8px 0 0; color: var(--qm-vellum); font-size: 13.5px; line-height: 1.65; }
+.town-product > .town-mission-facts { color: var(--qm-brass); }
+.town-mission-intel { margin-top: 6px; }
+.town-mission-intel > summary { cursor: pointer; color: var(--qm-ash); font-size: 12px; letter-spacing: 0.08em; }
+.town-mission-intel > summary:hover { color: var(--qm-vellum); }
+.town-purchase-quantity { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--qm-ash); }
+.town-purchase-total { font-family: var(--qm-font-num); font-size: 12px !important; color: var(--qm-vellum) !important; }
+.town-purchase-select {
+  box-sizing: border-box; max-width: 100%; padding: 5px 10px;
+  color: var(--qm-vellum); background: var(--qm-iron-deep); border: 1px solid rgba(217, 181, 108, 0.28); border-radius: 3px; font: inherit;
+}
+.town-purchase-select:disabled { opacity: 0.45; cursor: default; }
+
+/* ── Batch sale / release ── */
+.town-sale { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 14px; padding: 12px 14px; background: var(--qm-iron-deep); border: 1px dashed var(--qm-brass-dim); border-radius: 3px; }
+.town-sale label { flex: 1 1 260px; display: block; font-size: 12px; letter-spacing: 0.08em; color: var(--qm-ash); }
+.town-sale .town-button { margin: 0; }
+.town-sale-select { display: block; width: 100%; max-width: 100%; margin: 4px 0 0; text-align: left; }
+
+/* ── HR recruitment desk ── */
+.town-recruit {
+  grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 4px 22px;
+  padding: 16px 18px; background: var(--qm-iron-raised); border: 1px solid var(--qm-hairline); border-top: 2px solid var(--qm-brass-dim); border-radius: 3px;
+}
+.town-recruit-form { display: grid; gap: 10px; align-content: start; }
+.town-field { display: grid; gap: 4px; font-size: 12px; letter-spacing: 0.1em; color: var(--qm-ash); }
+.town-field[hidden] { display: none; }
+.town-field .town-purchase-select { width: 100%; padding: 7px 10px; font-size: 14px; letter-spacing: 0; }
+.town-recruit-sheet { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; padding: 4px 0 4px 18px; border-left: 1px solid var(--qm-hairline); font-size: 13px; align-content: start; }
+.town-recruit-sheet dt { color: var(--qm-ash); letter-spacing: 0.08em; }
+.town-recruit-sheet dd { margin: 0; color: var(--qm-vellum); }
+.town-recruit-reason { grid-column: 1 / -1; margin: 10px 0 0 !important; color: var(--sb-ember, #f0806e); font-size: 13px; }
+.town-recruit-footer { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--qm-hairline); }
+.town-recruit-total { margin: 0 !important; font-family: var(--qm-font-num); font-size: 13px; color: var(--qm-vellum); }
+.town-recruit-footer .town-button { margin: 0; min-width: 132px; }
+@media (max-width: 640px) {
+  .town-panel { padding: 22px 18px; }
+  .town-panel h2 { font-size: 22px; padding-right: 0; }
+  .town-close { position: static; margin: 0 0 8px; }
+  .town-recruit { grid-template-columns: minmax(0, 1fr); }
+  .town-recruit-sheet { padding-left: 0; border-left: 0; margin-top: 10px; }
+}
+
+/* ── Tab bag (#character-modal) ── */
+#character-modal {
+  background: linear-gradient(180deg, rgba(28, 32, 36, 0.97) 0, rgba(21, 24, 27, 0.97) 200px);
+  border: 1px solid var(--qm-brass-dim); border-radius: 4px;
+  box-shadow: inset 0 0 0 5px rgba(21, 24, 27, 0.97), inset 0 0 0 6px rgba(217, 181, 108, 0.12), 0 30px 90px rgba(0, 0, 0, 0.75);
+  color: var(--qm-vellum); font-family: var(--qm-font-ui);
+}
+#character-modal h2 { margin-bottom: 6px; padding-bottom: 10px; font: 700 22px/1.3 var(--qm-font-display); letter-spacing: 0.12em; color: var(--qm-vellum); border-bottom: 1px solid var(--qm-brass-dim); }
+#character-modal .equipment-tabs { gap: 2px; margin-bottom: 16px; border-bottom: 1px solid var(--qm-hairline); }
+#character-modal .equipment-tabs > .equipment-tab { margin-bottom: -1px; padding: 11px 8px; background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--qm-ash); letter-spacing: 0.08em; }
+#character-modal .equipment-tabs > .equipment-tab:hover:not(:disabled) { color: var(--qm-vellum); background: #ffffff06; }
+#character-modal .equipment-tabs > .equipment-tab:focus-visible { outline: 1px solid var(--qm-brass-dim); outline-offset: -4px; }
+#character-modal .equipment-tabs > .equipment-tab[aria-selected="true"] { color: var(--qm-brass); border-bottom-color: var(--qm-brass); background: transparent; }
+#character-modal .modal-section-title { font: 600 11px/1.5 var(--qm-font-ui); letter-spacing: 0.2em; color: var(--qm-ash); }
+#character-modal .equipment-panel { scrollbar-width: thin; scrollbar-color: var(--qm-brass-dim) transparent; }
+
+/* What I'm wearing: four slots set in brass brackets. */
+#character-modal .loadout-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; padding: 0; background: var(--qm-iron-deep); border: 1px solid var(--qm-brass-dim); border-radius: 3px; }
+#character-modal .loadout-slot { padding: 10px 14px; border-right: 1px solid var(--qm-hairline); }
+#character-modal .loadout-slot:nth-child(4) { border-right: 0; }
+#character-modal .loadout-slot small { font-size: 10.5px; letter-spacing: 0.24em; color: var(--qm-ash); }
+#character-modal .loadout-slot strong { display: block; margin-top: 2px; font-size: 14px; color: var(--qm-vellum); }
+#character-modal .loadout-status { padding: 0 14px; min-height: 0; color: var(--qm-patina); }
+#character-modal .loadout-status:not(:empty) { padding: 8px 14px; border-top: 1px solid var(--qm-hairline); }
+
+#character-modal .inventory-categories { gap: 6px; margin-top: 6px; }
+#character-modal .inventory-categories .equipment-tab { flex: 0 1 auto; padding: 5px 14px; background: transparent; border: 1px solid var(--qm-hairline); border-radius: 999px; color: var(--qm-ash); font-size: 13px; }
+#character-modal .inventory-categories .equipment-tab:hover { color: var(--qm-vellum); border-color: var(--qm-brass-dim); }
+#character-modal .inventory-categories [aria-pressed="true"] { color: #1b140a; background: var(--qm-brass); border-color: var(--qm-brass); }
+#character-modal .inventory-tier { margin: 14px 0 2px; font: 600 12px/1.4 var(--qm-font-ui); letter-spacing: 0.22em; color: var(--qm-ash); }
+#character-modal .inventory-tier::before { content: none; }
+#character-modal .inventory-tier::after { background: var(--qm-hairline); }
+
+#character-modal .inventory-card {
+  position: relative; display: flex; flex-direction: column;
+  padding: 12px 12px 10px; background: var(--qm-iron-raised);
+  border: 1px solid var(--qm-hairline); border-top: 2px solid color-mix(in srgb, var(--tier, #a0a0a0) 65%, transparent); border-radius: 3px;
+}
+#character-modal .inventory-card.equipped { border-color: var(--qm-brass-dim); border-top-color: var(--tier, #a0a0a0); box-shadow: inset 0 0 0 1px rgba(217, 181, 108, 0.28), 0 0 18px rgba(217, 181, 108, 0.08); }
+#character-modal .inv-item-header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 8px; }
+#character-modal .inv-item-header .tier-seal { order: 2; margin-left: auto; }
+#character-modal .inv-item-name { flex: 1 1 0; min-width: 0; font-size: 14px; line-height: 1.35; color: var(--qm-vellum); }
+#character-modal .inv-item-qty { order: 1; padding: 1px 7px; border: 1px solid var(--qm-brass-dim); border-radius: 999px; font: 600 11px/1.4 var(--qm-font-num); color: var(--qm-brass); }
+#character-modal .inv-item-tier { order: 3; flex-basis: 100%; margin: 0; font-size: 11px; letter-spacing: 0.04em; color: color-mix(in srgb, var(--tier, #a0a0a0) 75%, var(--qm-ash)); }
+#character-modal .inv-item-stats { color: #ddd2ba; }
+#character-modal .inv-item-desc { color: var(--qm-ash); }
+#character-modal .inv-item-details summary { color: var(--qm-ash); }
+#character-modal .btn-equip { margin: 8px 6px 0 0; padding: 5px 12px; background: #262a2e; border: 1px solid rgba(217, 181, 108, 0.28); border-radius: 3px; color: var(--qm-vellum); font-weight: 600; }
+#character-modal .btn-equip:hover:not(:disabled) { border-color: var(--qm-brass); background: #30353a; }
+#character-modal .inventory-card > .btn-equip:first-of-type { align-self: flex-start; }
+#character-modal .btn-equip.is-active { color: var(--qm-brass); background: transparent; border-color: var(--qm-brass-dim); }
+
+/* Squad roster: each soldier is a muster card, slots as a compact two-column form. */
+#character-modal .squad-card { padding-top: 10px; border-left: 3px solid color-mix(in srgb, var(--tier, #a0a0a0) 70%, transparent); border-top-width: 1px; border-top-color: var(--qm-hairline); }
+#character-modal .squad-card > strong { margin-bottom: 6px; font-size: 13.5px; line-height: 1.4; color: var(--qm-vellum); }
+#character-modal .squad-equipment-slot { display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: center; gap: 8px; margin: 3px 0; font-size: 12px; color: var(--qm-ash); }
+#character-modal .squad-equipment-slot select,
+#character-modal .squad-equipment-slot > span {
+  width: 100%; margin: 0; padding: 5px 8px; font: 500 12px/1.3 var(--qm-font-ui);
+  color: var(--qm-vellum); background: var(--qm-iron-deep); border: 1px solid var(--qm-hairline); border-radius: 3px; text-align: left;
+}
+#character-modal .squad-equipment-slot select:hover:not(:disabled) { border-color: var(--qm-brass-dim); }
+#character-modal .squad-equipment-slot select:disabled { opacity: 0.55; }
+#character-modal .squad-equipment-summary { color: var(--qm-ash); }
+/* A member's skill levels open in place under the name; cards no longer stretch to a neighbour's height. */
+#character-modal #squad-list { align-items: start; }
+#character-modal .squad-skill-all { grid-column: 1 / -1; justify-self: start; margin: 0 0 10px; }
+#character-modal .squad-skill-toggle {
+  width: 100%; margin: 0 0 6px; padding: 5px 8px; text-align: left; cursor: pointer;
+  font: 600 12px/1.4 var(--qm-font-ui); color: var(--qm-brass);
+  background: var(--qm-iron-deep); border: 1px solid var(--qm-hairline); border-radius: 3px;
+}
+#character-modal .squad-skill-toggle:hover { border-color: var(--qm-brass-dim); color: var(--qm-vellum); }
+#character-modal .squad-skill-toggle[aria-expanded="true"] { border-color: var(--qm-brass-dim); }
+#character-modal .squad-skill-list { margin: 0 0 8px; padding: 6px 8px; background: var(--qm-iron-deep); border: 1px solid var(--qm-hairline); border-radius: 3px; }
+#character-modal .squad-skill-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; padding: 4px 0; border-bottom: 1px solid var(--qm-hairline); }
+#character-modal .squad-skill-row:last-of-type { border-bottom: 0; }
+#character-modal .squad-skill-row .skill-xp-bar { grid-column: 1 / -1; width: 100%; height: 5px; }
+#character-modal .squad-skill-row .skill-detail { grid-column: 1 / -1; font-size: 11.5px; color: var(--qm-ash); }
+#character-modal .squad-skill-row[data-upgradeable] .skill-detail { color: var(--qm-patina); }
+#character-modal .squad-skill-name { font-size: 12.5px; color: var(--qm-vellum); }
+#character-modal .squad-skill-row .skill-level { font-size: 12.5px; }
+#character-modal .squad-skill-note { margin: 2px 0 4px; font-size: 11.5px; }
+#character-modal .squad-bulk-controls {
+  align-items: center; gap: 6px; margin: 4px 0 12px; padding: 10px 12px;
+  background: var(--qm-iron-deep); border: 1px solid var(--qm-hairline); border-left: 3px solid var(--qm-seal-hi); border-radius: 3px;
+}
+#character-modal .squad-bulk-caption { margin-right: 6px; font-size: 11px; letter-spacing: 0.2em; color: var(--qm-ash); }
+#character-modal .squad-bulk-controls .btn-equip { margin: 0; }
+#character-modal .town-equipment-tabs { gap: 6px; }
+#character-modal .town-equipment-tabs .equipment-tab { flex: 0 1 auto; padding: 5px 12px; background: transparent; border: 1px solid var(--qm-hairline); border-radius: 999px; color: var(--qm-ash); }
+#character-modal .town-equipment-tabs .equipment-tab[aria-selected="true"] { color: #1b140a; background: var(--qm-brass); border-color: var(--qm-brass); }
+#character-modal .skill-row { background: var(--qm-iron-raised); border-color: var(--qm-hairline); border-radius: 3px; }
+#character-modal .skill-level { color: var(--qm-brass); }
+@media (max-width: 600px) {
+  #character-modal .loadout-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #character-modal .loadout-slot:nth-child(2) { border-right: 0; }
+}

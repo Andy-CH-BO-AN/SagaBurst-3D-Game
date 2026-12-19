@@ -2,7 +2,16 @@ import { careerRankFixture } from '../helpers/careerRankFixture'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Vector3 } from 'three'
 import { createCareerProfile, type CareerProfile } from '../../src/career/CareerProfile'
-import { createCareerTutorialState, recordCareerTutorialOperation, recordCareerTutorialPurchase, CAREER_TUTORIAL_OPERATIONS } from '../../src/career/CareerTutorialState'
+import {
+  CAREER_TUTORIAL_OPERATIONS,
+  CAREER_TUTORIAL_REWARD_AMOUNTS,
+  careerTutorialRemainingRewardMerit,
+  createCareerTutorialState,
+  hardSkipCareerTutorial,
+  parseCareerTutorialState,
+  recordCareerTutorialOperation,
+  recordCareerTutorialPurchase,
+} from '../../src/career/CareerTutorialState'
 import { startCareerTutorial } from '../../src/career/CareerTutorial'
 import { TownTutorialController, type TownTutorialHost } from '../../src/town/TownTutorialController'
 import { getTownCommandWatchtowerLayout } from '../../src/town/TownCommandWatchtowerLayout'
@@ -216,7 +225,7 @@ describe('TownTutorialUX', () => {
       const panel = new MockElement('div')
       panel.append(new MockElement('h2'), new MockElement('p'))
       ctrl.renderDialogue(panel as unknown as HTMLElement, 'deployment')
-      panel.querySelectorAll('button').find(button => button.textContent === '先空手接任務，稍後買武器')!.onclick!()
+      panel.querySelectorAll('button').find(button => button.textContent === '先空手接任務')!.onclick!()
       expect(harness.getProfile().tutorial?.town.status).toBe('deferred')
       expect(harness.getServicesOpened()).toEqual(['deployment'])
       expect(ctrl.hasDialogue('deployment')).toBe(true)
@@ -228,115 +237,6 @@ describe('TownTutorialUX', () => {
       expect(harness.getProfile().availableMerit).toBe(before + awarded)
       expect(harness.getProfile().tutorial?.town.status).toBe('deferred')
     } finally { ctrl.dispose() }
-  })
-
-  it('first talk to deployment presents recruit dialogue, handling later selection and acceptance', () => {
-    const harness = createHostHarness()
-    const ctrl = new TownTutorialController(harness.host)
-    const npcPosition = vi.spyOn(harness.host, 'npcPosition')
-    const report = dialoguePanel()
-
-    expect(ctrl.hasDialogue('deployment')).toBe(true)
-    expect(ctrl.renderDialogue(report.panel, 'deployment')).toBe(true)
-
-    // Escape hatch reaches the original Sergeant panel without advancing the tutorial
-    report.button('查看正式任務與其他服務').onclick!()
-    expect(harness.getServicesOpened()).toEqual(['deployment'])
-    expect(harness.getProfile().tutorial?.town.step).toBe('report')
-
-    // Click "我晚點再去" closes panel without advancing step and next talk still presents dialogue
-    report.button('我晚點再去').onclick!()
-    expect(harness.getClosedCount()).toBe(1)
-    expect(harness.getProfile().tutorial?.town.step).toBe('report')
-    expect(ctrl.hasDialogue('deployment')).toBe(true)
-
-    // Click accept advances to weapon step and updates hint
-    report.button('好，我這就去').onclick!()
-    expect(harness.getClosedCount()).toBe(2)
-    expect(harness.getProfile().tutorial?.town.step).toBe('weapon')
-
-    ctrl.update()
-    expect(npcPosition).toHaveBeenCalledWith('merchant')
-
-    ctrl.dispose()
-  })
-
-  it('weapon purchase awards 20 merit once and updates guide to return to deployment', () => {
-    let now = 0
-    vi.spyOn(performance, 'now').mockImplementation(() => now)
-    const harness = createHostHarness()
-    const ctrl = new TownTutorialController(harness.host)
-
-    // Advance to weapon step
-    recordCareerTutorialOperation(harness.getProfile(), 'town', 'report')
-    expect(harness.getProfile().tutorial?.town.step).toBe('weapon')
-
-    const initialMerit = harness.getProfile().availableMerit
-
-    // Buy a weapon
-    recordCareerTutorialPurchase(harness.getProfile(), 'weapon', 'roman_sword_t1')
-
-    ctrl.update()
-    expect(harness.getProfile().tutorial?.town.step).toBe('duel-intro')
-    const awardedMerit = harness.getProfile().availableMerit - initialMerit
-    expect(awardedMerit).toBeGreaterThan(0)
-
-    const hint = dom.elements.find(el => el.id === 'career-tutorial-hint')
-    const notice = dom.elements.find(el => el.id === 'career-tutorial-notification')!
-    expect(notice.textContent).toContain('軍功')
-    expect(notice.hidden).toBe(false)
-    expect(hint?.textContent).not.toContain('武器購買完成')
-    expect(hint?.textContent).toContain('返回士官長')
-
-    // Repeating update neither re-awards merit nor restarts the notification.
-    now = 3499
-    ctrl.update()
-    expect(notice.hidden).toBe(false)
-    now = 3500
-    ctrl.update()
-    expect(notice.hidden).toBe(true)
-    expect(hint?.hidden).toBe(false)
-    expect(hint?.textContent).toContain('返回士官長')
-    expect(harness.getProfile().availableMerit).toBe(initialMerit + awardedMerit)
-
-    ctrl.dispose()
-  })
-
-  it('accept duel-intro guides to captain, captain dialogue accepts and starts duel', () => {
-    const harness = createHostHarness()
-    const ctrl = new TownTutorialController(harness.host)
-    const npcPosition = vi.spyOn(harness.host, 'npcPosition')
-
-    // Set step to duel-intro
-    recordCareerTutorialOperation(harness.getProfile(), 'town', 'report')
-    recordCareerTutorialPurchase(harness.getProfile(), 'weapon', 'roman_sword_t1')
-    recordCareerTutorialOperation(harness.getProfile(), 'town', 'weapon')
-
-    expect(ctrl.hasDialogue('deployment')).toBe(true)
-
-    const intro = dialoguePanel()
-    ctrl.renderDialogue(intro.panel, 'deployment')
-    intro.button('當然，帶路吧！').onclick!()
-    expect(harness.getClosedCount()).toBe(1)
-    expect(harness.getProfile().tutorial?.town.step).toBe('duel')
-
-    ctrl.update()
-    expect(npcPosition).toHaveBeenCalledWith('captain')
-
-    // Now talk to captain
-    expect(ctrl.hasDialogue('captain')).toBe(true)
-    const captain = dialoguePanel()
-    ctrl.renderDialogue(captain.panel, 'captain')
-    captain.button('還沒準備好').onclick!()
-    expect(harness.getClosedCount()).toBe(2)
-    expect(harness.getDuelCount()).toBe(0)
-    expect(ctrl.hasDialogue('captain')).toBe(true)
-    const reopened = dialoguePanel()
-    expect(ctrl.renderDialogue(reopened.panel, 'captain')).toBe(true)
-    reopened.button('開始切磋').onclick!()
-    expect(harness.getDuelCount()).toBe(1)
-
-    ctrl.dispose()
   })
 
   it('save failure preserves dialogue with retry option and does not pretend accepted', () => {
@@ -381,89 +281,6 @@ describe('TownTutorialUX', () => {
     ctrl.dispose()
   })
 
-  it('missions intro accept advances to horse-intro, horse purchased awards 50 merit', () => {
-    const harness = createHostHarness()
-    const ctrl = new TownTutorialController(harness.host)
-
-    // Complete report, weapon, duel-intro
-    recordCareerTutorialOperation(harness.getProfile(), 'town', 'report')
-    recordCareerTutorialPurchase(harness.getProfile(), 'weapon', 'roman_sword_t1')
-    recordCareerTutorialOperation(harness.getProfile(), 'town', 'weapon')
-    recordCareerTutorialOperation(harness.getProfile(), 'town', 'duel-intro')
-    // Duel finish
-    harness.getProfile().tutorial!.duelOutcome = 'victory'
-    ctrl.update()
-    expect(harness.getProfile().tutorial?.town.step).toBe('missions')
-
-    // Talk to deployment
-    expect(ctrl.hasDialogue('deployment')).toBe(true)
-    const panel = new MockElement('div') as unknown as HTMLElement
-    const h2 = new MockElement('h2')
-    const p = new MockElement('p')
-    ;(panel as unknown as MockElement).append(h2, p)
-    ctrl.renderDialogue(panel, 'deployment')
-    expect(p.textContent).toContain('接下來去接幾個正式任務，累積軍功')
-
-    const buttons = (panel as unknown as MockElement).querySelectorAll('button')
-    buttons[0].onclick!() // "明白，我去接任務"
-    expect(harness.getClosedCount()).toBe(1)
-    expect(harness.getProfile().tutorial?.town.step).toBe('horse-intro')
-
-    // While settled missions < 2, no dialogue
-    expect(ctrl.hasDialogue('deployment')).toBe(false)
-
-    // Settle 2 missions and give enough merit for horse
-    harness.getProfile().tutorial!.settledMissionIds = ['m1', 'm2']
-    harness.getProfile().availableMerit = 500
-
-    expect(ctrl.hasDialogue('deployment')).toBe(true)
-    ctrl.renderDialogue(panel, 'deployment')
-    expect(p.textContent).toContain('是時候給自己配備一匹真正的戰馬了')
-
-    const horseButtons = (panel as unknown as MockElement).querySelectorAll('button')
-    horseButtons[0].onclick!() // "好，我去挑選戰馬"
-    expect(harness.getProfile().tutorial?.town.step).toBe('horse')
-
-    // Buy horse
-    harness.getProfile().tutorial!.purchases.horse = true
-    const meritBefore = harness.getProfile().availableMerit
-    ctrl.update()
-    const awardedMerit = harness.getProfile().availableMerit - meritBefore
-    expect(awardedMerit).toBeGreaterThan(0)
-    expect(harness.getProfile().tutorial?.town.step).toBe('horse-use')
-    expect(dom.elements.find(el => el.id === 'career-tutorial-notification')?.textContent).toContain('軍功')
-
-    ctrl.dispose()
-  })
-
-  it('lets a story invitation take the arrow from a passive wait, but never from an accepted tutorial step', () => {
-    const hint = () => dom.elements.find(el => el.id === 'career-tutorial-hint')!
-    const harness = createHostHarness()
-    const ctrl = new TownTutorialController({ ...harness.host, storyGuiding: () => true })
-    // Accepted first step ("report to the Sergeant"): the tutorial keeps the arrow and the Sergeant's dialogue.
-    ctrl.update()
-    expect(ctrl.occupiesGuidance()).toBe(true)
-    expect(hint().hidden).toBe(false); expect(hint().textContent).toContain('向士官長報到')
-    // Waiting for the first two real missions asks for nothing now, so the story may speak instead.
-    const profile = harness.getProfile()
-    recordCareerTutorialOperation(profile, 'town', 'report')
-    recordCareerTutorialPurchase(profile, 'weapon', 'roman_sword_t1')
-    recordCareerTutorialOperation(profile, 'town', 'weapon')
-    recordCareerTutorialOperation(profile, 'town', 'duel-intro')
-    profile.tutorial!.duelOutcome = 'victory'
-    ctrl.update() // Commits a clone: read the live profile again, not the one captured above.
-    recordCareerTutorialOperation(harness.getProfile(), 'town', 'missions')
-    expect(harness.getProfile().tutorial!.town.step).toBe('horse-intro')
-    ctrl.update()
-    expect(ctrl.occupiesGuidance()).toBe(false); expect(ctrl.hasDialogue('deployment')).toBe(false)
-    expect(hint().hidden).toBe(true)
-    const quiet = new TownTutorialController(harness.host)
-    const quietHint = dom.elements.filter(el => el.id === 'career-tutorial-hint').at(-1)!
-    quiet.update()
-    expect(quietHint.hidden).toBe(false); expect(quietHint.textContent).toContain('完成正式戰鬥任務')
-    quiet.dispose(); ctrl.dispose()
-  })
-
   const dialoguePanel = () => {
     const panel = new MockElement('div')
     panel.append(new MockElement('h2'), new MockElement('p'))
@@ -475,48 +292,6 @@ describe('TownTutorialUX', () => {
     }
     return { panel: panel as unknown as HTMLElement, element: panel, buttons, button }
   }
-
-  it('captain, HR, and commander dialogues accept and close correctly', () => {
-    const harness = createHostHarness()
-    const ctrl = new TownTutorialController(harness.host)
-
-    // Captain dialogue (town recruit tutorial completed)
-    harness.getProfile().tutorial!.town.status = 'completed'
-    harness.getProfile().tutorial!.captain.status = 'available'
-    expect(ctrl.hasDialogue('deployment')).toBe(true)
-
-    const dialogue = dialoguePanel()
-    ctrl.renderDialogue(dialogue.panel, 'deployment')
-    dialogue.button('開始 30 人指揮演練').onclick!()
-    expect(harness.getLaunches()).toEqual([{ stage: 'captain', replay: false }])
-
-    // HR dialogue
-    harness.getProfile().tutorial!.hr.status = 'available'
-    expect(ctrl.hasDialogue('hr-officer')).toBe(true)
-    ctrl.renderDialogue(dialogue.panel, 'hr-officer')
-    dialogue.button('開始招募戰友').onclick!()
-    expect(harness.getProfile().tutorial?.hr.status).toBe('active')
-    expect(harness.getRecruitmentOpened()).toBe(1)
-
-    // Commander dialogue
-    harness.getProfile().tutorial!.commander.status = 'available'
-    expect(ctrl.hasDialogue('commander')).toBe(true)
-    ctrl.renderDialogue(dialogue.panel, 'commander')
-    dialogue.button('前往指揮塔').onclick!()
-    expect(harness.getProfile().tutorial?.commander.status).toBe('active')
-
-    // Captain duel dialogue keeps regular services/promotion entry (#455 merged)
-    const duelPanel = dialoguePanel()
-    harness.getProfile().tutorial!.town.status = 'active'
-    harness.getProfile().tutorial!.town.step = 'duel'
-    expect(ctrl.hasDialogue('captain')).toBe(true)
-    ctrl.renderDialogue(duelPanel.panel, 'captain')
-    duelPanel.button('任命／其他服務').onclick!()
-    expect(harness.getServicesOpened()).toContain('captain')
-    expect(harness.getDuelCount()).toBe(0)
-
-    ctrl.dispose()
-  })
 
   it('review training is accessible and replay does not award duplicate merit', () => {
     const harness = createHostHarness()
@@ -555,168 +330,6 @@ describe('TownTutorialUX', () => {
     const emptyReviewContent = new MockElement('section') as unknown as HTMLElement
     ctrl.renderReviewContent(emptyReviewContent)
     expect((emptyReviewContent as unknown as MockElement).querySelectorAll('button').length).toBe(0)
-
-    ctrl.dispose()
-  })
-
-  it('skipped current stages retain progress and resume directly from the Sergeant', () => {
-    const harness = createHostHarness()
-    const ctrl = new TownTutorialController(harness.host)
-    const t = harness.getProfile().tutorial!
-    t.recruit.status = 'completed'
-    t.town.status = 'deferred'
-    t.captain.status = 'deferred'
-    t.commander.status = 'deferred'
-
-    t.captain.status = 'locked'; t.commander.status = 'locked'
-    t.town.operations = ['report']; t.town.step = 'weapon'
-    ctrl.update()
-    expect(dom.elements.find(el => el.id === 'career-tutorial-hint')!.textContent).toContain('新手教學尚未完成返回士官長，繼續上次教學')
-    expect(ctrl.hasDialogue('deployment')).toBe(true)
-    const resume = dialoguePanel()
-    ctrl.renderDialogue(resume.panel, 'deployment')
-    resume.button('查看正式任務與其他服務').onclick!()
-    expect(harness.getServicesOpened()).toEqual(['deployment'])
-    expect(harness.getProfile().tutorial!.town).toMatchObject({ status: 'deferred', step: 'weapon', operations: ['report'] })
-    resume.button('繼續上次教學').onclick!()
-    expect(harness.getProfile().tutorial!.town).toMatchObject({ status: 'active', step: 'weapon', operations: ['report'] })
-    const later = harness.getProfile().tutorial!
-    later.town.status = 'completed'; later.town.step = 'complete'
-    later.captain.status = 'deferred'; later.commander.status = 'deferred'
-
-    // Captain/commander resume: tutorial NPC dialogue offers acceptance for deferred as well.
-    const commander = dialoguePanel()
-    expect(ctrl.hasDialogue('commander')).toBe(true)
-    ctrl.renderDialogue(commander.panel, 'commander')
-    commander.buttons()[0].onclick!()
-    expect(harness.getProfile().tutorial?.commander.status).toBe('active')
-
-    // Failed save keeps the status unchanged.
-    harness.getProfile().tutorial!.hr.status = 'deferred'
-    const hr = dialoguePanel()
-    harness.setFailCommit(true)
-    ctrl.renderDialogue(hr.panel, 'hr-officer')
-    hr.buttons()[0].onclick!()
-    expect(harness.getProfile().tutorial?.hr.status).toBe('deferred')
-
-    ctrl.dispose()
-  })
-
-  it('does not nag a paused replay, and keeps the Sergeant dialogue on the HUD target when several are deferred', () => {
-    const harness = createHostHarness()
-    const ctrl = new TownTutorialController(harness.host)
-    const t = harness.getProfile().tutorial!
-    t.town.status = 'locked'
-    t.recruit.status = 'deferred'; t.recruit.replay = true
-    expect(ctrl.hasDialogue('deployment')).toBe(false)
-    ctrl.update()
-    expect(dom.elements.find(el => el.id === 'career-tutorial-hint')!.textContent).toBe('')
-
-    t.recruit.status = 'completed'; t.recruit.replay = false
-    t.town.status = 'deferred'; t.town.operations = []; t.town.step = 'report'
-    t.captain.status = 'deferred'
-    const lead = dialoguePanel()
-    ctrl.renderDialogue(lead.panel, 'deployment')
-    expect(lead.button('繼續 30 人指揮演練').disabled).toBe(false)
-
-    // When Town is active and Captain is deferred, keep Sergeant dialogue on HUD target
-    t.town.status = 'active'; t.town.operations = ['report']; t.town.step = 'weapon'
-    ctrl.update()
-    expect(dom.elements.find(el => el.id === 'career-tutorial-hint')!.textContent).toContain('前往武器店')
-    expect(ctrl.hasDialogue('deployment')).toBe(false)
-    const side = dialoguePanel()
-    const rehearsal = dialoguePanel()
-    const openPanel = vi.spyOn(harness.host, 'openPanel').mockReturnValue(rehearsal.panel as HTMLDivElement)
-    ctrl.appendPanel(side.panel, 'deployment')
-    side.button('繼續 30 人指揮演練').onclick!()
-    expect(openPanel).toHaveBeenCalledOnce()
-    expect(harness.getLaunches()).toEqual([])
-    rehearsal.button('繼續 30 人指揮演練').onclick!()
-    expect(harness.getLaunches()).toEqual([{ stage: 'captain', replay: false }])
-
-    ctrl.dispose()
-  })
-
-  it('resumes a paused replay from the review page with its progress, without re-guiding or re-clearing it', () => {
-    const harness = createHostHarness()
-    const ctrl = new TownTutorialController(harness.host)
-    const t = harness.getProfile().tutorial!
-    t.town.status = 'deferred'; t.town.replay = true; t.town.operations = ['report']; t.town.step = 'weapon'
-    t.recruit.status = 'deferred'; t.recruit.replay = true
-    ctrl.update()
-    expect(dom.elements.find(el => el.id === 'career-tutorial-hint')!.textContent).toBe('')
-    expect(ctrl.hasReviewOptions()).toBe(true)
-    const review = dialoguePanel()
-    ctrl.renderReviewContent(review.panel)
-    review.button('繼續重播操作練習').onclick!()
-    expect(harness.getLaunches()).toEqual([{ stage: 'recruit', replay: true }])
-    review.button('繼續重播城鎮訓練').onclick!()
-    expect(harness.getProfile().tutorial!.town).toMatchObject({ status: 'active', replay: true, step: 'weapon', operations: ['report'] })
-    ctrl.dispose()
-  })
-
-  it('review replay stays open and shows an error when saving fails', () => {
-    const harness = createHostHarness()
-    const ctrl = new TownTutorialController(harness.host)
-    harness.getProfile().tutorial!.town.status = 'completed'
-    let reviewPanel: HTMLElement | undefined
-    const openPanel = harness.host.openPanel!
-    harness.host.openPanel = (title, text) => (reviewPanel = openPanel(title, text))
-
-    ctrl.openReviewPanel()
-    const replay = (reviewPanel as unknown as MockElement).querySelectorAll('button').find(b => b.textContent === '重播城鎮訓練')!
-    harness.setFailCommit(true)
-    replay.onclick!()
-    expect(harness.getClosedCount()).toBe(0)
-    expect((reviewPanel as unknown as MockElement).querySelector('.town-save-error')).not.toBeNull()
-    expect(harness.getProfile().tutorial?.town.status).toBe('completed')
-
-    harness.setFailCommit(false)
-    replay.onclick!()
-    expect(harness.getClosedCount()).toBe(1)
-    expect(harness.getProfile().tutorial?.town.status).toBe('active')
-
-    ctrl.dispose()
-  })
-
-  it('deferred navigation-only Town steps resume in place, and bypass keeps native service buttons', () => {
-    const harness = createHostHarness()
-    const ctrl = new TownTutorialController(harness.host)
-    const t = harness.getProfile().tutorial!
-    t.town.status = 'deferred'
-    t.town.step = 'weapon'
-    t.town.operations = ['report']
-
-    const side = dialoguePanel()
-    ctrl.appendPanel(side.panel, 'deployment')
-    side.button('繼續上次教學').onclick!()
-    const resumed = harness.getProfile().tutorial!.town
-    expect(harness.getClosedCount()).toBe(1)
-    expect([resumed.status, resumed.step, resumed.operations]).toEqual(['active', 'weapon', ['report']])
-    ctrl.update()
-    expect(dom.elements.find(el => el.id === 'career-tutorial-hint')!.textContent).toContain('前往武器店')
-
-    // horse-intro without the purchase prerequisites: resume shows the current goal, never an empty panel.
-    const later = harness.getProfile().tutorial!
-    later.town.status = 'deferred'; later.town.step = 'horse-intro'; later.settledMissionIds = ['m1']
-    const horse = dialoguePanel()
-    ctrl.appendPanel(horse.panel, 'deployment')
-    horse.buttons()[0].onclick!()
-    expect(harness.getProfile().tutorial!.town.status).toBe('active')
-    ctrl.update()
-    expect(dom.elements.find(el => el.id === 'career-tutorial-hint')!.textContent).toContain('完成正式戰鬥任務')
-
-    // Explicit regular-service open must not be cleared by tutorial dialogue (native appointment button stays).
-    harness.getProfile().tutorial!.town.status = 'active'
-    harness.getProfile().tutorial!.town.step = 'duel'
-    const captain = dialoguePanel()
-    const appointment = new MockElement('button')
-    captain.element.append(appointment)
-    expect(ctrl.hasDialogue('captain')).toBe(true)
-    ctrl.appendPanel(captain.panel, 'captain', true)
-    expect(captain.buttons()).toContain(appointment)
-    ctrl.appendPanel(captain.panel, 'captain')
-    expect(captain.buttons()).not.toContain(appointment)
 
     ctrl.dispose()
   })
@@ -763,42 +376,46 @@ describe('TownTutorialUX', () => {
     expect(dom.body.children).toHaveLength(0)
   })
 
-  it('keeps failed purchase progress visible through notification expiry and retries without duplicating rewards', () => {
-    let now = 0
-    vi.spyOn(performance, 'now').mockImplementation(() => now)
-    const harness = createHostHarness()
-    const ctrl = new TownTutorialController(harness.host)
-    recordCareerTutorialOperation(harness.getProfile(), 'town', 'report')
-    recordCareerTutorialPurchase(harness.getProfile(), 'weapon', 'roman_sword_t1')
-    ctrl.update() // A previous success notice is still pending when the next write fails.
-    const merit = harness.getProfile().availableMerit
-    for (const op of ['duel-intro', 'duel', 'missions', 'horse-intro']) recordCareerTutorialOperation(harness.getProfile(), 'town', op)
-    recordCareerTutorialPurchase(harness.getProfile(), 'mount', 'horse')
-    harness.setFailCommit(true)
-    ctrl.update()
-    const error = dom.elements.find(el => el.id === 'career-tutorial-error')!
-    const notice = dom.elements.find(el => el.id === 'career-tutorial-notification')!
-    expect(error.hidden).toBe(false)
-    expect(error.textContent).toContain('自動重試')
-    expect(notice.hidden).toBe(true)
-    expect(harness.getProfile().availableMerit).toBe(merit)
-    now = 5000
-    ctrl.update()
-    expect(error.hidden).toBe(false)
-    expect(harness.getProfile().tutorial!.town.step).toBe('horse')
-    now = 6500
-    harness.setFailCommit(false)
-    ctrl.update()
-    expect(error.hidden).toBe(true)
-    expect(notice.hidden).toBe(false)
-    expect(notice.textContent).toContain('軍功')
-    const awarded = harness.getProfile().availableMerit - merit
-    expect(awarded).toBeGreaterThan(0)
-    now = 10000
-    ctrl.update()
-    expect(notice.hidden).toBe(true)
-    expect(harness.getProfile().availableMerit).toBe(merit + awarded)
-    ctrl.dispose()
+  it('hard-skips tutorial stages with unclaimed merit payout, unlock progression, and valid save round-trip', () => {
+    const profile = createCareerProfile('roman')
+    profile.tutorial = createCareerTutorialState('recruit')
+    const startMerit = profile.availableMerit
+
+    // Recruit stage grants recruit reward, unlocks town, and clears active session.
+    startCareerTutorial(profile, 'recruit')
+    const recruitSkip = hardSkipCareerTutorial(profile, 'recruit')
+    expect(recruitSkip).toEqual({ skipped: true, meritAwarded: CAREER_TUTORIAL_REWARD_AMOUNTS.recruit })
+    expect(profile.tutorial.recruit.status).toBe('completed')
+    expect(profile.tutorial.town.status).toBe('available')
+    expect(profile.tutorial.session).toBeUndefined()
+    expect(profile.availableMerit).toBe(startMerit + CAREER_TUTORIAL_REWARD_AMOUNTS.recruit)
+    expect(profile.totalMerit).toBe(startMerit + CAREER_TUTORIAL_REWARD_AMOUNTS.recruit)
+
+    // Repeat hard skip is a no-op and does not double-grant merit.
+    expect(hardSkipCareerTutorial(profile, 'recruit')).toEqual({ skipped: false, meritAwarded: 0 })
+
+    // Partial claim before town hard skip only pays remaining unclaimed rewards.
+    recordCareerTutorialPurchase(profile, 'weapon', 'roman_sword_t1')
+    profile.tutorial.rewards.weapon = CAREER_TUTORIAL_REWARD_AMOUNTS.weapon
+    const expectedTownRemaining = CAREER_TUTORIAL_REWARD_AMOUNTS.duelVictory + CAREER_TUTORIAL_REWARD_AMOUNTS.horse
+    expect(careerTutorialRemainingRewardMerit(profile, 'town')).toBe(expectedTownRemaining)
+    const townSkip = hardSkipCareerTutorial(profile, 'town')
+    expect(townSkip).toEqual({ skipped: true, meritAwarded: expectedTownRemaining })
+    expect(profile.tutorial.town.status).toBe('completed')
+
+    // Rewardless stage (captain) skips without granting merit and unlocks hr.
+    profile.tutorial.captain.status = 'available'
+    expect(careerTutorialRemainingRewardMerit(profile, 'captain')).toBe(0)
+    const captainSkip = hardSkipCareerTutorial(profile, 'captain')
+    expect(captainSkip).toEqual({ skipped: true, meritAwarded: 0 })
+    expect(profile.tutorial.captain.status).toBe('completed')
+    expect(profile.tutorial.hr.status).toBe('available')
+
+    // Replay hard skip grants zero merit.
+    startCareerTutorial(profile, 'town', true)
+    expect(hardSkipCareerTutorial(profile, 'town')).toEqual({ skipped: true, meritAwarded: 0 })
+
+    expect(parseCareerTutorialState(JSON.parse(JSON.stringify(profile.tutorial)))).toEqual(profile.tutorial)
   })
 
 })

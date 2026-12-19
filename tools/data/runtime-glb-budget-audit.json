@@ -328,6 +328,12 @@
           "from": 9914,
           "to": 6000,
           "relativeError": 0.00324
+        },
+        {
+          "mesh": "Mesh_0",
+          "from": 6000,
+          "to": 2499,
+          "blenderDecimate": true
         }
       ],
       "textures": [
@@ -356,10 +362,10 @@
           "bytesAfter": 241971
         }
       ],
-      "afterSha256": "8b07501e85f9fc9f9d2565c0837a3b234678dd919f51dd98570c80491774bc0a",
-      "afterBytes": 2170976,
+      "afterSha256": "bc04a861daaf5ad2377c18a3b95cfa718ed914d6fc26f141b527721a3113e585",
+      "afterBytes": 1950864,
       "trianglesAfter": {
-        "Mesh_0": 6000
+        "Mesh_0": 2499
       },
       "textureMaxSize": 512
     },
@@ -920,7 +926,14 @@
       "trianglesBefore": {
         "output_unwrapped": 9375
       },
-      "lod": [],
+      "lod": [
+        {
+          "mesh": "output_unwrapped",
+          "from": 9375,
+          "to": 2499,
+          "blenderDecimate": true
+        }
+      ],
       "textures": [
         {
           "image": 0,
@@ -947,10 +960,10 @@
           "bytesAfter": 281574
         }
       ],
-      "afterSha256": "dedc6966f3bccd9e7a6a75e3e9f5c73aedc14509a3b5d42912c2f1b7af091b2b",
-      "afterBytes": 4343076,
+      "afterSha256": "c2ff2664dd0381aa8e6c43f120d31ce4a6a55626ea7b2f281778a3b7d3b4a930",
+      "afterBytes": 2822076,
       "trianglesAfter": {
-        "output_unwrapped": 9375
+        "output_unwrapped": 2499
       },
       "textureMaxSize": 512
     },
@@ -1033,6 +1046,12 @@
           "from": 10304,
           "to": 6000,
           "relativeError": 0.00395
+        },
+        {
+          "mesh": "char1.004",
+          "from": 6000,
+          "to": 2399,
+          "blenderDecimate": true
         }
       ],
       "textures": [
@@ -1053,10 +1072,10 @@
           "bytesAfter": 189083
         }
       ],
-      "afterSha256": "4511bad81db5a69f1527b6ff00004f0edf73878c002c9a444cbb6dc9229a769a",
-      "afterBytes": 1617256,
+      "afterSha256": "d290afbfd9125af2ceb667d4915c80c802c28cc18d67c5e0fa69ee815498abd3",
+      "afterBytes": 1444604,
       "trianglesAfter": {
-        "char1.004": 6000
+        "char1.004": 2399
       },
       "textureMaxSize": 512
     },
@@ -1139,6 +1158,12 @@
           "from": 9790,
           "to": 6000,
           "relativeError": 0.00218
+        },
+        {
+          "mesh": "char1.004",
+          "from": 6000,
+          "to": 2399,
+          "blenderDecimate": true
         }
       ],
       "textures": [
@@ -1159,10 +1184,10 @@
           "bytesAfter": 196936
         }
       ],
-      "afterSha256": "da2820107c4839062cdd6c681658868cad7bf574bee7b94ac33c3168dd6853d2",
-      "afterBytes": 1542468,
+      "afterSha256": "bfb8f4a9fab9c337838f33aa76b785486e7a36e709da9d7cb290c13da3311faf",
+      "afterBytes": 1451868,
       "trianglesAfter": {
-        "char1.004": 6000
+        "char1.004": 2399
       },
       "textureMaxSize": 512
     },
@@ -1501,7 +1526,14 @@
       "trianglesBefore": {
         "Mesh_0": 6000
       },
-      "lod": [],
+      "lod": [
+        {
+          "mesh": "Mesh_0",
+          "from": 6000,
+          "to": 2400,
+          "blenderDecimate": true
+        }
+      ],
       "textures": [
         {
           "image": 0,
@@ -1528,10 +1560,10 @@
           "bytesAfter": 202324
         }
       ],
-      "afterSha256": "009070324f94acdf555b682110a876b7e6e5a2bd785dbbeb80e1c5616781ffdd",
-      "afterBytes": 2166896,
+      "afterSha256": "819125f7b644be0ea1f437301473992448eb047f9476eea97c821427d5d4cf5a",
+      "afterBytes": 1808152,
       "trianglesAfter": {
-        "Mesh_0": 6000
+        "Mesh_0": 2400
       },
       "textureMaxSize": 512
     },
@@ -1608,7 +1640,14 @@
       "trianglesBefore": {
         "output_unwrapped": 6000
       },
-      "lod": [],
+      "lod": [
+        {
+          "mesh": "output_unwrapped",
+          "from": 6000,
+          "to": 2337,
+          "blenderDecimate": true
+        }
+      ],
       "textures": [
         {
           "image": 0,
@@ -1627,10 +1666,10 @@
           "bytesAfter": 235972
         }
       ],
-      "afterSha256": "966fafc69674078fdada0167f68366a6f48437e7aea243f866482a237219244f",
-      "afterBytes": 2319716,
+      "afterSha256": "96e21b80eba2d40698cdf643fcb2bfd2d358f2f0561c6717766aea8b288989b1",
+      "afterBytes": 1631176,
       "trianglesAfter": {
-        "output_unwrapped": 6000
+        "output_unwrapped": 2337
       },
       "textureMaxSize": 512
     },
@@ -1995,6 +2034,12 @@
           "from": 10882,
           "to": 8982,
           "relativeError": 0.00881
+        },
+        {
+          "mesh": "char1.004",
+          "from": 8982,
+          "to": 2500,
+          "blenderDecimate": true
         }
       ],
       "textures": [
@@ -2015,10 +2060,10 @@
           "bytesAfter": 161463
         }
       ],
-      "afterSha256": "8e6cd8b201eafca8935f960e935d2e5437b7b551005fceec9d755185fbeebbd7",
-      "afterBytes": 1610880,
+      "afterSha256": "94865c7be9539741b7c50cec1d5b2f45c99a8c76b913f48c80cba3c2238c4a44",
+      "afterBytes": 1237728,
       "trianglesAfter": {
-        "char1.004": 8982
+        "char1.004": 2500
       },
       "textureMaxSize": 512
     },
@@ -2101,6 +2146,12 @@
           "from": 8664,
           "to": 6428,
           "relativeError": 0.00931
+        },
+        {
+          "mesh": "char1.004",
+          "from": 6428,
+          "to": 2399,
+          "blenderDecimate": true
         }
       ],
       "textures": [
@@ -2121,10 +2172,10 @@
           "bytesAfter": 219113
         }
       ],
-      "afterSha256": "2a04f043ce7af02587b50dc4e75ac6ab64ba4ba94db7d191d4c661b01bdef3b3",
-      "afterBytes": 1459064,
+      "afterSha256": "6a8a8aa31b53d0c1956ca408f6f83ef41b6cfe20528c26277e439443b7fb0dcf",
+      "afterBytes": 1246268,
       "trianglesAfter": {
-        "char1.004": 6428
+        "char1.004": 2399
       },
       "textureMaxSize": 512
     },
@@ -2746,7 +2797,14 @@
       "trianglesBefore": {
         "undefined": 2789
       },
-      "lod": [],
+      "lod": [
+        {
+          "mesh": "0",
+          "from": 2789,
+          "to": 917,
+          "embeddedLod2": "tools/decimate-shield-lod2.mjs"
+        }
+      ],
       "textures": [
         {
           "image": 0,
@@ -2773,8 +2831,8 @@
           "bytesAfter": 982940
         }
       ],
-      "afterSha256": "80fb916bd78e9fa48ccb703a0203044af1bc7ca2b25ef98f04a84834a1b49f69",
-      "afterBytes": 2239316,
+      "afterSha256": "98bc8b288383dd2d08b7ae7556c0dd1f3535975ab1334d0fc96f126295ce0d55",
+      "afterBytes": 2245012,
       "trianglesAfter": {
         "undefined": 2789
       },
@@ -2787,7 +2845,14 @@
       "trianglesBefore": {
         "undefined": 2710
       },
-      "lod": [],
+      "lod": [
+        {
+          "mesh": "0",
+          "from": 2710,
+          "to": 1193,
+          "embeddedLod2": "tools/decimate-shield-lod2.mjs"
+        }
+      ],
       "textures": [
         {
           "image": 0,
@@ -2814,8 +2879,8 @@
           "bytesAfter": 974661
         }
       ],
-      "afterSha256": "b1e6613864672a7c4f2dc39a6180d8b1d7506fe5a5ef8648e6e0a89b1fb6b419",
-      "afterBytes": 2217960,
+      "afterSha256": "21adcdeae5f061a3b7ad32bf2b630d6b532f40dc07e2028ab896921b70f62274",
+      "afterBytes": 2225312,
       "trianglesAfter": {
         "undefined": 2710
       },
@@ -2828,7 +2893,14 @@
       "trianglesBefore": {
         "Mesh_0": 2894
       },
-      "lod": [],
+      "lod": [
+        {
+          "mesh": "Material_0",
+          "from": 2894,
+          "to": 1702,
+          "embeddedLod2": "tools/decimate-shield-lod2.mjs"
+        }
+      ],
       "textures": [
         {
           "image": 0,
@@ -2855,8 +2927,8 @@
           "bytesAfter": 856984
         }
       ],
-      "afterSha256": "7e79fddcdd2c34d65aa2604bfa35183e352a9ac4561c484e0fb0374303fcda84",
-      "afterBytes": 2450344,
+      "afterSha256": "313d840e9b8daf081d7350116c1e6b5d621c663a795177842b34618fbbfa338b",
+      "afterBytes": 2460748,
       "trianglesAfter": {
         "Mesh_0": 2894
       },
@@ -2869,7 +2941,14 @@
       "trianglesBefore": {
         "Mesh_0": 2866
       },
-      "lod": [],
+      "lod": [
+        {
+          "mesh": "Material_0",
+          "from": 2866,
+          "to": 1618,
+          "embeddedLod2": "tools/decimate-shield-lod2.mjs"
+        }
+      ],
       "textures": [
         {
           "image": 0,
@@ -2896,8 +2975,8 @@
           "bytesAfter": 720351
         }
       ],
-      "afterSha256": "de3a239b1088bbc90b3e4ca9df36c2359f99157bdc64335037e978dc5d7524d0",
-      "afterBytes": 2413828,
+      "afterSha256": "733c28107667d5f711f9f0b21bde1f99b3faa46c7567c6d7124176fb340e0af0",
+      "afterBytes": 2423728,
       "trianglesAfter": {
         "Mesh_0": 2866
       },
@@ -2910,7 +2989,14 @@
       "trianglesBefore": {
         "undefined": 2785
       },
-      "lod": [],
+      "lod": [
+        {
+          "mesh": "0",
+          "from": 2785,
+          "to": 950,
+          "embeddedLod2": "tools/decimate-shield-lod2.mjs"
+        }
+      ],
       "textures": [
         {
           "image": 0,
@@ -2937,8 +3023,8 @@
           "bytesAfter": 1086211
         }
       ],
-      "afterSha256": "ea235468e4c65b4e21ef1f6ade15ea12262ac547230cadf89683377aeadf42a5",
-      "afterBytes": 2347008,
+      "afterSha256": "55a1d6e36881e11d67e8c375d4e892355cd1ef147451da145df827fa2e7530d8",
+      "afterBytes": 2352900,
       "trianglesAfter": {
         "undefined": 2785
       },
@@ -2946,26 +3032,46 @@
     },
     {
       "file": "models/weapons/high-tier/bow.glb",
-      "beforeSha256": "e911c3cb1de196ee197927f9eea48856d4dc2cc79639a59f552c8abb4179f9bf",
-      "beforeBytes": 1221212,
+      "beforeSha256": "00d7f0c639a24e96fdf25ebc954ba195bd61e0d37dea4e20cb182071c804260e",
+      "beforeBytes": 3771624,
       "trianglesBefore": {
-        "bow_low_fixed_bow_mat_0": 1874
+        "Mesh_0": 927,
+        "bow-string-top": 46,
+        "bow-string-bottom": 56
       },
       "lod": [],
       "textures": [
         {
           "image": 0,
-          "role": "color",
-          "from": "1024x1024 image/png",
+          "role": "normal",
+          "from": "2048x2048 image/png",
           "to": "1024x1024 image/ktx2",
-          "bytesBefore": 1089820,
-          "bytesAfter": 238731
+          "bytesBefore": 1426461,
+          "bytesAfter": 410365
+        },
+        {
+          "image": 1,
+          "role": "color",
+          "from": "2048x2048 image/jpeg",
+          "to": "1024x1024 image/ktx2",
+          "bytesBefore": 1305076,
+          "bytesAfter": 146293
+        },
+        {
+          "image": 2,
+          "role": "linear",
+          "from": "2048x2048 image/png",
+          "to": "1024x1024 image/ktx2",
+          "bytesBefore": 970879,
+          "bytesAfter": 375793
         }
       ],
-      "afterSha256": "a5f6b0fa4287ca23cf6052875f6ac06d1d92cf48fa943ba8d429120f1f8c6241",
-      "afterBytes": 370232,
+      "afterSha256": "d26c8d73ff05207f973464370eb06862cace6cc385776d6633de2ffa08baafe4",
+      "afterBytes": 995632,
       "trianglesAfter": {
-        "bow_low_fixed_bow_mat_0": 1874
+        "Mesh_0": 927,
+        "bow-string-top": 46,
+        "bow-string-bottom": 56
       },
       "textureMaxSize": 1024
     },
@@ -3104,7 +3210,20 @@
         "defaultMaterial.002": 1912,
         "defaultMaterial.004": 1256
       },
-      "lod": [],
+      "lod": [
+        {
+          "mesh": "Material",
+          "from": 1912,
+          "to": 302,
+          "embeddedLod2": "tools/decimate-shield-lod2.mjs"
+        },
+        {
+          "mesh": "Material_001",
+          "from": 1256,
+          "to": 198,
+          "embeddedLod2": "tools/decimate-shield-lod2.mjs"
+        }
+      ],
       "textures": [
         {
           "image": 0,
@@ -3155,8 +3274,8 @@
           "bytesAfter": 234714
         }
       ],
-      "afterSha256": "79fcab6a4881d176513924c905d62b6e01d96187be66832db53504a7ab556cca",
-      "afterBytes": 3611960,
+      "afterSha256": "5b7d5d58409629ad7bf2c4b7b5573ade9ee303f9a0cb361427f1485600c4dd23",
+      "afterBytes": 3615344,
       "trianglesAfter": {
         "defaultMaterial.002": 1912,
         "defaultMaterial.004": 1256
@@ -3293,7 +3412,14 @@
       "trianglesBefore": {
         "undefined": 4111
       },
-      "lod": [],
+      "lod": [
+        {
+          "mesh": "0",
+          "from": 4111,
+          "to": 2307,
+          "embeddedLod2": "tools/decimate-shield-lod2.mjs"
+        }
+      ],
       "textures": [
         {
           "image": 0,
@@ -3320,8 +3446,8 @@
           "bytesAfter": 750829
         }
       ],
-      "afterSha256": "31e8174b4c7184fa7e92a41a96df1e3660fc9db17a8b6e264a91de99d182a191",
-      "afterBytes": 1878716,
+      "afterSha256": "59eaab72031c43c981adb369e31ceb38828f3e1a152c3655e03b56d7e1a1c560",
+      "afterBytes": 1892752,
       "trianglesAfter": {
         "undefined": 4111
       },

@@ -1,12 +1,14 @@
 {
   "name": "sagaburst",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "private": true,
   "scripts": {
     "dev": "vite",
+    "dev:open": "vite --open",
     "build": "tsc && vite build",
     "test": "node tests/tooling/run.cjs",
     "lint:test": "eslint \"tests/**/*.{test,spec}.?(c|m)[jt]s?(x)\"",
+    "lint:docs": "node .github/scripts/lint-doc-links.cjs",
     "preview": "vite preview",
     "coop:hub": "node electron/coop-hub.cjs",
     "build:web": "npm run build",

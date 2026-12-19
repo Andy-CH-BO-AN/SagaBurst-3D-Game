@@ -27,6 +27,7 @@ import { careerMountType } from './CareerMountController'
 import { PERSONAL_SQUAD_LIMIT, type CareerPersonalSquadMember } from './CareerPersonalSquad'
 import { clonePersonalMission, preparePersonalMissionAcceptance, snapshotPersonalMission, type PersonalActorCheckpoint, type PersonalActorPosition, type PersonalSquadMission, type PersonalSquadState } from './CareerPersonalSquadMission'
 import { cloneCareerProfile, type CareerProfile } from './CareerProfile'
+import { normalizePersonalSkills } from './PersonalSquadSkills'
 import { careerEaglePadOwners, EaglePadReservations, type EaglePad } from './EaglePadReservations'
 
 export type PersonalSquadSpawnSlot = PersonalActorPosition
@@ -41,7 +42,9 @@ export function personalMemberLoadout(member: CareerPersonalSquadMember, _factio
   const presets = characterFaction === 'roman'
     ? { melee: 'roman_heavy_infantry', spear: 'roman_spearman', ranged: 'roman_archer', mounted: 'roman_sword_cavalry', mountedRanged: 'roman_horse_archer' } as const
     : { melee: 'viking_berserker', spear: 'viking_spearman', ranged: 'viking_archer', mounted: 'viking_sword_cavalry', mountedRanged: 'viking_horse_archer' } as const
-  const presetId: UnitPresetId = equipment.mount ? equipment.ranged ? presets.mountedRanged : presets.mounted
+  // A Heavy Cavalry hire keeps the Heavy Cavalry preset (lance charge, shield) while it still rides with a melee weapon.
+  const presetId: UnitPresetId = member.heavyCavalry && equipment.mount && !equipment.ranged ? `${characterFaction}_heavy_cavalry`
+    : equipment.mount ? equipment.ranged ? presets.mountedRanged : presets.mounted
     : equipment.ranged ? presets.ranged : primaryWeapon?.combatKind === 'lance' ? presets.spear : presets.melee
   const hero = identity.heroArchetype ? { visualAssetId: identity.visualAssetId!, combatProfileId: identity.combatProfileId!,
     specialCombatProfile: identity.specialCombatProfile } : undefined
@@ -71,6 +74,7 @@ export function spawnPersonalSquadActor(scene: THREE.Scene, member: CareerPerson
   npc.enableBattlefieldEngagement()
   registerPersonalCombatDisplayName(npc, member, spec.identity.characterFaction)
   npc.combatOwnership = 'player-personal'
+  npc.applyPersonalSkills(normalizePersonalSkills(member.skills))
   npc.respawnEnabled = false
   npc.group.rotation.y = slot.yaw
   if (slot.y !== undefined) npc.group.position.y = slot.y
@@ -152,9 +156,19 @@ export class PersonalSquadRuntime {
   }
 
   owns(actor: NPC): boolean { return this.actorSet.has(actor) }
-  /** HR standby (the whole RESERVE squad, or a later hire beside a deployed squad) only answers Follow. */
+  /** HR standby (the whole RESERVE squad, or a later hire beside a deployed squad) only answers Follow, unless it is already standing in a four-gate defense. */
   isStandby(id: string): boolean { return this.hasHR && this.state === 'RESERVE' || this.standbyIds.has(id) }
-  acceptsCommand(actor: NPC): boolean { return this.owns(actor) && !this.isStandby(actor.combatantId) }
+  /**
+   * Personal soldiers already standing at HR during the four-gate defense take every field order,
+   * Follow included: any order but Dismiss leaves standby.
+   */
+  get appearedFieldOrders(): boolean {
+    return this.read().activeMission?.kind === 'commander-four-gate-defense'
+      && this.hasHR && this.state === 'RESERVE' && this.actors.some(actor => !actor.dead)
+  }
+  acceptsCommand(actor: NPC): boolean {
+    return this.owns(actor) && (!this.isStandby(actor.combatantId) || this.appearedFieldOrders)
+  }
   /** HUD-only views: expose the live accepted roster without checkpoint writes or spawning actors. */
   get hudMission(): Readonly<PersonalSquadMission> | undefined { return this.mission }
   get hudReturningIds(): readonly string[] {
@@ -362,7 +376,13 @@ export class PersonalSquadRuntime {
   }
 
   dismiss(): boolean {
-    if (!this.hasHR || this.state === 'RESERVE' || this.state === 'RETURNING') return false
+    if (!this.hasHR || this.state === 'RETURNING') return false
+    if (this.state === 'RESERVE') {
+      // Already at the HR muster. Dismiss confirms that hold; it does not deploy them.
+      if (!this.appearedFieldOrders) return false
+      for (const actor of this.actors) if (!actor.dead) this.holdAtMuster(actor)
+      return this.actors.some(actor => !actor.dead)
+    }
     this.cancelPendingSpawns(false)
     this.state = 'RETURNING'; this.returnCommand--
     this.boarding.clear(); this.returningOnFoot.clear(); this.awaitingEaglePad.clear(); this.homeArrivals.clear()
@@ -381,7 +401,14 @@ export class PersonalSquadRuntime {
 
   resumeCommand(order?: TacticalOrder): void {
     // An undeployed HR squad has no recipients for a tactical order (ALL may still command others).
-    if (this.hasHR && this.state === 'RESERVE' && order !== 'follow') return
+    // Soldiers already standing in the four-gate defense leave standby on Attack, Charge, Defend or Formation;
+    // Follow releases them through follow().
+    const releaseAppeared = Boolean(order && order !== 'follow' && this.appearedFieldOrders)
+    if (this.hasHR && this.state === 'RESERVE' && order !== 'follow') {
+      if (!releaseAppeared) return
+      this.deployStandby()
+      this.state = 'ACTIVE'
+    }
     if (this.state === 'RETURNING') {
       this.state = 'ACTIVE'; this.awaitingEaglePad.clear(); this.homeArrivals.clear()
       for (const actor of this.actors) {
@@ -409,7 +436,11 @@ export class PersonalSquadRuntime {
       // apart from its own HR eagle walks back and boards before carrying it out.
       const memberIds = this.mission?.memberIds ?? this.read().personalSquad?.members.map(member => member.id) ?? []
       for (const actor of this.actors) {
-        if (!this.standbyIds.has(actor.combatantId)) this.boardOwnedEagle(actor, Math.max(0, memberIds.indexOf(actor.combatantId)))
+        if (this.standbyIds.has(actor.combatantId)) continue
+        const index = Math.max(0, memberIds.indexOf(actor.combatantId))
+        // Formation placement is already on the actor. setTacticalOrder('formation') would clear it.
+        if (releaseAppeared && order !== 'formation') this.applyCommand(actor, index)
+        else this.boardOwnedEagle(actor, index)
       }
     }
   }
@@ -459,10 +490,11 @@ export class PersonalSquadRuntime {
     })) this.state = 'ACTIVE'
   }
 
-  /** Free home Town with an HR: owned, living members stand at their muster slots. */
+  /** Free home Town with an HR, and the home four-gate defense: living members stand at HR. */
   get standbyAllowed(): boolean {
     const profile = this.read()
-    return this.hasHR && !this.retirementResourcesLocked && !profile.activeMission && !profile.activeOutpostMission
+    if (!this.hasHR || this.retirementResourcesLocked || profile.activeOutpostMission) return false
+    return !profile.activeMission || profile.activeMission.kind === 'commander-four-gate-defense'
   }
 
   /**
@@ -616,6 +648,8 @@ export class PersonalSquadRuntime {
     this.releaseEaglePad(actor.combatantId)
   }
 
+  get hasCheckpoint(): boolean { return Boolean(this.mission) }
+
   checkpoint(): PersonalSquadMission | undefined {
     if (!this.mission) return undefined
     this.mission.pendingMemberIds = [...this.pending.keys()]
@@ -721,6 +755,8 @@ export class PersonalSquadRuntime {
         const npc = standby ? this.spawnMember(member, slot, undefined, index, eaglePad)
           : this.spawnMember(member, deployment, boardAtHome ? eaglePad : undefined, index, returningHome ? eaglePad : undefined)
         restore?.(npc)
+        // Field eagles join the fight in cruise. A saved flight, including a landed one, stays as it was.
+        if (!this.hasHR && !saved?.mount?.flight) npc.mount?.beginDeployedFlight?.()
         // HR standby holds its slot until Follow releases it; no other order reaches it.
         if ((!restore || revision !== this.commandRevision) && !this.isStandby(member.id)) this.applyCommand(npc, index)
         this.holdDeadPlayerFollow(npc, index)

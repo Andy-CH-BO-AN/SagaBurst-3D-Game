@@ -8,6 +8,8 @@ import { XONGKORO_LANDING } from '../world/EagleLanding'
 import { eagleLandingFootprint, isEagleLandingClear } from '../world/EagleLanding'
 import { isEagleApproachClear } from '../world/EagleApproach'
 import { resolveTownHRLayout, townHrLocalMuster, type TownHRLayout } from './TownHRLayout'
+import { createCaltropBarrier } from '../world/CaltropBarrier'
+import { townFourGateBarricadeRects } from './TownGateBarricades'
 import { TownDockPassages } from './TownDockPassages'
 import { TownSiegeAirspace } from './TownSiegeAirspace'
 import { createTownFortifications } from './TownFortifications'
@@ -15,6 +17,8 @@ import { townCivicClearance, type CivicClearanceShape, TOWN_CENTER, TOWN_WELL, T
 import { ArchitectureKit, architectureStatues, buildEaglePadMarkings, buildEagleStation, buildTownPlaza, dressCommandWatchtower, dressTownGate, dressTownGateLeaves, dressTownWalls,
   placeArchitecture, townHomeVariant, type CivicBuildingKind, type TownCenterServiceRole } from './architecture/TownArchitecture'
 import type { TownServiceStation } from './TownCommanderIdentity'
+import { addTownSky, townSkyLook } from './TownSky'
+import type { SkyPreset } from '../world/Sky'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { createCampfireVisual, createPineVisual } from '../world/EnvironmentVisuals'
@@ -53,10 +57,15 @@ export class TownWorld {
   readonly targets: THREE.Vector3[] = []
   readonly siegeDockPassages?: TownDockPassages
   readonly siegeAirspace?: TownSiegeAirspace
+  /** Four-gate barricade pieces in build order; both co-op pages key them by index. */
+  readonly gateBarricades: readonly DamageableObstacle[] = []
+  private readonly gateTowerBases: THREE.Box3[] = []
   readonly fortifications: ReturnType<typeof createTownFortifications>
   get gates() { return this.fortifications.gates }
   /** Damageable structures. `obstacles` is the hit/collision volume; `supports` (floors, steps) leave and return with it but are never hit. */
-  readonly buildings: { id: string; ownerFaction: Faction; campId?: number; obstacles: ObstacleData[]; supports: ObstacleData[]; hp: DamageableObstacle; roof: THREE.Group; ruin: THREE.Group; damaged: boolean; restorePhysics?(): void; setDamaged(damaged: boolean): void }[] = []
+  readonly buildings: { id: string; ownerFaction: Faction; campId?: number; obstacles: ObstacleData[]; supports: ObstacleData[]; /** Opaque up to the roof; unset for the shop and stable, whose walls are not. */ walls?: readonly THREE.Box3[]; hp: DamageableObstacle; roof: THREE.Group; ruin: THREE.Group; damaged: boolean; restorePhysics?(): void; setDamaged(damaged: boolean): void }[] = []
+  /** Walled civic interiors (wall footprint up to the wall tops) that keep the rain out while standing. */
+  private readonly shelters: { box: THREE.Box3; hp: DamageableObstacle }[] = []
   /** Faction architecture resources shared by every civic building, the plaza and their dressing. */
   private readonly architecture: ArchitectureKit
   private readonly geometries = new Set<THREE.BufferGeometry>()
@@ -70,7 +79,16 @@ export class TownWorld {
   private readonly roofMat = this.mat(this.faction === 'roman' ? 0x9f4f35 : 0x55574a)
   private readonly snow = this.mat(0xd8e3ea)
   private readonly canvas = this.mat(0xa89471)
-  constructor(readonly faction: CharacterFaction, scene: THREE.Scene, private readonly ownerAllegiance: Faction = Faction.TOWN, options: { fourGateSiege?: boolean } = {}) {
+  constructor(readonly faction: CharacterFaction, scene: THREE.Scene, private readonly ownerAllegiance: Faction = Faction.TOWN, options: {
+    /** Simulation only: wider navigation footprints round the Viking hall's timber posts for mounted defenders. */
+    fourGateNavigation?: boolean
+    /** Four-gate dock passages, opened (crenels and rail cut away) by docked siege bridges. */
+    siegeDockPassages?: boolean
+    /** Four-gate gate barricades; a Worker's page breaks them by the co-op structure keys (`gateBarricades`). */
+    gateBarricades?: boolean
+    /** Weather look (`TownSky`); unset is the clear day. */
+    sky?: SkyPreset
+  } = {}) {
     this.commandWatchtower = initializeTownWorldTerrain(scene)
     // Created here: class fields initialize before the `faction` parameter property is assigned.
     this.architecture = new ArchitectureKit(faction)
@@ -78,12 +96,7 @@ export class TownWorld {
     this.roofMat.color.setHex(0xffffff); this.roofMat.map = this.surfaceTexture(faction === 'roman' ? 'tile' : 'thatch'); this.roofMat.bumpMap = this.roofMat.map; this.roofMat.bumpScale = .07
     this.stone.map = this.surfaceTexture('stone'); this.stone.color.setHex(0xffffff)
     this.plaster.map = this.surfaceTexture('plaster'); this.plaster.color.setHex(0xffffff)
-    scene.background = new THREE.Color(faction === 'roman' ? 0xb8ccd1 : 0x8d9ea9)
-    scene.fog = new THREE.Fog(scene.background, 120, 350)
-    scene.add(new THREE.AmbientLight(faction === 'roman' ? 0xffedcf : 0xe0e9f2, .35))
-    const porchFill = new THREE.DirectionalLight(0xdde7ec, .7); porchFill.position.set(0, 12, 70); scene.add(porchFill)
-    scene.add(new THREE.HemisphereLight(faction === 'roman' ? 0xfff1d8 : 0xc5d6ef, 0x66614d, 1.5))
-    const sun = new THREE.DirectionalLight(0xffecd0, 2.4); sun.position.set(-40, 75, 30); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); Object.assign(sun.shadow.camera, { left: -95, right: 95, top: 90, bottom: -90, far: 180 }); sun.shadow.bias = -.002; scene.add(sun)
+    addTownSky(scene, townSkyLook(faction, options.sky ?? 'day'))
     const g = this.geo(new THREE.PlaneGeometry(TOWN_GROUND_SIZE, TOWN_GROUND_SIZE, 400, 400)); g.rotateX(-Math.PI / 2)
     const p = g.attributes.position, colors = []
     for (let i = 0; i < p.count; i++) {
@@ -97,7 +110,19 @@ export class TownWorld {
     this.civic('stable', 'stable', TOWN_SITES.stable)
     townHousing(faction).forEach((home, index) => this.civic(home.id, townHomeVariant(index), home))
     this.civic('town-center', 'town-center', TOWN_CENTER)
-    const hall = this.buildings.find(building => building.id === 'town-center')!.hp.root
+    const townCenter = this.buildings.find(building => building.id === 'town-center')!
+    if (options.fourGateNavigation && faction === 'viking') {
+      // At two-metre navigation resolution, a centreline beside a timber post
+      // can be legal for infantry yet graze it with a mounted movement body.
+      const floor = this.civicFloorY(townCenter.id)
+      for (const obstacle of townCenter.obstacles) {
+        const { box } = obstacle
+        if (obstacle.navigationPassable || box.max.y <= floor + .05 || box.min.y >= floor + 2.6
+          || box.max.x - box.min.x > 1 || box.max.z - box.min.z > 1) continue
+        obstacle.navigationBox = (obstacle.navigationBox ?? box).clone().expandByVector(new THREE.Vector3(.55, 0, .55))
+      }
+    }
+    const hall = townCenter.hp.root
     this.townCenterHeight = new THREE.Box3().setFromObject(hall).max.y - getTerrainHeight(TOWN_CENTER.x, TOWN_CENTER.z)
     for (const road of TOWN_CITY_ROADS) this.road(road.ax, road.az, road.bx, road.bz, road.width)
     for (const road of TOWN_LOCAL_ROADS) this.road(road.ax, road.az, road.bx, road.bz, road.width)
@@ -110,7 +135,7 @@ export class TownWorld {
       this.cube(this.root, wellX + side * 1.2, wellY + .5, wellZ, .3, 1, 2.7, this.stone)
       this.cube(this.root, wellX, wellY + .5, wellZ + side * 1.2, 2.7, 1, .3, this.stone)
     }
-    if (options.fourGateSiege) {
+    if (options.siegeDockPassages) {
       this.siegeAirspace = new TownSiegeAirspace(this.airspaceObstacles)
       this.siegeDockPassages = new TownDockPassages(this.obstacles, this.siegeAirspace)
     }
@@ -120,6 +145,10 @@ export class TownWorld {
     this.batch(this.fortifications.wallRoot)
     for (const child of this.fortifications.wallRoot.children) if (child instanceof THREE.Group) this.batch(child)
     this.dressFortifications()
+    // Gate barricades belong to the defending town; one piece per short segment, broken only by attackers.
+    if (options.gateBarricades) {
+      this.gateBarricades = createCaltropBarrier(this.root, townFourGateBarricadeRects(), this.obstacles, { ownerFaction: faction, pieces: 1 }).damageables
+    }
     const rockGeo = this.geo(new THREE.IcosahedronGeometry(1, 0))
     for (let i = 0; i < 36; i++) {
       const { x, z } = townSceneryPoint(i, 110, 7), y = getTerrainHeight(x, z)
@@ -143,14 +172,37 @@ export class TownWorld {
     }
     const tree = createPineVisual(42, faction === 'viking')
     this.trackOwned(tree)
+    const pineSectors: THREE.Matrix4[][] = Array.from({ length: 8 }, () => [])
     for (let i = 0; i < 90; i++) {
       const { x, z, angle } = townSceneryPoint(i, 112, 13)
       if (townSceneryExcluded(x, z, 12) || nearTownBanditCamp(x, z, 26)) continue
       if (this.camps.some(c => c.spawnPoints.some(p => Math.hypot(p.x - x, p.z - z) < 18))) continue
-      const copy = tree.clone(true), scale = .8 + i % 5 * .13
-      copy.position.set(x, getTerrainHeight(x, z), z); copy.scale.setScalar(scale); copy.rotation.y = angle
-      this.root.add(copy); this.solid(x, z, .6, 5, .6)
-      this.airspaceObstacles.push({ box: new THREE.Box3().setFromObject(copy), isBarricade: false })
+      const scale = .8 + i % 5 * .13
+      tree.position.set(x, getTerrainHeight(x, z), z); tree.scale.setScalar(scale); tree.rotation.set(0, angle, 0)
+      tree.updateMatrixWorld(true)
+      const sector = Math.floor(((Math.atan2(z, x) + Math.PI) / (Math.PI * 2)) * 8) & 7
+      pineSectors[sector].push(tree.matrixWorld.clone())
+      this.solid(x, z, .6, 5, .6)
+      this.airspaceObstacles.push({ box: new THREE.Box3().setFromObject(tree), isBarricade: false })
+    }
+    const childMatrix = new THREE.Matrix4()
+    for (const sectorTransforms of pineSectors) {
+      if (sectorTransforms.length === 0) continue
+      for (const child of tree.children) {
+        if (!(child instanceof THREE.Mesh)) continue
+        child.updateMatrix()
+        const instanced = new THREE.InstancedMesh(child.geometry, child.material, sectorTransforms.length)
+        // Outskirts pines sit beyond r >= 112m outside the +-95m town shadow frustum (~1.17M wasted shadow tris/frame).
+        instanced.castShadow = false
+        instanced.receiveShadow = child.receiveShadow
+        for (let idx = 0; idx < sectorTransforms.length; idx++) {
+          childMatrix.multiplyMatrices(sectorTransforms[idx], child.matrix)
+          instanced.setMatrixAt(idx, childMatrix)
+        }
+        instanced.instanceMatrix.needsUpdate = true
+        instanced.computeBoundingSphere()
+        this.root.add(instanced)
+      }
     }
     this.hr = resolveTownHRLayout(faction, this.obstacles, this.roads)
     this.civic('hr-center', 'hr-center', this.hr.site)
@@ -160,9 +212,10 @@ export class TownWorld {
     validateWatchtowerPlacement(this.commandWatchtower, [...this.obstacles, ...this.airspaceObstacles], this.roads)
     const watchtower = createTownCommandWatchtower(this.commandWatchtower, faction, this.obstacles, { ...this.architecture.materials.plain })
     this.root.add(watchtower); this.trackOwned(watchtower, false)
-    // Faction cladding and pavilion roof; ramps, landings, rails and their collision are unchanged.
+    // Faction cladding and physical pavilion roof (blocks overhead projectiles and camera); ramps, landings, rails and their collision are unchanged.
     const towerDressing = dressCommandWatchtower(this.architecture, this.commandWatchtower, { x: TOWN_COMMAND_WATCHTOWER.x, z: TOWN_COMMAND_WATCHTOWER.z })
     this.root.add(towerDressing.root)
+    this.obstacles.push(...towerDressing.obstacles)
     this.airspaceObstacles.push(createTownCommandWatchtowerAirspaceObstacle(this.commandWatchtower))
     this.airspaceObstacles.push({ box: towerDressing.airspace, isBarricade: false, projectilePassable: true })
     this.airspaceObstacles.push(...this.obstacles.filter(obstacle => !obstacle.physicalPassable))
@@ -176,6 +229,7 @@ export class TownWorld {
     ])
     if (this.civicClearance.blocked.length) console.warn('城鎮建築通道淨空需檢查', this.civicClearance)
     this.batch(this.root)
+    this.freezeStaticMatrices()
     setObstaclePathQuerySource(this.obstacles, true)
   }
 
@@ -201,6 +255,27 @@ export class TownWorld {
     else this.textures.add(resource)
   }
 
+  /**
+   * Opaque boxes standing on the ground: curtain walls, gate tower bases, shut gates and the walls of intact homes and halls.
+   * A wall counts only up to its lowest crown, since its collision box reaches the highest one.
+   */
+  *sightBlockers(): Generator<THREE.Box3> {
+    for (const { box } of this.fortifications.walls) {
+      const { min, max } = box
+      let ground = Infinity
+      for (let i = 0; i <= 8; i++) ground = Math.min(ground, getTerrainHeight(min.x + (max.x - min.x) * i / 8, min.z + (max.z - min.z) * i / 8))
+      const low = box.clone(); low.max.y = Math.min(max.y, ground + TOWN_CITY.wallHeight - .4)
+      yield low
+    }
+    yield* this.gateTowerBases
+    for (const gate of this.gates.values()) if (gate.state === 'closed') {
+      // The arch above the leaves is open in its corners.
+      const leaves = gate.obstacle.box.clone(); leaves.max.y = leaves.min.y + 5.5
+      yield leaves
+    }
+    for (const { walls, damaged, hp } of this.buildings) if (walls && !damaged && !hp.destroyed) yield* walls
+  }
+
   /** Walkable upper gatehouses share the native rampart layout; ground gates retain their existing controller and HP. */
   private dressFortifications(): void {
     const statues = architectureStatues()
@@ -209,6 +284,7 @@ export class TownWorld {
       const gate = house.gate
       const dressing = dressTownGate(this.architecture, house, { statues })
       this.root.add(dressing.root); this.obstacles.push(...dressing.obstacles)
+      for (const { box, navigationPassable } of dressing.obstacles) if (!navigationPassable) this.gateTowerBases.push(box)
       for (const box of dressing.airspace) this.airspaceObstacles.push({ box, isBarricade: false })
       const leaves = this.fortifications.root.getObjectByName(`town-${gate.id}-gate-leaves`)
       if (leaves) dressTownGateLeaves(this.architecture, leaves.children)
@@ -289,6 +365,14 @@ export class TownWorld {
   }
   private geo<T extends THREE.BufferGeometry>(g: T): T { this.geometries.add(g); return g }
   private mat(color: number): THREE.MeshStandardMaterial { const m = new THREE.MeshStandardMaterial({ color, roughness: .88 }); this.materials.add(m); return m }
+  /** Inside a standing walled building, below its wall tops: falling rain is hidden there. Civic sites face along an axis, so the boxes are the footprints. */
+  isSheltered(point: THREE.Vector3): boolean {
+    for (const { box, hp } of this.shelters) {
+      if (!hp.destroyed && point.x > box.min.x && point.x < box.max.x && point.z > box.min.z && point.z < box.max.z
+        && point.y > box.min.y && point.y < box.max.y + 1) return true
+    }
+    return false
+  }
   /** Indoor post of a Town Center service resident, from the faction's own hall plan. */
   serviceStation(role: TownCenterServiceRole): TownServiceStation {
     const station = this.serviceStations.get(role)
@@ -300,28 +384,6 @@ export class TownWorld {
     const floor = this.buildings.find(building => building.id === id)?.supports[0]?.walkSurface
     if (!floor) throw new Error(`城鎮建築缺少樓板：${id}`)
     return floor.topY
-  }
-  /** Clear standing posts on the Town Center hall floor, nearest the hall centre first: a refuge that
-   * keeps every body, mounted ones included, off walls, furniture and the service officers' posts. Deterministic. */
-  townCenterRefugePosts(count: number, spacing = 3, radius = 1.3): { x: number; y: number; z: number; yaw: number }[] {
-    const bounds = this.civicShapes.find(shape => shape.id === 'town-center')?.bounds
-    if (!bounds) return []
-    const officers = [...this.serviceStations.values()]
-    const posts: { x: number; y: number; z: number; yaw: number }[] = []
-    for (let x = bounds.min.x + 1; x <= bounds.max.x - 1; x += spacing) for (let z = bounds.min.z + 1; z <= bounds.max.z - 1; z += spacing) {
-      const y = this.civicSupportY('town-center', { x, z })
-      if (y === undefined || [[radius, 0], [-radius, 0], [0, radius], [0, -radius]].some(([dx, dz]) => {
-        const h = this.civicSupportY('town-center', { x: x + dx, z: z + dz })
-        return h === undefined || Math.abs(h - y) > .05
-      })) continue
-      if (officers.some(o => Math.hypot(o.x - x, o.z - z) < 2.4)) continue
-      if (this.obstacles.some(o => !o.walkSurface && !o.physicalPassable
-        && x + radius > o.box.min.x && x - radius < o.box.max.x && z + radius > o.box.min.z && z - radius < o.box.max.z
-        && y + 3.4 > o.box.min.y && y + .05 < o.box.max.y)) continue
-      posts.push({ x, y, z, yaw: Math.atan2(TOWN_CENTER.x - x, TOWN_CENTER.z - z) })
-    }
-    return posts.sort((a, b) => Math.hypot(a.x - TOWN_CENTER.x, a.z - TOWN_CENTER.z) - Math.hypot(b.x - TOWN_CENTER.x, b.z - TOWN_CENTER.z)
-      || a.x - b.x || a.z - b.z).slice(0, count)
   }
   /** Surviving floor/ramp height, also used to admit legacy saved actors to HR. */
   civicSupportY(id: string, point: { x: number; z: number }): number | undefined {
@@ -374,7 +436,9 @@ export class TownWorld {
       for (const part of [...airspace, ...obstacles, ...supports]) if (!part.physicalPassable && !this.airspaceObstacles.includes(part)) this.airspaceObstacles.push(part)
       invalidate()
     }
-    this.buildings.push({ id, ownerFaction: this.ownerAllegiance, obstacles, supports, hp, roof: placed.roof, ruin: placed.ruin, damaged: false, setDamaged, restorePhysics })
+    const walls = kind === 'weapons' || kind === 'stable' ? undefined : placed.walls
+    if (walls?.length) this.shelters.push({ box: walls.reduce((box, wall) => box.union(wall), new THREE.Box3()), hp })
+    this.buildings.push({ id, ownerFaction: this.ownerAllegiance, obstacles, supports, walls, hp, roof: placed.roof, ruin: placed.ruin, damaged: false, setDamaged, restorePhysics })
     this.obstacles.push(...obstacles, ...supports)
     this.airspaceObstacles.push(...airspace)
     hp.onDestroyed(() => {
@@ -435,7 +499,29 @@ export class TownWorld {
     this.solid(x, z, .5, 1.7, .35)
     this.targets.push(target); return target
   }
-  finalizeTrainingTargets(): void { this.batch(this.root) }
+  finalizeTrainingTargets(): void { this.batch(this.root); this.freezeStaticMatrices() }
+
+  /** Freeze static Town world geometry so renderer.render() skips recomputing unchanged matrices. */
+  private freezeStaticMatrices(): void {
+    const dynamicRoots = new Set<THREE.Object3D>()
+    for (const building of this.buildings) dynamicRoots.add(building.roof)
+    for (const gateId of this.gates.keys()) {
+      const leaves = this.fortifications.root.getObjectByName(`town-${gateId}-gate-leaves`)
+      if (leaves) dynamicRoots.add(leaves)
+    }
+    this.root.updateMatrixWorld(true)
+    const freeze = (node: THREE.Object3D): boolean => {
+      if (dynamicRoots.has(node)) return true
+      node.matrixAutoUpdate = false
+      let hasDynamic = false
+      for (const child of node.children) {
+        if (freeze(child)) hasDynamic = true
+      }
+      if (!hasDynamic) node.matrixWorldAutoUpdate = false
+      return hasDynamic
+    }
+    freeze(this.root)
+  }
 
   private markerMaterial?: THREE.SpriteMaterial
   addServiceMarker(parent: THREE.Object3D, height: number): THREE.Sprite {

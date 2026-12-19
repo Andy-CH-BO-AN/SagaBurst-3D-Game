@@ -8,10 +8,18 @@ import { AIType, Faction, type NPC } from '../../src/world/NPC'
 import type { TownActorSpec, TownRole } from '../../src/town/TownRules'
 
 type Order = NPC['tacticalOrder']
-interface Transform { position: Vector3; rotation: { y: number; set(x: number, y: number, z: number): void } }
+interface Transform { position: Vector3; rotation: { y: number; set(x: number, y: number, z: number): void }; parent: DoubleScene | null; removeFromParent(): void }
 const transform = (x = 0, y = 0, z = 0): Transform => {
   const rotation = { y: 0, set(_x: number, y: number) { rotation.y = y } }
-  return { position: new Vector3(x, y, z), rotation }
+  const body: Transform = { position: new Vector3(x, y, z), rotation, parent: null, removeFromParent() { body.parent = null } }
+  return body
+}
+
+/** Scene membership only: a body is in the scene while its parent is this. */
+export interface DoubleScene { add(group: Transform): DoubleScene }
+export function doubleScene(): DoubleScene {
+  const scene: DoubleScene = { add(group) { group.parent = scene; return scene } }
+  return scene
 }
 
 /** Plain mount body with the real HP/armor rules the mission owners read; no model. */
@@ -35,6 +43,8 @@ export class MountDouble {
   get dead(): boolean { return this.currentHp <= 0 }
   restoreArmor(value?: number): void { this.armorImpactRemaining = Math.min(this.armorImpactMax, value ?? this.armorImpactMax) }
   takeDamage(amount: number): void { this.currentHp = Math.max(0, this.currentHp - amount) }
+  relocations = 0
+  relocateUnspawned(x: number, z: number, y = 0): void { this.group.position.set(x, y, z); this.relocations++ }
   dispose(): void { this.disposed = true }
 }
 
@@ -102,6 +112,7 @@ export class ActorDouble {
   get combatPosition(): Vector3 { return this.mount && !this.mount.isFlyingMount ? this.mount.group.position : this.group.position }
   get isMounted(): boolean { return this.mount !== null && !this.mount.dead }
   get hasFormationTarget(): boolean { return this.formationTarget !== undefined }
+  get formationDestination(): Readonly<Vector3> | undefined { return this.formationTarget }
   get combatFormationCheckpoint(): undefined { return undefined }
   get isOutpostRampartGarrisonActive(): boolean { return false }
   get isTownRampartGarrisonActive(): boolean { return this.townRampartGarrison }
@@ -124,8 +135,8 @@ export class ActorDouble {
   activateOutpostRampartGarrison(): void {}
   releaseOutpostRampartGarrison(): void { this.townRampartGarrison = false; this.townRampartMounted = false }
   assignFollowTarget(_leader: unknown, index: number): void { this.followIndex = index; this.tacticalOrder = 'follow' }
-  assignFormationTarget(commandId: number, position: Vector3): void {
-    this.formationCommandId = commandId; this.formationTarget = position.clone(); this.tacticalOrder = 'formation'
+  assignFormationTarget(commandId: number, position: Vector3, _facing?: Vector3, _speedLimit?: number, arrivalOrder?: Order): void {
+    this.formationCommandId = commandId; this.formationTarget = position.clone(); this.tacticalOrder = arrivalOrder ?? 'formation'
   }
   refreshFormationTarget(commandId: number, position: Vector3): boolean {
     if (this.formationCommandId !== commandId) return false
@@ -139,6 +150,8 @@ export class ActorDouble {
   endExternalThreat(): void { this.externalThreat = false }
   armTownCivilian(weaponId: string): void { this.armedWith = weaponId }
   restorePendingFall(): void {}
+  relocations = 0
+  relocateUnspawned(x: number, z: number, y = 0): void { this.group.position.set(x, y, z); this.relocations++ }
   dispose(): void { this.disposed = true }
 }
 
@@ -147,7 +160,7 @@ export const asNpc = (actor: ActorDouble): NPC => actor as unknown as NPC
 export const asMount = (mount: MountDouble): Mount => mount as unknown as Mount
 
 /** Records every body a mission controller materializes, keyed by its stable identity. */
-export function recordingActorFactory(): CareerActorFactory & { actors: Map<string, ActorDouble>; mounts: Map<string, MountDouble> } {
+export function recordingActorFactory(scene?: DoubleScene): CareerActorFactory & { actors: Map<string, ActorDouble>; mounts: Map<string, MountDouble> } {
   const actors = new Map<string, ActorDouble>(), mounts = new Map<string, MountDouble>()
   return {
     actors, mounts,
@@ -155,11 +168,13 @@ export function recordingActorFactory(): CareerActorFactory & { actors: Map<stri
       const actor = new ActorDouble(actorId, { faction: spec.faction, characterFaction: spec.characterFaction, aiType: spec.aiType,
         x: spec.x, y: placement?.y, z: spec.z, squadId: spec.squadId }, spec.name)
       actor.eventSink = emit
+      scene?.add(actor.group)
       actors.set(actorId, actor)
       return asNpc(actor)
     },
     mount(mountId: string, x: number, z: number, y: number | undefined, stableKey: string) {
       const mount = new MountDouble(mountId, x, z, y)
+      scene?.add(mount.group)
       mounts.set(stableKey, mount)
       return asMount(mount)
     },

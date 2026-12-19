@@ -2,13 +2,16 @@ import * as THREE from 'three'
 import { mountArmorImpactMax } from '../combat/MountArmor'
 import { mountStats } from '../combat/MountStats'
 import type { Player } from '../player/Player'
+import { PLAYER_FOOT_OFFSET } from '../player/PlayerFootBody'
 import { compareMounts,mountComparisonBasis,mountDetails,mountTraits,type MountComparisonBasis } from '../rpg/MountComparison'
+import type { RelayMountRequest,RelayMountState } from '../town/TownCommandRelay'
 import type { EquipmentMountAdapter,EquipmentMountItem } from '../ui/EquipmentUI'
 import { BlackCatVisual,type FelineMountVariant } from '../world/BlackCatVisual'
 import { findEagleLandingPosition,type EagleLandingPoint } from '../world/EagleLanding'
 import { HorseAssetRegistry,horseVariantFromSave,type HorseAppearanceVariant } from '../world/HorseAssetRegistry'
 import { Mount,MountType,felineVariantFromMountId } from '../world/Mount'
-import { getScenePlayableWorldBound,getTerrainHeight,type ObstacleData } from '../world/Terrain'
+import { MOUNT_BODY_HEIGHT,MOUNT_MOVEMENT_RADIUS } from '../world/MountGroundBody'
+import { getScenePlayableWorldBound,getTerrainHeight,getWalkRampHeight,isObstacleBodyPushBlocked,WALK_SURFACE_STEP_UP,type ObstacleData } from '../world/Terrain'
 import { availableCareerItem,canAllocateCareerItemToPlayer,careerItemTotal,normalizeCareerInventory } from './CareerInventory'
 import { canonicalCareerMountId,cloneCareerProfile,getCareerPurchaseTier,ownsCareerHorse,type CareerMountId,type CareerProfile } from './CareerProfile'
 import type { RaceRider } from './CareerRaceState'
@@ -27,7 +30,7 @@ const MOUNTS: Readonly<Record<ReturnType<typeof canonicalCareerMountId>, Omit<Eq
   serval: { id: 'serval', name: '藪貓英雄坐騎', tier: 5 },
   caracal: { id: 'caracal', name: '獰貓英雄坐騎', tier: 5 },
   'snow-leopard': { id: 'snow-leopard', name: '重甲雪豹', tier: 5 },
-  xongkoro: { id: 'xongkoro', name: 'xongkoro · 巨鷹英雄坐騎', tier: 4 },
+  xongkoro: { id: 'xongkoro', name: '巨鷹 · 英雄坐騎', tier: 4 },
 }
 
 export function ownedCareerMountIds(profile: Pick<CareerProfile, 'ownedMounts'>): CareerMountId[] {
@@ -97,11 +100,61 @@ export function careerFelineVariants(profile: CareerProfile): Set<FelineMountVar
   return variants
 }
 
+/** Ground mount body used to admit a summoned mount where it can really stand. */
+function careerMountBody(position: THREE.Vector3) {
+  return { position, radius: MOUNT_MOVEMENT_RADIUS, height: MOUNT_BODY_HEIGHT, bottomOffset: 0, mountedSurfaces: true }
+}
+
+/** Support under (x, z) closest to `nearY`: terrain, a mounted walk surface, a solid floor or a box top. */
+function careerMountSupportHeight(x: number, z: number, nearY: number, obstacles: readonly ObstacleData[]): number | null {
+  let best: number | null = null
+  const consider = (y: number | null) => {
+    if (y !== null && Math.abs(y - nearY) <= WALK_SURFACE_STEP_UP && (best === null || Math.abs(y - nearY) < Math.abs(best - nearY))) best = y
+  }
+  consider(getTerrainHeight(x, z))
+  for (const obstacle of obstacles) {
+    if (obstacle.physicalPassable) continue
+    const { box, walkSurface } = obstacle
+    if (walkSurface && (walkSurface.mounted || obstacle.solidBelow !== undefined)) consider(getWalkRampHeight(walkSurface, x, z))
+    else if (obstacle.solidBelow === undefined && x >= box.min.x && x <= box.max.x && z >= box.min.z && z <= box.max.z) consider(box.max.y)
+  }
+  return best
+}
+
+/**
+ * Where a summoned ground mount appears. The rider's own spot comes first, so
+ * floors, rampart decks, watchtower platforms and ramps admit a mount when its
+ * body fits; then nearby points on the same level reachable without crossing a
+ * wall; finally the terrain around the origin, but only for a rider already at
+ * ground level so a summon never drops a rider off a wall or tower.
+ * `underRider`: the mount is summoned for the rider standing at `origin`, who
+ * already holds that spot; actors beside them are separated by body collision
+ * and do not veto it. Parking callers leave it off to keep the rider's feet clear.
+ */
 export function findSafeCareerMountPosition(
   origin: THREE.Vector3,
   obstacles: readonly ObstacleData[],
   occupied: readonly THREE.Vector3[],
+  options: { underRider?: boolean } = {},
 ): THREE.Vector3 | null {
+  const solids = obstacles as ObstacleData[]
+  const free = (point: THREE.Vector3) => !occupied.some(other => Math.hypot(other.x - point.x, other.z - point.z) < 2.1)
+  // A rider caught mid-jump still summons onto the floor beneath, not into the air.
+  const baseY = careerMountSupportHeight(origin.x, origin.z, origin.y, obstacles)
+  const base = new THREE.Vector3(origin.x, baseY ?? origin.y, origin.z)
+  if (baseY !== null && (options.underRider || free(base)) && !isObstacleBodyPushBlocked(careerMountBody(base), 0, 0, solids)) return base
+  const from = careerMountBody(base.clone())
+  for (const radius of [1.2, 2.4, 4, 5.6]) {
+    for (let index = 0; index < 8; index++) {
+      const angle = index / 8 * Math.PI * 2
+      const x = origin.x + Math.sin(angle) * radius, z = origin.z + Math.cos(angle) * radius
+      const y = careerMountSupportHeight(x, z, base.y, obstacles)
+      if (y === null) continue
+      const point = new THREE.Vector3(x, y, z)
+      if (free(point) && !isObstacleBodyPushBlocked(from, x - origin.x, z - origin.z, solids, y)) return point
+    }
+  }
+  if (baseY !== null && baseY - getTerrainHeight(origin.x, origin.z) > WALK_SURFACE_STEP_UP + .5) return null
   for (let ring = 0; ring < 3; ring++) {
     const radius = 2.4 + ring * 1.6
     for (let index = 0; index < 8; index++) {
@@ -112,18 +165,19 @@ export function findSafeCareerMountPosition(
         origin.z + Math.cos(angle) * radius,
       )
       point.y = getTerrainHeight(point.x, point.z)
-      const blocked = obstacles.some(obstacle => {
-        const expanded = obstacle.box.clone().expandByScalar(1.05)
-        return expanded.containsPoint(new THREE.Vector3(point.x, Math.max(point.y + .8, expanded.min.y), point.z))
-      })
-      if (blocked || occupied.some(other => Math.hypot(other.x - point.x, other.z - point.z) < 2.1)) continue
-      return point
+      if (free(point) && !isObstacleBodyPushBlocked(careerMountBody(point), 0, 0, solids)) return point
     }
   }
   return null
 }
 
 export class CareerMountController implements EquipmentMountAdapter {
+  /** Page of a Worker battle: the Worker's own controller keeps and rides the mounts, this one only asks and shows. */
+  private remote: ((request: RelayMountRequest) => void) | null = null
+  private remoteState: RelayMountState | null = null
+  /** Asked for and not answered yet. */
+  private askedId: string | null = null
+
   private active: { id: CareerMountId; mount: Mount } | null = null
   private readonly armorImpact = new Map<CareerMountId, number>()
   private readonly hp = new Map<CareerMountId, number>()
@@ -132,7 +186,7 @@ export class CareerMountController implements EquipmentMountAdapter {
   /** Called when an asynchronous result (mount asset loaded or failed) changes statusText, so an open UI can refresh. */
   onChange?: () => void
   /** The mount whose assets are loading; its activation will finish on its own. */
-  get loadingId(): string | null { return this.pending?.id ?? null }
+  get loadingId(): string | null { return this.remote ? this.askedId ?? this.remoteState?.loadingId ?? null : this.pending?.id ?? null }
   private requestSeq = 0
   private resourcesDirty = false
   private pending: { id: CareerMountId; token: number } | null = null
@@ -163,6 +217,54 @@ export class CareerMountController implements EquipmentMountAdapter {
     }
   }
 
+  followRemote(request: (request: RelayMountRequest) => void): void {
+    this.cancelPending()
+    if (this.active) this.removeMountVisual(this.active)
+    this.active = null
+    this.remote = request
+  }
+
+  applyRemote(state: RelayMountState): void {
+    const before = JSON.stringify(this.remoteState)
+    this.askedId = null
+    this.remoteState = state
+    if (JSON.stringify(state) === before) return
+    this.statusText = state.status
+    this.hp.clear(); this.armorImpact.clear(); this.unavailable.clear()
+    for (const [id, value] of Object.entries(state.outing.hp)) this.hp.set(id as CareerMountId, value!)
+    for (const [id, value] of Object.entries(state.outing.armorImpact ?? {})) this.armorImpact.set(id as CareerMountId, value!)
+    for (const id of state.outing.unavailable) this.unavailable.add(id)
+    const profile = this.readProfile()
+    if ((profile.selectedMountId ?? null) !== state.selectedId || profile.horseAppearanceVariant !== state.appearance) {
+      const next = cloneCareerProfile(profile)
+      if (state.selectedId) next.selectedMountId = state.selectedId as CareerMountId
+      else delete next.selectedMountId
+      next.horseAppearanceVariant = state.appearance
+      this.commit(next)
+    }
+    this.onChange?.()
+  }
+
+  /** What a page following this controller needs to show its mount menu. */
+  relayState(): RelayMountState {
+    const profile = this.readProfile()
+    return { activeId: this.active?.id ?? null, selectedId: profile.selectedMountId ?? null, loadingId: this.loadingId,
+      status: this.statusText, appearance: profile.horseAppearanceVariant, outing: this.checkpoint()! }
+  }
+
+  perform(request: RelayMountRequest): void {
+    if (request.do === 'activate') this.activate(request.id)
+    else if (request.do === 'release') this.release(request.id)
+    else if (request.do === 'dismiss') this.dismiss()
+    else this.setAppearanceVariant(request.variant)
+  }
+
+  private ask(request: RelayMountRequest, status: string): true {
+    this.statusText = status
+    this.remote!(request)
+    return true
+  }
+
   /** The mount to compare against: what the Player is riding (including a temporary mount), else the allocated private mount. */
   comparisonBasis(profile: CareerProfile = this.readProfile()): MountComparisonBasis | null {
     const current = this.player().currentMount
@@ -185,42 +287,56 @@ export class CareerMountController implements EquipmentMountAdapter {
       detail: mountDetails(careerMountType(id), rider).join(' ｜ '),
       comparison: compareMounts(canonicalCareerMountId(id), careerMountType(id), basis, rider),
       tier: careerMountTier(id, profile),
-      active: this.active?.id === id && this.player().currentMount === this.active.mount,
+      active: this.remote ? this.remoteState?.activeId === id && this.player().isMounted
+        : this.active?.id === id && this.player().currentMount === this.active.mount,
       available: canUseCareerMount(profile, id) && !this.unavailable.has(id),
       quantityText: `總持有 ${careerItemTotal(profile, id)} · 可用 ${availableCareerItem(profile, id)}${mountArmorImpactMax(careerMountType(id)) ? ` · 護甲 ${Math.ceil(this.active?.id === id ? this.active.mount.armorImpactRemaining : this.armorImpact.get(id) ?? mountArmorImpactMax(careerMountType(id)))}/${mountArmorImpactMax(careerMountType(id))}` : ''}`,
-      ...(!isCareerShopItemUseUnlocked(profile, canonicalCareerMountId(id)) ? { unavailableReason: '巨鷹訓練需 Captain / Commander 軍階' } : {}),
+      ...(!isCareerShopItemUseUnlocked(profile, canonicalCareerMountId(id)) ? { unavailableReason: '隊長以上才能馴養巨鷹' } : {}),
       allocated: profile.selectedMountId === id,
       ...(id === 'horse' ? { appearanceVariant: careerMountAppearanceVariant(profile), appearanceEditable: !profile.activeRace } : {}),
     }))
   }
 
   setAppearanceVariant(variant: HorseAppearanceVariant): boolean {
+    if (this.remote) return this.ask({ do: 'appearance', variant }, '正在更換毛色…')
     const profile = this.readProfile()
-    if (profile.activeRace) return this.fail('賽馬期間不能變更戰馬毛色。')
+    if (profile.activeRace) return this.fail('比賽中不能換馬毛色。')
     if (![0, 1, 2].includes(variant) || !ownsCareerHorse(profile)) return this.fail('無法變更戰馬毛色。')
     const next = cloneCareerProfile(profile)
     next.horseAppearanceVariant = variant
-    if (!this.commit(next)) return this.fail('保存失敗，戰馬毛色沒有變更。')
+    if (!this.commit(next)) return this.fail('沒存好，毛色沒換。')
     this.active?.mount.setAppearanceVariant(variant)
     this.statusText = '戰馬毛色已保存。'
     return true
   }
 
+  /** Where the rider's feet touch: a ground mount's root is at its hooves, an on-foot player stands PLAYER_FOOT_OFFSET above. */
+  private riderFeet(): THREE.Vector3 {
+    const player = this.player(), feet = player.combatPosition
+    if (!player.isMounted || !player.currentMount || player.currentMount.isFlyingMount) feet.y -= PLAYER_FOOT_OFFSET
+    return feet
+  }
+
   activate(rawId: string): boolean {
-    if (this.readProfile().activeMission?.duelMode === 'unarmed') return this.fail('空手對戰期間不能召喚或切換坐騎。')
-    if (this.readProfile().activeRace) return this.fail('賽馬期間不能召喚或切換坐騎。')
+    if (this.remote) {
+      this.askedId = canonicalCareerMountId(rawId as CareerMountId)
+      this.ask({ do: 'activate', id: rawId }, '正在牽馬…')
+      return false
+    }
+    if (this.readProfile().activeMission?.duelMode === 'unarmed') return this.fail('空手對決時不能叫馬。')
+    if (this.readProfile().activeRace) return this.fail('比賽中不能換馬。')
     if (this.player().isFalling || this.player().currentMount?.isAirborne) return this.fail('請先安全降落，再召喚或切換坐騎。')
     const id = canonicalCareerMountId(rawId as CareerMountId)
     const config = MOUNTS[id]
     const profile = this.readProfile()
     if (!config || !ownedCareerMountIds(profile).includes(id)) return this.fail('尚未擁有這匹坐騎。')
-    if (!canUseCareerMount(profile, id)) return this.fail(!isCareerShopItemUseUnlocked(profile, id) ? '巨鷹訓練需 Captain / Commander 軍階。' : '這匹坐騎已分配給其他單位。')
-    if (this.unavailable.has(id)) return this.fail('這匹坐騎本次出城已倒下，回到和平小鎮休整後才能再用。')
-    if (id === 'armored-horse' && !HorseAssetRegistry.armoredReady) return this.fail('重甲戰馬資源尚未就緒，請重新載入場景。')
+    if (!canUseCareerMount(profile, id)) return this.fail(!isCareerShopItemUseUnlocked(profile, id) ? '隊長以上才能馴養巨鷹。' : '這匹坐騎已分配給其他單位。')
+    if (this.unavailable.has(id)) return this.fail('這匹坐騎這趟已經倒下了，回城休養後才能再騎。')
+    if (id === 'armored-horse' && !HorseAssetRegistry.armoredReady) return this.fail('重甲戰馬還沒準備好，請重新載入。')
     const feline = felineVariantFromMountId(id)
     if (feline && !BlackCatVisual.isPreloaded(feline)) {
       // Repeated clicks on the same loading mount coalesce; any other request supersedes it.
-      if (this.pending?.id === id) return this.fail('正在載入坐騎資源…')
+      if (this.pending?.id === id) return this.fail('正在牽馬…')
       const token = ++this.requestSeq
       this.pending = { id, token }
       void BlackCatVisual.preload(feline).then(() => {
@@ -231,10 +347,10 @@ export class CareerMountController implements EquipmentMountAdapter {
       }).catch(() => {
         if (this.pending?.token !== token) return
         this.pending = null
-        this.statusText = '坐騎資源載入失敗，請稍後重試。'
+        this.statusText = '坐騎沒牽來，請稍後再試。'
         this.onChange?.()
       })
-      return this.fail('正在載入坐騎資源…')
+      return this.fail('正在牽馬…')
     }
     this.cancelPending()
     if (this.active?.id === id && !this.active.mount.dead) {
@@ -254,10 +370,10 @@ export class CareerMountController implements EquipmentMountAdapter {
     const heading = deployment?.yaw ?? this.player().facingYaw
     const position = id === 'xongkoro'
       ? findEagleLandingPosition(deployment ?? { ...this.player().combatPosition, yaw: heading }, this.obstacles(), eagleOccupied, getScenePlayableWorldBound(this.scene))
-      : findSafeCareerMountPosition(this.player().combatPosition, this.obstacles(), occupied)
+      : findSafeCareerMountPosition(this.riderFeet(), this.obstacles(), occupied, { underRider: true })
     if (!position) {
       if (pad && !previousPad) this.options.eaglePads?.release(PLAYER_EAGLE_PAD_OWNER)
-      return this.fail('附近空間不足，請移到較空曠的位置。')
+      return this.fail('這裡太擠，換個空曠的地方。')
     }
 
     const previous = this.active
@@ -306,7 +422,7 @@ export class CareerMountController implements EquipmentMountAdapter {
     return true
   }
 
-  restoreActiveMount(restoreAerial = true): boolean {
+  restoreActiveMount(restoreAerial = true, rideOnRestore = true): boolean {
     if (this.active) return true
     const profile = this.readProfile()
     const retirement = profile.careerRetirement?.phase === 'final-stand' ? profile.retirementRuntime : undefined
@@ -316,7 +432,7 @@ export class CareerMountController implements EquipmentMountAdapter {
     const id = savedId ? canonicalCareerMountId(savedId) : undefined
     if (!id || !MOUNTS[id] || !canUseCareerMount(profile, id) || this.unavailable.has(id) || (this.hp.get(id) ?? 1) <= 0) return false
     if (id === 'armored-horse' && !HorseAssetRegistry.armoredReady) {
-      this.statusText = '重甲戰馬資源載入失敗，請稍後重試。'
+      this.statusText = '重甲戰馬沒牽來，請稍後再試。'
       return false
     }
     syncCareerEaglePads(this.options.eaglePads, profile, this.sceneKey())
@@ -331,7 +447,7 @@ export class CareerMountController implements EquipmentMountAdapter {
       : id === 'xongkoro'
       ? findEagleLandingPosition(deployment ?? { ...this.player().combatPosition, yaw: heading }, this.obstacles(),
         [...this.occupied(), ...(this.options.eaglePads?.pads.filter(other => other.id !== pad?.id) ?? [])], getScenePlayableWorldBound(this.scene))
-      : findSafeCareerMountPosition(this.player().combatPosition, this.obstacles(), this.occupied())
+      : findSafeCareerMountPosition(this.riderFeet(), this.obstacles(), this.occupied(), { underRider: true })
     if (!position) return false
     const mount = new Mount(this.scene, careerMountType(id), position.x, position.z, position.y, careerMountAppearanceVariant(profile))
     mount.currentHp = Math.max(1, Math.min(mount.maxHp, retirement?.mount?.hp ?? this.hp.get(id) ?? mount.maxHp))
@@ -339,12 +455,13 @@ export class CareerMountController implements EquipmentMountAdapter {
     if (retirement?.mount) mount.group.rotation.y = heading
     this.installDeathPersistence(id, mount)
     this.active = { id, mount }
-    if (profile.activeMission?.duelMode !== 'unarmed' && (!retirement || retirement.player.mounted)) this.player().mountVehicle(mount, heading)
+    if (rideOnRestore && profile.activeMission?.duelMode !== 'unarmed' && (!retirement || retirement.player.mounted)) this.player().mountVehicle(mount, heading)
     this.statusText = `${MOUNTS[canonicalCareerMountId(id)].name}已恢復，剩餘耐久 ${Math.ceil(mount.currentHp)}/${mount.maxHp}。`
     return true
   }
 
   dismiss(): boolean {
+    if (this.remote) return this.ask({ do: 'dismiss' }, '正在收起坐騎…')
     this.cancelPending()
     if (this.readProfile().activeRace) return this.fail('賽馬期間不能收起坐騎。')
     if (this.player().isFalling || this.active?.mount.isAirborne) return this.fail('請先安全降落，再收起坐騎。')
@@ -364,8 +481,9 @@ export class CareerMountController implements EquipmentMountAdapter {
   }
 
   release(rawId: string): boolean {
+    if (this.remote) return this.ask({ do: 'release', id: rawId }, '正在解除分配…')
     this.cancelPending()
-    if (this.readProfile().activeRace) return this.fail('賽馬期間不能解除坐騎分配。')
+    if (this.readProfile().activeRace) return this.fail('比賽中不能收回坐騎。')
     if (this.player().isFalling || this.active?.mount.isAirborne) return this.fail('請先安全降落，再解除坐騎分配。')
     const id = canonicalCareerMountId(rawId as CareerMountId)
     const next = cloneCareerProfile(this.readProfile())

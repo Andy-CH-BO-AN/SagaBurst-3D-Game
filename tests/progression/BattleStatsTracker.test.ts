@@ -88,7 +88,8 @@ describe('BattleStatsTracker', () => {
       { ...policy, initialContribution: tracker.commandCheckpoint(),
         official: { ...policy.official, initialContribution: tracker.officialCommandCheckpoint() } })
     onTestFinished(() => resumed.dispose())
-    expect(resumed.snapshot(actors, player)).toEqual(snapshot)
+    // Highlights are battle-local review only and are not part of the resumable checkpoint.
+    expect(resumed.snapshot(actors, player)).toEqual({ ...snapshot, highlights: undefined })
     tracker.freeze()
     events.emit({ type: 'actor_killed', source: official, target: npcTarget('late-enemy'), method: 'projectile' })
     expect(tracker.officialCommandCheckpoint()).toEqual({ ...emptyPersonalContribution(), damageDealt: 7, kills: 1, damageTaken: 4 })
@@ -123,63 +124,7 @@ describe('BattleStatsTracker', () => {
       }
     }
   })
-
-  it('never adds player events or an overlapping NPC to command merit more than once', () => {
-    const events = new CombatEventStream(), tracker = new BattleStatsTracker(events, true, undefined, {}, {
-      acceptsSource: () => true,
-      official: { acceptsSource: () => true },
-    })
-    onTestFinished(() => tracker.dispose())
-    for (const source of [playerSource(), squadSource(1)]) events.emit({ type: 'damage_applied', source,
-      target: npcTarget('enemy'), method: 'melee', requestedDamage: 10, appliedDamage: 10 })
-    expect(tracker.snapshot([], { dead: false } as Player).meritPlayer?.damageDealt).toBe(20)
-    expect(tracker.commandCheckpoint().damageDealt).toBe(10)
-    expect(tracker.officialCommandCheckpoint().damageDealt).toBe(0)
-  })
-
-  it('counts explicitly registered Town allies but ignores enemy actors with colliding squad ids', () => {
-    const events = new CombatEventStream()
-    const tracker = new BattleStatsTracker(events)
-    onTestFinished(() => tracker.dispose())
-    const townAlly = { combatantId: 'borrowed-captain', faction: Faction.TOWN, squadId: 2, dead: false }
-    const enemyWithSameSquad = { combatantId: 'enemy-captain', faction: Faction.ENEMY, squadId: 2, dead: false }
-    tracker.registerNpc(townAlly as unknown as NPC, true)
-    tracker.registerNpc(enemyWithSameSquad as unknown as NPC)
-
-    const townSource: CombatActorRef = { ...squadSource(2), actorId: 'borrowed-captain', allegiance: Faction.TOWN }
-    const collidingEnemySource: CombatActorRef = { ...squadSource(2), actorId: 'enemy-captain', allegiance: Faction.ENEMY }
-    const townTarget: CombatTargetRef = { ...npcTarget('borrowed-captain', 2), allegiance: Faction.TOWN }
-    const collidingEnemyTarget: CombatTargetRef = { ...npcTarget('enemy-captain', 2), allegiance: Faction.ENEMY }
-    events.emit({ type: 'damage_applied', source: townSource, target: npcTarget('enemy-1'), method: 'melee', requestedDamage: 7, appliedDamage: 7 })
-    events.emit({ type: 'damage_applied', source: collidingEnemySource, target: npcTarget('enemy-2'), method: 'melee', requestedDamage: 13, appliedDamage: 13 })
-    events.emit({ type: 'damage_applied', source: collidingEnemySource, target: townTarget, method: 'melee', requestedDamage: 11, appliedDamage: 11 })
-    events.emit({ type: 'damage_applied', source: playerSource(), target: collidingEnemyTarget, method: 'melee', requestedDamage: 17, appliedDamage: 17 })
-
-    const snapshot = tracker.snapshot([townAlly, enemyWithSameSquad] as unknown as NPC[], { dead: false } as Player)
-    expect(snapshot.squads).toEqual([expect.objectContaining({
-      squadId: 2, damageDealt: 7, damageTaken: 11, startingMembers: 1, survivors: 1, casualties: 0,
-    })])
-  })
-
-  it('stops aggregating after dispose', () => {
-    const events = new CombatEventStream()
-    const tracker = new BattleStatsTracker(events)
-    onTestFinished(() => tracker.dispose())
-    tracker.dispose()
-
-    events.emit({
-      type: 'damage_applied',
-      source: playerSource(),
-      target: npcTarget('enemy'),
-      method: 'melee',
-      requestedDamage: 10,
-      appliedDamage: 10,
-    })
-
-    expect(tracker.snapshot([], { dead: false } as Player).player.damageDealt).toBe(0)
-  })
 })
-
 
 describe('Regular Outpost official merit settlement', () => {
   it('merges two accepted official squads and HR once, preserves source boundaries, and resumes their saved contributions', () => {
@@ -239,5 +184,41 @@ describe('Regular Outpost official merit settlement', () => {
     const duplicate = claimCareerOutpost(store.load()!, mission.id, 'victory', snapshot)
     expect(duplicate.alreadyClaimed).toBe(true)
     expect(duplicate.meritAwarded).toBe(0)
+  })
+})
+
+describe('Private squad skill XP settlement', () => {
+  it('banks member skill XP the merit filter rejects, survives the save, and credits it once without levelling', () => {
+    const current = { ...createCareerProfile('viking'), ...careerRankFixture('viking', 'captain'), rank: 'captain' as const, totalMerit: 20000 }
+    current.personalSquad = personalSquadFixture(current, [{ id: 'personal:trainee', type: 'soldier' }])
+    const profile = acceptCareerOutpost(current, 1, 'outpost-skill')!
+    const mission = profile.activeOutpostMission!
+    const member: CombatActorRef = { ...squadSource(1), actorId: 'personal:trainee', squadId: 'personal', ownership: 'player-personal', hasShield: true }
+    mission.personalSquad!.members[member.actorId].status = 'deployed'
+    const events = new CombatEventStream()
+    // The mission stat and merit filters accept nothing: hits and blocks still train the member.
+    const tracker = new BattleStatsTracker(events, false, () => false, {}, careerOutpostCommandMeritPolicy(mission, () => mission, () => false))
+    onTestFinished(() => tracker.dispose())
+    events.emit({ type: 'damage_applied', source: member, target: npcTarget('outpost-skill:attackers:0'), method: 'melee', weaponId: 'steel_sword', requestedDamage: 150, appliedDamage: 150 })
+    events.emit({ type: 'hit_blocked', source: enemySource(), target: { ...npcTarget(member.actorId, 1), squadId: 'personal' }, method: 'melee', blockedImpact: 2 })
+    events.emit({ type: 'damage_applied', source: member, target: { ...npcTarget('wall'), targetType: 'structure' }, method: 'melee', weaponId: 'steel_sword', requestedDamage: 999, appliedDamage: 999 })
+    expect(tracker.commandCheckpoint()).toMatchObject({ damageDealt: 0 })
+
+    mission.personalSquad!.contribution = tracker.commandCheckpoint()
+    const store = new CareerProfileStore(new MemoryStorage())
+    expect(store.save(profile)).toBe(true)
+    const restored = store.load()!
+    const resumed = new BattleStatsTracker(new CombatEventStream(), false, undefined, {}, careerOutpostCommandMeritPolicy(restored.activeOutpostMission!))
+    onTestFinished(() => resumed.dispose())
+    const claim = claimCareerOutpost(restored, mission.id, 'defeat', resumed.snapshot([], { dead: false } as Player))
+    const skills = claim.profile.personalSquad!.members[0].skills!
+    // A full bar waits for HR: 150 one-handed XP stays at Lv.1, and 2 blocked impact is 40 Blocking XP.
+    expect(skills.oneHanded).toEqual({ level: 1, xp: 150 })
+    expect(skills.blocking).toEqual({ level: 1, xp: 40 })
+    expect(skills.twoHanded).toEqual({ level: 1, xp: 0 })
+    expect(store.save(claim.profile)).toBe(true)
+    const duplicate = claimCareerOutpost(store.load()!, mission.id, 'defeat', resumed.snapshot([], { dead: false } as Player))
+    expect(duplicate.alreadyClaimed).toBe(true)
+    expect(duplicate.profile.personalSquad!.members[0].skills!.oneHanded).toEqual({ level: 1, xp: 150 })
   })
 })

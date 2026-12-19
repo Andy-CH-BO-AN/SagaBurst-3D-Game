@@ -18,7 +18,7 @@ import { canonicalCareerMountId,cloneCareerProfile } from './CareerProfile'
 import { raceReturnProfile } from './CareerRaceReturn'
 import { legalRaceStart,RACE_START,RACE_START_SLOTS,raceCheckpointTarget,raceMountPoseLegal,raceMovementIsLegal,raceWaypoints,resolveRaceMountSpawn,type RaceMountSpawnOptions,type RacePoint,type RacePosition } from './CareerRaceRoute'
 import {
-advanceRaceClock,advanceRaceRider,canEnterRace,coopGuestWinsRace,finalizeRaceDeployment,lockRace,MOUNTED_RACES,pickRaceOpponentMount,RACE_SCHEDULE_VERSION,RACE_STORY_ID,RACE_STORY_RACE_ID,
+advanceRaceClock,advanceRaceRider,canEnterRace,coopGuestRaceWinner,finalizeRaceDeployment,lockRace,MOUNTED_RACES,pickRaceOpponentMount,RACE_SCHEDULE_VERSION,RACE_STORY_ID,RACE_STORY_RACE_ID,
 raceIsRunning,
 raceOpponentCanSprint,raceRecordProfile,
 raceRiderDone,resolveRace,selectRaceCommander,updateRaceGuidance,
@@ -29,6 +29,8 @@ type RaceRider
 } from './CareerRaceState'
 import { activateCareerStoryEvent,careerStoryPending } from './CareerStoryEvents'
 
+/** A co-op guest riding in the race: its hub seat and where its body is on the host this frame. */
+export interface CoopRacer { seat: number; position: RacePosition; airborne: boolean; baseSpeed: number }
 interface RaceResident { npc: NPC; homeMount?: Mount; spec: { id: string; role?: string; x: number; z: number; yaw?: number } }
 /** Formation order the race gives its actors; Town command checkpoints save it with the Captain. */
 export const CAREER_RACE_COMMAND_ID = -7400
@@ -60,18 +62,21 @@ export class CareerRaceController {
   error = ''
   saveFailed = false
   /**
-   * LAN co-op: the guest races too. Runtime only, never saved: a reload drops the guest from
-   * this race. If the guest finishes first, the host's race is a loss and onCoopGuestWin fires once.
+   * LAN co-op: every guest races too, by hub seat. Runtime only, never saved: a reload drops a guest
+   * from this race. If a guest finishes first, the host's race is a loss and onCoopGuestWin fires once.
    */
-  coopRacer: { position(): RacePosition | null; airborne(): boolean; baseSpeed(): number } | null = null
-  onCoopGuestWin?: (session: CareerRaceSession, guestSeconds: number) => void
-  private coopRider?: RaceRider
+  coopRacers: (() => readonly CoopRacer[]) | null = null
+  onCoopGuestWin?: (session: CareerRaceSession, seat: number, guestSeconds: number) => void
+  private readonly coopRiders = new Map<number, RaceRider>()
   private coopRiderSession?: string
-  /** The guest's checkpoint progress in the current race, for the guest's own HUD. */
-  get coopProgress(): { checkpoint: number; finishSeconds?: number; dnf?: string } | null {
-    const rider = this.coopRider
-    return rider && this.coopRiderSession === this.session?.id ? { checkpoint: rider.checkpoint, finishSeconds: rider.finishSeconds, dnf: rider.dnf } : null
+  private coopWinner: number | null = null
+  /** A guest's checkpoint progress in the current race, for that guest's own HUD. */
+  coopProgress(seat: number): { checkpoint: number; finishSeconds?: number; dnf?: string } | null {
+    const rider = this.coopRiderSession === this.session?.id ? this.coopRiders.get(seat) : undefined
+    return rider ? { checkpoint: rider.checkpoint, finishSeconds: rider.finishSeconds, dnf: rider.dnf } : null
   }
+  /** The guest seat that won the current race, if one did. */
+  get coopWinnerSeat(): number | null { return this.coopRiderSession === this.session?.id ? this.coopWinner : null }
   /** Unridden mounts and other floor occupants the Town knows about; part of every return clearance. */
   parkedBlockers?: (except?: Mount | null) => { x: number; z: number; radius: number }[]
   /** Town return candidates may stand on the Town Center floor instead of terrain. */
@@ -134,9 +139,9 @@ export class CareerRaceController {
 
   accept(id: RaceId, fresh: CareerProfile, options: { story?: boolean } = {}): boolean {
     const definition = MOUNTED_RACES.find(race => race.id === id), p = this.player(), mount = p.currentMount
-    if (!definition || !mount || !this.canEnter(fresh)) { this.error = '需實際騎乘自己持有、可用的地面坐騎，且沒有其他任務或賽馬。'; return false }
+    if (!definition || !mount || !this.canEnter(fresh)) { this.error = '騎上你自己的馬再來，手上也不能有別的任務。'; return false }
     if (options.story && (id !== RACE_STORY_RACE_ID || !this.canEnterStoryRace(fresh))) {
-      this.error = '指揮官的邀請需要騎乘你自己持有的普通軍用戰馬，並且沒有其他任務或賽馬。'; return false
+      this.error = '指揮官要你騎自己的軍用戰馬來，手上也不能有別的任務。'; return false
     }
     this.navigation.sync(this.obstacles)
     const captain = this.residents.find(r => r.spec.id === 'captain' && !r.npc.dead && !r.npc.hostileToPlayer)
@@ -144,7 +149,7 @@ export class CareerRaceController {
     if (!captain || !commander || !this.startSlotsLegal() || !this.routePlanValid()
       || !this.navigation.areConnected(captain.npc.combatPosition, RACE_START)
       || !this.navigation.areConnected(commander.npc.combatPosition, RACE_START)) {
-      this.error = 'Captain、指揮官或北門起跑路線暫時不可用，請確認城門與路面。'; return false
+      this.error = '北門那邊暫時跑不了，晚點再來。'; return false
     }
     const sessionId = crypto.randomUUID(), origin = position(mount.group.position, mount.group.rotation.y)
     const makeRider = (actorId: string, mountId: RaceMountId, point: RacePosition, hp: number, mountHp: number): RaceRider => ({
@@ -152,7 +157,7 @@ export class CareerRaceController {
       mounted: true, dead: false, checkpoint: 0,
     })
     const spawn = commander.npc.combatPosition
-    if (!this.legalSegment(spawn, spawn)) { this.error = '指揮官所在位置沒有足夠坐騎空間。'; return false }
+    if (!this.legalSegment(spawn, spawn)) { this.error = '指揮官身邊太擠，換個空曠點的地方。'; return false }
     const opponentMount = pickRaceOpponentMount(definition)
     const session: CareerRaceSession = { version: 1, scheduleVersion: RACE_SCHEDULE_VERSION, ...(options.story ? { story: RACE_STORY_ID } : {}), deployed: false, id: sessionId, raceId: id, phase: 'guiding', countdownSeconds: 10,
       elapsedSeconds: 0, gameSeconds: 0, phaseSeconds: 0, waypoint: 0,
@@ -164,7 +169,7 @@ export class CareerRaceController {
     const next = cloneCareerProfile(fresh); next.activeRace = session
     // The accepted invitation and the session it may settle are saved together, or not at all.
     if (options.story && !activateCareerStoryEvent(next, RACE_STORY_ID, sessionId)) { this.error = '指揮官的邀請已不可用。'; return false }
-    if (!this.commit(next)) { this.error = '參賽狀態保存失敗，比賽尚未部署。請重試。'; return false }
+    if (!this.commit(next)) { this.error = '報名沒存好，比賽還沒開始。請再試一次。'; return false }
     this.session = structuredClone(session); this.captain = captain; this.captainHp = captain.npc.hp
     this.lastPlayerMount = p.currentMount
     this.deploy(true)
@@ -230,7 +235,7 @@ export class CareerRaceController {
       }).catch(() => {
         this.preloadInFlight = false
         if (this.session?.id !== s.id) return
-        this.error = '賽手坐騎資源載入失敗，正在重試；賽事與對手已保留。'
+        this.error = '賽馬還沒牽來，正在重試。比賽不會取消。'
         this.deployRetry = { initial, restoring, sessionId: s.id, at: Date.now() + RACE_DEPLOY_RETRY_MS }
       })
       return
@@ -249,7 +254,7 @@ export class CareerRaceController {
   private enqueueDeployment(s: CareerRaceSession, initial: boolean, restoring: boolean): void {
     this.batch = gameplayNpcSpawns.batch(() => {
       this.disposeRacer()
-      this.error = s.story ? '賽手部署失敗；可取消本次賽馬（不計勝負），或重新載入重試同場賽事。' : '賽手部署失敗；重新載入可重試同場賽事。'
+      this.error = s.story ? '賽手沒能就位。可以取消（不算勝負），或重新載入再跑同一場。' : '賽手沒能就位。重新載入可以再跑同一場。'
     })
     this.batch.enqueue(s.opponent.actorId, () => {
       this.borrowedCommander = this.residents.find(r => r.spec.id === TOWN_COMMANDER_ID)
@@ -434,28 +439,28 @@ export class CareerRaceController {
       && (s.player.dead || s.opponent.dead || Math.hypot(s.player.position.x - s.opponent.position.x, s.player.position.z - s.opponent.position.z) > 2.1))
     advanceRaceClock(s, dt, ready)
     if (raceIsRunning(s) && (this.framePhase === 'racing' || this.framePhase === 'finishing')) this.progress('player', previous, mountingDistance)
-    this.progressCoopRacer(s)
+    this.progressCoopRacers(s)
   }
-  private progressCoopRacer(s: CareerRaceSession): void {
-    const racer = this.coopRacer, point = racer?.position()
-    if (!racer || !point) return
+  private progressCoopRacers(s: CareerRaceSession): void {
+    const racers = this.coopRacers?.() ?? []
+    if (this.coopRiderSession !== s.id) { this.coopRiderSession = s.id; this.coopRiders.clear(); this.coopWinner = null }
     if (s.phase !== 'racing' && s.phase !== 'finishing') {
-      // Each race starts the guest at its current place; the start line is still the first checkpoint.
-      if (this.coopRiderSession !== s.id || !raceIsRunning(s)) {
-        this.coopRiderSession = s.id
-        this.coopRider = { actorId: 'coop-guest', mountId: s.player.mountId, position: { ...point }, mountPosition: { ...point },
-          hp: 1, mountHp: 1, stamina: 100, mounted: true, dead: false, checkpoint: 0 }
-      }
+      // Each race starts every guest at its current place; the start line is still the first checkpoint.
+      this.coopRiders.clear()
+      for (const { seat, position: point } of racers) this.coopRiders.set(seat, { actorId: `coop-guest-${seat}`, mountId: s.player.mountId,
+        position: { ...point }, mountPosition: { ...point }, hp: 1, mountHp: 1, stamina: 100, mounted: true, dead: false, checkpoint: 0 })
       return
     }
-    const rider = this.coopRider
-    if (!rider || this.coopRiderSession !== s.id || raceRiderDone(rider)) return
-    const previous = rider.routePosition ?? rider.position
-    rider.position = { ...point }
-    // The guest's position arrives over the LAN: allow twice the speed for network jitter.
-    advanceRaceRider(rider, previous, s.elapsedSeconds, this.frameDt,
-      raceMovementIsLegal(previous, rider.position, this.obstacles) && !racer.airborne(),
-      racer.baseSpeed() * 5 * Math.min(1, this.frameMovementDt / Math.max(this.frameDt, .001)), CAREER_MOUNT_INTERACTION_DISTANCE)
+    for (const racer of racers) {
+      const rider = this.coopRiders.get(racer.seat)
+      if (!rider || raceRiderDone(rider)) continue
+      const previous = rider.routePosition ?? rider.position
+      rider.position = { ...racer.position }
+      // A guest's position arrives over the LAN: allow twice the speed for network jitter.
+      advanceRaceRider(rider, previous, s.elapsedSeconds, this.frameDt,
+        raceMovementIsLegal(previous, rider.position, this.obstacles) && !racer.airborne,
+        racer.baseSpeed * 5 * Math.min(1, this.frameMovementDt / Math.max(this.frameDt, .001)), CAREER_MOUNT_INTERACTION_DISTANCE)
+    }
   }
   observeActorMovement(actor: NPC): void {
     if (actor !== this.racer || !this.session || !raceIsRunning(this.session)) return
@@ -493,12 +498,13 @@ export class CareerRaceController {
       if (s.elapsedSeconds > 900) for (const rider of [s.player, s.opponent]) if (!raceRiderDone(rider)) rider.dnf = '超過賽事時間'
       // Entering another gate or an illegal route is an explicit player disqualification.
       if (!s.result && s.player.dnf && !s.player.dead && s.player.dnf !== '超過賽事時間') lockRace(s, 'loss', s.player.dnf)
-      // Co-op: only the fastest of the three is rewarded. A guest finishing first ends the host's race as a loss.
-      const guest = this.coopRiderSession === s.id ? this.coopRider : undefined
-      const guestTime = guest?.finishSeconds
-      if (coopGuestWinsRace(s, guestTime)) {
-        lockRace(s, 'loss', '隊友率先完賽')
-        this.onCoopGuestWin?.(s, guestTime!)
+      // Co-op: only the fastest of every rider is rewarded. A guest finishing first ends the host's race as a loss.
+      const guests = this.coopRiderSession === s.id ? [...this.coopRiders].map(([seat, rider]) => ({ seat, seconds: rider.finishSeconds })) : []
+      const winner = coopGuestRaceWinner(s, guests)
+      if (winner) {
+        lockRace(s, 'loss', `隊友 ${winner.seat} 率先完賽`)
+        this.coopWinner = winner.seat
+        this.onCoopGuestWin?.(s, winner.seat, winner.seconds!)
       }
       resolveRace(s)
     }
@@ -601,7 +607,7 @@ export class CareerRaceController {
           return findMountParkingPoint(point, options)
         },
       })
-      if (plan.status === 'blocked') { this.error = '鎮內沒有合法返回位置（含停馬位），請稍後重試。'; return false }
+      if (plan.status === 'blocked') { this.error = '城裡暫時找不到停馬的地方，請稍後再試。'; return false }
       const standing = player.mounted && !player.dead && !plan.dismount
       target = { x: plan.point.x, z: plan.point.z, y: standing ? plan.point.y : standingPlayerY(plan.point.y), yaw: plan.point.yaw }
       if (plan.mountPark) mountTarget = { x: plan.mountPark.x, z: plan.mountPark.z, y: groundAt(plan.mountPark.x, plan.mountPark.z), yaw: plan.point.yaw }
@@ -610,7 +616,7 @@ export class CareerRaceController {
     const next = raceReturnProfile(current, player, target, this.player().maxHp, { dismount, mountDestination: mountTarget, cancelStoryRace })
     if (!next) return false
     if (!this.commit(next)) {
-      if (cancelStoryRace) this.error = '取消賽馬的存檔失敗，請重試。'
+      if (cancelStoryRace) this.error = '取消沒存好，請再試一次。'
       return false
     }
     this.error = ''
@@ -627,13 +633,16 @@ export class CareerRaceController {
   private startSlotsLegal(): boolean {
     return RACE_START_SLOTS.every(p => this.legalSegment(p, p) && this.navigation.areConnected(RACE_START, p))
   }
-  /** Swept ground body clearance uses the real, current obstacles (including closed gate leaves). */
+  /**
+   * Swept ground body clearance uses the real, current obstacles (including closed gate leaves).
+   * Navigation-only seals (`physicalPassable`) never stop a body, so they never take a mount's room either.
+   */
   private legalSegment(a: RacePoint, b: RacePoint, groundAt = getTerrainHeight): boolean {
     const distance = Math.hypot(b.x - a.x, b.z - a.z), steps = Math.max(1, Math.ceil(distance / .5))
     if (distance > 20) return false
     for (let i = 0; i <= steps; i++) {
       const x = a.x + (b.x - a.x) * i / steps, z = a.z + (b.z - a.z) * i / steps, y = groundAt(x, z)
-      if (Math.max(Math.abs(x), Math.abs(z)) > 348 || this.obstacles.some(o => !o.navigationPassable && o.box.max.y > y + .4 && o.box.min.y < y + 2.6
+      if (Math.max(Math.abs(x), Math.abs(z)) > 348 || this.obstacles.some(o => !o.navigationPassable && !o.physicalPassable && o.box.max.y > y + .4 && o.box.min.y < y + 2.6
         && x > o.box.min.x - 1 && x < o.box.max.x + 1 && z > o.box.min.z - 1 && z < o.box.max.z + 1)) return false
     }
     return true

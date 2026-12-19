@@ -4,18 +4,24 @@ import type { CareerDuelController } from '../career/CareerDuelController'
 import type { CareerMountController } from '../career/CareerMountController'
 import type { CommanderTownMissionController } from '../career/CommanderTownMissionController'
 import type { CombatDamageMethod, CombatEvent } from '../combat/CombatAttribution'
-import { COMBAT_BALANCE } from '../combat/CombatBalance'
 import { combatAllegiancesHostile } from '../combat/CombatFaction'
+import { CombatTargetWorkerPool, isWorkerTargetSearchEnabled } from '../combat/worker/CombatTargetWorkerPool'
+import { EntityCollisionWorkerClient, isWorkerCollisionEnabled } from '../combat/worker/EntityCollisionWorkerClient'
 import { applyMountImpactDamage, checkMountImpact } from '../combat/MountImpact'
 import type { ProjectileFlightBudget } from '../combat/ProjectileBallistics'
 import type { NavigationWorld } from '../navigation/NavigationWorld'
+import { actorOtherProbe, actorRuntimeProbe, beginRuntimeUpdate, chargeRuntimeSpan, chargeLoopBlock, endRuntimeUpdate, setActorOtherProbe } from '../debug/actorOtherProbe'
+import { NpcSubphaseCollector, type NpcSubphaseFrame } from '../debug/NpcSubphaseProfiler'
+import { emptyPopulation, noteNpcPopulation, resetPopulation, type ActorOtherPartMs, type PopulationCounts } from '../debug/profilerAccounting'
+import type { TownDevProfiler } from '../debug/TownDevProfiler'
 import type { Player } from '../player/Player'
 import type { HpBar } from '../ui/HpBar'
-import { EntityCollisionBroadPhase } from '../world/EntityCollisionBroadPhase'
+import { CombatActorCollisionSolver } from '../world/CombatActorCollisions'
+import { obstacleTopologyRevision } from '../world/ObstacleTopology'
 import type { Mount } from '../world/Mount'
-import { Faction, type NPC } from '../world/NPC'
+import { AIState, Faction, type NPC } from '../world/NPC'
 import { SpatialGrid } from '../world/SpatialGrid'
-import { getTerrainHeight, resolveObstacleCollision, type EntityCollisionBody, type ObstacleData } from '../world/Terrain'
+import { getTerrainHeight, type ObstacleData } from '../world/Terrain'
 import { TownActorUpdates, type TownActorUpdate } from './TownActorUpdates'
 import { TOWN_PLAYABLE_WORLD_BOUND } from './TownBounds'
 import type { TownCavalryPatrolController } from './TownCavalryPatrolController'
@@ -39,8 +45,9 @@ export interface TownCombatResident {
 interface MissionControllers {
   field: Pick<BanditMissionController, 'active' | 'fieldNpcs' | 'friendlies' | 'ambientBandits' | 'missionBandits' | 'combatPeersFor' | 'updateFlow' | 'updateDepartingCavalry' | 'departingNpcs' | 'cavalryMounts' | 'veteranEnemySquads' | 'markVeteranEnemySquadEngaged' | 'travelEncounter' | 'prepareTravelEncounter' | 'noteTravelHit' | 'engageFormalMission' | 'isMissionTarget' | 'allowsMissionCombatTarget' | 'prepareRetirementEvacuation' | 'isRetirementEvacuating' | 'updateRetirementTravel'>
   duel: Pick<CareerDuelController, 'active' | 'phase' | 'update' | 'isMissionActor' | 'fieldNpcs' | 'allMounts' | 'opponent' | 'isParkedResident' | 'combatEnabled' | 'persistRuntimeProgress' | 'setExternalCombat'>
-  defense: Pick<CommanderTownMissionController, 'active' | 'phase' | 'assault' | 'updateFlow' | 'fieldNpcs' | 'peersFor' | 'updateCivilianOrder' | 'waitingEnemies' | 'enemyMounts'> & {
+  defense: Pick<CommanderTownMissionController, 'active' | 'phase' | 'assault' | 'updateFlow' | 'fieldNpcs' | 'peersFor' | 'updateCivilianOrder' | 'waitingEnemies' | 'enemyMounts' | 'garrisonMounts'> & {
     readonly combatEnabled?: boolean
+    isMissionActor?(npc: NPC): boolean
     updateSiege?(dt: number, grid: SpatialGrid<NPC>): void
     isEscorting?(npc: NPC): boolean
   }
@@ -74,10 +81,12 @@ interface TownCombatScene {
   airPatrol?(): TownOutskirtsCombatRuntime | undefined
   personalSquad?(): Pick<TownPersonalSquadController, 'actors' | 'mounts' | 'state' | 'owns'> | undefined
   commandActors?(): readonly NPC[]
+  /** Co-op host: guests' own squads fighting in this Town mission; simulated and gridded like command actors. */
+  coopGuestSquads?(): readonly NPC[]
   raceActors?(): readonly NPC[]
   raceMounts?(): readonly Mount[]
   onActorMoved?(npc: NPC): void
-  patrol?(): Pick<TownCavalryPatrolController, 'prepareCombatFrame' | 'combatActors' | 'combatEnabled' | 'noteHostileHit'>
+  patrol?(): Pick<TownCavalryPatrolController, 'prepareCombatFrame' | 'combatActors' | 'combatEnabled' | 'noteHostileHit'> & { readonly isSiegeOwned?: boolean }
   /** An individual return/refit owner keeps its actor's assigned peaceful travel until released. */
   ownsPeacefulTravel?(npc: NPC): boolean
   preparePeaceResidents?(excluded: ReadonlySet<NPC>, dt: number): void
@@ -88,11 +97,22 @@ interface TownCombatScene {
   hitNpc(target: NPC, damage: number, method: CombatDamageMethod, source?: NPC): void
   damagePlayer(source: NPC, damage: number, method: CombatDamageMethod): void
   fireNpc(origin: THREE.Vector3, direction: THREE.Vector3, kind: 'arrow' | 'pilum', source: NPC, lifecycle?: ProjectileFlightBudget): boolean | void
-  /** Co-op host: the guest's living body, a target for whoever is hostile to it; never updated here. */
-  coopPartner?(): NPC | null
+  /** Co-op host: the guests' bodies, targets for whoever is hostile to them; never updated here. */
+  coopPartners?(): readonly NPC[]
+  /** Single-player worker relay: the one guest is this player, whose camera is mirrored into this scene. */
+  singlePlayerRelay?(): boolean
+  isInFrustum?(position: THREE.Vector3, radius?: number): boolean
+  /** Covered by walls or buildings although the camera points his way. */
+  isHidden?(position: THREE.Vector3): boolean
+  /** 4-bit mask of breached town gates (bit i = TOWN_GATES[i].state !== 'closed'). */
+  gateBreachedMask?(): number
+  /** DEV-only segmented profiler; never populated in production builds. */
+  devProfiler?: Pick<TownDevProfiler, 'isEnabled' | 'add' | 'addActorSubphases' | 'setPopulation'>
 }
 
 const EXTERNAL_GARRISON_RETURN_ID = -4401
+/** Bodies this close to a co-op partner count as in view: the host's frame skipping never freezes them. */
+const COOP_PARTNER_VIEW_RANGE = 64
 
 /** Owns mission actor selection and simulation order; each mission retains its own phase rules.
  * NPC callbacks run synchronously and carry the actual actor to TownScene's damage/projectile routing.
@@ -127,13 +147,148 @@ export class TownMissionCombat {
   private eagleSensorRemaining = 0
   private eagleSensorReady = true
   private readonly individualThreats = new Map<NPC, number>()
-  private readonly bodyCollisionBroadPhase = new EntityCollisionBroadPhase()
-  private readonly bodyCollisionList: EntityCollisionBody[] = []
-  private readonly bodyCollisionActors: NPC[] = []
-  private readonly bodyCollisionPrevX: number[] = []
-  private readonly bodyCollisionPrevZ: number[] = []
+  private static readonly EMPTY_NPCS: NPC[] = []
+  private readonly bodyCollisions = new CombatActorCollisionSolver()
+  private targetWorkerPool: CombatTargetWorkerPool | null = null
+  private targetWorkerPoolFailed = false
+  private collisionWorker: EntityCollisionWorkerClient | null = null
+  private collisionWorkerFailed = false
+
+  dispose(): void {
+    this.targetWorkerPool?.dispose()
+    this.targetWorkerPool = null
+    this.collisionWorker?.dispose()
+    this.collisionWorker = null
+  }
+  private readonly outskirtsParticipantsSet = new Set<NPC>()
+  private readonly outskirtsParticipantsList: NPC[] = []
+  private readonly previousOutskirtsSet = new Set<NPC>()
+  private readonly patrolThreatsSet = new Set<NPC>()
+  private outskirtsGridPopulated = false
+  private fourGateTierParity = 0
+  private escortTurn = 0
+  private offscreenSiegeSteps = false
+  /** Living co-op partners' bodies this frame: what stands near them is in plain view on their screens. */
+  private coopViewPoints: readonly THREE.Vector3[] = []
+  /** setTierView's answer: the nearest player view of the actor, for frame skipping only. */
+  private tierDistance = 0
+  private tierInFrustum = false
+  private readonly defenseCommandActors = new Set<NPC>()
+  private readonly defensePeaceExcluded = new Set<NPC>()
+  private readonly defensePatrolActors = new Set<NPC>()
+  private readonly defenseResidentsByNpc = new Map<NPC, TownCombatResident>()
+  private readonly defenseOfficialActorIds = new Set<string>()
+  private readonly defenseMissionActors = new Set<NPC>()
+  private readonly defenseEnemyTownScouts: NPC[] = []
+  private readonly defenseActorUpdates = new TownActorUpdates<NPC>({ kind: 'defense' }, { mission: [] })
+  private readonly prepActorsSet = new Set<NPC>()
+  private readonly prepEnemyIds = new Set<string>()
+  private activeDefenseActor: NPC | null = null
+  private readonly onDefenseMeleeHit = (damage: number, isPlayer: boolean, targetNpc?: NPC): void => {
+    const actor = this.activeDefenseActor!
+    const rt = import.meta.env.DEV ? actorRuntimeProbe : null
+    const started = rt ? performance.now() : 0
+    const covered = rt ? this.actorPhaseCollector?.coveredMs ?? 0 : 0
+    if (isPlayer) this.town.damagePlayer(actor, damage, 'melee')
+    else if (targetNpc) this.town.hitNpc(targetNpc, damage, 'melee', actor)
+    if (rt) chargeRuntimeSpan(rt, 'hitCallbackMs', started, covered, this.actorPhaseCollector)
+  }
+  private readonly onDefenseFire = (origin: THREE.Vector3, direction: THREE.Vector3, kind: 'arrow' | 'pilum', lifecycle?: ProjectileFlightBudget) => {
+    const rt = import.meta.env.DEV ? actorRuntimeProbe : null
+    const started = rt ? performance.now() : 0
+    const covered = rt ? this.actorPhaseCollector?.coveredMs ?? 0 : 0
+    const accepted = this.town.fireNpc(origin, direction, kind, this.activeDefenseActor!, ...(lifecycle ? [lifecycle] as const : []))
+    if (rt) chargeRuntimeSpan(rt, 'fireCallbackMs', started, covered, this.actorPhaseCollector)
+    return accepted
+  }
 
   constructor(private readonly missions: MissionControllers, private readonly town: TownCombatScene) {}
+  /** Allocated on the first profiled frame, never per frame, and unused while the profiler is off. */
+  private actorPhaseCollector: NpcSubphaseCollector | null = null
+  private readonly population: PopulationCounts = emptyPopulation()
+  /** Reused actorOther child accumulator. Zeroed only when the profiler span starts. */
+  private readonly actorOtherParts: ActorOtherPartMs = {
+    townTravelMs: 0, townPeaceMs: 0, outerSkipMs: 0, outerSkipRejectMs: 0, runtimeUpdateMs: 0, loopPrepMs: 0, armTierMs: 0,
+    runtime: {
+      exclusiveMs: 0, equipmentMs: 0, targetMs: 0, formationMs: 0, stateMs: 0, physicsMs: 0,
+      stateRecoveryMs: 0, stateIdleMs: 0, stateAlertMs: 0, stateChaseMs: 0, stateAttackMs: 0, chaseNavMs: 0, hitCallbackMs: 0, fireCallbackMs: 0,
+      attackSiegeNavMs: 0, attackSightMs: 0, switchMeleeMs: 0,
+      attackPreMs: 0, attackRangedPostMs: 0, attackMeleeHitMs: 0, attackObstacleDamageMs: 0,
+    },
+  }
+
+  private profilerCollector(devProf: TownCombatScene['devProfiler'] | null): NpcSubphaseCollector | null {
+    if (!devProf) return null
+    return this.actorPhaseCollector ??= new NpcSubphaseCollector()
+  }
+
+  private noteProfiledActor(actor: NPC, distance: number, inFrustum: boolean): void {
+    noteNpcPopulation(this.population, actor, distance, inFrustum)
+  }
+
+  /** Frustum/distance for actors that left the loop before those values were computed. Profiler only. */
+  private noteProfiledActorAt(actor: NPC): void {
+    this.noteProfiledActor(
+      actor,
+      actor.group.position.distanceTo(this.town.cameraPosition),
+      this.isActorInFrustum(actor.group.position),
+    )
+  }
+
+  private publishPopulation(
+    devProf: NonNullable<TownCombatScene['devProfiler']>,
+    phases?: NpcSubphaseFrame,
+    actorMs = 0,
+    parts?: ActorOtherPartMs | null,
+  ): void {
+    this.population.outerRingSkip = this.population.heldStationarySkip + this.population.tieredOuterSkip
+    devProf.setPopulation(this.population)
+    if (phases) devProf.addActorSubphases(actorMs, phases, parts)
+  }
+
+  /** Zero the reused accumulator. Only called when the town profiler is enabled. */
+  private beginActorOtherParts(): ActorOtherPartMs {
+    this.actorOtherParts.townTravelMs = 0
+    this.actorOtherParts.townPeaceMs = 0
+    this.actorOtherParts.outerSkipMs = 0
+    this.actorOtherParts.outerSkipRejectMs = 0
+    this.actorOtherParts.runtimeUpdateMs = 0
+    this.actorOtherParts.loopPrepMs = 0
+    this.actorOtherParts.armTierMs = 0
+    const runtime = this.actorOtherParts.runtime!
+    runtime.exclusiveMs = 0
+    runtime.equipmentMs = 0
+    runtime.targetMs = 0
+    runtime.formationMs = 0
+    runtime.stateMs = 0
+    runtime.physicsMs = 0
+    runtime.stateRecoveryMs = 0
+    runtime.stateIdleMs = 0
+    runtime.stateAlertMs = 0
+    runtime.stateChaseMs = 0
+    runtime.stateAttackMs = 0
+    runtime.chaseNavMs = 0
+    runtime.hitCallbackMs = 0
+    runtime.fireCallbackMs = 0
+    runtime.attackSiegeNavMs = 0
+    runtime.attackSightMs = 0
+    runtime.switchMeleeMs = 0
+    runtime.attackPreMs = 0
+    runtime.attackRangedPostMs = 0
+    runtime.attackMeleeHitMs = 0
+    runtime.attackObstacleDamageMs = 0
+    return this.actorOtherParts
+  }
+
+  /** The camera points his way. How often he thinks follows this alone, so walls never change the battle. */
+  private isActorFramed(position: THREE.Vector3): boolean {
+    return this.town.isInFrustum ? this.town.isInFrustum(position, 6) : true
+  }
+
+  /** He can be seen: decides drawing and posing only. */
+  private isActorInFrustum(position: THREE.Vector3): boolean {
+    return this.isActorFramed(position) && !this.town.isHidden?.(position)
+  }
 
   get runtimeParticipants(): NPC[] { return this.runtimeActors }
   get runtimeGrid(): SpatialGrid<NPC> { return this.warfareGrid }
@@ -170,7 +325,8 @@ export class TownMissionCombat {
       if (npc.dead || npc.missionMovement || npc.formationCommandId === null
         || npc.tacticalOrder !== 'formation' && npc.tacticalOrder !== 'follow') continue
       npc.updateTownTravel(dt, npc.combatPosition.distanceTo(this.town.cameraPosition),
-        this.grid.getNearbyInto(npc.combatPosition, 10, this.neighbors), this.actorObstacles(npc), this.town.navigation)
+        this.grid.getNearbyInto(npc.combatPosition, 10, this.neighbors), this.actorObstacles(npc), this.town.navigation,
+        undefined, this.isActorInFrustum(npc.group.position))
     }
   }
 
@@ -256,10 +412,12 @@ export class TownMissionCombat {
     field.updateDepartingCavalry()
     for (const npc of field.departingNpcs) {
       npc.update(dt, this.town.player(), [], [], this.actorObstacles(npc), this.town.hp, () => {}, () => false, false,
-        npc.group.position.distanceTo(this.town.cameraPosition), null, null, this.town.navigation)
+        npc.group.position.distanceTo(this.town.cameraPosition), null, null, this.town.navigation, null,
+        this.isActorInFrustum(npc.group.position))
     }
     for (const mount of field.cavalryMounts) {
       mount.setCameraDistance(mount.group.position.distanceTo(this.town.cameraPosition))
+      mount.setInFrustum?.(this.isActorInFrustum(mount.group.position))
       if (mount.dead || !mount.riderNpc) mount.update(dt, mount.isFlyingMount ? this.town.airspaceObstacles ?? this.town.obstacles : this.town.obstacles)
     }
   }
@@ -272,13 +430,13 @@ export class TownMissionCombat {
       ...field.departingNpcs, ...duel.fieldNpcs, ...defense.fieldNpcs, ...defense.waitingEnemies, ...(outskirts?.actors ?? []), ...(this.town.airPatrol?.()?.actors ?? []), ...(this.town.personalSquad?.()?.actors ?? [])])
     for (const actor of actors) if (actor.dead) this.updateCorpse(actor, dt)
     const mounts = new Set([...(this.town.mounts ?? []), ...(this.town.raceMounts?.() ?? []), ...this.town.residents.flatMap(r => r.homeMount ? [r.homeMount] : []),
-      ...field.cavalryMounts, ...duel.allMounts, ...defense.enemyMounts, ...(outskirts?.mounts ?? []), ...(this.town.airPatrol?.()?.mounts ?? []), ...(this.town.personalSquad?.()?.mounts ?? [])])
+      ...field.cavalryMounts, ...duel.allMounts, ...defense.enemyMounts, ...defense.garrisonMounts, ...(outskirts?.mounts ?? []), ...(this.town.airPatrol?.()?.mounts ?? []), ...(this.town.personalSquad?.()?.mounts ?? [])])
     for (const mount of mounts) if (mount.dead && !mount.disposed) mount.update(dt, mount.isFlyingMount ? this.town.airspaceObstacles ?? this.town.obstacles : this.town.obstacles)
   }
 
-  private updateCorpse(actor: NPC, dt: number): void {
+  private updateCorpse(actor: NPC, dt: number, collector: NpcSubphaseCollector | null = null): void {
     actor.update(dt, this.town.player(), [], [], this.actorObstacles(actor), this.town.hp, () => {}, () => false,
-      false, actor.group.position.distanceTo(this.town.cameraPosition), null, null, this.town.navigation)
+      false, actor.group.position.distanceTo(this.town.cameraPosition), collector, null, this.town.navigation, undefined, this.isActorInFrustum(actor.group.position))
   }
 
   /** Also checks current positions because Player attacks precede threat assignment in a frame. */
@@ -308,7 +466,7 @@ export class TownMissionCombat {
 
   private updateField(dt: number, cameraYaw: number, elapsed: number): void {
     const { field } = this.missions
-    const commandActors = new Set([...(this.town.commandActors?.() ?? []), ...(this.town.raceActors?.() ?? [])])
+    const commandActors = new Set([...(this.town.commandActors?.() ?? []), ...(this.town.raceActors?.() ?? []), ...(this.town.coopGuestSquads?.() ?? [])])
     const veteranField = field.active?.kind === 'veteran-field'
     // Veteran battles have explicit, persistent rosters. Build the two membership
     // sets and shared peer lists once per frame instead of asking the controller
@@ -331,7 +489,8 @@ export class TownMissionCombat {
     const veteranHostileActors = veteranField ? new Set([...field.missionBandits, ...this.enemyTownHostileActors]) : null
     const veteranActors = veteranField ? [...new Set([...field.missionBandits, ...field.friendlies])] : null
     const veteranFriendlyPeers = veteranField ? [...new Set([...field.friendlies, ...field.missionBandits, ...this.externalThreatActors])] : null
-    const veteranEnemyPeers = veteranField ? [...new Set([...field.missionBandits, ...field.friendlies, ...this.externalThreatActors])] : null
+    // Co-op guests fight beside the friendlies: the veteran enemies acquire them like the host's own player.
+    const veteranEnemyPeers = veteranField ? [...new Set([...field.missionBandits, ...field.friendlies, ...this.externalThreatActors, ...this.livingCoopPartners()])] : null
     const veteranMarchingPeers = veteranField ? [...new Set([...field.friendlies, ...this.externalThreatActors])] : null
     const missionActors = new Set(veteranActors ?? field.fieldNpcs)
     for (const actor of commandActors) missionActors.add(actor)
@@ -358,6 +517,11 @@ export class TownMissionCombat {
       if (veteranHostileActors?.has(actor)) this.defenseEnemyGrid.insert(actor)
       else if (veteranFriendlies?.has(actor) || this.externalThreatActors.has(actor) || actor.combatOwnership === 'player-personal') this.defenseTownGrid.insert(actor)
     }
+    // Co-op guests are never updated here, but enemies acquire them and a nearby guest wakes a held squad.
+    for (const partner of this.livingCoopPartners()) {
+      this.grid.insert(partner)
+      if (veteranField) this.defenseTownGrid.insert(partner)
+    }
     if (veteranField) this.veteranEngagedEnemyGrid.clear()
     if (veteranField && !veteranSurvival) {
       for (const squad of field.veteranEnemySquads) {
@@ -367,6 +531,7 @@ export class TownMissionCombat {
           const nearbyFriendly = this.defenseTownGrid.getNearbyInto(sensor.combatPosition, 50, this.neighbors)
             .some(actor => !actor.dead && (veteranFriendlies!.has(actor) || actor.combatOwnership === 'player-personal'))
           const playerNearby = !player.dead && sensor.combatPosition.distanceToSquared(player.combatPosition) <= 50 * 50
+            || this.livingCoopPartners().some(partner => sensor.combatPosition.distanceToSquared(partner.combatPosition) <= 50 * 50)
           const nearbyRoaming = warfareActive && squad.members.some(member => !member.dead
             && this.outskirtsGrid.getNearbyInto(member.combatPosition, 50, this.neighbors)
               .some(actor => !actor.dead && townWartimeHostile(member, actor)))
@@ -416,7 +581,7 @@ export class TownMissionCombat {
       const peers = warfareActive ? this.runtimeActors : veteranField
         ? veteranMarching && !veteranSurvival ? veteranMarchingPeers! : actorIsVeteranHostile ? veteranEnemyPeers! : veteranFriendlyPeers!
         : actor.faction === Faction.BANDIT
-          ? [...new Set([...field.combatPeersFor(actor), ...this.externalThreatActors, ...this.livingCoopPartner()])]
+          ? [...new Set([...field.combatPeersFor(actor), ...this.externalThreatActors, ...this.livingCoopPartners()])]
           : this.externalThreatActors.has(actor)
             ? [...field.ambientBandits, ...field.missionBandits, ...this.externalThreatActors]
             : field.combatPeersFor(actor)
@@ -443,7 +608,8 @@ export class TownMissionCombat {
           else if (targetNpc) this.town.hitNpc(targetNpc, damage, 'melee', actor)
         },
         (origin, direction, kind, lifecycle) => this.town.fireNpc(origin, direction, kind, actor, ...(lifecycle ? [lifecycle] as const : [])),
-        false, actor.group.position.distanceTo(this.town.cameraPosition), null, hostileGrid, this.town.navigation)
+        false, actor.group.position.distanceTo(this.town.cameraPosition), null, hostileGrid, this.town.navigation, null,
+        this.isActorInFrustum(actor.group.position))
       if (travelOrder && !actor.dead) actor.tacticalOrder = travelOrder
     }
     this.resolveCombatActorCollisions(actors)
@@ -508,10 +674,11 @@ export class TownMissionCombat {
         if (isPlayer) this.town.damagePlayer(actor, damage, 'melee')
         else if (target) this.town.hitNpc(target, damage, 'melee', actor)
       }, (origin, direction, kind, lifecycle) => this.town.fireNpc(origin, direction, kind, actor, ...(lifecycle ? [lifecycle] as const : [])),
-      false, actor.group.position.distanceTo(this.town.cameraPosition), null, this.travelThreatGrid, this.town.navigation)
+      false, actor.group.position.distanceTo(this.town.cameraPosition), null, this.travelThreatGrid, this.town.navigation, null,
+      this.isActorInFrustum(actor.group.position))
   }
 
-  private prepareOutskirtsFrame(dt: number): TownOutskirtsCombatRuntime | undefined {
+  private prepareOutskirtsFrame(dt: number, buildWarfareGrid = true): TownOutskirtsCombatRuntime | undefined {
     this.missions.field.prepareRetirementEvacuation?.(this.runtimeActors)
     this.eagleSensorRemaining -= dt
     this.eagleSensorReady = this.eagleSensorRemaining <= 0
@@ -520,27 +687,66 @@ export class TownMissionCombat {
     outskirts?.synchronizeRank()
     const air = this.town.airPatrol?.()
     air?.synchronizeRank()
-    const previousOutskirts = new Set([...(outskirts?.actors ?? []), ...(air?.actors ?? [])])
-    const participants = [...new Set([
-      ...this.town.residents.map(resident => resident.npc).filter(npc => !this.missions.duel.isParkedResident?.(npc)), ...(this.town.raceActors?.() ?? []),
-      ...this.missions.field.fieldNpcs, ...(outskirts?.actors.length || this.town.airPatrol?.()?.actors.length || this.town.personalSquad?.()?.actors.length || this.missions.defense.active ? this.missions.field.ambientBandits : []),
-      ...this.missions.defense.fieldNpcs, ...this.missions.duel.fieldNpcs,
-      ...(outskirts?.actors ?? []), ...(this.town.airPatrol?.()?.actors ?? []), ...(this.town.personalSquad?.()?.actors ?? []),
-    ])]
+    const previousOutskirts = this.previousOutskirtsSet
+    previousOutskirts.clear()
+    if (outskirts?.actors) for (const npc of outskirts.actors) previousOutskirts.add(npc)
+    if (air?.actors) for (const npc of air.actors) previousOutskirts.add(npc)
+    const participantSet = this.outskirtsParticipantsSet
+    const participants = this.outskirtsParticipantsList
+    participantSet.clear()
+    participants.length = 0
+    const addParticipant = (npc: NPC): void => {
+      if (!participantSet.has(npc)) { participantSet.add(npc); participants.push(npc) }
+    }
+    for (const resident of this.town.residents) {
+      if (!this.missions.duel.isParkedResident?.(resident.npc)) addParticipant(resident.npc)
+    }
+    for (const npc of this.town.raceActors?.() ?? []) addParticipant(npc)
+    for (const npc of this.missions.field.fieldNpcs) addParticipant(npc)
+    if (outskirts?.actors.length || air?.actors.length || this.town.personalSquad?.()?.actors.length || this.missions.defense.active) {
+      for (const npc of this.missions.field.ambientBandits) addParticipant(npc)
+    }
+    for (const npc of this.missions.defense.fieldNpcs) addParticipant(npc)
+    for (const npc of this.missions.duel.fieldNpcs) addParticipant(npc)
+    for (const npc of outskirts?.actors ?? []) addParticipant(npc)
+    for (const npc of air?.actors ?? []) addParticipant(npc)
+    for (const npc of this.town.personalSquad?.()?.actors ?? []) addParticipant(npc)
     outskirts?.prepareFrame(dt, participants, this.town.player())
     air?.prepareFrame(dt, participants, this.town.player())
     // A wiped squad may have been replaced during prepareFrame; never retain its old generation.
     this.runtimeActors.length = 0
-    this.runtimeActors.push(...new Set([
-      ...participants.filter(actor => !previousOutskirts.has(actor)),
-      ...(outskirts?.actors ?? []), ...(this.town.airPatrol?.()?.actors ?? []),
-    ]))
-    // Hostile actors acquire the co-op guest like any other foe; its own movement comes from the network.
-    const partner = this.town.coopPartner?.()
-    if (partner && !partner.dead) this.runtimeActors.push(partner)
-    this.warfareGrid.clear(); this.outskirtsGrid.clear()
-    for (const actor of this.runtimeActors) if (!actor.dead) this.warfareGrid.insert(actor)
-    for (const actor of [...(outskirts?.actors ?? []), ...(air?.actors ?? [])]) if (!actor.dead && !this.isEvacuatingThreat(actor)) this.outskirtsGrid.insert(actor)
+    participantSet.clear()
+    for (const npc of participants) {
+      if (!previousOutskirts.has(npc) && !participantSet.has(npc)) {
+        participantSet.add(npc)
+        this.runtimeActors.push(npc)
+      }
+    }
+    for (const npc of outskirts?.actors ?? []) {
+      if (!participantSet.has(npc)) { participantSet.add(npc); this.runtimeActors.push(npc) }
+    }
+    for (const npc of air?.actors ?? []) {
+      if (!participantSet.has(npc)) { participantSet.add(npc); this.runtimeActors.push(npc) }
+    }
+    // Hostile actors acquire the co-op guests like any other foe; their own movement comes from the network.
+    this.runtimeActors.push(...this.livingCoopPartners())
+    if (buildWarfareGrid) {
+      this.warfareGrid.clear()
+      for (const actor of this.runtimeActors) if (!actor.dead) this.warfareGrid.insert(actor)
+    }
+    const hasOutskirtsOrAir = Boolean(outskirts?.actors.length || air?.actors.length)
+    if (hasOutskirtsOrAir) {
+      this.outskirtsGrid.clear()
+      for (const actor of outskirts?.actors ?? []) if (!actor.dead && !this.isEvacuatingThreat(actor)) this.outskirtsGrid.insert(actor)
+      for (const actor of air?.actors ?? []) if (!actor.dead && !this.isEvacuatingThreat(actor)) this.outskirtsGrid.insert(actor)
+      this.outskirtsGridPopulated = true
+    } else if (this.outskirtsGridPopulated) {
+      this.outskirtsGrid.clear()
+      this.outskirtsGridPopulated = false
+    }
+    participantSet.clear()
+    previousOutskirts.clear()
+    participants.length = 0
     for (const [actor, remaining] of this.individualThreats) {
       if (actor.dead || remaining <= dt) this.individualThreats.delete(actor)
       else this.individualThreats.set(actor, remaining - dt)
@@ -568,11 +774,17 @@ export class TownMissionCombat {
 
   private preparePatrolCombatFrame(dt: number, outskirts: TownOutskirtsCombatRuntime | undefined): void {
     const patrol = this.town.patrol?.()
-    if (!patrol) return
+    if (!patrol || patrol.isSiegeOwned) return
     const { field, defense } = this.missions
-    const threats = new Set([...field.fieldNpcs, ...field.ambientBandits,
-      ...(defense.active && defense.phase !== 'PREPARING' ? defense.fieldNpcs : []),
-      ...(outskirts?.actors ?? []), ...(this.town.airPatrol?.()?.actors ?? []), ...this.personalPatrolCombatActors()])
+    const threats = this.patrolThreatsSet
+    threats.clear()
+    for (const npc of field.fieldNpcs) threats.add(npc)
+    for (const npc of field.ambientBandits) threats.add(npc)
+    if (defense.active && defense.phase !== 'PREPARING') for (const npc of defense.fieldNpcs) threats.add(npc)
+    if (outskirts?.actors) for (const npc of outskirts.actors) threats.add(npc)
+    const airActors = this.town.airPatrol?.()?.actors
+    if (airActors) for (const npc of airActors) threats.add(npc)
+    for (const npc of this.personalPatrolCombatActors()) threats.add(npc)
     this.patrolThreatGrid.clear()
     for (const actor of threats) if (!actor.dead && !this.isEvacuatingThreat(actor)) this.patrolThreatGrid.insert(actor)
     patrol.prepareCombatFrame(dt, this.patrolThreatGrid, {
@@ -595,7 +807,8 @@ export class TownMissionCombat {
     const personal = this.town.personalSquad?.()
     if (!actor.dead && (personal?.state === 'RETURNING' || this.missions.defense.phase === 'PREPARING')) {
       actor.updateTownTravel(dt, actor.group.position.distanceTo(this.town.cameraPosition),
-        this.warfareGrid.getNearbyInto(actor.combatPosition, 10, this.neighbors), this.actorObstacles(actor), this.town.navigation)
+        this.warfareGrid.getNearbyInto(actor.combatPosition, 10, this.neighbors), this.actorObstacles(actor), this.town.navigation,
+        undefined, this.isActorInFrustum(actor.group.position))
     } else this.updateRuntimeActor(actor, dt)
   }
 
@@ -610,16 +823,58 @@ export class TownMissionCombat {
       case 'outskirts': this.updateOutskirtsActor(actor, outskirts!, dt); break
       case 'peace': this.updatePeaceResident(resident!, dt); break
       case 'escort':
-        actor.updateTownTravel(dt, actor.combatPosition.distanceTo(this.town.cameraPosition),
-          this.grid.getNearbyInto(actor.combatPosition, 8, this.neighbors), this.actorObstacles(actor), this.town.navigation)
+        this.updateEscortActor(actor, dt)
         break
     }
     return true
   }
 
-  private livingCoopPartner(): NPC[] {
-    const partner = this.town.coopPartner?.()
-    return partner && !partner.dead ? [partner] : []
+  /** A vehicle's rear guard holds its fire while it marches, so distance alone decides how often it steps. */
+  private updateEscortActor(actor: NPC, dt: number): void {
+    const distance = actor.combatPosition.distanceTo(this.town.cameraPosition)
+    const framed = this.isActorFramed(actor.group.position)
+    const inFrustum = framed && !this.town.isHidden?.(actor.group.position)
+    const step = this.offscreenSiegeSteps ? actor.takeOffscreenSiegeStep(dt, distance, framed, inFrustum) : dt
+    if (step === null) {
+      if (import.meta.env.DEV) this.population.tieredOuterSkip++
+      return
+    }
+    const turn = this.fourGateTierParity + this.escortTurn++
+    this.setTierView(actor.group.position, distance, framed)
+    const { tierDistance, tierInFrustum } = this, tierVisible = tierInFrustum && inFrustum === framed
+    if (step === dt && (turn & 3) !== 0 && actor.canSkipHeldStationaryFrame(tierDistance, tierInFrustum)) {
+      if (import.meta.env.DEV) this.population.heldStationarySkip++
+      actor.stepHeldStationaryFrame(dt, tierDistance, tierVisible)
+      return
+    }
+    if (step === dt && turn % 3 !== 0 && actor.canTierOuterSiegeStep(tierDistance, tierInFrustum)) {
+      if (import.meta.env.DEV) this.population.tieredOuterSkip++
+      actor.stepTieredOuterSiege(dt, this.actorObstacles(actor), tierDistance, tierVisible)
+      return
+    }
+    actor.updateTownTravel(step, distance, this.grid.getNearbyInto(actor.combatPosition, 8, this.neighbors), this.actorObstacles(actor),
+      this.town.navigation, undefined, inFrustum)
+    actor.armOuterSiegeTier(3)
+  }
+
+  /**
+   * The view that decides whether an actor may skip or coast this frame: the host camera, tightened by
+   * any co-op partner within COOP_PARTNER_VIEW_RANGE. Rendering LOD still uses the host camera alone.
+   */
+  private setTierView(position: THREE.Vector3, distance: number, inFrustum: boolean): void {
+    let nearest = distance
+    let seen = inFrustum
+    for (const point of this.coopViewPoints) {
+      const partnerDistance = position.distanceTo(point)
+      if (partnerDistance < nearest) nearest = partnerDistance
+      if (partnerDistance <= COOP_PARTNER_VIEW_RANGE) seen = true
+    }
+    this.tierDistance = nearest
+    this.tierInFrustum = seen
+  }
+
+  private livingCoopPartners(): NPC[] {
+    return (this.town.coopPartners?.() ?? []).filter(partner => !partner.dead)
   }
 
   private actorObstacles(actor: NPC): ObstacleData[] {
@@ -644,14 +899,21 @@ export class TownMissionCombat {
   private updateRuntimeActor(actor: NPC, dt: number): void {
     if (this.updateRetirementActor(actor, dt)) return
     if (this.updateEagleCombatDuty(actor, dt)) return
-    actor.update(dt, this.town.player(), this.runtimeActors,
-      this.warfareGrid.getNearbyInto(actor.combatPosition, 8, this.neighbors), this.actorObstacles(actor), this.town.hp,
-      (damage, isPlayer, target) => {
-        if (isPlayer) this.town.damagePlayer(actor, damage, 'melee')
-        else if (target) this.town.hitNpc(target, damage, 'melee', actor)
-      }, (origin, direction, kind, lifecycle) => this.town.fireNpc(origin, direction, kind, actor, ...(lifecycle ? [lifecycle] as const : [])),
-      false, actor.group.position.distanceTo(this.town.cameraPosition), null, this.warfareGrid, this.town.navigation)
-    this.town.onActorMoved?.(actor)
+    const probe = import.meta.env.DEV && actorOtherProbe?.runtime ? actorOtherProbe : null
+    if (probe) beginRuntimeUpdate(probe, null)
+    try {
+      actor.update(dt, this.town.player(), this.runtimeActors,
+        this.warfareGrid.getNearbyInto(actor.combatPosition, 8, this.neighbors), this.actorObstacles(actor), this.town.hp,
+        (damage, isPlayer, target) => {
+          if (isPlayer) this.town.damagePlayer(actor, damage, 'melee')
+          else if (target) this.town.hitNpc(target, damage, 'melee', actor)
+        }, (origin, direction, kind, lifecycle) => this.town.fireNpc(origin, direction, kind, actor, ...(lifecycle ? [lifecycle] as const : [])),
+        false, actor.group.position.distanceTo(this.town.cameraPosition), null, this.warfareGrid, this.town.navigation, null,
+        this.isActorInFrustum(actor.group.position))
+      this.town.onActorMoved?.(actor)
+    } finally {
+      if (probe) endRuntimeUpdate(probe, null)
+    }
   }
 
   private updateRuntimeMountImpacts(actors: readonly NPC[], elapsed: number): void {
@@ -674,16 +936,19 @@ export class TownMissionCombat {
   }
 
   private updateFieldActorPeacefully(actor: NPC, dt: number): void {
+    const inFrustum = this.isActorInFrustum(actor.group.position)
     if (actor.mount) {
+      actor.mount.setInFrustum?.(inFrustum)
       actor.mount.beginControlledFrame()
       actor.mount.finishControlledFrame(dt, this.town.obstacles)
     }
-    actor.updateTownPeace(dt, actor.group.position.distanceTo(this.town.cameraPosition), false, false)
+    actor.updateTownPeace(dt, actor.group.position.distanceTo(this.town.cameraPosition), false, false, 0, 0, inFrustum)
   }
 
   private updateFieldActorTravel(actor: NPC, dt: number): void {
     actor.update(dt, this.town.player(), [], [], this.actorObstacles(actor), this.town.hp, () => {}, () => false,
-      false, actor.group.position.distanceTo(this.town.cameraPosition), null, null, this.town.navigation)
+      false, actor.group.position.distanceTo(this.town.cameraPosition), null, null, this.town.navigation, null,
+      this.isActorInFrustum(actor.group.position))
   }
 
   private faceHeldVeteranSquad(squad: VeteranMissionEnemySquad, player: Player): void {
@@ -728,15 +993,17 @@ export class TownMissionCombat {
       duel.setExternalCombat(actor, externalCombat)
       if (combatant || externalCombat) this.updateRuntimeActor(actor, dt)
       else {
+        const inFrustum = this.isActorInFrustum(actor.group.position)
         // Every non-combat Duel phase uses travel, including MARCHING/RETURNING.
         // Keep Follow updating after a temporary hold at the moving leader's slot.
         if (actor.formationCommandId != null && (actor.tacticalOrder === 'follow' || !actor.isFormationTargetReached(actor.formationCommandId))) {
           actor.updateTownTravel(dt, actor.group.position.distanceTo(this.town.cameraPosition),
-            this.warfareGrid.getNearbyInto(actor.combatPosition, 10, this.neighbors), this.town.obstacles, this.town.navigation)
+            this.warfareGrid.getNearbyInto(actor.combatPosition, 10, this.neighbors), this.town.obstacles, this.town.navigation,
+            undefined, inFrustum)
           continue
         }
-        if (actor.mount) { actor.mount.beginControlledFrame(); actor.mount.finishControlledFrame(dt, this.town.obstacles) }
-        actor.updateTownPeace(dt, actor.group.position.distanceTo(this.town.cameraPosition), false, false)
+        if (actor.mount) { actor.mount.setInFrustum?.(inFrustum); actor.mount.beginControlledFrame(); actor.mount.finishControlledFrame(dt, this.town.obstacles) }
+        actor.updateTownPeace(dt, actor.group.position.distanceTo(this.town.cameraPosition), false, false, 0, 0, inFrustum)
       }
     }
     this.resolveCombatActorCollisions(actors)
@@ -744,6 +1011,7 @@ export class TownMissionCombat {
     for (const mount of new Set(duel.allMounts)) {
       if (this.town.mounts?.includes(mount) || outskirts?.mounts.includes(mount) || mount === this.town.careerMounts.activeMount) continue
       mount.setCameraDistance(mount.group.position.distanceTo(this.town.cameraPosition))
+      mount.setInFrustum?.(this.isActorInFrustum(mount.group.position))
       if (mount.dead || !mount.riderNpc && !mount.riderPlayer) mount.update(dt, this.town.obstacles)
     }
     this.updateRuntimeMountImpacts(actors, elapsed)
@@ -947,7 +1215,8 @@ export class TownMissionCombat {
         this.garrisonReturns.delete(npc)
       } else {
         npc.updateTownTravel(dt, npc.combatPosition.distanceTo(this.town.cameraPosition),
-          this.garrisonReturnGrid.getNearbyInto(npc.combatPosition, 10, this.neighbors), this.town.obstacles, this.town.navigation)
+          this.garrisonReturnGrid.getNearbyInto(npc.combatPosition, 10, this.neighbors), this.town.obstacles, this.town.navigation,
+          undefined, this.isActorInFrustum(npc.group.position))
         if (townResidentAtHome(npc, station) && npc.isFormationTargetReached(EXTERNAL_GARRISON_RETURN_ID)) {
           this.garrisonReturns.delete(npc)
           npc.setTacticalOrder('attack')
@@ -983,70 +1252,144 @@ export class TownMissionCombat {
   /** Deployment/preparation has no threat acquisition, combat callbacks or ramp advancement.
    * Explicit friendly formations/follow orders still use the production travel pipeline. */
   private updateFourGatePreparation(dt: number): void {
+    const devProf = import.meta.env.DEV && this.town.devProfiler?.isEnabled() ? this.town.devProfiler : null
+    const collector = this.profilerCollector(devProf)
+    if (devProf) resetPopulation(this.population)
     const defense = this.missions.defense
-    const actors = [...new Set([...this.town.residents.map(resident => resident.npc),
-      ...defense.fieldNpcs, ...defense.waitingEnemies, ...(this.town.commandActors?.() ?? []),
-      ...(this.town.personalSquad?.()?.actors ?? [])])]
-    const enemies = new Set(defense.active?.targetActorIds ?? [])
-    this.runtimeActors.length = 0
-    this.runtimeActors.push(...actors)
+    const actorSet = this.prepActorsSet
+    actorSet.clear()
+    for (const resident of this.town.residents) actorSet.add(resident.npc)
+    for (const npc of defense.fieldNpcs) actorSet.add(npc)
+    for (const npc of defense.waitingEnemies) actorSet.add(npc)
+    for (const npc of this.town.commandActors?.() ?? []) actorSet.add(npc)
+    for (const npc of this.town.personalSquad?.()?.actors ?? []) actorSet.add(npc)
+    const enemies = this.prepEnemyIds
+    enemies.clear()
+    for (const id of defense.active?.targetActorIds ?? []) enemies.add(id)
+    const actors = this.runtimeActors
+    actors.length = 0
+    for (const actor of actorSet) actors.push(actor)
+    const tGrid = devProf ? performance.now() : 0
     this.grid.clear(); this.warfareGrid.clear()
     for (const actor of actors) if (!actor.dead) { this.grid.insert(actor); this.warfareGrid.insert(actor) }
+    if (devProf) devProf.add('gridBuildMs', performance.now() - tGrid)
+    const tActors = devProf ? performance.now() : 0
+    const otherParts = devProf ? this.beginActorOtherParts() : null
+    if (import.meta.env.DEV && otherParts) setActorOtherProbe(otherParts)
     for (const actor of actors) {
-      if (actor.dead) { this.updateCorpse(actor, dt); continue }
+      if (actor.dead) { this.updateCorpse(actor, dt, collector); continue }
       const distance = actor.combatPosition.distanceTo(this.town.cameraPosition)
+      const inFrustum = this.isActorInFrustum(actor.group.position)
+      if (devProf) this.noteProfiledActor(actor, distance, inFrustum)
       if (!enemies.has(actor.combatantId)) {
         if (this.town.updateEagleDuty?.(actor, dt, false)) continue
         actor.updateTownTravel(dt, distance, this.grid.getNearbyInto(actor.combatPosition, actor.mount?.isFlyingMount ? 60 : 4, this.neighbors),
-          this.actorObstacles(actor), this.town.navigation)
+          this.actorObstacles(actor), this.town.navigation, undefined, inFrustum)
       } else if (actor.mount?.isFlyingMount) {
         actor.updateTownTravel(dt, distance, this.grid.getNearbyInto(actor.combatPosition, 60, this.neighbors),
-          this.actorObstacles(actor), this.town.navigation)
+          this.actorObstacles(actor), this.town.navigation, undefined, inFrustum)
       } else {
         if (actor.mount) {
           actor.mount.setCameraDistance(distance)
+          actor.mount.setInFrustum?.(inFrustum)
           actor.mount.beginControlledFrame(); actor.mount.finishControlledFrame(dt, this.town.obstacles)
         }
-        actor.updateTownPeace(dt, distance, false, false)
+        actor.updateTownPeace(dt, distance, false, false, 0, 0, inFrustum)
       }
     }
-    for (const mount of defense.enemyMounts) if (mount.dead || !mount.riderNpc && !mount.riderPlayer) {
+    if (import.meta.env.DEV && otherParts) setActorOtherProbe(null)
+    const prepActorMs = devProf ? performance.now() - tActors : 0
+    if (devProf) {
+      devProf.add('actorUpdateMs', prepActorMs)
+      this.publishPopulation(devProf, collector?.publishAndReset(), prepActorMs, otherParts)
+    }
+    for (const mount of [...defense.enemyMounts, ...defense.garrisonMounts]) if (mount.dead || !mount.riderNpc && !mount.riderPlayer) {
       mount.setCameraDistance(mount.group.position.distanceTo(this.town.cameraPosition))
+      mount.setInFrustum?.(this.isActorInFrustum(mount.group.position))
       mount.update(dt, mount.isFlyingMount ? this.town.airspaceObstacles ?? this.town.obstacles : this.town.obstacles)
     }
     this.town.careerMounts.update(dt)
   }
 
   private updateDefense(dt: number, cameraYaw: number, elapsed: number): void {
+    // Drop a probe leaked by an exception in the previous actor span before mission-flow peace runs.
+    if (import.meta.env.DEV) setActorOtherProbe(null)
+    const devProf = import.meta.env.DEV && this.town.devProfiler?.isEnabled() ? this.town.devProfiler : null
+    const tFlow = devProf ? performance.now() : 0
     const { defense } = this.missions
-    const commandActors = new Set([...(this.town.commandActors?.() ?? []), ...(this.town.raceActors?.() ?? [])])
+    const commandActors = this.defenseCommandActors
+    commandActors.clear()
+    for (const actor of this.town.commandActors?.() ?? []) commandActors.add(actor)
+    for (const actor of this.town.raceActors?.() ?? []) commandActors.add(actor)
+    for (const actor of this.town.coopGuestSquads?.() ?? []) commandActors.add(actor)
     defense.updateFlow(dt, cameraYaw)
     this.town.updateCommandCue()
     if (defense.active?.kind === 'commander-four-gate-defense' && !defense.combatEnabled) {
+      if (devProf) devProf.add('missionFlowMs', performance.now() - tFlow)
       this.town.navigation.resumePathSearches()
       this.updateFourGatePreparation(dt)
       return
     }
-    const outskirts = this.prepareOutskirtsFrame(dt)
     const livingTown = defense.active?.kind === 'commander-sky-raid' || defense.active?.kind === 'commander-decapitation'
-    const warfareActive = Boolean(outskirts?.actors.length || this.town.airPatrol?.()?.actors.length || defense.active)
-    if (livingTown) this.updateExternalThreatAssignments({ nativeEnemyTown: true,
-      enemyTownScouts: [...defense.fieldNpcs, ...(this.town.personalSquad?.()?.actors ?? [])], player: this.town.player() })
-    else if (warfareActive) this.updateExternalThreatAssignments({ roamingOnly: true })
-    this.town.preparePeaceResidents?.(new Set([...defense.fieldNpcs, ...this.externalThreatActors, ...commandActors]), dt)
     const patrol = this.town.patrol?.()
+    const externalWarfare = Boolean(
+      this.town.outskirts?.()?.actors.length
+      || this.town.airPatrol?.()?.actors.length
+      || this.missions.field.ambientBandits.length
+      || this.externalThreatActors.size,
+    )
+    const needWarfareGrid = livingTown || externalWarfare || Boolean(this.town.personalSquad?.()?.actors.length)
+      || Boolean(patrol && !patrol.isSiegeOwned)
+    const outskirts = this.prepareOutskirtsFrame(dt, needWarfareGrid)
+    const warfareActive = Boolean(outskirts?.actors.length || this.town.airPatrol?.()?.actors.length || defense.active)
+    const defenseFieldNpcs = defense.fieldNpcs
+    if (livingTown) {
+      const scouts = this.defenseEnemyTownScouts
+      scouts.length = 0
+      for (const npc of defenseFieldNpcs) scouts.push(npc)
+      for (const npc of this.town.personalSquad?.()?.actors ?? []) scouts.push(npc)
+      this.updateExternalThreatAssignments({ nativeEnemyTown: true, enemyTownScouts: scouts, player: this.town.player() })
+    } else if (warfareActive && (externalWarfare || this.garrisonReturns.size > 0 || this.externalThreatActors.size > 0)) {
+      this.updateExternalThreatAssignments({ roamingOnly: true })
+    }
+    const excluded = this.defensePeaceExcluded
+    excluded.clear()
+    for (const npc of defenseFieldNpcs) excluded.add(npc)
+    for (const npc of this.externalThreatActors) excluded.add(npc)
+    for (const npc of commandActors) excluded.add(npc)
+    this.town.preparePeaceResidents?.(excluded, dt)
     this.preparePatrolCombatFrame(dt, outskirts)
-    const patrolActors = new Set(patrol?.combatActors ?? [])
-    const updates = new TownActorUpdates({ kind: 'defense' }, {
-      mission: defense.fieldNpcs, command: commandActors, patrol: patrolActors,
-      ...(warfareActive ? { ambient: this.missions.field.ambientBandits, outskirts,
-        airPatrol: this.town.airPatrol?.(), personal: this.town.personalSquad?.(), external: this.externalThreatActors } : {}),
+    const patrolActors = this.defensePatrolActors
+    patrolActors.clear()
+    for (const npc of patrol?.combatActors ?? []) patrolActors.add(npc)
+    let isMissionActor: (actor: NPC) => boolean
+    if (defense.isMissionActor) {
+      isMissionActor = actor => defense.isMissionActor!(actor)
+    } else {
+      const missionSet = this.defenseMissionActors
+      missionSet.clear()
+      for (const npc of defenseFieldNpcs) missionSet.add(npc)
+      isMissionActor = actor => defense.fieldNpcs === defenseFieldNpcs ? missionSet.has(actor) : defense.fieldNpcs.includes(actor)
+    }
+    const updates = this.defenseActorUpdates.reset({ kind: 'defense' }, warfareActive ? {
+      mission: defenseFieldNpcs, command: commandActors, patrol: patrolActors,
+      ambient: this.missions.field.ambientBandits, outskirts,
+      airPatrol: this.town.airPatrol?.(), personal: this.town.personalSquad?.(), external: this.externalThreatActors,
+    } : {
+      mission: defenseFieldNpcs, command: commandActors, patrol: patrolActors,
     }, { isEscorting: actor => Boolean(defense.isEscorting?.(actor)),
-      isMissionActor: actor => defense.fieldNpcs.includes(actor),
+      isMissionActor,
       ownsPeacefulTravel: actor => Boolean(this.town.ownsPeacefulTravel?.(actor)) })
     updates.updatePeaceResidents(this.town.residents, resident => this.updatePeaceResident(resident, dt))
     const actors = updates.actors
-    const residents = new Map(this.town.residents.map(resident => [resident.npc, resident]))
+    const residents = this.defenseResidentsByNpc
+    residents.clear()
+    for (const resident of this.town.residents) residents.set(resident.npc, resident)
+    const officialIds = this.defenseOfficialActorIds
+    officialIds.clear()
+    for (const id of defense.active?.officialSquad?.actorIds ?? []) officialIds.add(id)
+    if (devProf) devProf.add('missionFlowMs', performance.now() - tFlow)
+    const tGrid = devProf ? performance.now() : 0
     this.grid.clear(); this.defenseEnemyGrid.clear(); this.defenseTownGrid.clear()
     for (const actor of actors) {
       if (actor.dead) continue
@@ -1054,52 +1397,248 @@ export class TownMissionCombat {
       if (actor.faction === Faction.ENEMY) this.defenseEnemyGrid.insert(actor)
       else this.defenseTownGrid.insert(actor)
     }
+    // Co-op guests are never updated here, but the attackers acquire them, and the siege
+    // reads their contact, like the host's own player.
+    for (const partner of this.livingCoopPartners()) {
+      this.grid.insert(partner)
+      if (partner.faction === Faction.ENEMY) this.defenseEnemyGrid.insert(partner)
+      else this.defenseTownGrid.insert(partner)
+    }
+    if (devProf) devProf.add('gridBuildMs', performance.now() - tGrid)
     // PR7 owns carrier motion, dock topology, per-gate releases and convoy routing.
     // The scene's existing grid is shared by all eight ramps.
+    const tSiege = devProf ? performance.now() : 0
     defense.updateSiege?.(dt, this.grid)
+    if (devProf) devProf.add('siegeMs', performance.now() - tSiege)
     this.town.navigation.resumePathSearches()
-    for (const actor of actors) {
+    const tActors = devProf ? performance.now() : 0
+    const collector = this.profilerCollector(devProf)
+    const otherParts = devProf ? this.beginActorOtherParts() : null
+    if (import.meta.env.DEV && otherParts) setActorOtherProbe(otherParts)
+    if (devProf) resetPopulation(this.population)
+    const isFourGateCombat = defense.active?.kind === 'commander-four-gate-defense' && Boolean(defense.combatEnabled)
+    if (isFourGateCombat) this.fourGateTierParity = (this.fourGateTierParity + 1) % 12
+    const useWorkerTargeting = isFourGateCombat && !externalWarfare && !this.targetWorkerPoolFailed && isWorkerTargetSearchEnabled()
+    const gateBreachedMask = useWorkerTargeting ? (this.town.gateBreachedMask?.() ?? 0) : 0
+    if (useWorkerTargeting && !this.targetWorkerPool) {
+      try {
+        this.targetWorkerPool = new CombatTargetWorkerPool()
+      } catch {
+        this.targetWorkerPoolFailed = true
+      }
+    }
+    const workerPool = useWorkerTargeting ? this.targetWorkerPool : null
+    const obstacleRevision = workerPool ? obstacleTopologyRevision(this.town.obstacles) : -1
+    workerPool?.beginFrame(gateBreachedMask, obstacleRevision)
+    this.escortTurn = 0
+    // A co-op partner looks from elsewhere: bodies off this camera may be in plain view there.
+    // Single-player worker relay mirrors the page's camera directly, so single-player offscreen culling applies.
+    const coopPartners = this.livingCoopPartners()
+    const singlePlayerRelay = Boolean(this.town.singlePlayerRelay?.())
+    this.offscreenSiegeSteps = isFourGateCombat && (singlePlayerRelay || coopPartners.length === 0)
+    // Their bodies also keep the frame skipping below from freezing what they are looking at.
+    this.coopViewPoints = singlePlayerRelay ? [] : coopPartners.map(partner => partner.combatPosition)
+    const playerRef = this.town.player()
+    const cameraPos = this.town.cameraPosition
+    const playerPos = playerRef.combatPosition
+    const playerAlive = !playerRef.dead
+    for (let actorIndex = 0; actorIndex < actors.length; actorIndex++) {
+      const actor = actors[actorIndex]
       const resident = residents.get(actor)
-      if (this.updateOwnedActor(actor, updates.take(actor, Boolean(resident)), dt, outskirts, resident)) continue
-      if (this.town.updateEagleDuty?.(actor, dt, defense.phase !== 'PREPARING' && defense.phase !== 'RESULT' && defense.phase !== 'RESET' && !defense.active?.result)) continue
+      if (this.updateOwnedActor(actor, updates.take(actor, Boolean(resident)), dt, outskirts, resident)) {
+        if (devProf) this.noteProfiledActorAt(actor)
+        continue
+      }
+      if (this.town.updateEagleDuty?.(actor, dt, defense.phase !== 'PREPARING' && defense.phase !== 'RESULT' && defense.phase !== 'RESET' && !defense.active?.result)) {
+        if (devProf) this.noteProfiledActorAt(actor)
+        continue
+      }
+      let prepMark = 0
+      let prepCovered = 0
+      if (import.meta.env.DEV && otherParts) { prepMark = performance.now(); prepCovered = collector?.coveredMs ?? 0 }
       defense.updateCivilianOrder(actor)
-      const individualDefense = !defense.active?.officialSquad?.actorIds.includes(actor.combatantId)
+      const individualDefense = !officialIds.has(actor.combatantId)
         && !actor.missionMovement && warfareActive && this.shouldDefendAgainstOutskirts(actor)
       const travelOrder = individualDefense && (actor.tacticalOrder === 'formation' || actor.tacticalOrder === 'follow'
         || actor.tacticalOrder === 'defend' && actor.formationCommandId != null)
         ? actor.tacticalOrder : null
       if (travelOrder) actor.tacticalOrder = 'attack'
-      const hostileGrid = warfareActive ? this.warfareGrid : actor.faction === Faction.ENEMY ? this.defenseTownGrid : this.defenseEnemyGrid
-      actor.update(dt, this.town.player(), warfareActive ? this.runtimeActors : defense.peersFor(actor),
-        (warfareActive ? this.warfareGrid : this.grid).getNearbyInto(actor.combatPosition, warfareActive ? 8 : 2, this.neighbors),
-        this.actorObstacles(actor), this.town.hp,
-        (damage, isPlayer, targetNpc) => {
-          if (isPlayer) this.town.damagePlayer(actor, damage, 'melee')
-          else if (targetNpc) this.town.hitNpc(targetNpc, damage, 'melee', actor)
-        },
-        (origin, direction, kind, lifecycle) => this.town.fireNpc(origin, direction, kind, actor, ...(lifecycle ? [lifecycle] as const : [])),
-        false, actor.group.position.distanceTo(this.town.cameraPosition), null, hostileGrid, this.town.navigation)
+      const distance = actor.group.position.distanceTo(cameraPos)
+      const framed = this.isActorFramed(actor.group.position)
+      const inFrustum = framed && !this.town.isHidden?.(actor.group.position)
+      if (devProf) this.noteProfiledActor(actor, distance, inFrustum)
+      if (import.meta.env.DEV && otherParts) chargeLoopBlock(otherParts, 'loopPrepMs', prepMark, prepCovered, collector)
+      let step = dt
+      if (this.offscreenSiegeSteps && !travelOrder && actor.takeOffscreenSiegeStep) {
+        const due = actor.takeOffscreenSiegeStep(dt, distance, framed, inFrustum)
+        if (due === null) {
+          if (devProf) this.population.tieredOuterSkip++
+          continue
+        }
+        step = due
+      }
+      if (isFourGateCombat) this.setTierView(actor.group.position, distance, framed)
+      const { tierDistance, tierInFrustum } = this, tierVisible = tierInFrustum && inFrustum === framed
+      if (isFourGateCombat && !travelOrder && step === dt) {
+        if (((this.fourGateTierParity + actorIndex) & 3) !== 0) {
+          const skipStarted = import.meta.env.DEV && otherParts ? performance.now() : 0
+          if (actor.canSkipHeldStationaryFrame?.(tierDistance, tierInFrustum)) {
+            if (devProf) this.population.heldStationarySkip++
+            actor.stepHeldStationaryFrame?.(dt, tierDistance, tierVisible)
+            if (import.meta.env.DEV && otherParts) otherParts.outerSkipMs += performance.now() - skipStarted
+            continue
+          }
+          if (import.meta.env.DEV && otherParts) otherParts.outerSkipRejectMs = (otherParts.outerSkipRejectMs ?? 0) + (performance.now() - skipStarted)
+        }
+        if (((this.fourGateTierParity + actorIndex) % 3) !== 0) {
+          const skipStarted = import.meta.env.DEV && otherParts ? performance.now() : 0
+          if (actor.canTierOuterSiegeStep?.(tierDistance, tierInFrustum)) {
+            if (devProf) this.population.tieredOuterSkip++
+            actor.stepTieredOuterSiege?.(dt, this.actorObstacles(actor), tierDistance, tierVisible)
+            if (import.meta.env.DEV && otherParts) otherParts.outerSkipMs += performance.now() - skipStarted
+            continue
+          }
+          if (import.meta.env.DEV && otherParts) otherParts.outerSkipRejectMs = (otherParts.outerSkipRejectMs ?? 0) + (performance.now() - skipStarted)
+        }
+      }
+      if (import.meta.env.DEV && otherParts) { prepMark = performance.now(); prepCovered = collector?.coveredMs ?? 0 }
+      const hostileGrid = externalWarfare ? this.warfareGrid : actor.faction === Faction.ENEMY ? this.defenseTownGrid : this.defenseEnemyGrid
+      const nearbyGrid = externalWarfare ? this.warfareGrid : this.grid
+      const nearbyRadius = externalWarfare ? 8 : 2
+      const sepLookup = workerPool ? workerPool.lookupSeparation(actorIndex, actor) : null
+      const workerCoversChaseNearby = Boolean(
+        sepLookup?.hit
+        && actor.currentState === AIState.CHASE
+        && actor.tacticalOrder !== 'follow'
+        && !actor.hasFormationTarget
+        && !actor.mount?.isFlyingMount
+        && !actor.hasActiveRangedWeapon,
+      )
+      const needsNearby = !workerCoversChaseNearby && (
+        actor.currentState === AIState.CHASE
+        || actor.tacticalOrder === 'follow'
+        || actor.hasFormationTarget
+        || Boolean(actor.mount?.isFlyingMount)
+        || (actor.isMounted && actor.hasActiveRangedWeapon)
+      )
+      let nearby: NPC[] = TownMissionCombat.EMPTY_NPCS
+      if (needsNearby) {
+        if (collector) {
+          const queryStarted = performance.now()
+          nearby = nearbyGrid.getNearbyInto(actor.combatPosition, nearbyRadius, this.neighbors)
+          collector.endPhase('gridQuery', queryStarted)
+        } else {
+          nearby = nearbyGrid.getNearbyInto(actor.combatPosition, nearbyRadius, this.neighbors)
+        }
+      }
+      this.activeDefenseActor = actor
+      const peers = warfareActive ? this.runtimeActors : defense.peersFor(actor)
+      const obstacles = this.actorObstacles(actor)
+      if (workerPool && typeof actor.setPrecomputedHostileTarget === 'function') {
+        const lookup = workerPool.lookupTarget(actorIndex, actor)
+        const sight = workerPool.lookupCurrentTargetSight(actorIndex, actor)
+        const visible = workerPool.lookupVisibleRangedTarget(actorIndex, actor)
+        actor.setPrecomputedHostileTarget(
+          lookup.hit, lookup.npc, sight.target, sight.state, visible.hit, visible.npc,
+          Boolean(sepLookup?.hit), sepLookup?.x ?? 0, sepLookup?.z ?? 0,
+        )
+      }
+      if (import.meta.env.DEV && otherParts) {
+        chargeLoopBlock(otherParts, 'loopPrepMs', prepMark, prepCovered, collector)
+        beginRuntimeUpdate(otherParts, collector)
+        try {
+          actor.update(step, playerRef, peers, nearby, obstacles, this.town.hp, this.onDefenseMeleeHit, this.onDefenseFire,
+            false, distance, collector, hostileGrid, this.town.navigation, null, inFrustum)
+        } finally {
+          actor.setPrecomputedHostileTarget?.(false, null)
+          endRuntimeUpdate(otherParts, collector)
+        }
+      } else {
+        try {
+          actor.update(step, playerRef, peers, nearby, obstacles, this.town.hp, this.onDefenseMeleeHit, this.onDefenseFire,
+            false, distance, collector, hostileGrid, this.town.navigation, null, inFrustum)
+        } finally {
+          actor.setPrecomputedHostileTarget?.(false, null)
+        }
+      }
       if (travelOrder && !actor.dead) actor.tacticalOrder = travelOrder
+      if (isFourGateCombat && typeof actor.armOuterSiegeTier === 'function') {
+        if (import.meta.env.DEV && otherParts) { prepMark = performance.now(); prepCovered = collector?.coveredMs ?? 0 }
+        let safeFrames = 0
+        if (((!tierInFrustum && tierDistance > 42) || tierDistance > 64)
+          && !actor.dead && !actor.isFalling && !actor.mount?.isFlyingMount
+          && actor.canArmOuterSiegeTier) {
+          if (actor.suppressesMissionTargetAcquisition) {
+            safeFrames = 3
+          } else {
+            const checkRadius = actor.hasActiveRangedWeapon
+              ? Math.min(64, actor.maxRangedAttackDistance + 6)
+              : 26
+            const checkRadiusSq = checkRadius * checkRadius
+            const playerTooClose = playerAlive && actor.combatPosition.distanceToSquared(playerPos) <= checkRadiusSq
+            if (!playerTooClose) {
+              const preNearestSq = workerPool ? workerPool.lookupNearestHostileDistSq(actorIndex, actor) : null
+              const clearOfHostiles = preNearestSq !== null
+                ? preNearestSq > checkRadiusSq
+                : hostileGrid.getNearbyInto(actor.combatPosition, checkRadius, this.neighbors).length === 0
+              if (clearOfHostiles) {
+                safeFrames = actor.currentState === AIState.IDLE ? 3 : 2
+              }
+            }
+          }
+        }
+        actor.armOuterSiegeTier(safeFrames)
+        if (import.meta.env.DEV && otherParts) chargeLoopBlock(otherParts, 'armTierMs', prepMark, prepCovered, collector)
+      }
     }
-    this.resolveCombatActorCollisions(actors)
+    this.activeDefenseActor = null
+    workerPool?.dispatch(actors, gateBreachedMask, this.town.navigation, this.town.obstacles)
+    if (import.meta.env.DEV && otherParts) setActorOtherProbe(null)
+    const phases = collector?.publishAndReset()
+    const actorMs = devProf ? performance.now() - tActors : 0
+    if (devProf) {
+      devProf.add('actorUpdateMs', actorMs)
+      this.publishPopulation(devProf, phases, actorMs, otherParts)
+    }
+    const tCol = devProf ? performance.now() : 0
+    if (isFourGateCombat && !externalWarfare && !this.collisionWorkerFailed && isWorkerCollisionEnabled()) {
+      if (!this.collisionWorker) {
+        try {
+          this.collisionWorker = new EntityCollisionWorkerClient()
+        } catch {
+          this.collisionWorkerFailed = true
+        }
+      }
+      if (this.collisionWorker && this.town.obstacles) {
+        this.collisionWorker.step(actors, this.town.obstacles)
+      } else {
+        this.resolveCombatActorCollisions(actors)
+      }
+    } else {
+      this.resolveCombatActorCollisions(actors)
+    }
+    if (devProf) devProf.add('collisionMs', performance.now() - tCol)
     for (const enemy of defense.waitingEnemies) {
       if (enemy.dead) continue
+      const inFrustum = this.isActorInFrustum(enemy.group.position)
       const mount = enemy.mount
       if (mount && !mount.dead) {
         mount.setCameraDistance(mount.group.position.distanceTo(this.town.cameraPosition))
+        mount.setInFrustum?.(inFrustum)
         mount.beginControlledFrame()
         mount.finishControlledFrame(dt, mount.isFlyingMount ? this.town.airspaceObstacles ?? this.town.obstacles : this.town.obstacles)
       }
-      enemy.updateTownPeace(dt, enemy.group.position.distanceTo(this.town.cameraPosition), false, false)
+      enemy.updateTownPeace(dt, enemy.group.position.distanceTo(this.town.cameraPosition), false, false, 0, 0, inFrustum)
     }
     // Lethal damage immediately releases the rider; keep mission mounts' collapse advancing.
-    for (const mount of defense.enemyMounts) {
+    for (const mount of [...defense.enemyMounts, ...defense.garrisonMounts]) {
       mount.setCameraDistance(mount.group.position.distanceTo(this.town.cameraPosition))
+      mount.setInFrustum?.(this.isActorInFrustum(mount.group.position))
       if (mount.dead || !mount.riderNpc && !mount.riderPlayer) mount.update(dt, mount.isFlyingMount ? this.town.airspaceObstacles ?? this.town.obstacles : this.town.obstacles)
     }
     const player = this.town.player(), mount = player.currentMount
     if (mount && mount === player.currentMount && !mount.dead) {
-      for (const target of this.grid.getNearby(mount.group.position, 2.5)) {
+      for (const target of this.grid.getNearbyInto(mount.group.position, 2.5, this.neighbors)) {
         if ((target.faction !== Faction.ENEMY && (!warfareActive || target.faction !== Faction.BANDIT))
           || target.dead || !checkMountImpact(mount, target.combatPosition, .5)) continue
         applyMountImpactDamage(mount, target, target.combatPosition, elapsed, damage => this.town.hitNpc(target, damage, 'mount-impact'))
@@ -1109,7 +1648,7 @@ export class TownMissionCombat {
     else for (const actor of actors) {
       const npcMount = actor.mount
       if (!npcMount || npcMount.dead || actor.dead) continue
-      for (const target of this.grid.getNearby(npcMount.group.position, 2.5)) {
+      for (const target of this.grid.getNearbyInto(npcMount.group.position, 2.5, this.neighbors)) {
         if (target.dead || !townWartimeHostile(actor, target) || !checkMountImpact(npcMount, target.combatPosition, .5)) continue
         applyMountImpactDamage(npcMount, target, target.combatPosition, elapsed, damage => this.town.hitNpc(target, damage, 'mount-impact', actor))
       }
@@ -1121,61 +1660,6 @@ export class TownMissionCombat {
   }
 
   private resolveCombatActorCollisions(actors: readonly NPC[]): void {
-    const obstacles = this.town.obstacles
-    if (!obstacles || actors.length < 2) return
-    const bodies = this.bodyCollisionList
-    const refs = this.bodyCollisionActors
-    const prevX = this.bodyCollisionPrevX
-    const prevZ = this.bodyCollisionPrevZ
-    bodies.length = 0
-    refs.length = 0
-    prevX.length = 0
-    prevZ.length = 0
-    for (const actor of actors) {
-      if (actor.dead || actor.isFalling || actor.mount?.isFlyingMount) continue
-      const mounted = Boolean(actor.isMounted && actor.mount && !actor.mount.dead)
-      const position = mounted ? actor.mount?.group?.position : actor.combatPosition
-      if (!position) continue
-      bodies.push(mounted
-        ? {
-            position,
-            anchored: Boolean(actor.siegeTransport),
-            radius: 1.0,
-            height: 2.6,
-            bottomOffset: 0,
-            mountedSurfaces: true,
-            pushWeight: (actor.mount!.movementSpeed ?? 0) > COMBAT_BALANCE.mountImpact.minSpeed ? 4.0 : 2.0,
-          }
-        : {
-            position,
-            anchored: Boolean(actor.siegeTransport),
-            radius: 0.5,
-            height: 2.3,
-            bottomOffset: 0,
-            walkSurfaces: true,
-            pushWeight: 1.0,
-          })
-      refs.push(actor)
-      prevX.push(position.x)
-      prevZ.push(position.z)
-    }
-    if (bodies.length < 2) return
-    this.bodyCollisionBroadPhase.resolve(bodies, obstacles)
-    for (let i = 0; i < bodies.length; i++) {
-      const body = bodies[i]
-      if (!body.anchored) {
-        resolveObstacleCollision(body.position, body.position, 0, true, body.radius, body.height, body.bottomOffset,
-          obstacles, { walkSurfaces: body.walkSurfaces, mountedSurfaces: body.mountedSurfaces })
-      }
-      const actor = refs[i]
-      if (body.mountedSurfaces && actor.group?.position) {
-        const dx = body.position.x - prevX[i]
-        const dz = body.position.z - prevZ[i]
-        if (dx !== 0 || dz !== 0) {
-          actor.group.position.x += dx
-          actor.group.position.z += dz
-        }
-      }
-    }
+    this.bodyCollisions.resolve(actors, this.town.obstacles)
   }
 }

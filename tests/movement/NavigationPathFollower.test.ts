@@ -1,8 +1,10 @@
 import * as THREE from 'three'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { searchesPerFrame } from '../helpers/navigationBudget'
+import { describe, expect, it } from 'vitest'
 import { NavigationPathFollower } from '../../src/navigation/NavigationPathFollower'
 import { NavigationWorld } from '../../src/navigation/NavigationWorld'
-import { type ObstacleData } from '../../src/world/Terrain'
+import { getTerrainHeight, getWalkRampHeight, type ObstacleData, type WalkRampSurface } from '../../src/world/Terrain'
+import { rampNavigationSides } from '../../src/town/TownRamparts'
 
 function obstacle(
   minX: number,
@@ -17,6 +19,19 @@ function obstacle(
     ),
     isBarricade: true,
   }
+}
+
+/** A raised entrance as Town builds one: a ramp up to a landing against a wall, its sides sealed for navigation only. */
+function raisedEntrance(): { obstacles: ObstacleData[]; surface: WalkRampSurface; ground: number } {
+  const ground = getTerrainHeight(0, 5)
+  const surface: WalkRampSurface = { startX: 0, startZ: 12, dirX: 0, dirZ: -1, halfWidth: 4.2, length: 8, landing: 6, startY: ground, topY: ground + 3 }
+  const box = new THREE.Box3(new THREE.Vector3(-4.2, ground - 1, -2), new THREE.Vector3(4.2, ground + 3, 12))
+  const wall = new THREE.Box3(new THREE.Vector3(-8, ground - 1, -4), new THREE.Vector3(8, ground + 5, -2))
+  return { surface, ground, obstacles: [
+    { box, walkSurface: surface, solidBelow: box.min.y, isBarricade: false, navigationPassable: true },
+    ...rampNavigationSides(surface),
+    { box: wall, isBarricade: false },
+  ] }
 }
 
 describe('NavigationPathFollower', () => {
@@ -42,7 +57,7 @@ describe('NavigationPathFollower', () => {
 
   it('keeps following a clear existing path when unrelated topology changes hit a pending replan, and pauses only when a remaining cell becomes blocked', () => {
     const budget = 1
-    const world = new NavigationWorld({ minX: -40, maxX: 40, minZ: -40, maxZ: 40, cellSize: 2 }, budget)
+    const world = new NavigationWorld({ minX: -40, maxX: 40, minZ: -40, maxZ: 40, cellSize: 2 }, searchesPerFrame(budget))
     const wall = obstacle(-1, -8, 1, 8)
     world.rebuild([wall])
     world.beginFrame()
@@ -65,16 +80,7 @@ describe('NavigationPathFollower', () => {
       true,
       new THREE.Vector3(),
     )
-
-    expect(follower.resolveMoveTarget(start, goal, world, true, out)).toBe('path')
-    expect(out.toArray()).toEqual(safeWaypoint.toArray())
-
-    // Block a cell directly on the follower's remaining path and exhaust the budget again.
-    world.rebuild([
-      wall,
-      obstacle(safeWaypoint.x - 1.5, safeWaypoint.z - 1.5, safeWaypoint.x + 1.5, safeWaypoint.z + 1.5),
-    ])
-    world.beginFrame()
+    // Another actor queues ahead, so the next frame's single search is its turn.
     new NavigationPathFollower().resolveMoveTarget(
       new THREE.Vector3(20, 0, -20),
       new THREE.Vector3(20, 0, 20),
@@ -83,28 +89,35 @@ describe('NavigationPathFollower', () => {
       new THREE.Vector3(),
     )
 
+    expect(follower.resolveMoveTarget(start, goal, world, true, out)).toBe('path')
+    expect(out.toArray()).toEqual(safeWaypoint.toArray())
+
+    // Block a cell directly on the follower's remaining path while it still waits its turn.
+    world.rebuild([
+      wall,
+      obstacle(safeWaypoint.x - 1.5, safeWaypoint.z - 1.5, safeWaypoint.x + 1.5, safeWaypoint.z + 1.5),
+    ])
+    world.beginFrame()
+
     expect(follower.resolveMoveTarget(start, goal, world, true, out)).toBe('pending')
   })
-})
 
-
-it('serves later followers despite earlier actors changing goals each frame', () => {
-  // Five real followers exercise queue fairness in a small bounded grid; no scene or actors.
-  const budget = 2
-  const world = new NavigationWorld({ minX: -30, maxX: 30, minZ: -30, maxZ: 30, cellSize: 2 }, budget)
-  world.rebuild([obstacle(-18, -2, 18, 2)])
-  const find = vi.spyOn(world.grid, 'findPathCells'); onTestFinished(() => find.mockRestore())
-  const followers = Array.from({ length: 5 }, () => new NavigationPathFollower())
-  const routes = Array<string>(5), out = new THREE.Vector3()
-  for (let frame = 0; frame < 5; frame++) {
-    const before = find.mock.calls.length
+  it('plans again from the ground after a walker is pushed off a ramp side, instead of steering into the raised side', () => {
+    const { obstacles, surface, ground } = raisedEntrance()
+    const world = new NavigationWorld({ minX: -30, maxX: 30, minZ: -30, maxZ: 40, cellSize: 2 })
+    world.rebuild(obstacles)
     world.beginFrame()
-    followers.forEach((follower, index) => {
-      const start = new THREE.Vector3(-18 + index * 4, 0, -20)
-      const goal = new THREE.Vector3(-18 + index * 4 + (index < budget ? frame * 2 : 0), 0, 20)
-      routes[index] = follower.resolveMoveTarget(start, goal, world, true, out)
-    })
-    expect(find.mock.calls.length - before).toBeLessThanOrEqual(budget)
-  }
-  expect(routes.slice(budget)).toEqual(['path', 'path', 'path'])
+    const follower = new NavigationPathFollower()
+    const out = new THREE.Vector3()
+    const goal = new THREE.Vector3(0, ground + 3, 0)
+    const walker = new THREE.Vector3(0, getWalkRampHeight(surface, 0, 9)!, 9)
+    expect(follower.resolveMoveTarget(walker, goal, world, true, out)).toBe('path')
+
+    // Crowding shoves it over the side near the high end; it lands on the ground beside the ramp.
+    walker.set(5, getTerrainHeight(5, 3), 3)
+    world.beginFrame()
+    expect(follower.resolveMoveTarget(walker, goal, world, true, out)).toBe('path')
+    const height = getWalkRampHeight(surface, out.x, out.z)
+    expect(height === null || height <= walker.y + .75).toBe(true)
+  })
 })

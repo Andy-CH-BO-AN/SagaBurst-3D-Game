@@ -3,6 +3,7 @@ import { commanderGateDefenseSquads } from './CaptainMissionCatalog'
 import { createMissionCommandAuthority,type OfficialCommandAuthority,type OfficialCommandSquad } from './CareerCommandAuthority'
 import type { ActiveCareerMission } from './CareerMissionState'
 import type { CareerProfile } from './CareerProfile'
+import { COMMANDER_FOUR_GATE_DEFENSE_ID } from './CommanderFourGateDefenseRoster'
 import { createSweepRoster } from './CavalrySweep'
 import { commandSquadsFromActorIds,commandSquadsFromSlots } from './MissionCommandRoster'
 import { createVeteranRoster,getVeteranMissionDefinition } from './VeteranMission'
@@ -14,7 +15,7 @@ export function buildCommanderAuthorityForMission(profile: Pick<CareerProfile, '
     || mission.phase === 'RETURNING' || mission.phase === 'RESULT' || mission.result) return undefined
   let squads: OfficialCommandSquad[]
   if (mission.kind === 'commander-four-gate-defense') {
-    if (!residentSpecs) return undefined
+    if (mission.templateId !== COMMANDER_FOUR_GATE_DEFENSE_ID || !residentSpecs) return undefined
     squads = commanderGateDefenseSquads(residentSpecs, mission.friendlyActorIds,
       new Set(mission.deadFriendlyActorIds), mission.id)
   } else if (mission.kind === 'cavalry-sweep') {

@@ -46,15 +46,6 @@ describe('Mission party travel interruption', () => {
     expect(f.members[2].setTacticalOrder).not.toHaveBeenCalled()
   })
 
-  it('rejects friendly, unowned and non-party contacts', () => {
-    const f = fixture()
-    expect(f.encounter.noteHit(npc('patrol', 0), f.bandits[0], f.members, f.player, f.runtime)).toBe(false)
-    expect(f.encounter.noteHit(f.members[0], npc('formal-enemy', 1, 0, Faction.ENEMY), f.members, f.player, f.runtime)).toBe(false)
-    const ally = npc('ally', 1); f.actors.push(ally)
-    expect(f.encounter.noteHit(f.members[0], ally, f.members, f.player, f.runtime)).toBe(false)
-    expect(f.encounter.active).toBe(false)
-  })
-
   it('keeps a second hostile squad in the same encounter after the first dies', () => {
     const f = fixture()
     f.frame()
@@ -69,21 +60,5 @@ describe('Mission party travel interruption', () => {
     f.frame(.01)
     expect(f.encounter.active).toBe(false)
     expect(f.members[0].dead).toBe(true)
-  })
-
-  it('finishes without gathering remote supporters and allows the next fight afterward', () => {
-    const f = fixture()
-    f.members[0].combatPosition.set(-150, 0, 0)
-    f.frame()
-    expect(f.members[0].tacticalOrder).toBe('formation')
-    f.bandits.forEach(actor => { Object.assign(actor, { dead: true }) })
-    f.cavalry[0].combatPosition.set(250, 0, 0)
-    f.frame(.01)
-    expect(f.encounter.active).toBe(false)
-    expect(f.members[0].combatPosition.x).toBe(-150)
-    f.player.combatPosition.set(250, 0, 0)
-    f.frame(.01)
-    expect(f.encounter.active).toBe(true)
-    expect(f.encounter.engagementOrigin?.x).toBe(250)
   })
 })

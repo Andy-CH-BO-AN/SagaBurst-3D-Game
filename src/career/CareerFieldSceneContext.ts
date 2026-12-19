@@ -68,6 +68,7 @@ function townResidentCharacterFaction(spec: TownActorSpec, faction: CharacterFac
 export function careerTownSceneRoster(
   profile: Pick<CareerProfile, 'faction' | 'activeMission'>,
   residents: readonly TownActorSpec[] = townRoster(),
+  contextOverride?: CareerTownSceneContext,
 ): CareerTownSceneRosterEntry[] {
   // Foreign mission populations keep their own roster; free Town scenes receive
   // the complete conquest roster assembled from the built TownWorld.
@@ -99,7 +100,7 @@ export function careerTownSceneRoster(
     return [...borrowed, ...enemyGarrison]
   }
 
-  const context = resolveCareerTownSceneContext(profile)
+  const context = contextOverride ?? resolveCareerTownSceneContext(profile)
   const commanderTown = activeMission?.kind === 'commander-sky-raid'
     || activeMission?.kind === 'commander-decapitation'
   const allegiance = commanderTown ? Faction.ENEMY : Faction.TOWN

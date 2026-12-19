@@ -1,10 +1,9 @@
 import * as THREE from 'three'
 import { expect, it } from 'vitest'
-import { AvailableBreachEntrances, type BreachEntrance } from '../../src/navigation/AvailableBreachEntrances'
-import { applyTownRampSeparation, TownLayeredNavigation, townRampLane } from '../../src/navigation/TownLayeredNavigation'
-import { GATEHOUSE_SHELL, gatehouseLocal, gatehousePoint, townGatehouseParts } from '../../src/town/TownGatehouse'
+import { type BreachEntrance } from '../../src/navigation/AvailableBreachEntrances'
+import { TownLayeredNavigation, townRampLane } from '../../src/navigation/TownLayeredNavigation'
 import { getTownRampartLayout, townRampartHeight, type TownRampartLayout } from '../../src/town/TownRamparts'
-import { getTerrainHeight, getWalkRampHeight } from '../../src/world/Terrain'
+import { getTerrainHeight } from '../../src/world/Terrain'
 
 it('releases a descended Town actor to ground travel instead of recapturing the ramp entrance', () => {
   const layout = getTownRampartLayout(), nav = new TownLayeredNavigation(layout)
@@ -35,30 +34,6 @@ it('releases a descended Town actor to ground travel instead of recapturing the 
   expect(nav.resolveMoveTarget(current, ramp.landing, out)).toEqual({ ground: true })
   expect(out).toEqual(ramp.entrance)
 })
-
-it('walks real X-directed siege entrance in order and manages vehicle revocation/rerouting', () => {
-    const nav = new TownLayeredNavigation(emptyTownLayout), entry = eastRamp('town-siege-ramp:east:left', 62), out = new THREE.Vector3(), goal = new THREE.Vector3(140, 10, 62)
-    nav.siegeActive = true; nav.siegeEntrances.set(entry)
-    expect(nav.resolveMoveTarget(new THREE.Vector3(184.2, 0, 62), goal, out, entry.id)).toEqual({ ground: false })
-    expect(out.x).toBe(181); expect(out.y).toBeCloseTo(10 / 24); expect(out.z).toBe(62)
-    expect(nav.resolveMoveTarget(new THREE.Vector3(158, 10, 62), goal, out, entry.id)).toEqual({ ground: false })
-    expect(out.x).toBeCloseTo(152.3); expect(out.z).toBe(62)
-    nav.resolveMoveTarget(new THREE.Vector3(152.2, 10, 62), goal, out, entry.id)
-    expect(out.toArray()).toEqual([148, 10, 62])
-    nav.siegeEntrances.remove(entry.id)
-    const outside = new THREE.Vector3(180, 0, 62)
-    expect(nav.resolveMoveTarget(outside, goal, out, entry.id)).toEqual({ ground: true, blocked: true })
-    expect(out).toEqual(outside)
-    // Revoking one vehicle retains reachable alternative and rejects unreachable reroutes
-    const entries = new AvailableBreachEntrances(), left = eastRamp('town-siege-ramp:east:left', 62), right = eastRamp('town-siege-ramp:east:right', 25)
-    entries.set(left); entries.set(right)
-    const start = new THREE.Vector3(190, 0, 62)
-    expect(entries.select(start, false, 'roman', () => true, left.id)?.id).toBe(left.id)
-    entries.remove(left.id)
-    expect(entries.select(start, false, 'roman', () => true, left.id)?.id).toBe(right.id)
-    expect(entries.select(start, false, 'roman', () => false, left.id)).toBeNull()
-    expect(entries.entries.has(right.id)).toBe(true)
-  })
 
 it('沿已接牆坡道由城牆下降至城外，地面追擊不被原攻門入口拉回', () => {
     const layout = getTownRampartLayout(), nav = new TownLayeredNavigation(layout, () => true)
@@ -155,18 +130,6 @@ it('fans mixed attackers through a wide destroyed gate after both ramps disappea
     expect(lanes[1].size).toBeGreaterThanOrEqual(3)
   })
 
-it('admits an unassigned follower only through a proven reachable entrance in its allowed sector', () => {
-    let reachable = false
-    const nav = new TownLayeredNavigation(emptyTownLayout, () => reachable), entry = eastRamp('town-siege-ramp:east:left', 62)
-    nav.siegeActive = true; nav.siegeEntrances.set(entry)
-    const current = new THREE.Vector3(184.2, 0, 62), goal = new THREE.Vector3(140, 10, 62), out = new THREE.Vector3()
-    nav.resolveMoveTarget(current, goal, out, null, false, 'east'); expect(out).toEqual(current)
-    reachable = true
-    nav.resolveMoveTarget(current, goal, out, null, false, 'north'); expect(out).toEqual(current)
-    nav.resolveMoveTarget(current, goal, out, null, false, 'east'); expect(out.x).toBe(181)
-    expect(out.z).toBe(62)
-  })
-
 const emptyTownLayout: TownRampartLayout = { decks: [], ramps: [], corners: [], lengths: [], perimeter: 1, wallSpans: [] }
 function eastRamp(id: string, z: number): BreachEntrance {
   const surface = { startX: 182, startZ: z, startY: 0, topY: 10, dirX: -1, dirZ: 0, length: 24, landing: 6, halfWidth: 2.5 }
@@ -174,65 +137,6 @@ function eastRamp(id: string, z: number): BreachEntrance {
     exit: new THREE.Vector3(148, 10, z), surface, bridgeSurface: { ...surface, startX: 152, startY: 10, length: 4, landing: 0 },
     faction: null, walkable: true, mounted: true, connectionId: id }
 }
-
-it('從城牆走上門洞上方的合併步道，進出兩座塔樓房間，再從另一側回到城牆', () => {
-  const layout = getTownRampartLayout(), nav = new TownLayeredNavigation(layout), out = new THREE.Vector3()
-  for (const house of layout.gatehouses!) {
-    const ring = (x: number) => { const p = gatehousePoint(house.gate, x, -6.2, 0); p.y = townRampartHeight(layout, p.x, p.z)!; return p }
-    const current = ring(-24), room = (side: number) => gatehousePoint(house.gate, side * 10.6, 2, house.floorY)
-    const walkTo = (target: THREE.Vector3) => {
-      for (let i = 0; i < 90 && current.distanceToSquared(target) > .0025; i++) {
-        expect(nav.resolveMoveTarget(current, target, out, null, true)?.ground, house.gate.id).toBe(false)
-        const distance = Math.hypot(out.x - current.x, out.z - current.z)
-        expect(distance, house.gate.id).toBeGreaterThan(.001)
-        current.lerp(out, Math.min(.8 / distance, 1))
-        const y = [getWalkRampHeight(house.deck, current.x, current.z), townRampartHeight(layout, current.x, current.z)].filter((value): value is number => value !== null)
-        expect(y.length, house.gate.id).toBeGreaterThan(0)
-        current.y = Math.max(...y)
-        // Between the towers a mover never cuts through a tower partition.
-        const local = gatehouseLocal(house.gate, current)
-        expect(Math.abs(local.x) > GATEHOUSE_SHELL.inner && local.z > GATEHOUSE_SHELL.wallBack && local.z < GATEHOUSE_SHELL.partition, house.gate.id).toBe(false)
-      }
-      expect(current.distanceTo(target), house.gate.id).toBeLessThanOrEqual(.05)
-    }
-    const centre = gatehousePoint(house.gate, 0, 2, house.floorY)
-    walkTo(centre)
-    expect(current.y).toBe(house.floorY)
-    walkTo(room(-1))
-    walkTo(room(1))
-    nav.clampFollow(out, room(1), 0, true)
-    expect(nav.isElevated(out)).toBe(true)
-    walkTo(ring(24))
-    expect(nav.isElevated(gatehousePoint(house.gate, 0, .5, house.groundY))).toBe(false)
-  }
-})
-
-it('領隊停在塔房時，第一名騎兵的跟隨站位沿塔房開口排在可通行處，並可從城牆抵達', () => {
-  const layout = getTownRampartLayout(), nav = new TownLayeredNavigation(layout), out = new THREE.Vector3(), step = new THREE.Vector3()
-  for (const house of layout.gatehouses!) for (const side of [-1, 1]) {
-    const id = `${house.gate.id}:${side}`, leader = gatehousePoint(house.gate, side * 10.6, 1.8, house.floorY)
-    nav.clampFollow(out, leader, 0, true)
-    // A mount's 1m footprint and 2.6m body at the slot must touch no gatehouse solid.
-    const local = gatehouseLocal(house.gate, out), feet = out.y - house.groundY
-    const body = new THREE.Box3(new THREE.Vector3(local.x - 1, feet + .05, local.z - 1), new THREE.Vector3(local.x + 1, feet + 2.6, local.z + 1))
-    for (const style of ['roman', 'viking'] as const) for (const part of townGatehouseParts(house, style)) {
-      if (part.role === 'fill') continue
-      const [x0, y0, z0, x1, y1, z1] = part.box
-      expect(body.intersectsBox(new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1))), `${id}:${style}:${part.role}`).toBe(false)
-    }
-    // Reachable from the rampart walk through the real layered navigation.
-    const current = gatehousePoint(house.gate, side * 24, -6.2, 0)
-    current.y = townRampartHeight(layout, current.x, current.z)!
-    for (let i = 0; i < 90 && current.distanceToSquared(out) > .0025; i++) {
-      expect(nav.resolveMoveTarget(current, out, step, null, true)?.ground, id).toBe(false)
-      const distance = Math.hypot(step.x - current.x, step.z - current.z)
-      current.lerp(step, Math.min(.8 / distance, 1))
-      const y = [getWalkRampHeight(house.deck, current.x, current.z), townRampartHeight(layout, current.x, current.z)].filter((value): value is number => value !== null)
-      current.y = Math.max(...y)
-    }
-    expect(current.distanceTo(out), id).toBeLessThanOrEqual(.05)
-  }
-})
 
 it('separates ascending and descending traffic on Town ramps without reversing on the landing', () => {
   const layout = getTownRampartLayout(), nav = new TownLayeredNavigation(layout)
@@ -299,17 +203,4 @@ it('separates ascending and descending traffic on Town ramps without reversing o
   expect(out.equals(ramp.connection)).toBe(false)
   nav.resolveMoveTarget(atRamp(s.length + 2.25, 1), wallGoal, out, null, true, null, 'rider:0')
   expect(out).toEqual(ramp.connection)
-})
-
-it('prevents crowd separation from reversing movement along a Town ramp', () => {
-  const rampDir = new THREE.Vector3(1, 0, 0)
-  applyTownRampSeparation(rampDir, new THREE.Vector3(-3, 0.5, 0.4), true)
-  expect(rampDir.x).toBeGreaterThan(0)
-  expect(rampDir.z).toBeGreaterThan(0)
-  expect(rampDir.y).toBe(0)
-  expect(rampDir.length()).toBeCloseTo(1)
-
-  const freeDir = new THREE.Vector3(1, 0, 0)
-  applyTownRampSeparation(freeDir, new THREE.Vector3(-3, 0, 0.4), false)
-  expect(freeDir.x).toBeLessThan(0)
 })

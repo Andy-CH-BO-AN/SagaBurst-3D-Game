@@ -13,12 +13,13 @@ export type MobileSiegeRampSnapshot<Id extends MobileSiegeRampId = SiegeRampId> 
 
 /** The crew surface the carrier reads and writes; NPC satisfies it. */
 export interface SiegeRampCrewActor extends PlatformOccupant {
-  readonly group: { rotation: { y: number } }
+  readonly group: { rotation: { y: number }; readonly visible?: boolean }
   readonly combatPosition: THREE.Vector3
   readonly isMounted: boolean
   readonly pendingFall: Pick<FallingRider, 'begin'>
   siegeTransport: string | null
   siegeTransportSpeed: number
+  siegeRampPassenger?: boolean
   assignSiegeObstacle(obstacle: ObstacleData | null): void
 }
 
@@ -105,6 +106,11 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
   private unsubscribe: () => void = () => {}
   private damageable!: DamageableObstacle
   private readonly scratch = new THREE.Vector3()
+  private readonly sweptBox = new THREE.Box3()
+  private readonly ownObstacles = new Set<ObstacleData>(this.obstacles)
+  /** Widest half-breadth and fore/aft reach of every part and wheel about the root, in carrier space. */
+  private readonly envelope = { lateral: 0, rear: 0, front: 0 }
+  private readonly bodyScratch: EntityCollisionBody = { position: new THREE.Vector3(), radius: 0.5, height: 2.3, bottomOffset: 0 }
   private readonly rootMatrix = new THREE.Matrix4()
   private readonly euler = new THREE.Euler()
   private readonly quaternion = new THREE.Quaternion()
@@ -196,6 +202,7 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
     this.crew.set(npc.combatantId, npc)
     if (!this.controller.assigned || npc.dead) return
     npc.siegeTransport = this.assignment.id
+    npc.siegeRampPassenger = false
     npc.assignSiegeObstacle(null)
     npc.group.rotation.y = this.heading
     const assaultSlot = this.assignment.assaultIds.indexOf(npc.combatantId)
@@ -213,6 +220,7 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
         npc.position.set(s.startX + s.dirX * along + s.dirZ * lateral, s.topY,
           s.startZ + s.dirZ * along - s.dirX * lateral)
       }
+      npc.siegeRampPassenger = true
       this.platform.attach(npc)
     }
   }
@@ -220,7 +228,7 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
   releaseCrew(npc: Actor): void {
     this.controller.withdraw(npc.combatantId); this.platform.detach(npc.combatantId)
     this.crew.delete(npc.combatantId)
-    npc.siegeTransport = null; npc.siegeTransportSpeed = 0
+    npc.siegeTransport = null; npc.siegeTransportSpeed = 0; npc.siegeRampPassenger = false
   }
 
   snapshot(): MobileSiegeRampSnapshot<Id> {
@@ -298,21 +306,83 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
   /** Swept vehicle test against the part transforms published by the last `updateGeometry`. */
   canMove(dt: number, actors: readonly Actor[], blockers: readonly EntityCollisionBody[]): boolean {
     const maxTravel = SIEGE_RAMP.speed * Math.min(dt, .1)
+    const dirX = this.placement.dirX ?? 0
+    const dirZ = this.placement.dirZ
+    const stepX = maxTravel * dirX
+    const stepZ = maxTravel * dirZ
     // Swept vehicle envelope; actors/structures ahead stop this convoy rather than being traversed.
-    const swept = this.deck.obstacle.box.clone().union(this.run.obstacle.box)
+    const swept = this.sweptBox.copy(this.deck.obstacle.box).union(this.run.obstacle.box)
     swept.min.y = Math.min(swept.min.y, getTerrainHeight(this.position.x, this.position.z))
-    swept.expandByVector(this.scratch.set(.12 + maxTravel * Math.abs(this.placement.dirX ?? 0), 0, (this.placement.dirX === undefined ? 0 : .12) + maxTravel * Math.abs(this.placement.dirZ)))
-    const staticBlocked = this.shared.some(obstacle => !this.obstacles.includes(obstacle)
-      && !obstacle.walkSurface && obstacle.box.intersectsBox(swept))
-    const intersectsBody = (body: EntityCollisionBody): boolean => intersectsSiegeRampUnderfill(body, this.surface, maxTravel)
-      || this.parts.some(part =>
-      intersectsSweptPart(body, part.localBox, part.obstacle.projectileWorldToLocal!, maxTravel * this.placement.dirZ, maxTravel * (this.placement.dirX ?? 0)))
-      || this.wheels.some(wheel => intersectsSweptPart(body, wheel.box, wheel.worldToLocal,
-        maxTravel * this.placement.dirZ, maxTravel * (this.placement.dirX ?? 0)))
-    const actorBlocked = actors.some(npc => !npc.dead && !this.crew.has(npc.combatantId)
-      && intersectsBody({ position: npc.combatPosition, radius: npc.isMounted ? 1 : .5,
-        height: npc.isMounted ? 2.6 : 2.3, bottomOffset: 0 })) || blockers.some(intersectsBody)
-    return !staticBlocked && !actorBlocked
+    swept.expandByVector(this.scratch.set(.12 + maxTravel * Math.abs(dirX), 0, (this.placement.dirX === undefined ? 0 : .12) + maxTravel * Math.abs(dirZ)))
+    if (this.ownObstacles.size !== this.obstacles.length) {
+      for (let i = 0; i < this.obstacles.length; i++) this.ownObstacles.add(this.obstacles[i])
+    }
+    for (let i = 0; i < this.shared.length; i++) {
+      const obstacle = this.shared[i]
+      if (!obstacle.walkSurface && obstacle.box.intersectsBox(swept) && !this.ownObstacles.has(obstacle)) return false
+    }
+    const body = this.bodyScratch
+    for (let i = 0; i < actors.length; i++) {
+      const npc = actors[i]
+      if (npc.dead || this.crew.has(npc.combatantId)) continue
+      body.position = npc.combatPosition
+      body.radius = npc.isMounted ? 1 : .5
+      body.height = npc.isMounted ? 2.6 : 2.3
+      body.bottomOffset = 0
+      if (this.intersectsSweptEnvelope(body, maxTravel, stepX, stepZ)) return false
+    }
+    for (let i = 0; i < blockers.length; i++) {
+      if (this.intersectsSweptEnvelope(blockers[i], maxTravel, stepX, stepZ)) return false
+    }
+    return true
+  }
+
+  private intersectsSweptEnvelope(body: EntityCollisionBody, maxTravel: number, stepX: number, stepZ: number): boolean {
+    if (this.isClearOfEnvelope(body, maxTravel)) return false
+    if (intersectsSiegeRampUnderfill(body, this.surface, maxTravel)) return true
+    for (let i = 0; i < this.parts.length; i++) {
+      const part = this.parts[i]
+      if (intersectsSweptPart(body, part.localBox, part.obstacle.projectileWorldToLocal!, stepZ, stepX)) return true
+    }
+    for (let i = 0; i < this.wheels.length; i++) {
+      const wheel = this.wheels[i]
+      if (intersectsSweptPart(body, wheel.box, wheel.worldToLocal, stepZ, stepX)) return true
+    }
+    return false
+  }
+
+  /**
+   * True only where every part, wheel and underfill test below would miss. Boards turn about the
+   * carrier's lateral axis alone, so breadth separates all of them at once; fore and aft, a tilted
+   * board's test reaches at most sqrt(2) body extents past its ends.
+   */
+  private isClearOfEnvelope(body: EntityCollisionBody, maxTravel: number): boolean {
+    const dirX = this.placement.dirX ?? 0, dirZ = this.placement.dirZ
+    const dx = body.position.x - this.position.x, dz = body.position.z - this.position.z
+    if (Math.abs(dx * dirZ - dz * dirX) > this.envelope.lateral + body.radius) return true
+    const along = dx * dirX + dz * dirZ
+    const reach = 1.5 * (body.radius + body.height / 2 + maxTravel)
+    return along < this.envelope.rear - reach || along > this.envelope.front + reach
+  }
+
+  private updateEnvelope(): void {
+    let lateral = SIEGE_RAMP.halfWidth + .2
+    let rear = -this.surface.length - this.surface.landing, front = 0
+    for (const { position, localBox, scale, rotationX } of this.parts) {
+      lateral = Math.max(lateral, Math.abs(position.x) + localBox.max.x * scale.x)
+      const reach = localBox.max.z * scale.z + (rotationX === 0 ? 0 : localBox.max.y * scale.y)
+      rear = Math.min(rear, position.z - reach)
+      front = Math.max(front, position.z + reach)
+    }
+    for (const { position, box } of this.wheels) {
+      const reach = Math.max(box.max.x, box.max.y, box.max.z)
+      lateral = Math.max(lateral, Math.abs(position.x) + reach)
+      rear = Math.min(rear, position.z - reach)
+      front = Math.max(front, position.z + reach)
+    }
+    this.envelope.lateral = lateral + .01
+    this.envelope.rear = rear
+    this.envelope.front = front
   }
 
   /** Lays out every part, derives collision from those transforms, then lets the render side mirror them. */
@@ -401,6 +471,7 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
       }
     }
     this.composeWorldTransforms()
+    this.updateEnvelope()
     this.collisionGroup.bounds.makeEmpty()
     for (const part of this.parts) {
       part.obstacle.box.copy(part.localBox).applyMatrix4(part.world)
@@ -456,8 +527,9 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
       for (const obstacle of this.obstacles) removeObstacleData(this.shared, obstacle)
     }
     if (state === 'DOCKED' || state === 'ABANDONED' || state === 'DESTROYED') {
-      for (const npc of this.crew.values()) { npc.siegeTransport = null; npc.siegeTransportSpeed = 0 }
+      for (const npc of this.crew.values()) { npc.siegeTransport = null; npc.siegeTransportSpeed = 0; npc.siegeRampPassenger = false }
       this.platform.release(npc => {
+        npc.siegeRampPassenger = false
         if (state === 'DESTROYED') npc.pendingFall.begin(npc.position, new THREE.Vector3())
       })
     }
@@ -468,8 +540,8 @@ export class MobileSiegeRampCarrier<Id extends MobileSiegeRampId = SiegeRampId, 
     if (this.disposed) return
     this.disposed = true
     this.unsubscribe(); this.controller.dispose()
-    this.platform.release(npc => { npc.siegeTransport = null })
-    for (const npc of this.crew.values()) npc.siegeTransport = null
+    this.platform.release(npc => { npc.siegeTransport = null; npc.siegeRampPassenger = false })
+    for (const npc of this.crew.values()) { npc.siegeTransport = null; npc.siegeRampPassenger = false }
     this.crew.clear()
     for (const obstacle of this.obstacles) removeObstacleData(this.shared, obstacle)
   }

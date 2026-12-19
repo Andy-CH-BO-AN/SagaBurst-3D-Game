@@ -1,4 +1,5 @@
 import { Faction } from '../combat/CombatFaction'
+import { isPlayerHostileNpc } from '../world/HostileNpcGrid'
 import type { CareerPersonalSquadMember } from '../career/CareerPersonalSquad'
 import type { TownActorSpec } from '../town/TownRules'
 import type { CharacterFaction } from '../world/CharacterVisuals'
@@ -35,7 +36,7 @@ export function npcCombatDisplayName(npc: CombatDisplayActor): string {
     bandit: npc.faction === Faction.BANDIT,
     mounted: npc.generatedAsCavalry,
     mountType: npc.isMounted ? npc.mount?.type : undefined,
-    enemy: npc.hostileToPlayer || npc.faction === Faction.ENEMY || npc.faction === Faction.BANDIT,
+    enemy: npc.hostileToPlayer || isPlayerHostileNpc(npc),
     townSpec: town?.spec,
   })
 }

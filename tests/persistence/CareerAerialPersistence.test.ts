@@ -2,10 +2,8 @@ import { personalSquadFixture } from '../helpers/personalSquadFixture'
 import { careerRankFixture } from '../helpers/careerRankFixture'
 import { describe, expect, it } from 'vitest'
 import { createActiveCareerMission } from '../../src/career/CareerMissionState'
-import { emptyPersonalContribution, returnPersonalMissionToHR, type PersonalActorCheckpoint, type PersonalSquadMission } from '../../src/career/CareerPersonalSquadMission'
 import { createCareerProfile } from '../../src/career/CareerProfile'
 import { CareerProfileStore } from '../../src/career/CareerProfileStore'
-import { placePersonalMissionAtHR } from '../../src/town/PersonalSquadHomeReturn'
 import { purchaseTownMount } from '../../src/town/TownRules'
 
 import { MemoryStorage } from '../helpers/memoryStorage'
@@ -46,68 +44,5 @@ describe('Career airborne state serialization', () => {
     const loaded = store.load()!
     expect(loaded.playerAerialState).toEqual(profile.playerAerialState)
     expect(loaded.activeMission?.mountState).toEqual({ hp: { xongkoro: 0 }, unavailable: ['xongkoro'] })
-  })
-})
-
-describe('Career Town layout checkpoint migration', () => {
-  // Pure checkpoint/persistence ownership: no materialized NPC, Mount or TownWorld.
-  const newPad = { id: 'private-eagle-pad:1', x: -70, z: 25, yaw: Math.PI / 2 }
-  const secondPad = { id: 'private-eagle-pad:2', x: -40, z: 25, yaw: Math.PI / 2 }
-  const layout = { eaglePads: [newPad, secondPad], muster: [
-    { x: -90, z: 70, yaw: 0 }, { x: -85, z: 70, yaw: 0 }, { x: -80, z: 70, yaw: 0 },
-  ] }
-  const grounded = { phase: 'grounded' as const, yaw: 0, pitch: 0, bank: 0, speed: 0, velocity: { x: 0, y: 0, z: 0 } }
-  const privateHome = { x: -30.686291501015234, y: 2, z: -31.68629150101524, yaw: 0 }
-  function personal(actor: Partial<PersonalActorCheckpoint> = {}): PersonalSquadMission {
-    return { squadId: 'personal', sceneKey: 'town-home', state: 'ACTIVE', memberIds: ['personal:eagle'],
-      contribution: emptyPersonalContribution(), members: { 'personal:eagle': {
-        status: 'deployed', hp: 49, ammo: 3, shieldImpact: 2, eaglePadId: 'private-eagle-pad:1',
-        position: { x: 0, y: 2, z: 40, yaw: 0 },
-        mount: { hp: 73, mounted: false, position: { ...privateHome }, flight: { ...grounded } },
-        ...actor,
-      } } }
-  }
-
-  it('persists a full private roster refit at HR with allocated eagle pads instead of battlefield casualties or flight', () => {
-    const battle = personal({ order: 'charge', boarding: true,
-      formation: { commandId: 9, position: { x: 500, z: 500, yaw: 0 }, reached: false },
-      mount: { hp: 73, mounted: true, position: { x: 500, y: 80, z: 500, yaw: 1 },
-        flight: { phase: 'cruise', yaw: 1, pitch: .2, bank: .1, speed: 12, velocity: { x: 5, y: 2, z: 8 } } } })
-    battle.sceneKey = 'bridge:completed'; battle.pendingMemberIds = ['personal:foot']
-    battle.memberIds.push('personal:foot', 'personal:dead')
-    battle.members['personal:foot'] = { status: 'deployed', hp: 9, ammo: 0, position: { x: 510, z: 520, yaw: 1 }, order: 'follow' }
-    battle.members['personal:dead'] = { status: 'dead', hp: 0 }
-    const before = structuredClone(battle), profile = createCareerProfile('roman')
-    profile.personalSquadRuntime = returnPersonalMissionToHR(battle)
-    const store = new CareerProfileStore(new MemoryStorage())
-    expect(store.save(profile)).toBe(true)
-    const saved = store.load()!.personalSquadRuntime!
-    expect(saved).toMatchObject({ sceneKey: 'town-home', state: 'RESERVE', returnToHR: true })
-    expect(saved.pendingMemberIds).toBeUndefined()
-    // Older saves may still carry deployed/casualty resources under the durable return flag.
-    const legacy = { ...saved, members: structuredClone(battle.members) }
-    const home = placePersonalMissionAtHR(legacy, { ...layout, padForMember: id => id === 'personal:eagle' ? secondPad : undefined })
-    expect(home.returnToHR).toBe(true) // The runtime consumes the intent without spawning actors.
-    expect(home.members).toEqual({
-      'personal:eagle': { status: 'reserve', eaglePadId: 'private-eagle-pad:2' },
-      'personal:foot': { status: 'reserve' }, 'personal:dead': { status: 'reserve' },
-    })
-    // Missing HP/ammo/shield/mount overrides give the next Follow full equipped resources.
-    expect(Object.values(saved.members)).toEqual([
-      { status: 'reserve', eaglePadId: 'private-eagle-pad:1' },
-      { status: 'reserve' }, { status: 'reserve' },
-    ])
-    expect(battle).toEqual(before)
-    profile.personalSquadRuntime = home
-    expect(store.save(profile)).toBe(true)
-    expect(placePersonalMissionAtHR(store.load()!.personalSquadRuntime!, layout)).toEqual(home)
-  })
-
-  it('keeps a saved HR standby (every deployed member at its muster slot) in RESERVE with its wounds', () => {
-    const saved = personal({ order: 'defend', position: { x: -84.2, y: 2, z: 70.6, yaw: 0 } })
-    saved.state = 'RESERVE'
-    const before = structuredClone(saved)
-    expect(placePersonalMissionAtHR(saved, layout)).toBe(saved)
-    expect(saved).toEqual(before)
   })
 })

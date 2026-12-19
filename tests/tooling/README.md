@@ -11,7 +11,7 @@ deterministic and maintainable test pipeline.
 | Item | Limit / Rule | Notes |
 | --- | --- | --- |
 | **All PRs & Pushes** | **Full logic tests** | Every push to `dev`/`main` and every PR runs all logic tests. |
-| **Suite Case Limit** | **≤ 1,000 unique cases** | Hard CI ceiling across all Vitest + Node logic tests. |
+| **Suite Case Limit** | **≤ 600 unique cases** | Hard CI ceiling across all Vitest + Node logic tests. |
 | **Optimization Target** | **500–600 cases** | Primary refactoring target without compromising core regression protection. |
 | **Leaf Duration** | **≤ 100ms per case** | Strict budget including setup, execution, hooks and cleanup. |
 | **Execution Integrity** | **Exact unique execution** | Every test must run exactly once; no retries, no repeats, no skips. |
@@ -24,8 +24,8 @@ All logic tests execute inside a single GitHub Actions job: `logic / gate`:
 checkout → npm ci → probe inputs / assets → plan inventory → run tests → verify budget & unique execution → publish verified SHA
 ```
 
-- **`tests/tooling/budget.cjs`**: Defines `MAX_LOGIC_CASES = 1000` and `MAX_CASE_MS = 100`, validates reports.
-- **`tests/tooling/ci-plan.cjs`**: Discovers the complete inventory (Vitest and Node) and enforces the 1,000 cases hard limit.
+- **`tests/tooling/budget.cjs`**: Defines `MAX_LOGIC_CASES = 600` and `MAX_CASE_MS = 100`, validates reports.
+- **`tests/tooling/ci-plan.cjs`**: Discovers the complete inventory (Vitest and Node) and enforces the 600 cases hard limit.
 - **`tests/tooling/ci-run.cjs`**: Executes the planned tests and enforces exact completeness, duration budget, and top 10 slow case diagnostics.
 - **`tests/tooling/ci-inputs.cjs` & `ci-assets.cjs`**: Classify git changes and validate static GLB/asset integrity.
   - Unclassified `public/models/` or `tools/build-*` inputs fail closed. Removed models/builders are `retired` and pass only when no code, workflow, runtime manifest or sibling GLB URI still references them.
