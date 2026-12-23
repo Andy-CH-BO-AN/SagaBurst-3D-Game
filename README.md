@@ -310,5 +310,5 @@ These credits apply to those model assets; animation-source and other asset lice
 ## Audio credits
 
 - `sagaburst_audio_pack_v3/sfx/sword_armor_hit.wav` is adapted from [Whoosh+Sword_Hit Armor.wav](https://freesound.org/people/marb7e/sounds/620355/) by marb7e (Patrick-Raul Babinsky), used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-- The other combat, movement, horn and interface recordings listed in [`public/audio/sfx`](public/audio/sfx/README.md#sources) and [`sagaburst_audio_pack_v3`](sagaburst_audio_pack_v3/README.md) are edited from CC0 recordings; authors and links are in those files.
-- The commander voices in `sagaburst_audio_pack_v3/commands` and `public/audio/career` were generated with ElevenLabs (elevenlabs.io).
+- The other combat, movement, horn, alarm and interface recordings listed in [`public/audio/sfx`](public/audio/sfx/README.md#sources), [`sagaburst_audio_pack_v3`](sagaburst_audio_pack_v3/README.md), [`src/audio/assets`](src/audio/assets/README.md) and [`sagaburst_voice_pack_v1/sfx`](sagaburst_voice_pack_v1/README.md#sources) are edited from CC0 recordings; authors and links are in those files.
+- The voices in `sagaburst_audio_pack_v3/commands`, `sagaburst_voice_pack_v1/mission` and `public/audio/career` were generated with ElevenLabs (elevenlabs.io).
