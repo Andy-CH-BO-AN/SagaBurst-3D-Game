@@ -306,3 +306,9 @@ Nordic Warrior、Roman Statesman、Shadow Warden 模型由 [Meshy](https://www.m
 下列武器模型採 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 授權，SagaBurst 為配合握持調整了尺寸與方向：DJMaesen 的 [Paladin](https://sketchfab.com/3d-models/paladin-4f1c320f2cec49dc9bf38c6aad2d8ea9) 劍、Efarys 的 [Paladin Shield](https://sketchfab.com/3d-models/paladin-shield-free-download-0ae0f62030ad48d88364b327b7cd3fc3)（[詳細資訊](public/models/weapons/paladin/ATTRIBUTION.md)），以及 sujirour 的 [Bow](https://sketchfab.com/3d-models/bow-ac9202b135f9479796be43735b7d9b24) 與 Desmond.Ballantyne 的 [Spear](https://sketchfab.com/3d-models/spear-8aa85683b78d461995bd797bcebf0491)（[詳細資訊](public/models/weapons/high-tier/ATTRIBUTION.md)）。
 
 上述署名適用於這些模型資產；動畫來源與其他資產授權記錄在各資產資料夾的 `ATTRIBUTION.md`。
+
+## 音效來源與署名
+
+- `sagaburst_audio_pack_v3/sfx/sword_armor_hit.wav` 改編自 marb7e（Patrick-Raul Babinsky）的 [Whoosh+Sword_Hit Armor.wav](https://freesound.org/people/marb7e/sounds/620355/)，採 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 授權。
+- [`public/audio/sfx`](public/audio/sfx/README.md#sources) 與 [`sagaburst_audio_pack_v3`](sagaburst_audio_pack_v3/README.md) 列出的其他戰鬥、移動、號角與介面音效剪自 CC0 錄音，作者與連結見該兩份文件。
+- `sagaburst_audio_pack_v3/commands` 與 `public/audio/career` 的指揮官語音由 ElevenLabs（elevenlabs.io）生成。
