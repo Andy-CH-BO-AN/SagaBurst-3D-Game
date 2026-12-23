@@ -306,3 +306,9 @@ The Nordic Warrior, Roman Statesman and Shadow Warden models were generated with
 The following weapon models are used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and were re-scaled and re-oriented for SagaBurst's grips: [Paladin](https://sketchfab.com/3d-models/paladin-4f1c320f2cec49dc9bf38c6aad2d8ea9) sword by DJMaesen, [Paladin Shield](https://sketchfab.com/3d-models/paladin-shield-free-download-0ae0f62030ad48d88364b327b7cd3fc3) by Efarys ([details](public/models/weapons/paladin/ATTRIBUTION.md)), [Bow](https://sketchfab.com/3d-models/bow-ac9202b135f9479796be43735b7d9b24) by sujirour and [Spear](https://sketchfab.com/3d-models/spear-8aa85683b78d461995bd797bcebf0491) by Desmond.Ballantyne ([details](public/models/weapons/high-tier/ATTRIBUTION.md)).
 
 These credits apply to those model assets; animation-source and other asset licenses are recorded in each asset folder's `ATTRIBUTION.md`.
+
+## Audio credits
+
+- `sagaburst_audio_pack_v3/sfx/sword_armor_hit.wav` is adapted from [Whoosh+Sword_Hit Armor.wav](https://freesound.org/people/marb7e/sounds/620355/) by marb7e (Patrick-Raul Babinsky), used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- The other combat, movement, horn, alarm and interface recordings listed in [`public/audio/sfx`](public/audio/sfx/README.md#sources), [`sagaburst_audio_pack_v3`](sagaburst_audio_pack_v3/README.md), [`src/audio/assets`](src/audio/assets/README.md) and [`sagaburst_voice_pack_v1/sfx`](sagaburst_voice_pack_v1/README.md#sources) are edited from CC0 recordings; authors and links are in those files.
+- The voices in `sagaburst_audio_pack_v3/commands`, `sagaburst_voice_pack_v1/mission` and `public/audio/career` were generated with ElevenLabs (elevenlabs.io).

@@ -20,7 +20,7 @@ const MAX_VOICES: Record<VoiceKind, number> = { cry: 4, block: 4, impact: 6, con
 const AMBIENCE_VOLUME = 0.32
 
 /**
- * Recorded clips (ElevenLabs Sound Effects, `public/audio/sfx/<id>.wav`) that replace a synthesized
+ * Recorded clips (CC0 sources in `public/audio/sfx/README.md`; `<id>.wav`) that replace a synthesized
  * voice once loaded; until then, or if one fails to load, the synthesis plays instead.
  */
 export const SOUND_SAMPLES = [
